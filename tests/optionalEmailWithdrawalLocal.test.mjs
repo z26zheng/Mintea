@@ -92,7 +92,7 @@ test('signed-out browser and inbox POSTs survive cleanup through day 60, includi
       const withdrawPage = (token, origin = fixtureAppOrigin) => fetch(address + 'notification-email-feedback/withdrawal', {
         method: 'POST', signal, body: new URLSearchParams({ token }), headers: { Origin: origin },
       });
-      for (const [day, browser, accepted, suspended, eventType, lag = 0, elapsed = 0] of [
+      for (const [day, browser, accepted, suspended, eventType, lag = 0, elapsed = 0, followUp = 0] of [
         [44, false, false, false, false], [45, true, true, false, false], [46, false, false, false, false],
         [59, true, true, true, false], [60, false, true, false, false], [61, true, false, false, false],
         // Age a real admitted handoff first, then prune BEFORE the callback.
@@ -104,6 +104,12 @@ test('signed-out browser and inbox POSTs survive cleanup through day 60, includi
         [46, false, true, false, 'email.sent', 6, 54],
         [46, true, true, false, 'email.delivery_delayed', 0, 60],
         [46, false, false, false, 'email.sent', 6, 70],
+        // Signed delay on day 60 keeps the link active past the usual
+        // receipt window. A day-100 event can reach us on day 100 or 102.
+        [60, true, false, false, 'email.delivered', 0, 60, 40],
+        [60, false, false, false, 'email.sent', 2, 58, 42],
+        [60, false, true, true, 'email.delivered', 0, 74, 40],
+        [60, true, true, false, 'email.sent', 2, 74, 42],
         [76, false, false, false, false],
       ]) {
         data(await reader.rpc('consent_optional_notification_email', {
@@ -137,10 +143,8 @@ test('signed-out browser and inbox POSTs survive cleanup through day 60, includi
         }));
         const reference = tags[0].value;
         const advance = async hours => data(await service.rpc('fixture_optional_advance', { p_reference: reference, p_hours: hours }));
-        if (eventType) {
-          data(await service.rpc('prune_notification_email_history'));
-          assert.equal((await advance(0)).accepted, accepted);
-          const event = JSON.stringify({ type: eventType, created_at: new Date(Date.now() - lag * 86400_000).toISOString(),
+        const report = async (type, daysAgo) => {
+          const event = JSON.stringify({ type, created_at: new Date(Date.now() - daysAgo * 86400_000).toISOString(),
             data: { email_id: providerId, to: [owner.email], tags: { mintea_delivery: tags[0].value } } });
           const id = 'msg_' + randomUUID();
           const time = Math.floor(Date.now() / 1000);
@@ -150,9 +154,22 @@ test('signed-out browser and inbox POSTs survive cleanup through day 60, includi
               'Content-Type': 'application/json', 'svix-id': id, 'svix-timestamp': String(time), 'svix-signature': 'v1,' + signature,
             },
           })).status, 200);
+        };
+        if (eventType) {
+          data(await service.rpc('prune_notification_email_history'));
+          assert.equal((await advance(0)).accepted, accepted);
+          if (followUp) {
+            await report('email.delivery_delayed', 0);
+            assert.deepEqual(await advance(followUp * 24), {
+              accepted: true, sent: false, extended: true, active: true, outcome: 'delayed',
+            });
+            data(await service.rpc('prune_notification_email_history'));
+            assert.equal((await advance(0)).active, true);
+          }
+          await report(eventType, lag);
           assert.deepEqual(await advance(elapsed * 24), {
-            accepted: true, sent: eventType === 'email.sent', extended: eventType !== 'email.sent', active: true,
-            outcome: eventType === 'email.sent' ? null : eventType === 'email.delivered' ? 'delivered' : 'delayed',
+            accepted: true, sent: eventType === 'email.sent', extended: !!followUp || eventType !== 'email.sent', active: true,
+            outcome: eventType === 'email.delivered' ? 'delivered' : eventType === 'email.delivery_delayed' || followUp ? 'delayed' : null,
           });
         }
         data(await service.rpc('prune_notification_email_history'));
@@ -164,7 +181,7 @@ test('signed-out browser and inbox POSTs survive cleanup through day 60, includi
         assert.equal((await stop()).status, 200);
         if (suspended) data(await service.rpc('fixture_optional_link_suspension', { p_user: owner.id, p_active: false }));
         const expired = eventType ? lag + elapsed >= 75 : day >= 75;
-        assert.equal((await preference()).email_enabled, expired, 'choice after ' + day + ' days and ' + (eventType || 'no event'));
+        assert.equal((await preference()).email_enabled, expired, 'choice after ' + (day + followUp) + ' days and ' + (eventType || 'no event'));
         const evidence = await advance(0);
         if (evidence) assert.deepEqual([evidence.sent, evidence.extended, evidence.active], [false, false, false]);
         assert.equal(sent.length, count + 1, 'none of the withdrawal operations invokes a provider');

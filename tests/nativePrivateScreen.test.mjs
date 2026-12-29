@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import { createAuthTask } from '../apps/mintea/lib/authFlow.ts';
+import { createAuthTask, sessionExitCopy } from '../apps/mintea/lib/authFlow.ts';
 import { canExitLockedSession, createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 
 const file = new URL('../apps/mintea/lib/deviceLock.native.tsx', import.meta.url);
@@ -65,6 +65,7 @@ function privateScreen(version) {
       }, [key]),
     },
     '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Loading: 'Loading' },
+    './authFlow': { sessionExitCopy },
     './auth': { useAuth: () => ({ sessionScope, isSigningOut, verificationExit, queryViewer: 'fixture-viewer',
       isCurrentSession: () => currentSession }) },
   };
@@ -271,6 +272,7 @@ function lockedScreen(platform, {
     'expo-secure-store': {},
     '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', IconBadge: 'IconBadge', Loading: 'Loading' },
     './deviceLockState': { canExitLockedSession, createDeviceLock: () => lock, deviceLockCoversSession },
+    './authFlow': { sessionExitCopy },
     './auth': { useAuth: () => ({
       session, sessionScope, authTask, signOut: async () => {
         const scope = sessionScope;
@@ -453,7 +455,7 @@ test('reviewing and confirming either device lock exit keeps the workspace cover
         const review = screen.render();
         assert.equal(review.buttons.has('Unlock Mintea'), false);
         assert.doesNotMatch(review.text, /reader@example\.test/);
-        assert.match(review.text, /ends your Mintea session on this device and closes unsaved changes/);
+        assert.match(review.text, /sign out on this device.*unsaved drafts.*savings goals or scenarios kept only for this session.*keep synced goals and plans saved on this device/);
         assert.ok(review.node('ScrollView'), platform);
         if (timing === 'before prompt') {
           capability.resolve(true);

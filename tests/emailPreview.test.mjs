@@ -82,7 +82,7 @@ test('optional previews use the signed-out withdrawal and reviewed sender in bot
     assert.match(withdrawalUrl, /^https:\/\/mintea\.example\.com\/static\/email\/withdrawal#token=[0-9a-f]{64}$/, label);
     assert.equal(actions[3][1], 'mailto:' + fromAddress, label);
     for (const content of [html, text]) {
-      assert.ok(content.includes('Security and access notices continue'), label);
+      assert.ok(content.includes('Requested messages, account security emails and Family access notices are separate.'), label);
       assert.ok(content.includes('Unsubscribe for free without signing in.'), label);
       assert.ok(content.includes('at least 60 days while the receiving address is your sign-in address'), label);
       assert.ok(content.includes('Example Finance LLC'), label);
@@ -103,12 +103,16 @@ test('optional previews use the signed-out withdrawal and reviewed sender in bot
 test('the same offline week separates account mail, quiet hours and both optional limits', async () => {
   const html = await renderEmailGallery();
   const example = html.match(/<details id="cadence">([\s\S]*?)<\/details>/)?.[1];
-  assert.match(example, /name="cadence" value="off" checked/);
+  assert.match(example, /name="cadence" value="held" checked/);
+  assert.match(example, /only email in this example is the reset link.*separate security notice/);
+  assert.match(example, /other three views assume Family access email is available/);
   assert.match(example, /Each optional alert is checked at the time shown/);
   assert.match(example, /10 PM to 7 AM/);
   assert.match(example, /When a check hits a limit, that alert stays in the app if its in-app topic is on/);
+  assert.match(example, /Messages already on their way can still arrive during quiet hours/);
   assert.doesNotMatch(example, /<(?:script|form|iframe|img)\b|https?:/i);
   const expected = new Map([
+    ['held', ['Reset link']],
     ['off', ['Reset link', 'Essential access notice']],
     ['weekly', ['Review reminder', 'Reset link', 'Essential access notice']],
     ['all', ['Review reminder', 'Reset link', 'Connection alert', 'Budget alert', 'Essential access notice']],
@@ -118,8 +122,15 @@ test('the same offline week separates account mail, quiet hours and both optiona
   for (const [, key, panel] of panels) {
     const sent = [...panel.matchAll(/<span>Email · ([^<]+)<\/span>/g)].map(([, label]) => label);
     assert.deepEqual(sent, expected.get(key));
-    assert.ok(panel.includes(sent.length + ' emails this week'));
-    assert.ok(panel.includes((sent.length - 2) + ' optional'));
+    const total = sent.length === 1 ? '1 email' : sent.length + ' emails';
+    assert.ok(panel.includes(total + ' this week'));
+    assert.ok(example.includes(total + ' in this example'));
+    assert.equal([...panel.matchAll(/<li class=/g)].length, 9);
+    if (key === 'held') {
+      assert.match(panel, /0 optional · 1 reset link · Family changes in Alerts/);
+      assert.match(panel, /Your Family role changes[\s\S]*?No email · See the change in Alerts/);
+      assert.doesNotMatch(panel, /Topic off|Essential access notice|Already sent/);
+    } else assert.ok(panel.includes((sent.length - 2) + ' optional'));
     assert.match(panel, /40 purchases imported[\s\S]*?No email · Purchases stay in the app/);
     if (key === 'all') {
       assert.match(panel, /No email · Already sent a reminder within 24 hours/);
@@ -133,8 +144,8 @@ test('the same offline week separates account mail, quiet hours and both optiona
 
 test('the offline financial review covers every proposed event without sending or duplicating seller mail', async () => {
   const html = await renderEmailGallery();
-  assert.match(html, /Only if you opt in.*one email in any 24 hours and three in any seven days/);
-  assert.match(html, /one weekly reminder per household week, starting Monday at 9 AM in your household’s time zone/);
+  assert.match(html, /Only if you opt in.*Mintea starts sending at most one new optional email in any 24 hours and three in any seven days across all four topics\. Emails can reach your inbox later/);
+  assert.match(html, /Weekly reminders are eligible once per household week, starting Monday at 9 AM in your household’s time zone/);
   assert.match(html, /Standalone welcome mail is off for launch/);
   assert.match(html, /52 proposed messages across 6 delivery channels/);
   assert.match(html, /Web subscription · \d+<\/summary>\s*<dl>.*Proposed sender<\/dt><dd>Mintea via Stripe<\/dd>/);

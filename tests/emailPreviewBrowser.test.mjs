@@ -99,11 +99,14 @@ test('all customer email layouts fit narrow inboxes and keep their actions in ke
     await page.setContent(await renderEmailGallery());
     await page.locator('#cadence > summary').click();
     const sample = page.locator('#cadence .week:visible');
-    for (const [value, total] of [['off', 2], ['weekly', 3], ['all', 5]]) {
+    assert.equal(await page.locator('input[name="cadence"]:checked').inputValue(), 'held');
+    for (const [value, total] of [['held', 1], ['off', 2], ['weekly', 3], ['all', 5]]) {
       await page.locator('input[name="cadence"][value="' + value + '"]').check();
       assert.equal(await sample.count(), 1);
       assert.equal(await sample.locator('li.sent').count(), total);
-      assert.equal(await sample.locator('h3').innerText(), total + ' emails this week');
+      const count = total === 1 ? '1 email' : total + ' emails';
+      assert.equal(await sample.locator('h3').innerText(), count + ' this week');
+      assert.ok((await page.locator('input[name="cadence"]:checked').getAttribute('aria-label')).includes(count + ' in this example'));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     }
     assert.equal(requests, 0);

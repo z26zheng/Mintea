@@ -196,8 +196,9 @@ external addresses before opening signup to the public. Product alerts and
 2. In **Supabase → Authentication → SMTP Settings**, enable custom SMTP and use
    Resend's SMTP credentials (`smtp.resend.com`, port `465`, username `resend`,
    and a Resend API key as the password). Set the sender name to **Mintea**
-   and use a verified address on the sending domain. Template sync leaves
-   these settings unchanged.
+   and the production sender address to `support@mintea-ai.app`. Verify the
+   [sender settings and current recovery flow](docs/AUTH_EMAIL.md#production-configuration)
+   before changing templates. Template sync leaves SMTP unchanged.
 3. Publish the [protected confirmation page](docs/AUTH_EMAIL.md#protect-one-time-links)
    before syncing production templates. A normal mail preview cannot consume
    the action. The page waits for a deliberate confirmation. Local Supabase
@@ -231,15 +232,18 @@ EMAIL_DELIVERY_MODE=log
 This is the default and records delivery metadata without contacting Resend.
 The disposable fixture identity `mintea-e2e@example.com` is intentionally
 undeliverable by design; log-only mode is not a bounce or suppression list.
-Set `EMAIL_DELIVERY_MODE=send` only in a controlled environment that has a
-verified sender domain, then add the server-side secrets:
+Keep both product dispatchers and their schedules paused. Set the production
+sender and reply address on the server exactly as shown below.
 
-```bash
-supabase secrets set EMAIL_DELIVERY_MODE=send
-supabase secrets set RESEND_API_KEY=…
-supabase secrets set EMAIL_FROM="Mintea <notifications@YOUR_DOMAIN>"
-supabase secrets set EMAIL_REPLY_TO="support@YOUR_DOMAIN"
+```dotenv
+EMAIL_FROM="Mintea <support@mintea-ai.app>"
+EMAIL_REPLY_TO="support@mintea-ai.app"
 ```
+
+Use a private server-side `RESEND_API_KEY`. Verify the public inbox and a
+reply from that address. Enable `EMAIL_DELIVERY_MODE=send` only for an
+authorized delivery check after [reviewing the separate controls](docs/RELEASE.md#delivery-settings).
+Local fixtures use fictional recipients and senders.
 
 Never put the Resend key in `apps/mintea/.env.local` or an `EXPO_PUBLIC_*`
 variable. Application emails use `supabase/functions/_shared/email.ts`, which
@@ -253,9 +257,11 @@ inbox delivery. Delivery logs omit message text, addresses, provider IDs
 and retry keys.
 
 In **Alerts → Preferences**, the four optional email topics start off.
-They share one allowance per recipient of one message in any 24 hours
-and three in any seven days. Auth email and sensitive Family access notices
-are independent. Keep standalone welcome mail off for launch.
+When enabled, Mintea can start one optional email per recipient in any
+24 hours and three in any seven days across all four topics, including the
+weekly review. Messages in transit can reach the inbox later, even during
+Quiet hours. Account requests, security emails and essential Family access
+notices follow separate rules. Keep standalone welcome mail off for launch.
 The dispatcher rechecks preferences and active conditions before sending. The server uses the durable
 `notifications` and `notification_deliveries` tables. The local browser fixture
 for the first alert paths is available at `/dev/notifications`: trigger the

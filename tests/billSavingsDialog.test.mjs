@@ -135,7 +135,7 @@ test('negotiation notes work before a quote, reflect edited offer terms, and res
   let guide = screen.render();
   assert.match(guide, /\$24\.00 monthly or less/);
   assert.match(guide, /Negotiation script.*Official provider directory for negotiate.*Request template for negotiate/s);
-  assert.doesNotMatch(guide, /Optional concierge help/);
+  assert.doesNotMatch(guide, /Bill help and requests/);
   const notes = guide.match(/<blockquote>(.*?)<\/blockquote>/s)[1];
   assert.doesNotMatch(notes, /12345/);
   assert.equal(notes.split('\n\n').length, 4);
@@ -629,7 +629,7 @@ test('canceling negotiation help restores the current offer and all quoted fees'
   screen.render();
   screen.enter('Offer price per charge', '18.00');
   screen.enter('One-time fees (optional)', '10.00');
-  screen.press('Optional concierge help');
+  screen.press('Bill help and requests');
   assert.equal(screen.render(), '');
 
   screen.props.visible = true;
@@ -644,23 +644,23 @@ test('comparison leads with the negotiation guide and keeps optional concierge a
     let requests = 0;
     screen.props.onConcierge = () => requests++;
     const initial = screen.render();
-    assert.match(initial, /Fixture account 12345.*\$24\.00.*Monthly.*Next scheduled charge.*Mar 31, 2027.*Prepare to negotiate.*Optional concierge help.*Current terms.*Offer terms/s);
+    assert.match(initial, /Fixture account 12345.*\$24\.00.*Monthly.*Next scheduled charge.*Mar 31, 2027.*Prepare to negotiate.*Bill help and requests.*Current terms.*Offer terms/s);
     assert.equal(screen.dialogOptions.avoidAndroidKeyboard, true);
-    const targetButton = initial.match(/<button class="([^"]+)" data-variant="ghost">Optional concierge help<\/button>/)?.[1];
+    const targetButton = initial.match(/<button class="([^"]+)" data-variant="ghost">Bill help and requests<\/button>/)?.[1];
     assert.match(targetButton, stacked ? /w-full/ : /flex-1/);
-    screen.press('Optional concierge help');
+    screen.press('Bill help and requests');
     assert.equal(requests, 1);
     assert.equal(screen.props.draft, undefined);
 
     screen.press('Prepare to negotiate');
-    assert.match(screen.render(), /Negotiation script.*Official provider directory for negotiate.*Request template for negotiate.*Optional concierge help/s);
+    assert.match(screen.render(), /Negotiation script.*Official provider directory for negotiate.*Request template for negotiate.*Bill help and requests/s);
     assert.equal(screen.dialogOptions.avoidAndroidKeyboard, true);
-    screen.press('Optional concierge help');
+    screen.press('Bill help and requests');
     assert.equal(requests, 2);
     assert.equal(screen.props.draft, undefined);
 
     screen.props.issue = 'changed';
-    assert.doesNotMatch(screen.render(), /Fixture account|Optional concierge help/);
-    assert.equal(screen.actions.has('Optional concierge help'), false);
+    assert.doesNotMatch(screen.render(), /Fixture account|Bill help and requests/);
+    assert.equal(screen.actions.has('Bill help and requests'), false);
   }
 });

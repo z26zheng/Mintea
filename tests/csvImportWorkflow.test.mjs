@@ -170,6 +170,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
     useMemo: (get) => get(),
     useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+    useId: () => `import-notice-${cursor++}`,
     useState(initial) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
@@ -463,6 +464,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       return {
         button,
         buttonLabels: nodes.filter(({ type }) => type === 'Button').map(({ props }) => props.label),
+        describedText: (id) => nodes.find(({ type, props }) => type === 'Text' && props.nativeID === id)?.props.children,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value))?.props,
         headingRow: nodes.find(({ type, props }) => type === 'View' && props.onLayout &&
@@ -541,6 +543,52 @@ test('only a verified iOS import start offers a separate Wallet review without p
   await view.show().button('Choose statement file').onPress();
   assert.equal(view.show().wallet, undefined);
   assert.deepEqual(view.requests, []);
+});
+
+const filePreviewNotice = /Preview sends the destination account and currency, plus each included row’s dates, amount, descriptions \(including original statement text\), and any hidden, transfer or card payment flags to Mintea’s server for matching\. Only transactions you approve are added to Activity\./;
+
+function assertFilePreviewDescription(view, label, os) {
+  const button = view.button(label);
+  if (os === 'web') {
+    assert.ok(button.describedBy, label);
+    assert.match(view.describedText(button.describedBy), filePreviewNotice, label);
+  } else {
+    assert.match(button.accessibilityHint, filePreviewNotice, `${label} on ${os}`);
+  }
+}
+
+test('file preview explains the match request before sending any rows and waits for separate approval', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account], statement, undefined, os);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    view.show().control('mdy').onChange('mdy');
+    const ready = view.show();
+    const preview = ready.button('Preview import');
+    assert.equal(preview.disabled, false, os);
+    assert.match(ready.text, filePreviewNotice, os);
+    assert.match(ready.text, /To leave out individual rows, use a narrower export or remove those rows from a copy of your CSV/);
+    assertFilePreviewDescription(ready, 'Preview import', os);
+    assert.deepEqual(view.requests, [], os);
+    ready.button('Preview import').onPress();
+    assert.equal(view.requests.length, 1, os);
+    const [{ input, approval }] = view.requests;
+    assert.equal(input.accountId, account.id);
+    assert.equal(input.currency, 'USD');
+    assert.deepEqual(input.rows.map(({ date, amountCents, description }) => [date, amountCents, description]), [
+      ['2026-03-04', -5405, 'Purchase at home'], ['2026-04-05', -1980, 'Possible second purchase'],
+    ]);
+    assert.equal(approval, undefined);
+    const [first, second] = input.rows;
+    await view.complete({ plan: { rows: input.rows, toImport: [first], duplicates: [second],
+      possibleMatches: [], pendingMatches: [] }, imported: 0, changed: false });
+    const reviewed = view.show();
+    assert.doesNotMatch(reviewed.text, filePreviewNotice);
+    assert.equal(view.requests.length, 1);
+    reviewed.button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests[1].approval.approved, [first.line]);
+  }
 });
 
 test('the bank setup shortcut can open SimpleFIN and an ordinary file choice retires the shortcut', async () => {
@@ -703,6 +751,7 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
     view.show().accountPicker.onSelect(family);
     assert.match(view.show().text, /Family members with account access/);
     view.show().singleAccount.onPress();
+    assert.doesNotMatch(view.show().text, filePreviewNotice);
     view.show().button('Preview import').onPress();
     const request = view.requests.at(-1);
     assert.equal(request.approval, undefined);
@@ -1814,7 +1863,7 @@ test('Apple Card reviews the signed totals, visibility and original line numbers
     assert.deepEqual([...review.cardReview.refundLines], [4]);
     review.accountPicker.onSelect(card);
     assert.match(view.show().text, /Only you can see transactions in this private account/);
-    assert.doesNotMatch(view.show().text, /This card syncs with a bank/);
+    assert.doesNotMatch(view.show().text, /If this card still gets bank updates/);
     assert.equal(view.show().appleRow(2)['aria-checked'], true);
     assert.match(view.show().appleRowsHelp, /Uncheck any transactions you want to skip/);
     view.show().singleAccount.onPress();
@@ -1828,6 +1877,7 @@ test('Apple Card reviews the signed totals, visibility and original line numbers
     view.show().singleAccount.onPress();
     assert.equal(view.requests.length, 0);
     const confirmed = view.show();
+    assert.match(confirmed.text, filePreviewNotice);
     assert.match(confirmed.previewText(), /Purchase.*Refund or credit.*Card payment/s);
     assert.match(confirmed.previewText(), /2026-12-16\s+· Line\s+2\s+· Transaction date 2026-12-15/);
     assert.match(confirmed.text, /payments count as transfers and stay out of income.*link each payment.*bank withdrawal/);
@@ -1884,7 +1934,7 @@ test('manual Apple Card owners can skip a payment and recover the same reviewed 
   await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(manual);
   const first = view.show();
-  assert.doesNotMatch(first.text, /Refresh it first|The bank may still send/);
+  assert.doesNotMatch(first.text, /If this card still gets bank updates|A later sync can add a second copy/);
   assert.match(first.appleRowsHelp, /Uncheck any transactions you want to skip/);
   assert.match(first.appleRow(5).accessibilityLabel, /CARD PAYMENT.*Cleared 2026-12-20.*Transaction date 2026-12-18.*\+24\.00 USD/);
   first.appleRow(5).onPress();
@@ -2015,6 +2065,7 @@ test('linked Apple Card keeps a filtered statement immutable through lost replie
   const alternate = { ...linkedWallet, id: 'alternate-card' };
   const view = workflow([linkedWallet, alternate]);
   await selectLinkedWallet(view);
+  assert.match(view.show().text, /If this card still gets bank updates, refresh it before importing/);
   view.show().appleRow(4).onPress();
   view.show().singleAccount.onPress();
   view.show().button('Preview import').onPress();
@@ -2118,6 +2169,8 @@ test('OFX, QFX and XML QBO card statements require confirmation and preserve rev
     view.show().singleAccount.onPress();
     const confirmed = view.show();
     assert.equal(confirmed.button('Preview import').disabled, false);
+    assert.match(confirmed.text, filePreviewNotice);
+    assert.deepEqual(view.requests, []);
     confirmed.button('Preview import').onPress();
     const input = view.requests.at(-1).input;
     assert.equal(input.accountId, 'private-card');
@@ -2263,10 +2316,10 @@ test('typed bank statements guide account setup when no destination matches', as
   }
 });
 
-test('the destination flags a possible second bank posting only for a linked statement account', async () => {
+test('linked statement destinations suggest refresh only if bank updates are available', async () => {
   const linked = { ...account, id: 'bank', is_manual: false, plaid_item_id: 'fixture', plaid_account_id: 'bank' };
   const shared = { ...linked, id: 'shared', owner_user_id: 'partner', visibility: 'family' };
-  const warning = /Refresh this linked account.*Review overlaps/;
+  const warning = /If this account still gets bank updates, refresh it before importing.*Review overlaps/;
   for (const file of [
     { name: 'bank.qbo', format: 'qbo', text: webConnectBank().replace('<CURDEF>CAD', '<CURDEF>USD') },
     { name: 'history.csv', text: statement },
@@ -2281,9 +2334,9 @@ test('the destination flags a possible second bank posting only for a linked sta
     view.show().accountPicker.onSelect(shared);
     const otherOwner = view.show();
     assert.doesNotMatch(otherOwner.text, warning);
-    assert.match(otherOwner.text, /Ask the owner to refresh it/);
+    assert.match(otherOwner.text, /If this account still gets bank updates, ask the owner to refresh it/);
     otherOwner.accountPicker.onSelect(account);
-    assert.doesNotMatch(view.show().text, /Refresh this linked account|Ask the owner to refresh it/);
+    assert.doesNotMatch(view.show().text, /If this account still gets bank updates/);
     assert.deepEqual(view.requests, []);
   }
 });
@@ -2438,6 +2491,8 @@ test('CAMT.053 keeps statement signs and requires the original bank account in t
     const confirmed = view.show();
     assert.equal(confirmed.overlaps.suggestedAccountId, account.id);
     assert.equal(confirmed.button('Preview import').disabled, false);
+    assert.match(confirmed.text, filePreviewNotice);
+    assert.deepEqual(view.requests, []);
     confirmed.button('Preview import').onPress();
     const { input } = view.requests.at(-1);
     assert.equal(input.accountId, account.id);
@@ -4314,9 +4369,11 @@ test('a file receipt opens Reports for the saved dates and currency across accou
     const plan = { rows, toImport: [later, earlier], duplicates: [duplicate], possibleMatches: [], pendingMatches: [pending] };
     await view.complete({ plan, imported: 0, changed: false });
     assert.equal(view.show().button(label), undefined);
+    assertFilePreviewDescription(view.show(), 'Preview again', os);
     view.show().button('Import 2 transactions').onPress();
     assert.equal(view.show().button(label), undefined);
     await view.complete({ plan, imported: 2, changed: false });
+    assertFilePreviewDescription(view.show(), 'Preview again', os);
 
     const button = view.show().button(label);
     view.setAccessStatus('checking');
@@ -5161,6 +5218,7 @@ test('a stalled CSV preview releases the editor and preserves the original file 
   assert.equal(transport.aborted, true);
   const retry = view.show();
   assert.match(retry.error.message, /preview took too long/);
+  assertFilePreviewDescription(retry, 'Retry preview', 'web');
   assert.equal(retry.control('mdy').value, 'mdy');
   assert.equal(retry.close.closeDisabled, false);
   retry.button('Retry preview').onPress();
@@ -5209,10 +5267,52 @@ test('a missing CSV commit receipt requires a read-only preview before another s
   assert.deepEqual(attempts.map(({ approval }) => Boolean(approval)), [true, false]);
   assert.equal(checked.preview.plan.duplicates.length, 2);
   assert.match(checked.text, /2 of 2 selected rows now have an exact match.*This check added no transactions/);
+  assert.equal(checked.button('Check account activity'), undefined);
   assert.equal(checked.button('Import 2 transactions'), undefined);
   assert.equal(checked.button('Done'), undefined);
   assert.equal(checked.error, undefined);
   assert.equal(checked.close.closeDisabled, false);
+});
+
+test('an unconfirmed file save opens destination activity and can check unmatched rows without writing again', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const { view, plan } = await previewExitFile(os, (rows) => ({ toImport: rows }));
+    view.backend.import = async () => { throw new Error('Connection interrupted.'); };
+    view.show().button('Import 2 transactions').onPress();
+    await view.runRequest();
+
+    const recovery = view.show();
+    assert.equal(recovery.button('Import 2 transactions'), undefined, os);
+    assert.equal(recovery.buttonLabels.filter((label) => label === 'Check account activity').length, 1, os);
+    const opener = new view.FocusControl();
+    const action = recovery.button('Check account activity');
+    assert.equal(action.accessibilityLabel, 'Check activity in Travel checking', os);
+    action.ref.current = opener;
+    action.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 1, os);
+    assert.deepEqual(view.modalOpeners[0].href, { pathname: '/account/activity/[id]', params: { id: account.id } }, os);
+    assert.deepEqual(view.departures, [], os);
+    assert.equal(view.requests.length, 2, os);
+
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    const returned = view.show();
+    if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }], os);
+    assertFilePreviewDescription(returned, 'Check for imported rows', os);
+    returned.button('Check for imported rows').onPress();
+    assert.deepEqual(view.requests[2].input, view.requests[1].input, os);
+    view.backend.import = async () => ({ plan, imported: 0, changed: false });
+    await view.runRequest();
+
+    const checked = view.show();
+    assert.match(checked.text, /0 of 2 selected rows.*This check added no transactions/, os);
+    assert.equal(checked.buttonLabels.filter((label) => label === 'Check account activity').length, 1, os);
+    assert.deepEqual(view.requests.map(({ approval }) => Boolean(approval)), [false, true, false], os);
+    checked.button('Check account activity').onPress({ currentTarget: opener });
+    assert.deepEqual(view.modalOpeners[1].href, view.modalOpeners[0].href, os);
+    assert.equal(view.requests.length, 3, os);
+  }
 });
 
 test('a post-check separates older duplicates from the selected rows and retains a preview after a failed check', async () => {

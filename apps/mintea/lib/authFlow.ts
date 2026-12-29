@@ -24,6 +24,20 @@ export function googlePasswordSetupLabel(platform: string): string {
   return platform === 'web' ? 'Previously used Google?' : 'Used Google on the web?';
 }
 
+// Shared by Profile, Access, lock and recovery. Do not read or reveal
+// whether the current account actually has a goal on a covered screen.
+export function sessionExitCopy(platform: string, drafts: 'unsaved' | 'settings' | 'password' | 'none' = 'unsaved') {
+  const web = platform === 'web';
+  const loss = drafts === 'settings' ? 'unsaved settings drafts and '
+    : drafts === 'password' ? 'your password draft and '
+    : drafts === 'unsaved' ? 'unsaved drafts and ' : '';
+  return {
+    scope: web ? 'You’ll sign out in all tabs at this Mintea web address.' : 'You’ll sign out on this device.',
+    warning: `You’ll lose ${loss}any savings goals or scenarios kept only for this session.`,
+    retained: web ? 'You’ll keep synced goals.' : 'You’ll keep synced goals and plans saved on this device.',
+  };
+}
+
 export type SignInStatusCopy = {
   googleLabel: string;
   notice: string;

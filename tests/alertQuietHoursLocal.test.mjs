@@ -69,9 +69,15 @@ test('a delayed opt-in cannot undo a verified all-off on another login, includin
     const one = client(member), two = client(memberAgain);
     const read = api => alertClient.fetchAlertPreferences(api, member.id, signal);
     const choose = (api, kind, enabled, expected = null) =>
-      alertClient.setAlertEmailPreference(api, { ...scope, kind, enabled, expected, reviewId: mailReviewId }, signal);
+      alertClient.setAlertEmailPreference(api, { ...scope, kind, enabled, expected, reviewId: mailReviewId, expectedEmail: member.email }, signal);
     const allOff = () => alertClient.turnOffAllAlertEmails(two, member.id, scope.householdId, signal);
     await alertClient.setInAppAlertPreference(one, member.id, 'family-membership', false, signal);
+    // The real consent procedure must bind the address shown to this reader.
+    await assert.rejects(alertClient.setAlertEmailPreference(one, {
+      ...scope, kind: 'family-membership', enabled: true, expected: null,
+      reviewId: mailReviewId, expectedEmail: owner.email,
+    }, signal), /Could not save the alert email/);
+    assert.equal((await read(one)).some(row => row.email_enabled), false);
     await choose(one, 'family-membership', true);
     assert.equal((await read(one)).some(row => row.notification_kind === 'weekly-review'), false);
 
@@ -135,7 +141,7 @@ test('a delayed opt-in cannot undo a verified all-off on another login, includin
       assert.equal((await save(one, change)).error?.code, '22023');
     }
     assert.deepEqual((await read(two)).filter(row => row.email_enabled).map(row => row.notification_kind), ['budget']);
-  }, signal, { serviceAccess: true, app: 'https://app.example.com', project: 'https://project.example.com' });
+  }, signal, { serviceAccess: true, reviewedConsentFixture: false, app: 'https://app.example.com', project: 'https://project.example.com' });
 });
 
 test('an installed client stopping mail also retires delayed opt-ins on absent and already-off topics', local, async ({ signal }) => {
@@ -143,7 +149,7 @@ test('an installed client stopping mail also retires delayed opt-ins on absent a
     const old = client(member), current = client(memberAgain);
     const scope = await readerScope(service, member);
     const choose = (kind, expected = null) =>
-      alertClient.setAlertEmailPreference(current, { ...scope, kind, enabled: true, expected, reviewId: mailReviewId }, signal);
+      alertClient.setAlertEmailPreference(current, { ...scope, kind, enabled: true, expected, reviewId: mailReviewId, expectedEmail: member.email }, signal);
     const saved = () => alertClient.fetchAlertPreferences(current, member.id, signal);
     const patch = () => old.from('notification_preferences')
       .update({ email_enabled: false }).eq('user_id', member.id).eq('email_enabled', true).then(data);
@@ -170,7 +176,7 @@ test('an installed client stopping mail also retires delayed opt-ins on absent a
     assert.equal(weekly(final), issued);
     assert.deepEqual(final.filter(row => row.email_enabled).map(row => row.notification_kind), ['weekly-review']);
     assert.deepEqual(await alertClient.fetchAlertPreferences(client(owner), owner.id, signal), []);
-  }, signal, { serviceAccess: true, app: 'https://app.example.com', project: 'https://project.example.com' });
+  }, signal, { serviceAccess: true, reviewedConsentFixture: false, app: 'https://app.example.com', project: 'https://project.example.com' });
 });
 
 // Hold an opt-in after it takes the reader lock but before it commits.

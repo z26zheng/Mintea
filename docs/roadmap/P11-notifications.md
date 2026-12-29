@@ -4,7 +4,7 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261229002000`. Keep both product email senders and their
+backend contract `20261229012000`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 New optional email requires [reviewed consent and a signed-out opt-out](../OPTIONAL_EMAIL_WITHDRAWAL.md).
 No current or scheduled sender approval is permitted at launch. Keep
@@ -43,9 +43,11 @@ push remain release checks.
 
 ## Customer email release plan
 
-The [19 previews](../AUTH_EMAIL.md) include three delivery choices for
-the same sample week, Auth templates, both address-change inboxes and
-Family access notices. In the local PostgreSQL and PostgREST rehearsal,
+The [19 previews](../AUTH_EMAIL.md) include Auth templates, both
+address-change inboxes and Family access notices. The sample week starts
+with product mail paused. Only the requested reset link reaches the
+fictional inbox. Three comparison views assume Family access mail is
+available and vary the optional topics. In the local PostgreSQL and PostgREST rehearsal,
 two dispatchers shared one allowance for a 25-alert queue. A second member
 had a separate allowance. After both an optional and a Family provider
 response were lost, signed feedback three days later matched the original
@@ -159,17 +161,17 @@ changes across scheduler calls, when separate access emails can still be sent.
 - Start with **zero** optional email. Offer connection health, budget,
   Family membership and weekly review individually. Turning off all alert
   emails keeps in-app choices, push permissions and account mail intact.
-- A weekly-only reader gets at most one reminder per household week,
-  eligible from Monday 9 a.m. household time. The other topics are considered
-  at delivery checks after their events. All four topics together
-  share **one email in any 24 hours and three in any 168 hours per
-  recipient**. These are ceilings. An empty queue sends nothing.
+- A weekly reminder is eligible once per household week from Monday 9 a.m.
+  household time. The other topics are considered at delivery checks after
+  their events. Across all four topics, Mintea can hand off at most **one new
+  email per recipient in any 24 hours and three in any 168 hours**. Provider
+  delivery can occur later. An empty queue sends nothing.
 - Recheck the latest consent, address, household, source version,
   quiet hours, provider suppression and read, snooze or dismissal state
-  before handing off. Quiet hours can delay any eligible optional email,
-  including urgent bank alerts. When a delivery check hits a limit, that alert
-  stays in Alerts according to the reader's in-app preferences. A delayed first
-  check can send only a still-eligible alert less than 24 hours old.
+  before handing off. Quiet hours can delay a new handoff for any eligible
+  optional email, including urgent bank alerts. When a delivery check hits a
+  limit, that alert stays in Alerts according to the reader's in-app preferences.
+  A delayed first check can send only a still-eligible alert less than 24 hours old.
 - Count an uncertain handoff conservatively. A retry must use the same
   delivery key inside the provider's safe window. A new problem,
   renewed opt-in or change of household does not reset a personal limit.
@@ -321,9 +323,9 @@ or phone provider can still arrive. There is no promise to send every held
 alert when the window ends.
 
 The schedule applies to the four optional email topics and matching
-phone notifications. It leaves the inbox, requested emails, security
-messages and essential Family access notices available. Saving a schedule
-does not opt anyone in. Turning it off keeps delivery choices intact.
+phone notifications. The inbox stays available. Requested emails, security
+messages and Family access emails follow their separate delivery rules.
+Saving a schedule does not opt anyone in. Turning it off keeps delivery choices intact.
 The saved zone follows local daylight saving rules in the household zone
 selected at save time. Travel and later household time zone changes leave
 that personal schedule alone. Edit and save to adopt a new household zone.
@@ -899,8 +901,11 @@ that threshold through the full 75-day window above. A successful stop
 clears its digest and snapshot immediately. The cleanup removes ended
 consent evidence after 90 days once no handoff still references it.
 After 90 days, retain an accepted receipt while its withdrawal window is
-open or the exact sent version still exists. Remove outcome details once
-both the 90-day threshold and the active withdrawal window have passed. Its provider ID and
+open or the exact sent version still exists. While the link is active,
+a verified send, delay or delivery can still extend it. Exercise a
+[day-100 report](../OPTIONAL_EMAIL_WITHDRAWAL.md#timing-and-cleanup)
+after cleanup. Remove outcome details once both the 90-day threshold
+and the withdrawal window have passed. The retained provider ID and
 address binding remain available for bounce and complaint correlation.
 Removing an Auth identity removes its receipt history. Keep aggregate
 counts private and exclude full callbacks, addresses, links and tokens from logs.

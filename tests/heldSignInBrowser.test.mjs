@@ -59,6 +59,10 @@ for (const engine of ['chromium', 'webkit']) {
         await heading('Sign in to Mintea');
         await button('Forgot your password?').press('Enter');
         await heading('Reset your password');
+        await page.getByText('If you used Apple’s Hide My Email, enter the relay address Apple shared with Mintea.', {
+          exact: false,
+        }).waitFor({ state: 'visible' });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
         await button('Send reset link').waitFor({ state: 'visible' });
         assert.deepEqual(blocked, [], 'Recovery navigation must not make any offsite request or submission');
       } finally {

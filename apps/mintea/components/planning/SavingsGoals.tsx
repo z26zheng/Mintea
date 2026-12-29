@@ -638,7 +638,8 @@ function GoalCard({
 }
 
 export function SavingsGoals({
-  goals, today, active, visible = true, saving, maxGoals, synced = false, goalEditor, contributionScope, contributionReview, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
+  goals, today, active, visible = true, saving, maxGoals, synced = false, remembered = false, goalEditor,
+  contributionScope, contributionReview, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
 }: {
   goals: EditableSavingsGoal[];
   today: string;
@@ -650,7 +651,7 @@ export function SavingsGoals({
   goalEditor?: Pick<ReturnType<typeof useSyncedGoalEditor>, 'pending' | 'check' | 'retry' | 'stopRetrying'>;
   contributionScope?: string;
   contributionReview?: SavingsContributionReview;
-  storageLabel?: string;
+  remembered?: boolean;
   onSave: (goal: EditableSavingsGoal) => Promise<unknown>;
   onSaveEstimate: (goal: EditableSavingsGoal, change: SavingsEstimateChange) => Promise<unknown>;
   onContribution: (id: string, cents: number, requestId: string, revision?: number) => Promise<unknown>;
@@ -665,6 +666,11 @@ export function SavingsGoals({
   const addTrigger = useRef<View>(null);
   const section = useRef<Text>(null);
   const editTrigger = useRef<RefObject<View | null>>(null);
+  const sessionNoticeId = useId();
+  const sessionOnly = !synced && !remembered;
+  const sessionNotice = Platform.OS === 'web'
+    ? 'This goal clears when you sign out, switch accounts, close this tab, or reload it.'
+    : 'Signing out or switching accounts clears this goal.';
   const removalWarningId = useId();
   const removalWarning = synced
     ? 'This permanently removes the goal, its contribution history, and its transfer receipts from all your devices. Any automated savings schedule for this goal will end. Your bank accounts, transactions, and balances stay the same.'
@@ -809,7 +815,7 @@ export function SavingsGoals({
           <DraftReviewDialog visible={visible} dirty={dirty || Boolean(pendingEdit)} dismissOnBackdrop={false}
             discardMessage={pendingEdit ? 'You can check the pending goal change from Goals after closing this editor.' : 'Your unsaved goal changes will be cleared.'}
             headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
-            subtitle={`${synced ? 'Private sync' : storageLabel ?? 'Local goal'} · USD`} busy={editorBusy}
+            subtitle={`${synced ? 'Private sync' : remembered ? 'Saved on this device' : 'This session only'} · USD`} busy={editorBusy}
             close={() => { if (!editorBusy) setDraft(null); }}>
             {(_requestRemoval, requestClose) => (
               <>
@@ -839,8 +845,12 @@ export function SavingsGoals({
                   {draft.linked ? 'Your linked account supplies the current savings amount.' : 'Enter your current savings. You can update this amount after a withdrawal.'}
                   {' The monthly amount is used for the goal’s completion estimate.'}
                 </Text>
+                {sessionOnly ? <Text nativeID={sessionNoticeId} className={GOAL_DETAIL}>{sessionNotice}</Text> : null}
                 <View className="flex-row flex-wrap gap-2">
-                  <Button label={synced ? "Save synced goal" : "Save goal"} disabled={conflict || !editable} loading={saving} onPress={() => { void submit(); }} />
+                  <Button label={synced ? 'Save synced goal' : sessionOnly ? 'Save for this session' : 'Save goal'}
+                    describedBy={sessionOnly && Platform.OS === 'web' ? sessionNoticeId : undefined}
+                    accessibilityHint={sessionOnly && Platform.OS !== 'web' ? sessionNotice : undefined}
+                    disabled={conflict || !editable} loading={saving} onPress={() => { void submit(); }} />
                   <Button label="Cancel" variant="ghost" disabled={editorBusy} onPress={requestClose} />
                   {draft.editing ? <Button label="Remove goal" variant="ghost" disabled={conflict || !editable} onPress={() => setConfirmRemoval(true)} /> : null}
                 </View>

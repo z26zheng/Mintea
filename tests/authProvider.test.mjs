@@ -1577,6 +1577,7 @@ test('the password reset exit review describes the scope of browser and device s
       authTask: flow.createAuthTask(),
     };
     route(context).switchAccount();
+    assert.match(route(context).notice, /lose your password draft.*savings goals or scenarios kept only for this session.*Request a new reset link/);
     assert.match(route(context).notice, platform === 'web'
       ? /You’ll sign out in all tabs at this Mintea web address/
       : /You’ll sign out on this device/);
@@ -6156,6 +6157,154 @@ test('a committed iOS provider return retains its MFA invitation when the auth r
   assert.equal(signedIn.authReturn.invite, invite);
   assert.equal(signedIn.authReturn.retryAccountSwitch, undefined);
   assert.equal(signedIn.session.user.id, 'apple-reader');
+});
+
+test('held native upgrades disclose a pending provider failure and can recover the existing account', async (t) => {
+  for (const [configuration, provider] of [[android, 'google'], [ios, 'google'], [ios, 'apple']]) {
+    await t.test(`${configuration.platform} ${provider}`, async (t) => {
+      const oldBuild = authProvider('/', null, null, configuration);
+      oldBuild.render();
+      await tick();
+      const opening = oldBuild.render().signInWithProvider(provider);
+      let installedStorage;
+      let providerReturn;
+      try {
+        await tick();
+        const [{ options }] = oldBuild.authorizations;
+        const pending = `${oldBuild.key}-native-oauth`;
+        const attempt = JSON.parse(oldBuild.items.get(pending));
+        assert.equal(attempt.provider, provider);
+        assert.ok(attempt.expiresAt > Date.now());
+        assert.equal(oldBuild.items.get(`${oldBuild.key}-code-verifier`), 'fixture-verifier');
+        providerReturn = `${options.redirectTo}&code=fixture-provider-return`;
+        assert.deepEqual(native.readNativeOAuthReturn(providerReturn), { attempt: attempt.id, code: 'fixture-provider-return' });
+        // The upgraded process opens the storage left while the old browser
+        // attempt was still active. Cancel the discarded fixture afterward.
+        installedStorage = new Map(oldBuild.items);
+      } finally {
+        oldBuild.browserOpen.resolve({ type: 'cancel' });
+        await opening;
+      }
+
+      const existing = knownSession('returning-reader');
+      const retainedProvider = authProvider('/', null, existing, {
+        ...configuration, initialUrl: providerReturn, stored: installedStorage,
+      });
+      retainedProvider.render();
+      await tick();
+      assert.deepEqual(retainedProvider.storedCodeExchanges, [['fixture-provider-return', 'fixture-verifier']]);
+      assert.equal(retainedProvider.render().session?.user.id, existing.user.id);
+
+      const recoveryVerifier = 'fixture-recovery-verifier/recovery';
+      const heldFlags = { androidGoogle: false, iosGoogleAndApple: false };
+      let sessionReads = 0;
+      const held = authProvider('/', null, existing, {
+        platform: configuration.platform, flags: heldFlags,
+        familyScope: launchFamily, initialUrl: providerReturn, stored: installedStorage, resetVerifier: recoveryVerifier,
+        afterSessionRead() { sessionReads++; },
+      });
+      held.render();
+      await tick();
+      const signedOut = held.render();
+      assert.equal(signedOut.isLoading, false);
+      assert.equal(signedOut.session, null);
+      assert.equal(signedOut.isRecoveringPassword, false);
+      assert.deepEqual(signedOut.providers, []);
+      assert.deepEqual(held.authorizations, []);
+      assert.deepEqual(held.storedCodeExchanges, []);
+      assert.equal(sessionReads, 1);
+      assert.equal(held.items.has(held.key), false);
+      assert.deepEqual(signedOut.authReturn, { flow: 'oauth', outcome: 'failed', invite: null, userId: null });
+      assert.match(signedOut.linkError, new RegExp(`Could not finish ${provider === 'apple' ? 'Apple' : 'Google'} sign-in`));
+      assert.equal(held.items.has(`${held.key}-native-oauth`), false);
+      assert.equal(held.items.has(`${held.key}-code-verifier`), false);
+
+      signedOut.clearLinkError();
+      await signedOut.requestPasswordReset(existing.user.email);
+      assert.equal(held.calls.length, 1);
+      const [[address, redirect]] = held.calls;
+      assert.equal(address, existing.user.email);
+      const recoveryReturn = new URL(redirect);
+      assert.equal(recoveryReturn.protocol, 'mintea:');
+      assert.equal(recoveryReturn.hostname, 'reset-password');
+      assert.equal(recoveryReturn.searchParams.get('flow'), 'recovery');
+      assert.match(recoveryReturn.searchParams.get('attempt'), /^mail\./);
+      assert.equal(held.items.has(`${held.key}-native-oauth`), false);
+
+      const pendingReset = new Map(held.items);
+      held.link(providerReturn);
+      await tick();
+      assert.equal(held.render().linkError, null);
+      assert.deepEqual(held.items, pendingReset);
+      assert.deepEqual(held.storedCodeExchanges, []);
+
+      recoveryReturn.searchParams.set('code', 'fixture-recovery-return');
+      held.link(recoveryReturn.href);
+      await tick();
+      assert.deepEqual(held.storedCodeExchanges, [['fixture-recovery-return', recoveryVerifier]]);
+      const recovered = held.render();
+      assert.equal(recovered.session?.user.id, existing.user.id);
+      assert.equal(recovered.isRecoveringPassword, true);
+
+      if (provider !== 'apple') return;
+      for (const scenario of ['unsolicited', 'malformed', 'provider error', 'expired', 'mismatched', 'missing verifier', 'signed in']) {
+        await t.test(scenario, async () => {
+          const oauthKey = `${oldBuild.key}-native-oauth`;
+          const stored = new Map(installedStorage);
+          const url = new URL(providerReturn);
+          if (scenario === 'unsolicited') stored.delete(oauthKey);
+          if (scenario === 'malformed') url.searchParams.append('code', 'another-code');
+          if (scenario === 'provider error') {
+            url.searchParams.delete('code');
+            url.searchParams.set('error', 'access_denied');
+          }
+          if (scenario === 'expired') {
+            const saved = JSON.parse(stored.get(oauthKey));
+            stored.set(oauthKey, JSON.stringify({ ...saved, expiresAt: Date.now() - 1 }));
+          }
+          if (scenario === 'mismatched') url.searchParams.set('attempt', randomUUID());
+          if (scenario === 'missing verifier') stored.delete(`${oldBuild.key}-code-verifier`);
+          const current = scenario === 'signed in' ? knownSession('current-reader') : null;
+          const reloaded = authProvider('/', current, existing, {
+            platform: configuration.platform, flags: heldFlags, initialUrl: url.href, stored,
+          });
+          const before = new Map(reloaded.items);
+          reloaded.render();
+          await tick();
+          const auth = reloaded.render();
+          assert.equal(auth.linkError, null);
+          assert.equal(auth.authReturn, null);
+          assert.deepEqual(auth.session, current);
+          assert.deepEqual(reloaded.items, before);
+          assert.deepEqual(reloaded.authorizations, []);
+          assert.deepEqual(reloaded.storedCodeExchanges, []);
+        });
+      }
+
+      await t.test('a replacement sign-in wins before the attempt can be retired', async () => {
+        const retiring = Promise.withResolvers();
+        const resume = Promise.withResolvers();
+        const reloaded = authProvider('/', null, existing, {
+          platform: configuration.platform, flags: heldFlags, stored: installedStorage,
+          beforeStorageWrite() { retiring.resolve(); return resume.promise; },
+        });
+        reloaded.render();
+        await tick();
+        reloaded.link(providerReturn);
+        await retiring.promise;
+        const another = knownSession('replacement-reader');
+        reloaded.signIn(another);
+        resume.resolve();
+        await tick();
+        const auth = reloaded.render();
+        assert.deepEqual(auth.session, another);
+        assert.equal(auth.linkError, null);
+        assert.equal(auth.authReturn, null);
+        assert.deepEqual(reloaded.storedCodeExchanges, []);
+        assert.deepEqual(reloaded.items, new Map([...installedStorage, [reloaded.key, JSON.stringify(another)]]));
+      });
+    });
+  }
 });
 
 test('Google sign-in completes as soon as the matching Android URL arrives after dismissal', async (t) => {

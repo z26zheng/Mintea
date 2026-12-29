@@ -23,8 +23,9 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   household and clears the choices from the URL on web. The
   native sample uses a fixed calendar. Exiting discards edits and returns
   to the welcome or authentication screen you came from. In a configured
-  build, **Start free** opens account setup. An offline release keeps the
-  sample and help links and omits the unavailable account actions.
+  build, **Check signup status** returns to the signup screen, which checks
+  availability before asking for credentials. An offline release keeps
+  the sample and help links and omits the unavailable account actions.
   [Native sample](../../apps/mintea/app/preview.native.tsx)
 - **Compare a savings goal.** In the demo, open **Savings goal** to see
   the $1,600 left for Lisbon. At $400 per month the projection reaches

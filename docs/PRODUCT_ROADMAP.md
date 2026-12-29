@@ -57,22 +57,28 @@ Keep the details behind sign-in. Free works without routine emails.
 Imported purchases stay in the app. New optional email must offer a
 [free signed-out stop](OPTIONAL_EMAIL_WITHDRAWAL.md) for at least 60 full
 days from sending. Local checks cover a lost provider reply, cleanup on
-day 46 before a signed report, and a stop 60 days after the reported event.
+day 46 before a signed report and a day-100 delivery after an earlier
+delay. Both allow withdrawal 60 days after the reported event.
 Changing the destination turns optional email off, even if the previous
 address returns. Verify the [actual send window](OPTIONAL_EMAIL_WITHDRAWAL.md#timing-and-cleanup),
 sender identity, monitored contact, consent evidence and real inbox results
 before enabling delivery.
 
-In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requested a
-password reset and their Family role changed. With optional mail off,
-those two messages were the entire week. Weekly review added one. Turning
-on all four topics produced five messages total, including one bank alert
-and one budget alert. The other budget warning and a routine membership
-change stayed in the app. Actual volume depends on events and preferences.
+In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requests
+a password reset and their Family role changes. **With both product senders
+paused, the only email in this example is the requested link.** The role
+change appears in Alerts. Completing the reset would add a security notice.
+
+After Family email is verified and enabled, the same week would have two
+messages with optional topics off, three with weekly review alone, or five
+with all four topics selected. The last case adds one bank alert and one
+budget alert to the weekly reminder. Another budget warning and a routine
+membership change stay in the app. Requested links and account security
+notices have separate safeguards and do not count toward the optional limit.
 
 | When | Engineering work | Exit check |
 |---|---|---|
-| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 55 local Auth messages across twelve scenarios, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
+| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the shared limit across all four topics, including weekly review. Mintea can start one new optional email per 24 hours and three per seven days. Messages already on their way can arrive later. | Narrow and desktop previews, 55 local Auth messages across twelve scenarios, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
 | Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. Review role changes and new readers of shared Family accounts separately from ordinary membership alerts. | Use controlled inboxes to prove each required notice reaches the right person. Check signed-in recovery, permanent bounce handling, receipt cleanup, the protected Family schedule and in-app history with routine emails off. |
 | Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Check Monday peak demand](roadmap/P11-notifications.md#size-a-free-pilot) after reserving recovery, security and Family capacity. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
 | Before each paid or financial service opens | Assign one sender and a support owner per required notice for Mintea via Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each purchase channel, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
@@ -80,11 +86,12 @@ change stayed in the app. Actual volume depends on events and preferences.
 **Release order for email.** Keep working sign-in providers available.
 Check the [sender settings](AUTH_EMAIL.md#production-configuration) and verify
 authenticated delivery with the current compatible return links. Prove [provider-only and relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options)
-on both sites and the signed apps before changing sign-in choices. If a
-return is missing, first review a compatible deployment that preserves
-existing access. Rehearse fresh requests from earlier supported versions
-separately from links already in inboxes. Verify the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
-before syncing the new templates, then recheck delivery. Test a mailbox
+on the current sites and installed apps. A failed return requires a
+separately reviewed path that preserves existing access. Rehearse the
+candidate in isolation, including fresh requests, earlier unexpired links
+and signed app upgrades. Follow the [web promotion order](RELEASE.md#preserve-provider-only-access-before-changing-sign-in).
+Immediately recheck both newly served sites and the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
+before publishing dependent templates or store builds. Recheck delivery after each change. Test a mailbox
 preview, expired action and a rate-limited resend on each client. Require
 a deliberate confirmation. Test a rejected signup resend, a lost reply
 after signup or resend and a reset retry after reloading. Confirm that

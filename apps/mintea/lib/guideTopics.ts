@@ -16,6 +16,8 @@ export type GuideTopic = {
   creditReportLinkLabel?: string;
 };
 
+const statementPreview = 'Mintea reads statement files on your device. Preview sends the selected account details and currency to Mintea’s server to check for matches. For each included row, Mintea sends dates, amount and descriptions, including original statement text, plus any hidden, transfer or card payment flags. Apple Card includes both transaction and clearing dates. Only transactions you approve are added to Activity.';
+const statementOmissions = 'To omit rows that may contain sensitive numbers, choose Skip flagged rows when offered. To leave out other entries, use a narrower export or remove the entry from a copy of your CSV. With Apple Card you can also deselect individual entries before previewing.';
 const bankCoverageHelp = 'When Mintea’s support address is configured, Settings → Banks → Can’t find your bank? offers Prepare bank coverage email. Fill in the institution’s public name, country or market, and account type in your email app. Review the draft before sending and leave out personal financial details.';
 const simplefinReceiptPrivacy = 'For each posting you import, Mintea keeps a private receipt with comparison references for the source, posting and reported details. It also records which Mintea account received the transaction and links to the saved entry while it exists. The receipt stays after you delete the transaction or forget the connection. Mintea removes the receipt when your membership in that household ends, including when you delete your Mintea account.';
 
@@ -52,12 +54,14 @@ const help: readonly GuideTopic[] = [
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
     aliases: 'upload csv ofx qfx qbo quickbooks quick books web connect camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card wallet monthly statement file duplicates switch duplicate payment overlap',
-    exactAliases: ['duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
+    exactAliases: ['Mint CSV', 'import statements', 'transaction file', 'transactions file', 'duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
     paragraphs: [
       'File imports are free and work without bank linking. In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements in Overview or from an account.',
+      statementPreview,
+      statementOmissions,
       'Use a transaction CSV from your bank, Monarch Money or Rocket Money. For a file with several accounts, match and review one account at a time. Add a manual account while the file is open if you need one. You can keep matching categories after preview. Notes and tags stay in your file. Enter balances separately in Accounts.',
       'You can also use a single bank or card statement in OFX, QFX or QuickBooks Web Connect (.qbo) format. Mintea reads CAMT.053 XML for one bank account (camt.053.001.08 and camt.053.001.10).',
-      'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. Refresh linked cards first and skip entries your bank can still send. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
+      'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. If your bank still sends updates, refresh the card first and skip entries that may arrive later. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
       'Imported card payments count as transfers even if you have no checking account in Mintea. You can link each card payment to its bank withdrawal in Activity. Refunds and credits reduce spending. Choose the original purchase category in Activity to reduce spending in that category. The import does not update your balance.',
       'If a bank posts a second copy, choose Review overlaps in Import transactions. You can compare purchases, refunds and card payments, plus some deposits and refunds in linked checking and savings accounts. If no match appears, check Activity. Compare both entries with your statement before hiding an extra copy. The bank entry stays visible. You can undo a hide.',
       'Choose the original account in the statement’s currency. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
@@ -323,11 +327,12 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
-    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code',
+    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code apple relay forwarding hide my email',
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
       'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
+      'If Sign in with Apple is unavailable, choose Forgot your password? and enter the exact email on your Mintea account. If you used Hide My Email, look for Mintea under Sign in with Apple in your Apple Account settings and use the relay address shown there. Open the newest link in the browser or Mintea app where you requested it. If the link doesn’t arrive, check spam or use Account support on this page without signing in.',
       'If your confirmation email never arrived, check spam or choose Resend confirmation on the sign-in screen. If a link expired, was already used, or failed after opening inside your mail app, request a fresh confirmation or password reset. Open the newest link in the browser or Mintea app where you made the request.',
       'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use Account support on this page. You can email without signing in. Never share passwords, verification codes or sign-in links.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
@@ -346,10 +351,10 @@ const help: readonly GuideTopic[] = [
     aliases: 'unsubscribe opt out stop notifications quiet optional reminders inbox preferences',
     paragraphs: [
       'Open Alerts → Preferences to review Connection health, Budget updates, Family membership and Weekly review reminder. New optional email signups and delivery are paused. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
-      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages, account security emails and Family access notices can still arrive during Quiet hours.',
-      'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
+      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications before Mintea sends them. Messages already on their way can still arrive. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages and account security emails can still arrive during Quiet hours. Family access notices in Alerts are always available.',
+      'When available, Mintea starts sending at most one new optional email in any 24 hours and three in any seven days across all four topics. Emails can reach your inbox later. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
       'Use the link in a past optional alert email or choose Unsubscribe in your inbox. Eligible links work without signing in for at least 60 days after the email was sent to your current address. This stops topics that have stayed on since the email. Some older links were already removed. If the link is unavailable or you want to change a later choice, open Alerts → Preferences. If you can’t sign in, use Account support on this page.',
-      'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',
+      'Alerts shows when your Family role changes or a new member gains access to accounts you share. Where available, Family access emails are separate from optional alerts and Quiet hours. If you don’t recognize a change, review Family → People and contact support.',
     ], command: 'alert-preferences',
   },
   {
@@ -386,6 +391,7 @@ const help: readonly GuideTopic[] = [
       'Open Profile in the sidebar or More → Profile on a phone. Choose Sign out or Switch account next to your name. Check the email and confirm. You can also find both actions in Settings → Access.',
       'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
       'If Mintea takes a while to check account access, you can choose Switch account or Sign out on that screen. You can sign out offline. Sign in again when you have a connection.',
+      'Signing out or switching accounts clears savings goals and scenarios kept only for this session. You keep synced goals. In the iOS or Android app, use Save on this device in Plan before signing out to keep local goals and scenarios for your next sign-in.',
       'On a shared computer, sign out before you leave. This signs you out in all tabs at the same Mintea web address. If you signed in at another Mintea web address, sign out there too. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password or use a sign-in provider shown on that screen. When you see Choose a Google account, use it to select the other account. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
@@ -467,7 +473,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'log off logout logoff signout switch accounts user users change different here phone computer browser web address',
     paragraphs: [
       'On a shared device, open Profile or Settings → Access. Choose Sign out or Switch account, check the current email address, and confirm. Switch account opens sign-in so you can use another Mintea account.',
-      'On the web, this signs you out in all tabs at the same Mintea web address. In the mobile app, it signs you out on this device. Mintea stays signed in elsewhere. Banks stay connected. You’ll lose unsaved drafts and scenarios on this device. Files you downloaded remain where you saved them.',
+      'On the web, this signs you out in all tabs at the same Mintea web address. In the mobile app, it signs you out on this device. Mintea stays signed in elsewhere. Banks stay connected. You’ll lose unsaved drafts and any savings goals or scenarios kept only for this session. You keep synced goals and plans saved on this device. Files you downloaded remain where you saved them.',
     ], command: 'session',
   },
   {
@@ -483,10 +489,13 @@ const privacy: readonly GuideTopic[] = [
   {
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
-    exactAliases: ['account email', 'password reset email', 'email delivery', 'security email'],
+    exactAliases: ['account email', 'password reset email', 'email delivery', 'security email',
+      'statement data', 'how is my statement processed', 'statement privacy', 'what does preview send'],
     paragraphs: [
       'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. We use these records to provide the features you choose, protect access to your account and answer support requests.',
-      'Mintea reads statement files on your device. If you preview an import, Mintea sends transaction details to its server to look for matches. It saves entries you approve online. If a description contains an account or reference number, you can leave out that row before previewing.',
+      statementPreview,
+      'A description can include an account or reference number. Skipping a row after preview does not undo sending it for matching.',
+      statementOmissions,
       'If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
       'Supabase handles account email for sign-up, password resets, address changes and security alerts. When Mintea uses Resend for delivery, Resend processes the recipient address, message and delivery status. Turning off reminders does not stop account email.',
       'Email to Mintea support is forwarded through ImprovMX to a Gmail inbox. These services handle your address, message and anything you attach. Keep financial details, passwords and verification links out of support email.',
@@ -538,9 +547,10 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'property-services', group: 'Data and services', title: 'What do address lookup and property estimates share?',
-    aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage',
+    aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage canadian property cad other asset',
     paragraphs: [
       'External address searches and property estimates are paused. You can enter an address and value manually. Open the property to turn off monthly estimates or save a manual value. Stopping estimates doesn’t erase earlier valuations or recall a request already sent.',
+      'Add property accepts U.S. addresses and USD values. For a Canadian property, choose Accounts → Add manual account → Other asset and set the currency to CAD. This records a balance without an address or estimates.',
       'Earlier address searches could send the text you typed to Photon by Komoot and, if it returned no usable match or was disabled, to the U.S. Census Geocoder. Older property records can include coordinates.',
       'An earlier RentCast estimate could share the address and any property type, bedroom count, bathroom count and square footage you provided. Monthly estimates could repeat that request.',
     ],
@@ -596,8 +606,8 @@ const privacy: readonly GuideTopic[] = [
       'Open Alerts → Preferences to manage in-app alerts and turn off optional emails. New optional email signups, optional delivery and phone notifications are paused. Previously enabled phone notifications used a device token with Expo and your platform’s notification service.',
       'Mintea saves which alerts you read, snooze or dismiss so your inbox stays in sync across devices. This works even with email and phone notifications off. Opening a weekly review from a phone notification can also save when you opened it and stop a pending reminder.',
       'Where available, Resend processes your verified email address, the message and a delivery reference for optional alerts and Family access notices. The reference helps Mintea match a failed delivery or complaint, even if your address changes. A permanent bounce or spam complaint can stop these messages to that address.',
-      'To honor signed-out unsubscribe requests, Mintea keeps a record of the covered choices and a link to the receiving address. Unused links are eligible for cleanup 75 days after the last send attempt or a later confirmed delay or delivery. A used link retires immediately. Mintea keeps proof of your choice while it’s active and schedules it for cleanup 90 days after it ends, once no delivery still needs it. An accepted delivery can stay on file for 90 days or longer while its sent alert remains. Blocked addresses are tracked separately to prevent more sends.',
-      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts and may also reach your verified inbox.',
+      'To honor signed-out unsubscribe requests, Mintea keeps a record of the covered choices and a link to the receiving address. Unused links are eligible for cleanup 75 days after the last send attempt or a later verified report of sending, delay or delivery. A report that a message was sent does not confirm it reached your inbox. A used link retires immediately. Mintea keeps proof of your choice while it’s active and schedules it for cleanup 90 days after it ends, once no delivery still needs it. An accepted delivery can stay on file for 90 days or longer while its sent alert remains. Blocked addresses are tracked separately to prevent more sends.',
+      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts. When Family access email is available, Mintea may also notify your verified inbox.',
     ], command: 'alert-preferences',
   },
   {

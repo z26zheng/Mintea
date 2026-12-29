@@ -256,13 +256,27 @@ security constraint with prior approval. Google requires access details for
 restricted portions even when public content is available.
 [Apple review, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness) · [Google App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
 
-Both store builds default to Mintea email and password. In an email-only build,
-existing Google users can choose **Used Google on the web?** to set a Mintea
-password through their verified inbox. Verify this path with the signed build.
-Android can add Google after the provider and device checks. The iOS store
-build requires email and password until Mintea revokes Apple tokens during
-account deletion and that flow has passed signed-device verification. The iOS
-Google and Apple switch is for builds outside the store profile.
+Both store builds use Mintea email and password for this release.
+Verify [provider-only and relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options)
+on supported installed apps and signed candidate builds on a controlled
+track. Keep the original provider available upstream. For Google, choose
+**Used Google on the web?** with the verified address. For Apple, choose
+**Forgot your password?** with the exact stored address, including a Hide
+My Email relay where applicable. Confirm delivery, MFA and access to the
+same household without creating a second account.
+
+Upgrade during a pending Google sign-in on Android and iOS, and during
+Apple sign-in on a supported iOS build. The email-only app should guide a
+signed-out reader to email recovery on a matching, unexpired code return
+without exchanging that code. Verify that a current session and a newer
+reset survive. Local simulations cover the interface. Signed returns and
+actual forwarding still need proof. Recheck both published web hosts
+after promotion before releasing either app.
+
+Adding Android Google sign-in requires a separate provider and device review.
+Keep the iOS Google and Apple switch outside the store profile until Mintea
+can revoke Apple tokens during deletion and the signed flow is verified.
+
 [Store sign-in configuration](STORE_BUILDS.md#native-provider-sign-in)
 
 ### Free review on both platforms

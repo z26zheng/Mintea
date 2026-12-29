@@ -137,6 +137,29 @@ test('manual availability checks are optional and never show a legacy or failed 
   assert.equal(calls, 3);
 });
 
+test('only the still-current availability check reports an outcome for the bank review', async (t) => {
+  for (const retire of [null, (ui) => ui.blur(), (ui) => ui.switchReader()]) {
+    const ui = view();
+    t.after(ui.dispose);
+    const reply = Promise.withResolvers();
+    const scope = { phase: 'pending' };
+    const recorded = [];
+    const enrollment = {
+      beginReviewAvailabilityCheck(review) {
+        assert.equal(review, scope);
+        return (availability) => recorded.push(availability);
+      },
+    };
+    const props = { scope, enrollment, check: () => reply.promise };
+    ui.show(props).button.onPress();
+    retire?.(ui);
+    ui.show(props);
+    reply.resolve({ availability: 'unavailable', periodEndsAt: null });
+    await reply.promise;
+    assert.deepEqual(recorded, retire ? [] : ['unavailable']);
+  }
+});
+
 test('the disconnect review automatically shows a verified full UTC date without predicting availability', async (t) => {
   const ui = view();
   t.after(ui.dispose);

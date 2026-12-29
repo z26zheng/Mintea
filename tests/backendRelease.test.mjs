@@ -187,6 +187,8 @@ const familyLaunchRelease = '20261228085600';
 const familyLaunchMigration = 'supabase/migrations/20261228085600_hold_new_family_access.sql';
 const receiptPrivacyRelease = '20261228085700';
 const receiptPrivacyMigration = 'supabase/migrations/20261228085700_hold_new_receipt_attachments.sql';
+const mailChangesRelease = '20261229012000';
+const mailChangesMigration = 'supabase/migrations/20261229012000_coordinate_optional_email_changes.sql';
 const distributionRelease = '20261229002000';
 const distributionMigration = 'supabase/migrations/20261229002000_require_current_launch_holds.sql';
 const recipientRelease = '20261229000500';
@@ -1412,7 +1414,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease, optionalEmailRelease, recipientRelease, distributionRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease, optionalEmailRelease, recipientRelease, distributionRelease,
+        mailChangesRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -2148,7 +2151,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= recipientRelease ? recipientRelease
+        const expected = step >= distributionRelease ? distributionRelease
+          : step >= recipientRelease ? recipientRelease
           : step >= optionalEmailRelease ? optionalEmailRelease
           : step >= receiptPrivacyRelease ? receiptPrivacyRelease
           : step >= familyLaunchRelease ? familyLaunchRelease
@@ -2445,6 +2449,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [receiptPrivacyRelease, optionalEmailMigration, familyLaunchRelease],
           [optionalEmailRelease, recipientMigration, receiptPrivacyRelease],
           [recipientRelease, distributionMigration, optionalEmailRelease],
+          [distributionRelease, mailChangesMigration, recipientRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -3144,6 +3149,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'grant execute on function public.unsubscribe_notification_email(text) to authenticated',
       'grant execute on function public.notification_dispatch_status(uuid,uuid,integer,integer,text) to service_role',
       'grant execute on function public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text) to service_role',
+      `delete from supabase_migrations.schema_migrations where version = '${mailChangesRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${recipientRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${optionalEmailRelease}'`,
       'grant execute on function mintea_mail.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text) to service_role',

@@ -7,7 +7,7 @@ import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { useAuth } from '../lib/auth';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
-import type { PlaidExchangeStore } from '../lib/usePlaidConnect';
+import type { PlaidExchangeReview, PlaidExchangeStore } from '../lib/usePlaidConnect';
 import { Button } from './ui';
 
 type CheckAvailability = () => Promise<PlaidLinkAvailability>;
@@ -29,9 +29,9 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   showCheck = true, renderSetup }: {
   check?: CheckAvailability;
   automatic?: boolean;
-  scope?: object;
+  scope?: PlaidExchangeReview;
   disabled?: boolean;
-  enrollment?: Pick<PlaidExchangeStore, 'subscribe' | 'getEnrollmentPauseRevision' | 'clearEnrollmentPause'>;
+  enrollment?: Pick<PlaidExchangeStore, 'subscribe' | 'getEnrollmentPauseRevision' | 'clearEnrollmentPause' | 'beginReviewAvailabilityCheck'>;
   reviewRequired?: boolean;
   showCheck?: boolean;
   renderSetup?: (available: boolean, availabilityControl: ReactNode, canStartSetup: () => boolean) => ReactNode;
@@ -79,6 +79,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
     if (!start || pending.current || !isCurrent()) return;
     const attempt = {};
     pending.current = attempt;
+    const recordAvailability = !automatic && scope ? enrollment?.beginReviewAvailabilityCheck(scope) : undefined;
     publish({ view });
     let result: PlaidLinkAvailability;
     try {
@@ -93,8 +94,9 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
       return;
     }
     if (!automatic && result.availability === 'available') enrollment?.clearEnrollmentPause(pauseRevision);
+    recordAvailability?.(result.availability);
     publish({ view, result, checkedAt: Date.now() });
-  }, [automatic, enrollment, isCurrent, pauseRevision, publish, view]);
+  }, [automatic, enrollment, isCurrent, pauseRevision, publish, scope, view]);
 
   useLayoutEffect(() => {
     if (!ready) return;

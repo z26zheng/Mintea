@@ -13,7 +13,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 
 import { Button, ErrorNotice, IconBadge, Loading } from '../components/ui';
 import { useAuth } from './auth';
-import type { SignInStatus } from './authFlow';
+import { sessionExitCopy, type SignInStatus } from './authFlow';
 import {
   canExitLockedSession, createDeviceLock, deviceLockCoversSession,
   type DeviceAppState, type DeviceLockAction, type DeviceLockControls,
@@ -271,6 +271,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   const status = exit?.status ?? null;
   const priorStatus = useRef(status);
   const switching = status === 'switch-account';
+  const exitCopy = sessionExitCopy(Platform.OS);
   const leaving = exit?.phase === 'pending';
   const sameUser = userId === controls.userId;
   const enabling = sameUser && controls.busy === 'enable';
@@ -345,7 +346,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
           {exit ? (
             <>
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-                This ends your Mintea session on this device and closes unsaved changes.
+                {`${exitCopy.scope} ${exitCopy.warning} ${exitCopy.retained}`}
                 {switching ? ' You can then sign in with another account.' : ''}
               </Text>
               {exit.phase === 'failed' ? <ErrorNotice message="Could not sign out. Try again." /> : null}

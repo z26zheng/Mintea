@@ -378,7 +378,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const focused = useIsFocused();
   const navigation = useNavigation();
   const queries = useQueryClient();
-  const { review: exchangeReview, enrollmentPaused, store: exchange, checkStatus: checkExchangeStatus, checkAvailability } = usePlaidExchangeReview();
+  const { review: exchangeReview, enrollmentPaused, unavailableReview, store: exchange, checkStatus: checkExchangeStatus, checkAvailability } = usePlaidExchangeReview();
   const access = useAccountAccess();
   const device = useDeviceLock();
   const { retryConfirmation } = usePlaidConnect(access);
@@ -457,7 +457,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
 
   const exchangeBusy = plaidExchangeReviewBusy(exchangeReview);
   const checkedAvailability = checked && checked.review === exchangeReview ? checked.availability : undefined;
-  const setupPaused = enrollmentPaused || checkedAvailability === 'unavailable';
+  const setupPaused = enrollmentPaused || Boolean(unavailableReview) || checkedAvailability === 'unavailable';
   const pausedReview = setupPaused && !!exchangeReview;
   const awaitingConfirmation = exchangeReview?.phase === 'awaiting-confirmation';
   const reviewingIssuance = exchangeReview?.phase === 'link-issuance-review';
@@ -471,7 +471,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     const maySend = () => {
       const lock = device?.getSnapshot();
       return Boolean(view && confirmationView.current === view && navigation.isFocused() && isCurrentSession() &&
-        !setupPaused && !exchange?.isEnrollmentPaused() &&
+        !setupPaused && !exchange?.isEnrollmentPaused() && !exchange?.readUnavailableReview() &&
         (!lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, userId ?? null))));
     };
     if (!exchangeReview || !awaitingConfirmation || busy || checkingExchangeRef.current || !maySend()) return;
@@ -487,6 +487,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         checkingExchangeRef.current === exchange || !householdId || items.isFetching || !isCurrentSession()) return;
     const generation = checkGeneration.current;
     const sameCheck = () => checkGeneration.current === generation && isCurrentSession();
+    const previousAvailability = exchange.beginReviewAvailabilityCheck(exchangeReview);
     checkingExchangeRef.current = exchange;
     setCheckingExchange(exchange);
     setCheckedExchange(null);
@@ -499,15 +500,18 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         return;
       }
       const review = exchange.observe(exchangeReview, status);
+      if (review === undefined) return;
       const revision = exchange.getRevision();
+      const recordAvailability = review === exchangeReview ? previousAvailability : exchange.beginReviewAvailabilityCheck(review);
       // The status check can find an unfinished attempt while setup is held.
       // A separate, read-only availability check keeps Sandbox setup reachable.
       const [refreshed, availability] = await Promise.all([
         readSavedConnections(),
         status === 'none' ? undefined : checkAvailability?.().catch(() => undefined),
       ]);
-      if (!sameCheck() || review === undefined || exchange.read() !== review || exchange.getRevision() !== revision) return;
-      const saved = availability?.availability === 'available' && !exchange.isEnrollmentPaused() &&
+      if (!sameCheck() || exchange.read() !== review || exchange.getRevision() !== revision) return;
+      if (navigation.isFocused()) recordAvailability?.(availability?.availability);
+      const saved = availability?.availability === 'available' && !exchange.isEnrollmentPaused() && !exchange.readUnavailableReview() &&
         status === 'pending' && (review?.phase === 'pending' || review?.phase === 'link-issuance-review')
         ? { store: exchange, review, revision, snapshot: bankConnectionSnapshot(refreshed) } : null;
       setCheckedExchange({ store: exchange, review, status, availability: availability?.availability, saved });
@@ -573,11 +577,12 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   // Status and removal of an existing Bridge grant are independent of a
   // Plaid review. Keep setup, preview and the import handoff separate.
   const canManageBridge = !!verifiedHousehold && focused && !busy && !exchangeBusy;
-  const independentImport = (!exchangeReview || (pausedReview && verifiedHousehold)) &&
+  const independentImport = (!exchangeReview || ((enrollmentPaused || unavailableReview) && verifiedHousehold)) &&
     (topic !== 'connections' || (listUnavailable && verifiedHousehold && !checkingExchange));
   const canImport = !busy && !exchangeBusy && (independentImport || (settled && items.isFetchedAfterMount));
   function importStatement(opener: unknown, href: Href = '/import') {
     if (!canImport || !navigation.isFocused() || !isCurrentSession() || (exchange?.read() ?? null) !== exchangeReview ||
+        (unavailableReview && exchange?.readUnavailableReview() !== unavailableReview) ||
         (exchange?.isEnrollmentPaused() && exchange.read() && !pausedReview) ||
         (listUnavailable && checkingExchangeRef.current)) return;
     if (href === simplefinImportHref && (exchangeReview || checkingExchangeRef.current)) return;
@@ -690,7 +695,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             label={checked.status === 'none' ? 'I’ve reviewed the connections' : 'Continue to connect a different bank'} variant="ghost"
             disabled={busy || !settled} onPress={() => {
               if (!settled || checkingExchangeRef.current || !isCurrentSession() || exchange?.read() !== exchangeReview ||
-                  (checked.status !== 'none' && (exchange.isEnrollmentPaused() || checkedAvailability !== 'available'))) return;
+                  (checked.status !== 'none' && (exchange.isEnrollmentPaused() || exchange.readUnavailableReview() || checkedAvailability !== 'available'))) return;
               exchange.acknowledge(exchangeReview, checked.status);
               setCheckedExchange(null);
               if (checked.status !== 'none') onTopic('connect');

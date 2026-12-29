@@ -287,6 +287,28 @@ test('lost acceptance, mismatched feedback, out-of-order corrections and retries
     assert.equal(await withdraw(db, first.token), true);
     const consumed = await inspect(first.id);
     assert.ok(!consumed || (!consumed.usable && !consumed.provider_sent_at && !consumed.withdrawal_extended_at));
+    // A day-60 delay keeps the live receipt past day 90. A report of a
+    // day-100 event received on day 102 extends to day 175, never day 177.
+    for (const event of ['sent', 'delivered']) {
+      const link = await issue();
+      await age(link.id, 60);
+      await outcome(link, 'delayed', time(0));
+      await age(link.id, 42);
+      await prune();
+      const afterDelay = await inspect(link.id);
+      assert.ok(afterDelay.usable);
+      const occurred = time(2);
+      await outcome({ ...link, provider: randomUUID() }, event, occurred);
+      assert.deepEqual(await inspect(link.id), afterDelay, 'a mismatched event cannot extend the deadline');
+      await outcome(link, event, occurred);
+      const afterEvent = await inspect(link.id);
+      assert.equal(afterEvent.deadline.valueOf(), occurred.valueOf() + 75 * 86400_000);
+      await age(link.id, 58);
+      await prune();
+      assert.equal(await withdraw(db, link.token), true);
+      await outcome(link, event, time(0));
+      assert.equal(await withdraw(db, link.token), false, 'feedback never revives a used link');
+    }
     const next = await issue();
     await age(next.id, 46);
     await prune();
