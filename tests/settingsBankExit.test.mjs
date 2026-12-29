@@ -41,18 +41,32 @@ function bankAction(file, component, platform = 'web', support = {}) {
   let retryConfirmation = async () => null;
   let checkAvailability;
   let verifiedAvailability = false;
-  const makeExchangeStore = () => ({
-    read: () => exchangeReview,
-    isEnrollmentPaused: () => enrollmentPaused,
-    getRevision: () => 0,
-    observe: (_, status) => {
-      if (status !== 'none') exchangeReview = { phase: status === 'pending' ? 'pending' : 'unconfirmed' };
-      return exchangeReview;
-    },
-    acknowledge: (review, status) => {
-      if (review === exchangeReview) exchangeReview = status === 'none' ? null : { ...review, differentBank: status };
-    },
-  });
+  const makeExchangeStore = () => {
+    let unavailableReview = null;
+    let latestAvailabilityCheck;
+    return {
+      read: () => exchangeReview,
+      readUnavailableReview: () => unavailableReview?.review === exchangeReview ? unavailableReview : null,
+      beginReviewAvailabilityCheck(review) {
+        if (!review || review !== exchangeReview) return;
+        unavailableReview = null;
+        const check = { review };
+        latestAvailabilityCheck = check;
+        return (availability) => {
+          if (latestAvailabilityCheck === check && review === exchangeReview && availability === 'unavailable') unavailableReview = check;
+        };
+      },
+      isEnrollmentPaused: () => enrollmentPaused,
+      getRevision: () => 0,
+      observe: (_, status) => {
+        if (status !== 'none') exchangeReview = { phase: status === 'pending' ? 'pending' : 'unconfirmed' };
+        return exchangeReview;
+      },
+      acknowledge: (review, status) => {
+        if (review === exchangeReview) exchangeReview = status === 'none' ? null : { ...review, differentBank: status };
+      },
+    };
+  };
   let exchangeStore = makeExchangeStore();
   const client = {};
   const node = (type, props) => ({ type, props });
@@ -122,7 +136,8 @@ function bankAction(file, component, platform = 'web', support = {}) {
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
       usePlaidConnect: () => ({ retryConfirmation }),
-      usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, checkStatus: statusReply, checkAvailability, store: exchangeStore }) },
+      usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, unavailableReview: exchangeStore.readUnavailableReview(),
+        checkStatus: statusReply, checkAvailability, store: exchangeStore }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../../lib/choiceKeyboard': { moveInlineRadio },
@@ -181,6 +196,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
   return { queryClient, reads, queries, requests, routes, signals,
     setAccountReply: (next) => { accountReply = next; }, operation: () => operation, setReply: (next) => { reply = next; },
     exchangeReview: () => exchangeReview,
+    unavailableReview: () => exchangeStore.readUnavailableReview(),
     setExchangeReview(value) { exchangeReview = value; },
     pauseEnrollment() { enrollmentPaused = true; },
     setStatusReply(value) { statusReply = value; },
@@ -717,9 +733,37 @@ test('pending bank status stays visible when new setup is unavailable or unverif
     assert.equal(action('Continue to connect a different bank'), undefined);
     assert.equal(action('Check bank connections').disabled, false);
     assert.equal(action('Import statements').disabled, false);
+    assert.equal(bank.unavailableReview()?.review, availability === 'unavailable' ? bank.exchangeReview() : undefined);
     if (availability === 'unavailable') {
       assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*before adding or importing the same account/));
     }
+    bank.queryClient.clear();
+  }
+});
+
+test('a late unavailable reply cannot authorize the replacement bank review or login', async () => {
+  for (const replace of [(bank) => bank.setExchangeReview({ phase: 'pending' }), (bank) => bank.changeSession()]) {
+    const bank = bankAction('BankSettings', 'BankSettings');
+    const props = { topic: 'connections', phoneDrafts: {} };
+    const action = (label) => bank.find(props, 'Button', label);
+    bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+    bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
+      refetch: async () => ({ isSuccess: true, data: [] }) });
+    bank.setStatusReply(async () => 'pending');
+    bank.setCheckAvailability(async () => ({ availability: 'unavailable', periodEndsAt: null }));
+    action('Check bank connections').onPress();
+    await flush();
+    assert.equal(bank.unavailableReview()?.review, bank.exchangeReview());
+
+    const waiting = Promise.withResolvers();
+    bank.setCheckAvailability(() => waiting.promise);
+    action('Check bank connections').onPress();
+    assert.equal(bank.unavailableReview(), null);
+    await flush();
+    replace(bank);
+    waiting.resolve({ availability: 'unavailable', periodEndsAt: null });
+    await flush();
+    assert.equal(bank.unavailableReview(), null);
     bank.queryClient.clear();
   }
 });

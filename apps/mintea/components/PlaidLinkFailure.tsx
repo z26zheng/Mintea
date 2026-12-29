@@ -9,7 +9,12 @@ import { useRouteModal } from '../lib/routeModal';
 import { allowsSimplefinActivity } from '../lib/simplefin';
 import { Button } from './ui';
 
-export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean; firstAccount?: boolean };
+export type BankLinkAlternatives = {
+  manualHref: Href;
+  importCsv?: boolean;
+  firstAccount?: boolean;
+  canContinuePausedReview?: () => boolean;
+};
 
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
@@ -101,6 +106,8 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
   const open = useRouteModal();
   const router = useRouter();
   const heading = useRef<Text>(null);
+  const canContinuePausedReview = enrollmentPaused && reviewConnections ? alternatives?.canContinuePausedReview : undefined;
+  const canContinue = () => !reviewConnections || canContinuePausedReview?.() === true;
   const importAction = preferImport || alternatives?.importCsv || onImportStatement ? (
     <View className="gap-2">
       <Text className={detail}>File imports are free. {alternatives?.firstAccount
@@ -108,6 +115,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
         : statementAccountGuidance}</Text>
       {hasStatementImport ? null : <Button label="Import statements" variant={preferImport ? 'primary' : onImportStatement ? 'secondary' : 'ghost'}
         onPress={(event) => {
+          if (!canContinue()) return;
           if (onImportStatement) onImportStatement(event.currentTarget);
           else open('/import', event.currentTarget, () => heading.current);
         }} />}
@@ -132,13 +140,14 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           {differentBank ? 'The earlier bank may still finish connecting. Use this attempt only for a different institution.'
             : reviewConnections ? 'Check for a saved connection before adding or importing the same account.'
             : 'You can continue without a bank connection.'}
+          {canContinuePausedReview ? ' For other accounts, you can continue here.' : null}
         </Text>
       ) : null}
-      {!reviewConnections && showAlternativeActions ? (
+      {showAlternativeActions && (!reviewConnections || canContinuePausedReview) ? (
         <>
           {preferImport ? importAction : null}
-          {alternatives ? <Button label="Add manual account" variant="secondary"
-            onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} /> : null}
+          {alternatives ? <Button label="Add manual account" variant={reviewConnections ? 'ghost' : 'secondary'}
+            onPress={(event) => { if (canContinue()) open(alternatives.manualHref, event.currentTarget, () => heading.current); }} /> : null}
           {preferImport && !alternatives && !(enrollmentPaused && hasStatementImport) ? <Button label="Record activity" variant="secondary"
             onPress={(event) => open('/transaction/new', event.currentTarget, () => heading.current)} /> : null}
           {!preferImport ? importAction : null}
