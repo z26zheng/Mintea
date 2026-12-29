@@ -292,6 +292,7 @@ test('an unavailable return on web, iOS and Android shows the same safe help wit
       const result = ui.render();
       assert.match(result.title, /unavailable/);
       assert.match(result.description, /expired or already been used/);
+      assert.match(result.description, /Settings → Access → Sign-in email and choose Check email status before requesting new links/);
       assert.doesNotMatch(result.description + result.notices, /unrelated@example\.test|Private|otp_expired/);
       assert.equal(result.button('Check this account'), undefined);
       assert.deepEqual(ui.checks, []);
