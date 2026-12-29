@@ -51,12 +51,12 @@ async function optionalNotice(service, reader) {
     handoffs: () => service.rpc('fixture_optional_handoffs', { p_user: reader.id }).then(data),
     due: () => service.from('notification_deliveries').update({ available_at: new Date(0).toISOString() })
       .eq('notification_id', notice).eq('channel', 'email').then(data),
-    dispatch({ changeDuringLookup, loseReply = false } = {}) {
+    dispatch({ lookupEmail = address, changeDuringLookup, loseReply = false } = {}) {
       const admin = {
         from: service.from.bind(service), rpc: service.rpc.bind(service),
         auth: { admin: { async getUserById(id) {
           assert.equal(id, reader.id);
-          const user = { id, email: address, email_confirmed_at: new Date().toISOString() };
+          const user = { id, email: lookupEmail, email_confirmed_at: new Date().toISOString() };
           if (changeDuringLookup) {
             // The lookup keeps its old snapshot. The claim sees the completed change.
             data(await service.rpc('fixture_change_optional_address', { p_user: id, p_email: changeDuringLookup }));
@@ -82,18 +82,28 @@ test('an optional alert refreshes a stale address without reusing earlier consen
   skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000,
 }, async ({ signal }) => {
   await withNotificationMailFixture(async ({ service, readers }) => {
+    // Auth can return an older snapshot even when the verified inbox and grant
+    // have not changed. Only that transient lookup mismatch may be retried.
+    const stale = await optionalNotice(service, readers.newcomer);
+    const pending = await stale.state();
+    assert.equal((await stale.dispatch({ lookupEmail: 'old@example.test' })).failed, 1);
+    assert.deepEqual(await stale.state(), { ...pending, status: 'failed', attempts: 1 });
+    assert.deepEqual(stale.requests, []);
+    assert.deepEqual(await stale.handoffs(), [], 'the stale lookup used no email slot');
+    assert.equal((await stale.dispatch()).attempted, 0, 'respect the Auth retry delay');
+    await stale.due();
+    assert.equal((await stale.dispatch()).sent, 1);
+    assert.deepEqual(stale.requests, [{ to: readers.newcomer.email, key: pending.idempotency_key }]);
+
+    // A real change retires the pending job at the time Auth updates the
+    // inbox. A worker with the earlier page cannot count or retry that job.
     const owner = await optionalNotice(service, readers.owner);
     const original = await owner.state();
     const replacement = 'replacement-owner@example.test';
-    assert.equal((await owner.dispatch({ changeDuringLookup: replacement })).failed, 1);
-    assert.deepEqual(await owner.state(), { ...original, status: 'failed', attempts: 1 });
-    assert.deepEqual(owner.requests, []);
-    assert.deepEqual(await owner.handoffs(), [], 'the stale lookup used no email slot');
-    assert.equal((await owner.dispatch()).attempted, 0, 'respect the Auth retry delay');
-
+    assert.equal((await owner.dispatch({ changeDuringLookup: replacement })).attempted, 0);
+    assert.deepEqual(await owner.state(), { ...original, status: 'suppressed', attempts: 0 });
     await owner.due();
-    assert.equal((await owner.dispatch()).suppressed, 1);
-    assert.deepEqual(await owner.state(), { ...original, status: 'suppressed', attempts: 1 });
+    assert.equal((await owner.dispatch()).attempted, 0);
     assert.deepEqual(owner.requests, []);
     assert.deepEqual(await owner.handoffs(), [], 'address change requires new reviewed consent');
 
@@ -103,8 +113,8 @@ test('an optional alert refreshes a stale address without reusing earlier consen
     const admitted = [{ id: memberOriginal.id, admitted: [1], provider_id: null }];
     assert.deepEqual(await member.handoffs(), admitted);
     await member.due();
-    assert.equal((await member.dispatch({ changeDuringLookup: 'replacement-member@example.test' })).suppressed, 1);
-    assert.deepEqual(await member.state(), { ...memberOriginal, status: 'suppressed', attempts: 2 });
+    assert.equal((await member.dispatch({ changeDuringLookup: 'replacement-member@example.test' })).attempted, 0);
+    assert.deepEqual(await member.state(), { ...memberOriginal, status: 'suppressed', attempts: 1 });
     assert.equal((await member.dispatch()).attempted, 0);
     assert.deepEqual(member.requests, [{ to: readers.member.email, key: memberOriginal.idempotency_key }]);
     assert.deepEqual(await member.handoffs(), admitted, 'the uncertain handoff retains only its original admission');
