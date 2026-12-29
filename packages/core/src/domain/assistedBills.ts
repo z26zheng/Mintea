@@ -33,6 +33,7 @@ type AssistedBillAction = AssistedBillResolution | 'submitted' | 'claim' | 'rele
 export type AssistedBillCase = {
   id: string;
   bill_id: string | null;
+  schedule_review_revision?: string | null;
   provider: AssistedBillProvider;
   reference: string;
   kind: AssistedBillKind;

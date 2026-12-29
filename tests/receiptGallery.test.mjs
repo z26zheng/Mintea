@@ -8,17 +8,22 @@ import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/reque
 import { ReceiptCameraPermissionError } from '../apps/mintea/lib/receiptCameraAccess.ts';
 import { EdgeFunctionResponseError, invokeFunction } from '../packages/core/src/db/client.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
+import { formatExactMoney } from '../packages/core/src/domain/money.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import { keyboardFocus } from './support/keyboardFocus.mjs';
 
-function loadComponent(name, modules, exportName = name) {
+function loadComponent(name, modules, exportName = name, {
+  document, requestFrame = (callback) => { callback(); return 1; }, cancelFrame = () => {},
+} = {}) {
   const file = new URL(`../apps/mintea/components/${name}.tsx`, import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((specifier) => {
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', outputText)((specifier) => {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
-  }, exports, (callback) => { callback(); return 1; }, () => {});
+  }, exports, requestFrame, cancelFrame, document);
   return exports[exportName];
 }
 
@@ -49,9 +54,11 @@ function entryControl(elements) {
   })?.props.children.props.label;
 }
 
-function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list,
-  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile } = {}) {
+function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list, document,
+  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile, canEnterReceiptItems } = {}) {
   const state = [];
+  const frames = new Map();
+  let frameId = 0;
   const mutations = [];
   const calls = [];
   const pending = new Map();
@@ -115,6 +122,10 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
           previous?.cleanup?.();
           state[slot] = { deps, cleanup: effect() };
         });
+      },
+      useInsertionEffect(effect) {
+        const slot = index++;
+        if (!state[slot]) effects.push(() => { state[slot] = { cleanup: effect() }; });
       },
       useRef(current) {
         const slot = index++;
@@ -201,6 +212,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../lib/deviceLock': { ProtectOlderAndroid: 'ProtectOlderAndroid' },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
+    '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
     '../lib/receiptScan': {
@@ -215,7 +227,11 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   };
-  const renderReceipt = loadComponent('TransactionReceipt', modules);
+  const renderReceipt = loadComponent('TransactionReceipt', modules, 'TransactionReceipt', document ? {
+    document,
+    requestFrame(callback) { frames.set(++frameId, callback); return frameId; },
+    cancelFrame(id) { frames.delete(id); },
+  } : undefined);
   const TransactionReceipt = (props) => renderReceipt({ ...props, transactionId });
 
   return {
@@ -223,6 +239,9 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     get closed() { return closed; },
     replaceSession() { sessionScope = {}; },
     replaceTransaction() { transactionId = 'other-transaction'; },
+    paint() {
+      for (const [id, callback] of [...frames]) { frames.delete(id); callback(); }
+    },
     changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     disconnect() { online = false; },
@@ -230,18 +249,23 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     changeFocus(value) { focused = value; },
     changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
     suspend() {
-      // React Activity tears down the effects but keeps state and refs.
+      // React Activity disconnects passive effects while preserving insertion effects, state, and refs.
       for (const [slot, entry] of state.entries()) {
         if (!entry?.deps) continue;
         entry.cleanup?.();
         delete state[slot];
       }
     },
+    unmount() {
+      state.forEach((entry) => entry?.cleanup?.());
+      state.length = 0;
+    },
     render(scanTarget, scanCategoryStatus) {
       index = 0;
       effects = [];
       mutations.length = 0;
-      const scene = TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, scanCategoryStatus, onClose: () => { closed++; } });
+      const scene = TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, scanCategoryStatus, canEnterReceiptItems,
+        onClose: () => { closed++; } });
       const dialog = !protection || protection.ready ? scene.props.children : scene.props.fallback(protection.retry);
       const elements = renderedElements(dialog);
       const preview = elements.find(({ type }) => type.name === 'Preview');
@@ -253,6 +277,8 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
         (label === undefined || element.props.label === label))[occurrence]?.props;
       get.entryControl = () => entryControl(elements);
       get.dialogKey = dialog.key;
+      get.textContent = () => elements.filter(({ type }) => type === 'Text')
+        .map(({ props }) => [props.children].flat().join('')).join('\n');
       return get;
     },
   };
@@ -420,7 +446,7 @@ test('preview failures leave an authenticated save action for the receipt the us
     await Promise.resolve();
     const preview = view.render();
     assert.equal(preview('ErrorNotice').message, 'Preview unavailable');
-    if (platform !== 'web') assert.match(preview('Text', undefined, 1).children.join(''), /system share sheet.*original receipt image/);
+    if (platform !== 'web') assert.match(preview.textContent(), /system share sheet.*original receipt image/);
     preview('Button', label).onPress();
     await Promise.resolve();
     assert.deepEqual(view.calls, [['download', 'second'], ['download', 'second'], ['save', 'second.jpg', 'image/jpeg']]);
@@ -718,7 +744,7 @@ test('a web PDF stays inside the signed-in receipt view and never opens or saves
   assert.equal(screen('PdfReceiptPreview').label, 'Parking');
   assert.equal(screen('Button', 'Open PDF in new tab'), undefined);
   assert.equal(screen.entryControl(), 'Download');
-  assert.equal(screen('Text', undefined, 1).children, 'Downloaded copies stay on this device after you sign out.');
+  assert.match(screen.textContent(), /^Downloaded copies stay on this device after you sign out\.$/m);
   assert.deepEqual(view.calls, [['download', receipt.id]]);
   view.changeAccess({ status: 'checking' });
   assert.equal(view.render()('PdfReceiptPreview'), undefined);
@@ -737,7 +763,7 @@ test('native opens a PDF inside its receipt and shares only on explicit request'
     assert.equal(screen('PdfReceiptPreview').file, pdfFile);
     assert.equal(screen('PdfReceiptPreview').isCurrent(), true);
     assert.equal(screen('Button', 'Read item prices on this device'), undefined);
-    assert.match(screen('Text', undefined, 1).children.join(''), /system share sheet.*complete original PDF, including every page.*copies stay outside Mintea/);
+    assert.match(screen.textContent(), /system share sheet.*complete original PDF, including every page.*copies stay outside Mintea/);
     assert.equal(screen('Button', label).accessibilityLabel, `${label}, all pages`);
     assert.deepEqual(view.calls, [['download', receipt.id]]);
     await screen('Button', label).onPress();
@@ -1174,7 +1200,7 @@ test('a paused receipt gallery shows reconnect feedback instead of indefinite lo
   const view = gallery();
   const get = view.render();
   assert.equal(get('ErrorNotice').message, 'Reconnect to check your receipts.');
-  assert.equal(get('Text'), undefined);
+  assert.equal(get.textContent(), '');
   assert.ok(get('Button', 'Choose a receipt'));
 });
 
@@ -1190,7 +1216,7 @@ test('reading prices is an explicit offline action and only the reviewed draft i
   await Promise.resolve();
   const reviewing = view.render(target);
   assert.equal(reviewing('Button', 'Save receipt').disabled, true);
-  assert.match(reviewing('Text').children, /Adding items clears the selected file/);
+  assert.match(reviewing.textContent(), /Adding items clears the selected file/);
   const review = reviewing('ReceiptPasteReview');
   assert.equal(review.initialScannedText, 'Tea 8.00');
   assert.equal(review.sourcePicture, sourcePicture);
@@ -1364,6 +1390,66 @@ const retiredUploadResponse = () => Response.json({
   error: 'The upload was cleared. Choose Save receipt to start a new upload.',
 }, { status: 409 });
 
+const pausedUploadResponse = () => Response.json({
+  code: 'receipt_upload_paused',
+  error: 'Private fixture detail',
+}, { status: 503 });
+
+test('paused uploads keep the file and manual price entry available, and the reader can open existing receipts', async () => {
+  const view = gallery({ platform: 'web', initiallyAdding: true, items: [savedReceipt], canEnterReceiptItems: true,
+    uploadFile: () => failedReceiptUpload(new FunctionsHttpError(pausedUploadResponse())) });
+  view.connect();
+  await view.render()('Button', 'Choose a file').onPress();
+  const firstSave = view.render()('Button', 'Save receipt');
+  firstSave.onPress();
+  await flush();
+
+  const paused = view.render();
+  assert.equal(paused('ErrorNotice').message,
+    'Adding new receipt attachments is paused. You can still open existing receipts. Your selected file is still here.');
+  assert.match(paused.textContent(), /fixture.jpg/);
+  assert.match(paused.textContent(), /Calculate from receipt under Actions to enter prices by hand/);
+  assert.equal(paused('Button', 'Save receipt'), undefined);
+  assert.equal(paused('Button', 'Try saving again').disabled, false);
+  assert.equal(view.uploadRequests.length, 1);
+
+  paused('Button', 'Back to receipts').onPress();
+  view.render()('Button', 'Discard selection').onPress();
+  view.render()('Button', 'Open').onPress();
+  await flush();
+  firstSave.onPress();
+  assert.equal(view.uploadRequests.length, 1);
+  assert.deepEqual(view.calls.at(-1), ['download', savedReceipt.id]);
+});
+
+test('a paused file can be scanned and explicitly retried with the same request or used without attachment', async () => {
+  const applied = [];
+  const target = { ...purchase, onApply: (items) => applied.push(items) };
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan,
+    uploadFile: () => failedReceiptUpload(new FunctionsHttpError(pausedUploadResponse())) });
+  view.connect();
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  view.render(target)('Button', 'Save receipt').onPress();
+  await flush();
+  const paused = view.render(target);
+  assert.match(paused.textContent(), /read item prices on this device and review them without attaching the file/);
+  paused('Button', 'Read item prices on this device').onPress();
+  await flush();
+
+  const reviewing = view.render(target);
+  assert.equal(reviewing('ReceiptPasteReview').sourcePicture, sourcePicture);
+  assert.match(reviewing('ErrorNotice').message, /paused.*Your selected file and item edits are still here/);
+  assert.equal(view.uploadRequests.length, 1, 'reading and reviewing a file stays local');
+  reviewing('Button', 'Try saving again').onPress();
+  await flush();
+  assert.equal(view.uploadRequests.length, 2);
+  assert.deepEqual(view.calls[3], view.calls[1], 'a pause does not retire the upload request');
+  const edited = [{ name: 'Iced tea', price: '7.25' }];
+  view.render(target)('ReceiptPasteReview').onApply(edited);
+  assert.deepEqual(applied, [edited]);
+  assert.equal(view.uploadRequests.length, 2, 'applying item prices does not upload an attachment');
+});
+
 test('a confirmed retired request starts a fresh upload only on Save and keeps the price review', async () => {
   const applied = [];
   const target = { ...purchase, onApply: (items) => applied.push(items) };
@@ -1460,6 +1546,7 @@ test('receipt review shows known recovery instructions and replaces private or u
       'Choose the receipt again before uploading.'],
 
     [Response.json({ code: 'receipt_upload_retired', error: 'Private fixture detail' }, { status: 403 }), fallback],
+    [Response.json({ code: 'receipt_upload_paused', error: 'Private fixture detail' }, { status: 409 }), fallback],
     [Response.json({ error: 'Receipt files can be up to 5 MB.' }, { status: 413 }), 'Receipt files can be up to 5 MB.'],
   ];
   for (const [response, message] of responses) {
@@ -1590,14 +1677,26 @@ test('while preparing a receipt the only body action cancels without uploading o
       return choice.promise;
     } });
     view.connect();
-    view.render()('Button', label).onPress();
+    const choosing = view.render();
+    const status = (scene) => scene('Activity').children[1];
+    const emptyStatus = status(choosing);
+    assert.equal(emptyStatus.type, 'Text');
+    assert.equal(emptyStatus.props.role, 'status');
+    assert.equal(emptyStatus.props['aria-live'], 'polite');
+    assert.equal(emptyStatus.props['aria-atomic'], true);
+    assert.equal(emptyStatus.props.accessibilityLiveRegion, 'polite');
+    assert.equal(emptyStatus.props.children, '');
+    choosing('Button', label).onPress();
     const preparing = view.render();
     const body = renderedElements(preparing('ReceiptDialogContent').children);
     assert.equal(preparing.entryControl(), 'Cancel selection');
     assert.deepEqual(body.filter(({ type }) => type === 'Button').map(({ props }) => props.label), ['Cancel selection']);
     assert.equal(preparing('ReceiptDialogContent').primaryAction, undefined);
     assert.equal(preparing('ActivityIndicator').accessible, false);
-    assert.ok(body.some(({ props }) => props.accessibilityLiveRegion === 'polite' && props.children === 'Preparing your selection…'));
+    assert.equal(status(preparing).type, emptyStatus.type);
+    assert.equal(status(preparing).key, emptyStatus.key);
+    assert.equal(status(preparing).props.children, 'Preparing your selection…');
+    assert.ok(body.some(({ props }) => !props.accessibilityLiveRegion && props.children === 'Preparing your selection…'));
     assert.ok(body.some(({ props }) => String(props.children).includes('only when you choose Save receipt')));
     assert.equal(signal.aborted, false);
     preparing('Button', 'Cancel selection').onPress();
@@ -1605,9 +1704,88 @@ test('while preparing a receipt the only body action cancels without uploading o
     choice.resolve(view.chosen);
     await flush();
     const restored = view.render();
+    assert.equal(status(restored).key, emptyStatus.key);
+    assert.equal(status(restored).props.children, '');
     assert.equal(restored('Button', label).disabled, false);
     assert.equal(restored('Button', 'Save receipt'), undefined);
     assert.equal(view.calls.some(([action]) => action === 'upload'), false);
+  }
+});
+
+test('receipt dialog teardown cancels picker resources and ignores late results after remount', async () => {
+  for (const [platform, label] of [['web', 'Choose a file'], ['ios', 'Take a photo'], ['android', 'Choose a photo']]) {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    let initialSignal;
+    const cleanup = [];
+    const view = gallery({ platform, initiallyAdding: true, chooseFile: (_source, cameraState, signal) => {
+      if (initialSignal) return second.promise;
+      initialSignal = signal;
+      signal.addEventListener('abort', () => cleanup.push(cameraState()), { once: true });
+      return first.promise;
+    } });
+    view.connect();
+    view.render()('Button', label).onPress();
+    assert.ok(view.render()('Button', 'Cancel selection'));
+    assert.equal(initialSignal.aborted, false);
+
+    view.unmount();
+    assert.equal(initialSignal.aborted, true, platform);
+    assert.deepEqual(cleanup, ['canceled'], platform);
+    const resumed = view.render();
+    assert.equal(resumed('Button', 'Cancel selection'), undefined);
+    assert.equal(resumed('Button', 'Save receipt'), undefined);
+    resumed('Button', label).onPress();
+    if (platform === 'ios') first.reject(new Error('Old picker callback'));
+    else first.resolve(view.chosen);
+    await flush();
+
+    const preparing = view.render();
+    assert.equal(preparing('ErrorNotice'), undefined);
+    assert.ok(preparing('Button', 'Cancel selection'));
+    assert.equal(preparing('Button', 'Save receipt'), undefined);
+    second.resolve(view.chosen);
+    await flush();
+    assert.equal(view.render()('Button', 'Save receipt').disabled, false);
+    assert.deepEqual(view.calls, []);
+  }
+});
+
+test('web receipt preparation and cancellation recover focus only when it was lost', async () => {
+  for (const outcome of ['cancel', 'selected', 'moved']) {
+    const { document, Control } = keyboardFocus();
+    const choice = Promise.withResolvers();
+    const view = gallery({ platform: 'web', initiallyAdding: true, document, chooseFile: () => choice.promise });
+    view.connect();
+    const controls = view.render();
+    const picker = controls('Button', 'Choose a file');
+    const heading = new Control();
+    controls('LedgerActionDialog').titleRef.current = heading;
+    picker.ref.current = new Control();
+    picker.ref.current.focus();
+    picker.onPress();
+
+    const preparing = view.render();
+    picker.ref.current = null;
+    const cancel = preparing('Button', 'Cancel selection');
+    const cancelControl = new Control();
+    cancel.ref.current = cancelControl;
+    const elsewhere = new Control();
+    document.activeElement = outcome === 'moved' ? elsewhere : document.body;
+    view.paint();
+    assert.equal(document.activeElement, outcome === 'moved' ? elsewhere : cancelControl);
+
+    if (outcome !== 'selected') cancel.onPress();
+    choice.resolve(view.chosen);
+    await flush();
+    const resumed = view.render();
+    cancel.ref.current = null;
+    const newPicker = new Control();
+    const resumedPicker = resumed('Button', 'Choose a file');
+    if (resumedPicker) resumedPicker.ref.current = newPicker;
+    if (outcome !== 'moved') document.activeElement = document.body;
+    view.paint();
+    assert.equal(document.activeElement, outcome === 'cancel' ? newPicker : outcome === 'selected' ? heading : elsewhere);
   }
 });
 
@@ -2003,7 +2181,7 @@ test('receipt gallery and staged file expose their primary actions apart from th
   assert.equal(view.render()('ReceiptDialogContent').primaryAction, undefined);
 });
 
-test('both ends of the receipt draft can open allocation and the review exposes Save split separately', () => {
+function receiptCalculator({ platform = 'web', ...initialProps } = {}) {
   const state = [];
   let index = 0;
   const saved = [];
@@ -2021,25 +2199,31 @@ test('both ends of the receipt draft can open allocation and the review exposes 
       },
     },
     'react/jsx-runtime': jsxRuntime,
-    'react-native': { Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': receiptCalculations,
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './CategoryPicker': { CategoryPicker: 'CategoryPicker' },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent', ReceiptEntryControl: 'ReceiptEntryControl' },
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
-    './transactionPresentation': { formatTransactionAmount: String },
-    './ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge' },
+    './transactionPresentation': { formatTransactionAmount: (cents, currency, signed = true) => formatExactMoney(cents, currency, signed) },
+    './ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge' },
   });
-  function render(stale = false) {
+  function render(overrides = {}) {
     index = 0;
     return renderedElements(ReceiptItemCalculator({
       postedCents: -1200, currency: 'USD', revision: 'latest',
       categoryById: new Map([['food', { name: 'Food' }]]), categoryAllowed: () => true, initialCategoryId: 'food',
       initialItems: Array.from({ length: 12 }, (_, i) => ({ name: `Item ${i + 1}`, price: '1.00' })),
-      shared: false, saving: false, stale, error: null,
-      onSave: (parts) => saved.push(parts),
+      shared: false, saving: false, stale: false, error: null,
+      onSave: (parts) => saved.push(parts), ...initialProps, ...overrides,
     }));
   }
+  return { render, saved };
+}
+
+test('both ends of the exact receipt draft can open allocation and the review exposes Save split separately', () => {
+  const { render, saved } = receiptCalculator();
   const elements = render();
   const actions = elements.filter(({ props }) => props.label === 'Review allocation');
   const fields = elements.filter(({ type }) => type === 'Field');
@@ -2051,10 +2235,11 @@ test('both ends of the receipt draft can open allocation and the review exposes 
     const review = render();
     const entry = review.find(({ type }) => type === 'ReceiptEntryControl').props.children;
     assert.equal(entry.props.children.props.children, 'Show item adjustments');
+    assert.equal(review.some(({ props }) => props.accessibilityRole === 'checkbox'), false);
     const save = review.find(({ type }) => type === 'ReceiptDialogContent').props.primaryAction.props;
     assert.equal(save.label, 'Save split');
     assert.equal(save.disabled, false);
-    assert.equal(render(true).find(({ props }) => props.label === 'Save split').props.disabled, true);
+    assert.equal(render({ stale: true }).find(({ props }) => props.label === 'Save split').props.disabled, true);
     save.onPress();
     review.find(({ props }) => props.label === 'Back to items').props.onPress();
   }
@@ -2066,4 +2251,55 @@ test('both ends of the receipt draft can open allocation and the review exposes 
   assert.equal(same.filter(({ props }) => props.label === 'Review allocation' && props.disabled).length, 2);
   assert.ok(same.some(({ props }) => typeof props.children === 'string' && props.children.includes('set it under Details')));
   assert.deepEqual(saved, [parts, parts]);
+});
+
+test('mixed receipt categories stay tied to their prices and a changed difference requires a fresh acknowledgement', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const household = { id: 'household', name: 'Household' };
+    const { render, saved } = receiptCalculator({
+      platform, postedCents: -3600, initialCategoryId: 'groceries',
+      categoryById: new Map([['groceries', { name: 'Groceries' }], ['household', household]]),
+      initialItems: [{ name: 'Apples', price: '9.00' }, { name: 'Detergent', price: '12.00' }],
+    });
+    const button = (elements, label) => elements.find(({ type, props }) => type === 'Button' && props.label === label).props;
+    const checkbox = (elements) => elements.find(({ props }) => props.accessibilityLabel === 'Apply proportional adjustment').props;
+    const picker = () => render().find(({ type }) => type === 'CategoryPicker').props;
+    const draft = render();
+    for (const amount of ['$21.00', '$36.00', '+$15.00']) {
+      assert.ok(draft.some(({ type, props }) => type === 'Text' && props.children === amount), amount);
+    }
+    const difference = draft.find(({ props }) => props['aria-live'] === 'polite').props;
+    assert.equal(difference.accessibilityLiveRegion, 'polite');
+    assert.ok(difference.children.includes('Difference to allocate '));
+    const detergent = draft.find(({ props }) => props.accessibilityLabel === 'Category for item 2, Detergent, $12.00, Uncategorized');
+    assert.equal(picker().targetSummary, undefined);
+    detergent.props.onPress();
+    assert.deepEqual(picker().targetSummary, { name: 'Detergent', amount: '$12.00' });
+    picker().onSelect(household);
+    picker().onClose();
+    assert.equal(picker().targetSummary, undefined);
+
+    button(render(), 'Review allocation').onPress();
+    let review = render();
+    assert.equal(checkbox(review)['aria-checked'], false);
+    assert.equal(button(review, 'Save split').disabled, true);
+    button(review, 'Save split').onPress();
+    assert.deepEqual(saved, []);
+    checkbox(review).onPress();
+    review = render();
+    assert.equal(checkbox(review)['aria-checked'], true);
+    assert.equal(button(review, 'Save split').disabled, false);
+    button(review, 'Save split').onPress();
+    assert.deepEqual(saved, [[{ categoryId: 'groceries', amountCents: -1543 }, { categoryId: 'household', amountCents: -2057 }]]);
+
+    button(review, 'Back to items').onPress();
+    render().find(({ props }) => props.accessibilityLabel === 'Price for item 2, Detergent in USD').props.onChangeText('30.00');
+    assert.ok(render().some(({ props }) => props.children === '-$3.00'));
+    button(render(), 'Review allocation').onPress();
+    review = render();
+    assert.equal(checkbox(review)['aria-checked'], false);
+    assert.equal(button(review, 'Save split').disabled, true);
+    checkbox(review).onPress();
+    assert.equal(button(render({ postedCents: -3700 }), 'Save split').disabled, true);
+  }
 });

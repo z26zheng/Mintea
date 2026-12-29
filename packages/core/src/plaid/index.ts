@@ -58,6 +58,7 @@ export type ExchangeResponse = {
   institutionName: string | null;
   accountsLinked: number;
   setupPending?: boolean;
+  initialSync?: 'scheduled' | 'needs-refresh';
 };
 
 export type SyncResponse = {
@@ -65,7 +66,7 @@ export type SyncResponse = {
   modified: number;
   removed: number;
   accountsUpdated: number;
-  /** Number of Plaid Items that received a real-time Balance request. */
+  /** Number of Items with an applied real-time balance observation. */
   balanceRefreshes: number;
   /** Number of Items protected from another Balance request by the cooldown. */
   balanceRefreshesSkipped: number;
@@ -97,10 +98,12 @@ export {
 } from '../domain/phone';
 
 
-/** Exchanges the public token Link hands back, then imports the accounts. */
+/** Exchanges the public token Link hands back and initiates account setup. */
 export const exchangePublicToken = (
   client: MinteaClient,
   input: {
+    action?: 'continue-link';
+    initialSync?: 'background';
     publicToken: string;
     phoneNumber?: string;
     institutionId?: string;
@@ -146,6 +149,28 @@ function utcTimestamp(value: unknown): value is string {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
+export type PlaidLinkAvailability = Readonly<{
+  availability: 'available' | 'unavailable' | 'unknown';
+  periodEndsAt: string | null;
+}>;
+
+/** Never infer a new slot from the absence of an unfinished exchange. */
+export async function fetchPlaidLinkAvailability(
+  client: MinteaClient, accessToken: string, signal: RequestSignal,
+): Promise<PlaidLinkAvailability> {
+  const failed = () => new Error('Could not check bank availability.');
+  const { data, error } = await client.functions.invoke<unknown>('plaid-exchange', {
+    body: { action: 'availability-v1' }, headers: authorization(accessToken), signal,
+  }).catch(() => { throw failed(); });
+  if (error || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
+      !('availability' in data) || !('periodEndsAt' in data)) throw failed();
+  const { availability, periodEndsAt } = data;
+  if (availability !== 'available' && availability !== 'unavailable' && availability !== 'unknown') throw failed();
+  if (periodEndsAt === null) return { availability, periodEndsAt };
+  if (availability === 'unknown' || !utcTimestamp(periodEndsAt) || Date.parse(periodEndsAt) <= Date.now()) throw failed();
+  return { availability, periodEndsAt };
+}
+
 const savedAuthorizationSelector = /^[0-9a-f]{64}$/;
 const connectionUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -177,8 +202,8 @@ export async function finishSavedPlaidAuthorization(client: MinteaClient, select
 }
 
 /**
- * Pulls new transactions and refreshes real-time balances when the server-side
- * cooldown permits it. Omit `itemId` to sync every Item.
+ * Pulls new transactions and uses cached balances for Production Items.
+ * Sandbox can refresh live balances when due. Omit `itemId` to sync every Item.
  */
 export async function syncPlaidItem(
   client: MinteaClient,

@@ -1,27 +1,17 @@
-/**
- * Address autocomplete for the add-property flow.
- *
- * Two providers, in order:
- *
- *  1. Photon (Komoot's OSM geocoder) — handles *partial* input, which is the
- *     whole point of a search box. Free, no key.
- *  2. US Census geocoder — authoritative for US addresses but a matcher, not a
- *     type-ahead: it needs a near-complete address. Used as a fallback because
- *     OSM's US house-number coverage has real gaps.
- *
- * Neither is the valuation provider, so typing costs nothing — only a
- * confirmed match spends one of RentCast's 50 monthly calls.
- *
- * Both are proxied through this function because neither sends CORS headers.
- *
- * Note for later: photon.komoot.io is a free public instance under a fair-use
- * policy. Fine for personal use; a real user base wants a self-hosted Photon
- * or a paid provider (Geoapify, LocationIQ, Google Places).
- */
+import { HttpError } from './http.ts';
+import { propertyProviderEnabled, requestPropertyProviderJson } from './propertyProviderHttp.ts';
 
 const PHOTON_URL = 'https://photon.komoot.io/api/';
 const CENSUS_URL =
   'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
+const MAX_MATCHES = 8;
+const ADDRESS_UNAVAILABLE = 'Address lookup is unavailable. Enter the address manually.';
+
+type AddressLookupOptions = {
+  signal: AbortSignal;
+  env?: (name: string) => string | undefined;
+  fetcher?: typeof fetch;
+};
 
 export type AddressMatch = {
   /** Full standardised address, e.g. "17614 88th Pl NE, Bothell, WA 98011". */
@@ -60,6 +50,12 @@ function normalizeState(value: string | null | undefined): string | null {
   return STATE_CODES[trimmed.toLowerCase()] ?? trimmed;
 }
 
+function addressText(value: unknown, maxLength: number) {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  const text = value.trim();
+  return text && text.length <= maxLength ? text : null;
+}
+
 const KEEP_UPPER = new Set([
   'N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW',
 ]);
@@ -93,37 +89,35 @@ function compose(
 
 type PhotonResponse = {
   features?: Array<{
-    geometry?: { coordinates?: [number, number] };
-    properties?: Record<string, string | undefined>;
+    properties?: Record<string, unknown>;
   }>;
 };
 
-async function searchPhoton(query: string): Promise<AddressMatch[]> {
+async function searchPhoton(query: string, options: AddressLookupOptions): Promise<AddressMatch[]> {
   const url = new URL(PHOTON_URL);
   url.searchParams.set('q', query);
-  url.searchParams.set('limit', '8');
+  url.searchParams.set('limit', String(MAX_MATCHES));
   // Restricts to house-level hits. Without it the results include cities and
   // unrelated streets from across the country.
   url.searchParams.set('layer', 'house');
 
-  const response = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!response.ok) return [];
+  const body = await requestPropertyProviderJson(url, { ...options, timeoutMs: 4_000, maxBytes: 256 * 1024 }) as PhotonResponse | null;
+  if (!Array.isArray(body?.features)) throw new Error('Invalid address response.');
 
-  const body = (await response.json()) as PhotonResponse;
-
-  return (body.features ?? []).flatMap((feature) => {
-    const p = feature.properties ?? {};
+  return body.features.slice(0, MAX_MATCHES).flatMap((feature) => {
+    const p = feature?.properties ?? {};
 
     // RentCast is US-only, and a result without a house number can't be
     // valued — no point offering either.
     if (p.countrycode !== 'US') return [];
-    if (!p.housenumber || !p.street) return [];
+    const houseNumber = addressText(p.housenumber, 32);
+    const street = addressText(p.street, 160);
+    if (!houseNumber || !street) return [];
 
-    const line = `${p.housenumber} ${p.street}`;
-    const city = p.city ?? p.district ?? null;
-    const state = normalizeState(p.state);
-    const postalCode = p.postcode ?? null;
-    const coordinates = feature.geometry?.coordinates;
+    const line = `${houseNumber} ${street}`;
+    const city = addressText(p.city, 100) ?? addressText(p.district, 100);
+    const state = normalizeState(addressText(p.state, 40));
+    const postalCode = addressText(p.postcode, 16);
 
     return [
       {
@@ -132,8 +126,8 @@ async function searchPhoton(query: string): Promise<AddressMatch[]> {
         city,
         state,
         postalCode,
-        latitude: coordinates?.[1] ?? null,
-        longitude: coordinates?.[0] ?? null,
+        latitude: null,
+        longitude: null,
       },
     ];
   });
@@ -144,32 +138,32 @@ async function searchPhoton(query: string): Promise<AddressMatch[]> {
 type CensusResponse = {
   result?: {
     addressMatches?: Array<{
-      matchedAddress?: string;
-      coordinates?: { x?: number; y?: number };
-      addressComponents?: Record<string, string>;
+      matchedAddress?: unknown;
+      addressComponents?: Record<string, unknown>;
     }>;
   };
 };
 
-async function searchCensus(query: string): Promise<AddressMatch[]> {
+async function searchCensus(query: string, options: AddressLookupOptions): Promise<AddressMatch[]> {
   const url = new URL(CENSUS_URL);
   url.searchParams.set('address', query);
   url.searchParams.set('benchmark', 'Public_AR_Current');
   url.searchParams.set('format', 'json');
 
-  const response = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!response.ok) return [];
+  const body = await requestPropertyProviderJson(url, { ...options, timeoutMs: 4_000, maxBytes: 256 * 1024 }) as CensusResponse | null;
+  const matches = body?.result?.addressMatches;
+  if (!Array.isArray(matches)) throw new Error('Invalid address response.');
 
-  const body = (await response.json()) as CensusResponse;
-
-  return (body.result?.addressMatches ?? []).flatMap((match) => {
-    if (!match.matchedAddress) return [];
+  return matches.slice(0, MAX_MATCHES).flatMap((match) => {
+    const matchedAddress = addressText(match?.matchedAddress, 300);
+    if (!matchedAddress) return [];
 
     const components = match.addressComponents ?? {};
-    const line = titleCase((match.matchedAddress.split(',')[0] ?? '').trim());
-    const city = components.city ? titleCase(components.city) : null;
-    const state = normalizeState(components.state);
-    const postalCode = components.zip ?? null;
+    const line = titleCase(matchedAddress.split(',')[0]!.trim());
+    const cityName = addressText(components.city, 100);
+    const city = cityName ? titleCase(cityName) : null;
+    const state = normalizeState(addressText(components.state, 40));
+    const postalCode = addressText(components.zip, 16);
 
     return [
       {
@@ -178,8 +172,8 @@ async function searchCensus(query: string): Promise<AddressMatch[]> {
         city,
         state,
         postalCode,
-        latitude: match.coordinates?.y ?? null,
-        longitude: match.coordinates?.x ?? null,
+        latitude: null,
+        longitude: null,
       },
     ];
   });
@@ -187,13 +181,20 @@ async function searchCensus(query: string): Promise<AddressMatch[]> {
 
 // -------------------------------------------------------------------- entry
 
-export async function searchAddresses(query: string): Promise<AddressMatch[]> {
-  const photon = await searchPhoton(query).catch(() => []);
+export async function searchAddresses(query: string, options: AddressLookupOptions): Promise<AddressMatch[]> {
+  const env = options.env ?? ((name) => Deno.env.get(name));
+  const photonEnabled = propertyProviderEnabled(env('MINTEA_PROPERTY_PHOTON_ENABLED'));
+  const censusEnabled = propertyProviderEnabled(env('MINTEA_PROPERTY_CENSUS_ENABLED'));
+  if (!photonEnabled && !censusEnabled) throw new HttpError(503, ADDRESS_UNAVAILABLE);
 
-  // Census only fires when OSM has nothing, so the common path stays a single
-  // upstream request.
-  const results =
-    photon.length > 0 ? photon : await searchCensus(query).catch(() => []);
+  let results: AddressMatch[];
+  try {
+    results = photonEnabled ? await searchPhoton(query, options) : [];
+    // Send the address again only after a usable Photon response has no matches.
+    if (!results.length && censusEnabled) results = await searchCensus(query, options);
+  } catch {
+    throw new HttpError(502, ADDRESS_UNAVAILABLE);
+  }
 
   // Two providers, and Photon itself can repeat an address across nearby
   // nodes; dedupe on the composed string.

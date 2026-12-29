@@ -7,6 +7,7 @@ import { fetchCsvPurchaseOverlaps, hideCsvPurchaseOverlap } from '../packages/co
 import { parseAppleCardStatement } from '../packages/core/src/domain/appleCardStatement.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import { moveInlineRadio } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -94,7 +95,7 @@ const { outputText } = ts.transpileModule(source, {
 const linkedCard = { id: id(10), owner_user_id: id(11), household_id: id(12), name: 'Travel card',
   currency: 'USD', type: 'credit', is_manual: false, plaid_item_id: id(13), plaid_account_id: 'plaid-card' };
 
-function overlapReview(visibility = 'private') {
+function overlapReview(visibility = 'private', pairs = [payment, refund, debit]) {
   const { client, calls, failNext } = clientReply([]);
   const ownedCard = { ...linkedCard, visibility };
   const node = (type, props) => ({ type, props });
@@ -108,7 +109,7 @@ function overlapReview(visibility = 'private') {
   let accountProps = [ownedCard];
   let accountOverride;
   let result = { status: 'success', fetchStatus: 'idle', isSuccess: true, dataUpdatedAt: 1,
-    data: { pairs: [payment, refund, debit].map(pair => ({ ...pair, accountVisibility: visibility })), limited: false } };
+    data: { pairs: pairs.map(pair => ({ ...pair, accountVisibility: visibility })), limited: false } };
   const accountsResult = () => ({ status: 'success', fetchStatus: 'idle', isSuccess: true, data: accountProps, ...accountOverride });
   const navigation = { isFocused: () => focused };
   const invalidations = [];
@@ -130,7 +131,7 @@ function overlapReview(visibility = 'private') {
       },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => true }, useQuery: ({ queryKey }) => queryResult(queryKey), useQueryClient: () => cache,
@@ -147,6 +148,7 @@ function overlapReview(visibility = 'private') {
         return { changed: 1 };
       },
       ledgerBulkMessage: () => 'Entry restored.' },
+    '../lib/choiceKeyboard': { moveInlineRadio },
     '../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession }) },
     '../lib/accountDisambiguation': { accountChoiceLabel: ({ name }) => name },
     './AccountPicker': { AccountPicker: 'AccountPicker' }, './BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -182,7 +184,15 @@ function overlapReview(visibility = 'private') {
     render(overrides).find('Button', 'Review overlaps')[0].onPress();
     render(overrides).find('Button', 'Check for overlaps')[0].onPress();
     render(overrides).find('Button', 'Compare entries')[0].onPress();
-    render(overrides).find('Pressable', 'Select entry 1 to hide')[0].onPress();
+    const choices = render(overrides);
+    const [group] = choices.find('View', 'Entry to hide');
+    assert.equal(group.accessibilityRole, 'radiogroup');
+    assert.equal(group.onKeyDown, moveInlineRadio);
+    const [first] = choices.find('Pressable', 'Select entry 1 to hide');
+    assert.equal(first.tabIndex, 0);
+    assert.equal(first['aria-checked'], false);
+    first.onPress();
+    assert.equal(render(overrides).find('Pressable', 'Select entry 1 to hide')[0]['aria-checked'], true);
     return render(overrides).find('Button', 'Hide selected extra entry')[0];
   }
   return { render, selectPayment, calls, invalidations, failNext, operation: () => operation,
@@ -244,6 +254,38 @@ test('noncard accounts retain debit comparison and a stale credit confirmation c
     change(review);
     stale.onPress();
     assert.deepEqual(review.calls, []);
+  }
+});
+
+test('linked checking and savings review a positive deposit with explicit hide and Undo', async () => {
+  const deposit = { evidence: 'same-date', entries: [entry(6, { description: 'Fixture payroll' }),
+    entry(7, { source: 'bank', description: 'Fixture payroll', category: 'Paycheck' })] };
+  const linkedDeposit = { ...linkedCard, visibility: 'private', type: 'depository', is_asset: true };
+  for (const subtype of ['checking', 'savings']) {
+    const review = overlapReview('private', [deposit, payment]);
+    const accounts = { accounts: [{ ...linkedDeposit, subtype }] };
+    const confirm = review.selectPayment(accounts);
+    const compared = review.render(accounts);
+    assert.match(compared.copy, /Possible duplicate deposit or refund.*Check your statement/);
+    assert.match(compared.copy, /Reports will use the bank entry’s category/);
+    assert.doesNotMatch(compared.copy, /Possible duplicate card payment/);
+    assert.equal(compared.find('Pressable', 'Select entry 2 to hide').length, 0);
+    confirm.onPress();
+    await review.operation();
+    assert.equal(review.calls[0][1].p_keep_id, deposit.entries[1].id);
+    assert.equal(review.calls[0][1].p_extra_id, deposit.entries[0].id);
+    review.render(accounts).find('Button', 'Undo hide')[0].onPress();
+    await review.operation();
+    assert.equal(review.calls[1][0], 'undo_ledger_bulk_change');
+  }
+  for (const account of [{ ...linkedDeposit, subtype: 'money market' }, { ...linkedDeposit, subtype: 'checking', is_manual: true }]) {
+    const review = overlapReview('private', [deposit, debit]);
+    const props = { accounts: [account] };
+    review.render(props).find('Button', 'Review overlaps')[0].onPress();
+    review.render(props).find('Button', 'Check for overlaps')[0].onPress();
+    const shown = review.render(props);
+    assert.doesNotMatch(shown.copy, /Possible duplicate deposit or refund/);
+    assert.equal(shown.find('Button', 'Compare entries').length, 1);
   }
 });
 

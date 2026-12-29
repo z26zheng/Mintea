@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { randomUUID } from 'expo-crypto';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import {
   debtForecastFundingAccounts, describeDebtForecastPlan, formatFullDate, formatMoney, isCashFlowDate,
   planningMonth, planningMonthEnd, shiftForecastDate, type AccountRow, type DebtForecastPlan,
 } from '@mintea/core';
 
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { Button, ErrorNotice } from '../ui';
@@ -28,6 +29,7 @@ export function DebtForecastEditor({ debt, accounts, minimumCents, extraCents, a
   const [review, setReview] = useState<DebtForecastPlan>();
   const fundingAccounts = debtForecastFundingAccounts(accounts, debt, debt.owner_user_id);
   const funding = fundingAccounts.find(({ id }) => id === fundingId);
+  const fundingTabStop = funding ?? fundingAccounts[0];
   const currency = debt.currency.trim().toUpperCase();
   const earliest = shiftForecastDate(today, 1);
   const latest = shiftForecastDate(today, 89);
@@ -65,11 +67,13 @@ export function DebtForecastEditor({ debt, accounts, minimumCents, extraCents, a
           <Text className={detail}>Choose where the extra payment would come from and when it would start.</Text>
           <DateInput label="First payment date" value={firstDate} onChange={setFirstDate} today={today} min={earliest} max={latest}
             error={attempted && !validDate ? `Choose a date from tomorrow through ${formatFullDate(latest)}.` : undefined} />
-          <View className="gap-2">
+          <View className="gap-2" accessibilityRole="radiogroup" accessibilityLabel="Pay from"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Pay from</Text>
             {fundingAccounts.map((account) => (
               <Pressable key={account.id} accessibilityRole="radio" accessibilityState={{ checked: account.id === fundingId }}
-                aria-checked={account.id === fundingId} onPress={() => setFundingId(account.id)}
+                aria-checked={account.id === fundingId} tabIndex={Platform.OS === 'web' ? (account === fundingTabStop ? 0 : -1) : undefined}
+                onPress={() => setFundingId(account.id)}
                 className={`min-h-11 justify-center rounded-xl border px-3 focus-visible:ring-2 focus-visible:ring-mint-500 ${account.id === fundingId
                   ? 'border-mint-400 bg-mint-50 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
                 <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">{account.name} · {currency}</Text>

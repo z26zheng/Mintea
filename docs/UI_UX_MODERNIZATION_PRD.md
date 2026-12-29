@@ -3,7 +3,7 @@
 December 2026 update for the development branch. The July release
 notes and original brief are retained for context.
 Owner: Product and frontend
-Design review updated December 25, 2026
+Design review updated December 26, 2026
 Target: Web, iOS, and Android
 Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 [implementation plan](IMPLEMENTATION_PLAN.md) and
@@ -12,6 +12,14 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 ## December 2026 review
 
 ### Small screens and large text
+
+- At 390 × 202, **Show results** must remain reachable after the search
+  field loses focus. Leave enough room between fixed navigation and
+  filters for the focused transaction. Let the date scroll away when a
+  pinned date would cover the transaction.
+- Keep comparisons readable in chronological order at 320 pixels.
+  Show both saved scores and dates together. Let either date change
+  without opening a score editor or requesting another credit report.
 
 - Make the first balance readable before asking for earlier balances.
   On a short landscape screen, drop the redundant **Current total**

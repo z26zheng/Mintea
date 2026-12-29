@@ -405,9 +405,9 @@ test('the disclosure caps over-limit fill and shows credit and older balance dat
   assert.match(shown, /1 card over limit by \$250\.00/);
   assert.match(shown, /Card credits are excluded from amount owed/);
   assert.deepEqual(shown.match(/\$12\.50 credit/g), ['$12.50 credit']);
-  assert.match(shown, /Balance dates vary by card/);
+  assert.match(shown, /Recording dates vary by card/);
   assert.deepEqual(shown.match(/December \d+, 2026/g), ['December 20, 2026', 'December 18, 2026', 'December 12, 2026']);
-  assert.match(shown, /Balance out of date · December 12, 2026/);
+  assert.match(shown, /Older balance · recorded December 12, 2026/);
   assert.match(shown, /Payment estimate for (?:Over|Credit)/);
   assert.doesNotMatch(shown, /Payment estimate for Stale/);
   assert.match(render([credit]), /0% used/);

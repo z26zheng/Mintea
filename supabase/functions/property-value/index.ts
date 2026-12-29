@@ -1,11 +1,16 @@
 /** One-time estimate requests require disclosure consent. Bulk requests only
  * refresh owned properties with saved consent and a stale valuation. */
-import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { fetchValueEstimate, hasRentCastKey, type ValueEstimateRequest } from '../_shared/rentcast.ts';
-import { requireCaller } from '../_shared/supabase.ts';
+import { handler, json, HttpError } from '../_shared/http.ts';
+import { privatePropertyResponse, readPropertyRequest } from '../_shared/propertyProviderHttp.ts';
+import {
+  fetchValueEstimate, requireRentCast, reserveRentCastEstimate, RentCastReservationError,
+  type RentCastEstimateScope, type ValueEstimateRequest,
+} from '../_shared/rentcast.ts';
+import { requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 
 type Body = {
   accountId?: unknown;
+  expectedRevision?: unknown;
   address?: unknown;
   propertyType?: unknown;
   bedrooms?: unknown;
@@ -31,6 +36,7 @@ type PropertyRow = {
 };
 
 const BULK_MIN_AGE_DAYS = 25;
+const MAX_BULK_PROPERTIES = 3;
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const PROPERTY_TYPES = new Set(['Single Family', 'Condo', 'Townhouse', 'Multi-Family', 'Manufactured', 'Apartment', 'Land']);
 
@@ -46,7 +52,9 @@ function providerNumber(value: unknown, maximum: number, whole?: boolean) {
 function previewInput(body: Body): ValueEstimateRequest {
   if (body.providerConsent !== true) throw new HttpError(400, 'Confirm sharing the address with RentCast to get an estimate.');
   const address = typeof body.address === 'string' ? body.address.trim() : '';
-  if (address.length < 7 || address.length > 300) throw new HttpError(400, 'Enter a complete US address.');
+  if (address.length < 7 || address.length > 300 || /[\u0000-\u001f\u007f]/.test(address)) {
+    throw new HttpError(400, 'Enter a complete US address.');
+  }
   const propertyType = body.propertyType ?? null;
   if (propertyType !== null && (typeof propertyType !== 'string' || !PROPERTY_TYPES.has(propertyType))) {
     throw new HttpError(400, 'Choose a supported property type.');
@@ -59,40 +67,51 @@ function previewInput(body: Body): ValueEstimateRequest {
   };
 }
 
-function requireRentCast() {
-  if (!hasRentCastKey()) throw new HttpError(501, 'RentCast estimates are unavailable. Enter the property value manually.');
-}
-
 export type PropertyValueResult = {
   refreshed: number;
   skipped: number;
   failed: number;
+  deferred: number;
   errors: Array<{ accountId: string; message: string }>;
 };
 
-Deno.serve(handler(async (req) => {
+async function propertyValue(req: Request) {
+  if (req.method !== 'POST') throw new HttpError(405, 'Use POST to request a property estimate.');
   const caller = await requireCaller(req);
-  const body = await readJson<Body | null>(req);
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Choose how to request a valuation.');
+  const body: Body = await readPropertyRequest(req);
   const { data: member, error: memberError } = await caller.admin.from('household_members')
     .select('user_id').eq('household_id', caller.householdId).eq('user_id', caller.userId).maybeSingle();
   if (memberError || !member) throw new HttpError(403, 'Could not verify this household.');
 
+  const session = await requireCallerSession(req, caller);
+  const requestEstimate = (input: ValueEstimateRequest, scope: RentCastEstimateScope) => fetchValueEstimate(input, {
+    signal: req.signal,
+    reserve: () => reserveRentCastEstimate(caller, session, scope, req.signal),
+  });
+
   if (body.address !== undefined) {
+    if (body.accountId !== undefined || body.expectedRevision !== undefined || body.monthly !== undefined) {
+      throw new HttpError(400, 'Choose a preview or a saved property.');
+    }
     const input = previewInput(body);
-    requireRentCast();
-    return json({ preview: await fetchValueEstimate(input) });
+    return json({ preview: await requestEstimate(input, { p_mode: 'preview', p_account_id: null, p_expected_updated_at: null }) });
   }
 
   let accountId: string | undefined;
   if (body.accountId !== undefined) {
     if (typeof body.accountId !== 'string' || !UUID.test(body.accountId)) throw new HttpError(400, 'Choose a property to refresh.');
     if (body.providerConsent !== true) throw new HttpError(400, 'Confirm sharing the address with RentCast to get an estimate.');
+    if (typeof body.expectedRevision !== 'string' || !body.expectedRevision) {
+      throw new HttpError(409, 'Update Mintea, then reopen and review this property before sending its address.');
+    }
     if (body.monthly !== undefined && typeof body.monthly !== 'boolean') throw new HttpError(400, 'Choose how to refresh the estimate.');
     accountId = body.accountId;
+  } else if (Object.keys(body).length > 0) {
+    throw new HttpError(400, 'Choose how to request a property estimate.');
   }
+  requireRentCast();
 
-  const result: PropertyValueResult = { refreshed: 0, skipped: 0, failed: 0, errors: [] };
+  const result: PropertyValueResult = { refreshed: 0, skipped: 0, failed: 0, deferred: 0, errors: [] };
   let accounts = caller.admin.from('accounts').select('id')
     .eq('owner_user_id', caller.userId).eq('household_id', caller.householdId)
     .eq('type', 'real_estate').eq('is_manual', true).eq('is_asset', true).eq('currency', 'USD')
@@ -108,31 +127,44 @@ Deno.serve(handler(async (req) => {
   let query = caller.admin.from('property_details').select(
     'account_id,address_line,city,state,postal_code,property_type,bedrooms,bathrooms,square_footage,last_valued_at,rentcast_consent_at,updated_at'
   ).eq('household_id', caller.householdId).in('account_id', owned.map((row) => row.id));
-  if (!accountId) query = query.not('rentcast_consent_at', 'is', null);
+  if (!accountId) query = query.not('rentcast_consent_at', 'is', null).order('updated_at').order('account_id');
   const { data, error } = await query;
   if (error) throw new HttpError(500, 'Could not load property details.');
   if (accountId && !data?.length) throw new HttpError(404, 'Property details are unavailable.');
+  // The browser and this worker read the same PostgREST timestamp. Keep
+  // microseconds so a change cannot silently reuse an earlier confirmation.
+  if (accountId && (data?.length !== 1 || data[0].updated_at !== body.expectedRevision)) {
+    throw new HttpError(409, 'The property changed before sending. Review the current details first.');
+  }
   if (!data?.length) return json(result);
 
+  let processed = 0;
+  let throttled = false;
   for (const property of data as PropertyRow[]) {
     if (!accountId && property.last_valued_at &&
         (Date.now() - Date.parse(property.last_valued_at)) / 86_400_000 < BULK_MIN_AGE_DAYS) {
       result.skipped += 1;
       continue;
     }
+    if (req.signal.aborted || (!accountId && (processed >= MAX_BULK_PROPERTIES || throttled))) {
+      result.deferred += 1;
+      continue;
+    }
+    processed += 1;
 
     try {
-      requireRentCast();
       const address = [property.address_line, property.city, property.state, property.postal_code]
         .map((part) => part?.trim()).filter(Boolean).join(', ');
-      if (address.length < 7 || address.length > 300) throw new HttpError(400, 'The saved address is unavailable for an estimate.');
-      const estimate = await fetchValueEstimate({
+      if (address.length < 7 || address.length > 300 || /[\u0000-\u001f\u007f]/.test(address)) {
+        throw new HttpError(400, 'The saved address is unavailable for an estimate.');
+      }
+      const estimate = await requestEstimate({
         address,
         propertyType: property.property_type,
         bedrooms: property.bedrooms,
         bathrooms: property.bathrooms,
         squareFootage: property.square_footage,
-      });
+      }, { p_mode: accountId ? 'single' : 'bulk', p_account_id: property.account_id, p_expected_updated_at: property.updated_at });
       const { error: saveError } = await caller.admin.rpc('save_rentcast_property_value', {
         p_household_id: caller.householdId,
         p_account_id: property.account_id,
@@ -152,6 +184,19 @@ Deno.serve(handler(async (req) => {
     } catch (caught) {
       const failure = caught instanceof HttpError ? caught : new HttpError(502, 'RentCast could not return a valuation.');
       if (accountId) throw failure;
+      if (req.signal.aborted) {
+        result.deferred += 1;
+        continue;
+      }
+      if (failure instanceof RentCastReservationError) {
+        if (failure.reason === 'scope_changed') result.skipped += 1;
+        else {
+          if (failure.reason !== 'in_progress') throttled = true;
+          result.deferred += 1;
+        }
+        continue;
+      }
+      if (failure.status === 429) throttled = true;
       result.failed += 1;
       result.errors.push({ accountId: property.account_id, message: failure.message });
       await caller.admin.from('property_details').update({ valuation_error: failure.message })
@@ -161,4 +206,15 @@ Deno.serve(handler(async (req) => {
   }
 
   return json(result);
-}));
+}
+
+Deno.serve(privatePropertyResponse(handler(async (req) => {
+  try {
+    return await propertyValue(req);
+  } catch (error) {
+    if (error instanceof RentCastReservationError) {
+      return json({ error: error.message, code: error.reason }, error.status);
+    }
+    throw error;
+  }
+})));

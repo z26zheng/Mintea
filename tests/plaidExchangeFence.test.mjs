@@ -7,6 +7,8 @@ const migrations = new URL('../supabase/migrations/', import.meta.url);
 const source = (name) => readFile(new URL(name, migrations), 'utf8');
 const base = await source('20261221003300_resumable_plaid_setup.sql');
 const migration = await source('20261225081000_fence_plaid_exchange_cleanup.sql');
+const pilotBudget = await source('20261227080000_limit_live_plaid_connections.sql');
+const pilotAdmission = await source('20261227120000_require_plaid_link_headroom.sql');
 // The full-history lifecycle tests cover the preview functions and their own
 // schema dependencies. This small fixture applies the escrow and removal DDL.
 const fencing = migration.replace(/-- Deletion and Family previews[\s\S]*?(?=create function mintea_plaid_escrow\.bump_review_id)/, '');
@@ -643,4 +645,142 @@ test('new attached Items and cleanup reservations invalidate a previously eligib
   assert.deepEqual(await confirmSaved(db, priorReview.selector), review);
   assert.equal((await receipt(db, next))[0].provider_access_token, 'recovery-grant');
   assert.deepEqual(await rows(db, 'select id from plaid_items'), []);
+}));
+
+const live = [owner, household, 'production', login, 'aal2'];
+const claimPilotLink = async (db, [reader, home, , session, aal] = live) => (await rows(db,
+  'select claim_plaid_pilot_link($1,$2,$3,$4) as reserved', [reader, home, session, aal]))[0].reserved;
+const claimPilotExchange = async (db, fingerprint, [reader, home, environment, session, aal] = live) => (await rows(db,
+  'select * from claim_plaid_pilot_exchange($1,$2,$3,$4,$5,$6)', [reader, home, fingerprint, environment, session, aal]))[0];
+const setPilotPolicy = (db, lifetime, householdLimit, [reader, home] = live) => rows(db, `update mintea_plaid_pilot.policy
+  set enabled = true, reader_id = $1, household_id = $2, lifetime_limit = $3, household_lifetime_limit = $4`,
+[reader, home, lifetime, householdLimit]);
+const spent = async (db) => (await rows(db, 'select spent from mintea_plaid_pilot.policy'))[0].spent;
+
+async function applyPilotBudget(db) {
+  await db.exec("update mintea_deploy.backend set contract = '20261227070000'");
+  await db.exec(pilotBudget);
+  await rows(db, "update households set plaid_environment = 'production' where id = $1", [household]);
+}
+
+async function applyPilotAdmission(db) {
+  await db.exec("update mintea_deploy.backend set contract = '20261227110000', revision = 'previous-revision'");
+  await db.exec(pilotAdmission);
+}
+
+test('pilot migrations require their predecessors and keep policy and receipts private', () => scenario(async (db) => {
+  await assert.rejects(db.exec('begin;\n' + pilotBudget + '\ncommit;'), /previous Mintea backend contract/);
+  await db.exec('rollback');
+  assert.deepEqual(await rows(db, "select to_regnamespace('mintea_plaid_pilot') as schema"), [{ schema: null }]);
+  await applyPilotBudget(db);
+  assert.deepEqual(await rows(db, 'select contract from mintea_deploy.backend'), [{ contract: '20261227080000' }]);
+  assert.equal(await claimPilotLink(db), false);
+  assert.equal((await claimPilotExchange(db, 'a'.repeat(64))).phase, 'paused');
+  assert.equal(await spent(db), 0);
+
+  await setPilotPolicy(db, 3, 3);
+  assert.equal(await claimPilotLink(db), true);
+  await assert.rejects(db.exec('begin;\n' + pilotAdmission + '\ncommit;'), /previous Mintea backend contract/);
+  await db.exec('rollback');
+  await applyPilotAdmission(db);
+  assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend'),
+    [{ contract: '20261227120000', revision: null }]);
+  assert.equal(await spent(db), 1);
+  assert.equal(await claimPilotLink(db), true);
+  assert.equal(await claimPilotLink(db), false);
+  assert.equal(await spent(db), 2);
+  assert.equal((await claimPilotExchange(db, 'a'.repeat(64))).phase, 'exchange');
+  assert.equal(await spent(db), 3);
+  assert.deepEqual(await rows(db, 'select action from mintea_plaid_pilot.receipts order by id'),
+    [{ action: 'link' }, { action: 'link' }, { action: 'exchange' }]);
+
+  for (const role of ['anon', 'authenticated', 'service_role']) {
+    assert.deepEqual(await rows(db, `select
+      has_schema_privilege($1, 'mintea_plaid_pilot', 'USAGE, CREATE') as private_schema,
+      has_table_privilege($1, 'mintea_plaid_pilot.receipts', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') as receipts,
+      has_table_privilege($1, 'mintea_plaid_pilot.policy', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') as policy,
+      has_function_privilege($1, 'mintea_plaid_pilot.reserve(uuid,uuid,text)', 'EXECUTE') as direct_reserve,
+      has_function_privilege($1, 'public.claim_plaid_pilot_link(uuid,uuid,uuid,text)', 'EXECUTE') as link,
+      has_function_privilege($1, 'public.claim_plaid_pilot_exchange(uuid,uuid,text,text,uuid,text)', 'EXECUTE') as exchange`, [role]),
+    [{ private_schema: false, receipts: false, policy: false, direct_reserve: false,
+      link: role === 'service_role', exchange: role === 'service_role' }]);
+  }
+}));
+
+test('only exchange can use the last household or pilot unit and rotating pilots preserves spend', () => scenario(async (db) => {
+  await applyPilotBudget(db);
+  await applyPilotAdmission(db);
+  await setPilotPolicy(db, 2, 2);
+  const fingerprint = 'a'.repeat(64);
+  const otherReader = [member, household, 'production', unrelatedLogin, 'aal1'];
+  assert.equal(await claimPilotLink(db, otherReader), false);
+  assert.equal(await claimPilotLink(db, [owner, household, 'production', unrelatedLogin, 'aal2']), false);
+  assert.equal(await claimPilotLink(db, [owner, anotherHome, 'production', login, 'aal2']), false);
+  assert.equal((await claimPilotExchange(db, fingerprint, otherReader)).phase, 'paused');
+  assert.deepEqual(await start(db, fingerprint, live), [{ phase: 'fresh', claim_id: null }]);
+  assert.deepEqual(await receipt(db, fingerprint), []);
+
+  await setPilotPolicy(db, 2, 1);
+  assert.equal(await claimPilotLink(db), false);
+  assert.equal(await spent(db), 0);
+  assert.equal((await claimPilotExchange(db, fingerprint)).phase, 'exchange');
+  assert.equal(await spent(db), 1);
+  assert.equal(await claimPilotLink(db), false);
+  assert.equal((await claimPilotExchange(db, 'b'.repeat(64))).phase, 'paused');
+  await db.exec('update mintea_plaid_pilot.policy set enabled = false');
+  await setPilotPolicy(db, 2, 1);
+  assert.equal(await claimPilotLink(db), false);
+
+  await rows(db, 'update profiles set household_id = $2 where id = $1', [member, anotherHome]);
+  await rows(db, 'insert into household_members (user_id, household_id) values ($1,$2)', [member, anotherHome]);
+  const moved = [member, anotherHome, 'production', unrelatedLogin, 'aal1'];
+  await setPilotPolicy(db, 2, 2, moved);
+  assert.equal(await claimPilotLink(db, moved), false);
+  assert.equal(await spent(db), 1);
+  assert.equal((await claimPilotExchange(db, 'c'.repeat(64), moved)).phase, 'exchange');
+  assert.equal(await claimPilotLink(db, moved), false);
+  assert.equal(await spent(db), 2);
+  assert.deepEqual(await rows(db, 'select household_id from mintea_plaid_pilot.receipts order by id'),
+    [{ household_id: household }, { household_id: anotherHome }]);
+}));
+
+test('ambiguous exchanges keep their debit and saved recovery, removal, and Sandbox work at the cap', () => scenario(async (db) => {
+  await applyPilotBudget(db);
+  await applyPilotAdmission(db);
+  await setPilotPolicy(db, 2, 2);
+  const uncertain = 'a'.repeat(64);
+  const saved = 'b'.repeat(64);
+  const insertRejected = 'd'.repeat(64);
+  await db.exec(`alter table plaid_exchange_requests add constraint fixture_reject_insert
+    check (token_fingerprint <> '${insertRejected}')`);
+  await assert.rejects(claimPilotExchange(db, insertRejected), /fixture_reject_insert/);
+  assert.equal(await spent(db), 0);
+  await db.exec('set role service_role');
+  assert.equal((await claimPilotExchange(db, uncertain)).phase, 'exchange');
+  await db.exec('reset role');
+  // A committed claim reply may be lost. Neither a same-token retry nor the
+  // lease expiry grants another dispatch or returns the budget unit.
+  assert.equal((await claimPilotExchange(db, uncertain)).phase, 'busy');
+  await expire(db, uncertain);
+  assert.equal((await claimPilotExchange(db, uncertain)).phase, 'review');
+  assert.equal(await spent(db), 1);
+  const admitted = await claimPilotExchange(db, saved);
+  assert.equal(admitted.phase, 'exchange');
+  assert.deepEqual(await stage(db, saved, admitted.claim_id, 'budgeted-fixture-item', 'synthetic-provider-grant'), [{ staged: true }]);
+  assert.equal(await claimPilotLink(db), false);
+  await db.exec('update mintea_plaid_pilot.policy set enabled = false');
+  assert.deepEqual(await start(db, saved, live), [{ phase: 'resume', claim_id: admitted.claim_id }]);
+  assert.deepEqual(await claimPilotExchange(db, saved), { phase: 'resume', claim_id: admitted.claim_id });
+  const [item] = await attach(db, saved, admitted.claim_id, live);
+  assert.equal(item.phase, 'saved');
+  await rows(db, 'delete from plaid_items where id = $1', [item.saved_item_id]);
+  await setPilotPolicy(db, 2, 2);
+  assert.equal(await claimPilotLink(db), false);
+  assert.equal(await spent(db), 2);
+
+  await rows(db, "update households set plaid_environment = 'sandbox' where id = $1", [household]);
+  const sandbox = 'c'.repeat(64);
+  assert.equal(await claimPilotExchange(db, sandbox, scope), undefined);
+  assert.equal((await start(db, sandbox))[0].phase, 'exchange');
+  assert.equal(await spent(db), 2);
 }));

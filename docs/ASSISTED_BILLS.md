@@ -17,6 +17,14 @@ provide directly to the biller and include a checklist for saving written
 confirmation or quotes privately. Use the provider or app store on your
 receipt and confirm changes directly with them.
 
+Search **Disney Bundle** and choose Hulu or Disney+ according to the
+biller on your receipt. Subscriptions bought through an app store or
+TV platform may have separate instructions. The directory includes
+guides for Paramount+, YouTube TV, Fubo, SiriusXM, Adobe, Microsoft 365,
+Google One and The New York Times. CenturyLink has both cancellation and
+billing guides. Astound Broadband has a billing guide. Opening a guide
+leaves your subscription in place.
+
 When the biller confirms a cancellation, record the effective date in
 **Cancellation options**. For a separate last payment due on or after
 that date, choose **Review final charge**. Check for an existing bill
@@ -55,6 +63,15 @@ open the file can read it. The destination calendar controls visibility
 and reminders after import. Mintea creates the file on your device and
 keeps the check-in outside the bill and request records.
 
+## Check the rate you agreed with your provider
+
+If you arranged the change yourself, open the linked private subscription
+in **Subscriptions → Review**. Choose **Track a confirmed rate** after the
+provider agrees. Save the price and first charge date. When the payment
+posts, compare it with the bill and confirm the correct debit. The
+[rate review](roadmap/P4-recurring-bills.md#track-a-confirmed-rate) keeps
+the original schedule and shows a difference only for a comparable charge.
+
 ## Check and track concierge requests
 
 Contact the provider directly for cancellation or a written quote. If you
@@ -77,21 +94,22 @@ The concierge works through the provider’s verified billing channel. In a prov
 
 When a private request needs attention, Bills shows **Review bill requests**.
 Open it to see requests with a reply, paused service, permission that
-has ended, or a confirmed cancellation whose Mintea subscription is still
-scheduled to renew. The button shows no provider, amount or case count. The list
+has ended, or a confirmed cancellation or accepted offer whose original
+Mintea schedule still needs review. The button shows no provider, amount or case count. The list
 checks older pages until it finds a match. If the check stops, use **Load
 older requests** to continue. **Show all requests** brings back the full
 history and both templates. A plain **Bill requests** button is also
 available when the automatic check cannot confirm the status.
 
-Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Recording an outcome closes the request. For a cancellation, reopen the closed request in **Bill requests needing review** and choose **Review Mintea subscription schedule**. Check the provider’s effective date and confirm it in the schedule before Mintea changes any future renewals. If Mintea can’t verify the schedule, use **Check tracked schedules**.
+Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Recording an outcome closes the request. For a cancellation, reopen the closed request in **Bill requests needing review** and choose **Review Mintea subscription schedule**. Check the provider’s effective date and confirm it in the schedule before Mintea changes any future renewals. Use **Check tracked schedules** to refresh the schedule. Clearing a cancellation in Subscriptions resumes the schedule and keeps the old confirmation in history.
 
-For an accepted offer, open the closed request and choose **Review accepted
+For an accepted offer, open the closed request in **Bill requests needing review** and choose **Review accepted
 offer**. Compare the current amount, currency and frequency with the quote.
 The acceptance date records when you agreed with the provider. Verify the
-first charge separately. A currency mismatch keeps the quote and schedule
-visible for comparison and directs you back to Manage. If the schedule changes
-during review, reopen the request and check the latest terms before editing.
+first charge separately. Mintea links a provider outcome to the exact schedule
+authorized when the request was sent. A changed schedule or unavailable
+account leaves the outcome in private history. To make further changes,
+open the current schedule in Bills and verify it against the provider’s terms.
 
 For a supported ongoing offer for the same service, **Compare first-year
 costs** opens an estimate with the quoted monthly prices, promotion and setup
@@ -242,6 +260,18 @@ If a shift or case update may have reached the server, check the fresh
 queue. **Check desk status** reads the queue without repeating the action.
 Confirm which sign-in holds the shift before starting another one.
 
+A published offer, limitation or cancellation guide leaves your assignments.
+If the reply is lost, Mintea checks the original publication against the
+current result. **Check publication** repeats only this read. A connection
+error or a first check that finds no result keeps the check available
+while your verified session is active. **Stop checking** leaves the
+publication unchanged and dismisses this lookup. A late response cannot
+reopen it. The desk never restores a draft once its assignment has changed.
+Only the exact publication under current permission confirms success.
+If the owner closed the request, staff access ended or the authorization
+changed, leave the result unconfirmed. Avoid calling the provider again
+based on a missing reply.
+
 **Retry same action** appears only while the same case revision is still
 eligible. Review the provider, action and any offer terms first. A retry
 uses the original request ID and details. **Continue without retrying**
@@ -259,6 +289,7 @@ Use the signed-in Supabase client from a session with a current `aal2` JWT and m
 | `assisted_bill_staff_prepare_contact(p_case_id uuid, p_revision integer, p_reference text)` | Rechecks the current assigned concierge, active shift, exact case revision, scope, lease and reference. Returns a contact review bound to the earliest scope deadline or five minutes. |
 | `assisted_bill_staff_shift(p_on_duty boolean)` | Starts or renews a shift from the current verified session. Only that session can end the active shift. Returns the UTC shift end, or null when off duty. A stale attempt to end another session’s active shift returns `40001`. |
 | `assisted_bill_staff_queue()` | Returns `{available_until, intake_enabled, queue, assigned}`. Off-shift or paused desk sessions have empty case lists. |
+| `assisted_bill_staff_published(p_case_id uuid, p_revision integer, p_request_id uuid, p_action text, p_result jsonb)` | Returns only whether this on-duty operator published the exact result on the reviewed assignment. The case must still be ready under current consent. |
 | `assisted_bill_staff_case(p_case_id uuid, p_revision integer, p_request_id uuid, p_action text, p_result jsonb default null)` | Makes a revision-checked transition and returns the case ID. Reuse the request ID and exact arguments after an uncertain response. Refresh the desk after stale, reassigned, or revoked responses. |
 
 Case rows expose case ID, revision, kind, provider public name/market/channel/URL, the separate handoff reference, currency, queue status, creation and expiry timestamps, assignment expiry, and whether the current assignee has recorded provider contact on this assignment. The queue may contain a case in `working` state if its prior assignment can be reclaimed. Earlier contact records stay in owner history. Case records are projected explicitly. Owner names, ledger and account identifiers, schedule names, personal contact information, and the owner’s comparison baseline are outside the desk response.

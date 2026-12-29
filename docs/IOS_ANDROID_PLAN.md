@@ -1,14 +1,58 @@
 # Mintea on iOS and Android
 
-Updated December 26, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 27, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
+
+Local iOS and Android release builds kept device plans private when switching
+readers. A lost account deletion reply paused device saving across a cold
+launch. Pending, malformed and failed status checks kept it paused. Both
+clients resumed saving after verification without repeating the deletion.
+These checks used a simulator, an emulator and fictional accounts.
+[Recovery test](PRODUCT_REVIEW.md#session-search-device-storage-and-monthly-plans)
+
+A local Android 16 Release test exercised both native email returns against
+a disposable GoTrue and PostgREST installation. With the app stopped, the
+OS opened the signup link and the app exchanged the one-time code with
+PKCE. Profile signed out through the local auth service. With Mintea open,
+a reset link reached the new-password form with both fields blank. The
+test used a local mail capture and finished before changing a password.
+Verify hosted email and the exact store-signed builds separately.
+[Return rules](RELEASE.md#auth-return-allowlist)
+
+Component tests for both platforms open a reset link while Mintea restores
+a saved sign-in. The reset can finish for that same login, including after
+a credential refresh. Switching accounts retires the earlier return.
+
+The optional [Wallet selection review](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
+is limited to eligible iPhones running iOS 18 or later. The picker is
+off by default. Signed device validation remains open. The simulator,
+Android and web continue to offer the monthly statement file.
 
 Both clients come from [one Expo Router project](../apps/mintea/app.json).
 Expo SDK 57, React Native 0.86 and React 19 share the ledger, planning,
 reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
+
+### Starting without a bank connection
+
+On December 27 two local Release builds exercised free setup with fictional
+households. The iPhone 17e simulator on iOS 27 at `f678f615` and the Android
+API 36 ARM64 emulator at `bf9ad988` exposed account setup and statement import
+without a bank login. Each checked unsaved edits, creation and reuse of a
+[private manual rule](roadmap/P1-smart-transactions.md#free-rules-for-manual-accounts),
+sign-out, switching to another household and a cold start. The second
+household saw none of the first household's activity. The tests used local
+services and no billing account.
+
+These builds predate the final rule and balance changes and the new pricing
+answers in Help. Repeat the [free feature comparison](roadmap/P14-pricing.md#competitive-check)
+on the intended release. Include statement posting, a category override,
+sharing a household, exporting and checking privacy after switching users.
+Store signing and physical device checks remain separate.
+
+### Earlier mobile verification
 
 At `16911846`, local iOS simulator and Android ARM64 Release builds
 passed signature and loopback configuration checks. Both clients opened
@@ -20,10 +64,46 @@ found three prices. The ARM64 APK also passed 16 KiB ELF alignment
 checks on all 27 bundled libraries and Android's 16 KiB ZIP alignment
 check. Store upload files require separate signing and verification.
 
-On December 26, the three native signup and recovery rules were prepared
-for Supabase. Saving them and checking the returns from a signed client
-remain open. Keep provider sign-in and verified email changes off on
-native until their separate return paths are ready.
+At `074ba64f`, Release builds on the iPhone 17e simulator (iOS 27) and
+Pixel 8 ARM64 emulator (Android 16, API 36) read the same three prices
+with the local API unavailable. Each handled a lost upload response
+without attaching a second copy. The reader approved, withdrew and
+reapproved a $0.83 adjustment. Each database kept one attachment and
+two allocations totaling $11.32.
+[Receipt evidence](PRODUCT_REVIEW.md#current-release-candidate)
+
+The iPhone 17e simulator at `077856b5` read three prices on a new
+receipt and again after reopening it in the gallery. Both scans worked
+with the local backend unavailable. Retrying the interrupted save kept
+one attachment. The test began each scan with verified account access.
+A longer outage can hide the account at the next access check.
+[Receipt evidence](PRODUCT_REVIEW.md#current-release-candidate)
+
+The Android manifest declares camera hardware and autofocus optional.
+Check the merged manifest and Play device catalog before publication.
+Keep the system picker and manual entry available on devices without
+a camera. [Store build checks](STORE_BUILDS.md#verify-before-upload)
+
+The updated clients use two-slash redirects for signup, confirmation
+resend and both password reset flows. On December 26, the three
+[native Supabase rules](RELEASE.md#auth-return-allowlist) were verified
+after saving on the hosted project. The local Auth rehearsal used the
+real client code and simulated link delivery. Check dispatch on signed
+builds and verify the destination of each hosted email before distribution.
+Keep native provider sign-in and email changes off until their separate
+return paths are ready.
+
+On December 27, Expo Production had six verified project settings.
+The project ID, publisher, support address, site origin, Supabase URL and
+public client key each appeared once after reloading. The public values
+passed the local target checks. Signing and distribution remain separate.
+No store package was uploaded during setup. Apple showed a processing
+notice after submission. Its dashboard later offered enrollment again.
+Verify the original application before resubmitting. Google
+received the organization certificate and saved the Trader declaration.
+Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
+Google is reviewing the representative's identity. Phone verification
+and app creation were still locked at the latest check.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
@@ -51,10 +131,35 @@ signature and permission checks. The emulator kept the first session
 after Back and Cancel, opened only the second household after switching
 and restarted signed out after logout. Both apps used fictional data.
 
-Store signing, enrollment,
-hosted release validation and hardware verification remain open.
+On December 27 the iPhone 17e simulator and Android API 36 emulator
+passed a [private plan and deletion test](PRODUCT_REVIEW.md#current-release-candidate).
+Both kept local saving paused after a lost deletion response, including
+after restarting. Only a confirmed recovery allowed saving again. Android
+used a test-only loopback exception for the fictional service.
+
+Store signing, enrollment, hosted release validation and hardware
+verification remain open.
 
 ### Daily tasks to verify on both platforms
+
+- Review account deletion with a fictional account. Change **Remove
+  device copies first** after typing the confirmation. Only one deletion
+  action should be visible and it should require a new confirmation.
+  Try a locked device store, a failed review after cleanup and a lost
+  server response. Verify that local cleanup and account deletion have
+  separate results. On a second login, check that old controls cannot
+  change the new reader's plans or sign them out.
+  After removing copies first, close the app while waiting for the
+  reply. Restart, sign in as the original reader and confirm that new
+  device saves are still paused. Try an incomplete or failed status check,
+  a deletion in progress and an unreadable secure store. The pause should
+  survive each one. Retry deliberately after the server confirms there
+  is no active deletion. Check that the last Family owner can save plans
+  again even when that role still prevents account deletion.
+  Hold a request before it reaches the server. After a successful recovery,
+  release the original request and verify it cannot start. Try the same
+  steps with an older server. The client must keep saving paused when the
+  server cannot confirm that the earlier request has expired.
 
 - Tap the Overview balance plot, then use **Explore chart** with a screen
   reader. Check a day with a recorded value and one that carries a balance
@@ -610,7 +715,8 @@ navigation and real hosted returns for the device review.
   selection without uploading it. Reading a saved picture reuses the
   downloaded file. Android uses bundled offline English recognition. The
   emulator split one $11.32 purchase from a saved PNG and retained one
-  attachment. Repeat on iOS. Check the Play artifact for the model, libraries,
+  attachment. The iOS simulator reopened and read the saved image. Applying
+  the split on iOS still needs verification. Check the Play artifact for the model, libraries,
   permissions and declarations. [Android receipts](ANDROID_RECEIPTS.md)
 - **Review files.** Import positions from a holdings CSV into one
   investment account. Check the column mapping, invalid rows, duplicates
@@ -746,6 +852,7 @@ when changing SDK dependencies.
 | Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Repeat for a planned contribution and confirm the next due date stays the same. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
 | Activity and navigation | Open account Activity from Accounts and keep its search separate from the main Activity filters. Return from Settings to the prior tab. Record two same-day purchases, split the older one and check that it stays below the newer one. |
 | Credit center | Add a manual score and confirm a bureau review date. Check score age, edit and clear the date, compare the separate JSON export and switch accounts. Return from an official resource link to the same workspace. Review a future check-in and dismiss the share sheet. Open a saved file in a test calendar and verify a single all-day Personal check-in with no credit or account details. |
+| Final bill | Record a cancellation, save a final charge and reopen the cancellation. **Review final charge** should open the saved bill. Close a pending check or switch accounts and verify no late editor opens. |
 | Bill request files | Review both request templates. Confirm each plain-text file opens in a receiving app, then test cancellation and account switching during preparation. Check that Mintea made no provider contact or schedule changes. |
 | Apple Card file | Use a fictional Wallet CSV with a purchase, refund and payment. Check the clearing dates, totals and privacy message. Confirm the payment stays out of income without a linked withdrawal and the refund reduces spending. Only an owned USD credit card should appear. Review a repeat file and verify that unchanged rows do not post again without a fresh decision. |
 | SimpleFIN test | With the default build, check saved status and Forget without setup or preview. With `MINTEA_NATIVE_SIMPLEFIN=true` and approved server access, check the hourly preview, an interrupted setup and provider revocation. Background the app during review and verify the preview clears. A statement row needs explicit approval to reach Activity. |

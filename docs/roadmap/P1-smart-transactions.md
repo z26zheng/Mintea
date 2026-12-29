@@ -43,6 +43,17 @@ the original purchase ID and then the displayed row ID. Allocations stay
 with their purchase when it is split between page requests. The next page
 uses the last date, full recorded timestamp, purchase ID and row ID.
 Preserve the fractional seconds from the server.
+
+On web, activate **Load more** with the keyboard to move focus to the
+first newly loaded transaction. The list may need to scroll before that
+row appears. For 125 matching entries, two requests should focus entries
+51 and 101. Tab should then reach entry 102. If the last request finds
+no more transactions, focus moves to the end of the list. If the request
+fails, the same control offers a retry. Moving elsewhere while waiting keeps
+focus there. The search field and Clear button have separate focus outlines.
+On very short screens, **Show results** stays in the web tab order even
+after leaving an empty search. Dates scroll with the purchases until
+there is enough room to pin one without covering the first entry.
 [Release checks](../RELEASE.md#rehearsal-and-verification)
 
 From **Accounts**, open the account and select **Activity** to look through
@@ -316,14 +327,24 @@ should return $280 for the original’s tag and the plants category. Use
 Posted and Pending totals by currency and check that a paged day has
 finished loading before reading its total.
 
-On an eligible private account, three consistent manual corrections on
+### Review a suggested category
+
+On a private Plaid account you own, three consistent manual corrections on
 distinct dates can suggest a category for another posted purchase. The
 merchant, normalized bank text and currency must match. The lookback is
-120 days, including recent evidence within 45 days. A conflicting choice,
-existing matching category rule, hidden account or stale revision can
-withhold the suggestion. **Use suggestion** updates the editor draft.
-Save rechecks the evidence. Accepted suggestions never count as new
-corrections. Deploy `20261221012400` before using this editor.
+120 days and includes at least one recent correction within 45 days.
+A conflicting choice, matching category rule or hidden account can
+withhold the suggestion. File imports and manual entries remain eligible
+for ordinary category edits.
+
+**Use suggested category** changes the draft. **Save** checks the account,
+who can see it, the exact purchases behind the suggestion, and the
+category and group. If one correction changes while the count stays the
+same, choose a category again. The editor keeps unrelated changes.
+Accepting a suggestion or undoing it never counts as another correction.
+The [review check](../../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql)
+preserves the earlier editor interface. Until deployment the new editor
+offers manual category selection without learned suggestions.
 
 ### Purchases above the earlier high
 
@@ -422,6 +443,45 @@ populated household in the migration rehearsal.
 
 ## Product requirements: Smart transaction workflow
 
+### Free rules for manual accounts
+
+Save a posted purchase or deposit in your private manual bank or card
+account. Open it in Activity and select **Set up a rule**. Review the
+original description, account, direction and currency. Keep the saved
+merchant or category, choose one existing tag or flag the transaction for
+review. Select **Create rule**. No bank login is required.
+
+Rules fill missing details on future entries and new rows approved from
+CSV, OFX, QFX, CAMT and supported Apple Card files. A category or tag
+you choose takes priority. The description must match after normalizing
+case and spacing. Transfers, including marked CSV rows and Apple Card
+payments, hidden activity, pending entries, splits, linked feeds
+and SimpleFIN posting are excluded. New file imports retain the source
+transfer marker so these rows cannot be used to create a rule later.
+Older imports did not keep this marker. Check the original statement
+before creating rules from them. Existing entries keep their classifications,
+including after a retry.
+
+For a one-time exception, select **Skip saved rules for this entry** when
+recording a purchase, deposit or refund in a private manual bank or card
+account you own. Your own category, tags and other details stay as entered.
+The next matching entry still uses the saved rule. Changing accounts or
+choosing Transfer clears the exception. A retry keeps the original choice.
+Older servers reject the exception and leave the draft for review. This
+control applies only to individual manual entries.
+
+**Manage saved rule** opens Transaction rules. Adjust conditions, change a tag,
+pause, resume or delete. Amount limits on manual rules always use the account
+currency. Linked accounts still support foreign-currency conditions.
+If the save reply is missing, check Transaction
+rules before retrying. If an earlier rule uses this description on the
+account, manage it there before creating a rule for manual entries and
+file imports. Sharing the account pauses matching while it is
+shared. The owner retains the rule and other household members cannot see
+or edit it. Already applied details follow their transaction’s visibility.
+Accounts with saved rules do not qualify for 30-day removal recovery.
+[Database changes](../../supabase/migrations/20261227090000_manual_account_rules.sql)
+
 ### First vertical slice: merchant cleanup rules — shipped
 
 The first P1 slice makes a repeated transaction correction reusable without
@@ -469,6 +529,8 @@ or flag them for review. In rule settings, **Flag matches for review** can
 also accompany a merchant, category, or tag action. The flag keeps a matching
 transaction in Needs review when it posts, unless someone already made an
 explicit review choice. Rules do not re-flag a posted transaction on a bank retry.
+Each rule switch is named for its bank description and account. The switch
+keeps that name when it is turned on or off and announces its current state.
 
 Review past matches to see how many transactions would change and the actions
 for the most recent examples. Select a shorter date range when more than 250
@@ -494,7 +556,9 @@ Users can:
 
 - **Shipped** — create, rename, recolour, and delete tags from Settings → Tags,
   with usage counts and a delete confirmation that names how many transactions
-  are affected and states that the transactions themselves are kept
+  are affected and states that the transactions themselves are kept. Colour
+  choices have names, the editor displays the selected colour's name, and
+  the web arrow keys select a different colour.
 - **Shipped** — create a tag inline while assigning one, so tagging does not
   require a detour into Settings first
 - **Shipped** — assign and unassign tags on a transaction
@@ -617,9 +681,14 @@ without changing those rows a second time.
 ### Categorize a receipt
 
 For a posted purchase without a split, open **Actions → Calculate from
-receipt**. Enter a price and category for each item. Review the difference
-from the posted amount before saving. The calculator distributes a shared
-charge or discount by price and rounds the results to exact cents. The
+receipt**. Enter a price and category for each item. The subtotal includes
+valid prices. Check **Difference to allocate** against the original receipt.
+If there is a difference, correct missing items first. To share an actual
+charge or discount by price, choose **Review allocation**, check the category
+totals and select **Apply proportional adjustment**. This confirmation is
+required each time the review opens with a difference. When the prices match
+the purchase total, go straight to **Save split**. The calculator rounds
+the allocations to exact cents. The
 ledger saves split totals by category. Individual item prices stay in the
 draft. This path requires no receipt upload, scan or outside service.
 

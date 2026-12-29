@@ -1,5 +1,7 @@
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import type { CsvAmountFormat, CsvNumberChoice } from '@mintea/core';
+
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 
 export function CsvNumberFormat({ sample, selected, disabled, onChange }: {
   sample: CsvNumberChoice;
@@ -17,12 +19,15 @@ export function CsvNumberFormat({ sample, selected, disabled, onChange }: {
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         This is the {sample.field} on line {sample.line}. Choose one format for the whole file.
       </Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel="CSV number format" className="flex-row flex-wrap gap-2">
-        {options.map(({ key, label, example, value }) => {
+      <View accessibilityRole="radiogroup" accessibilityLabel="CSV number format" className="flex-row flex-wrap gap-2"
+        {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+        {options.map(({ key, label, example, value }, index) => {
           const checked = selected === key;
           return (
             <Pressable key={key} accessibilityRole="radio" accessibilityState={{ checked, disabled }}
-              aria-checked={checked} disabled={disabled} onPress={() => onChange(key)}
+              aria-checked={checked} disabled={disabled}
+              tabIndex={Platform.OS === 'web' ? (!disabled && (checked || (!selected && index === 0)) ? 0 : -1) : undefined}
+              onPress={() => onChange(key)}
               className={'min-h-12 min-w-[160px] flex-1 gap-1 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ' +
                 (checked ? 'border-mint-600 bg-mint-50 dark:border-mint-400 dark:bg-mint-950' : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800')}>
               <View className="flex-row flex-wrap items-center justify-between gap-1">

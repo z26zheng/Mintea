@@ -62,8 +62,8 @@ function VerificationSession() {
   }
   if (mfaStatus === 'unavailable') {
     return (
-      <AuthFrame title="Check your sign-in" glyph="lock-closed-outline"
-        description="Mintea could not confirm whether this session needs a second step.">
+      <AuthFrame title="Sign-in paused" glyph="lock-closed-outline"
+        description="Mintea couldn’t check whether you need a verification code. Try again or sign out to use another account.">
         <AuthButton label="Try again" disabled={cancelling} onPress={() => { if (!action.current) recheckMfa(); }} />
         <AuthenticatorHelp disabled={cancelling} />
         <CancelVerification invite={reviewFamily ? null : invite} reviewFamily={reviewFamily} {...cancellation} />
@@ -159,7 +159,7 @@ function AuthenticatorChallenge({ invite, reviewFamily, ...cancellation }: Cance
   }
 
   return (
-    <AuthFrame title="Verify your sign-in" glyph="shield-checkmark-outline"
+    <AuthFrame title="Verify sign-in" glyph="shield-checkmark-outline"
       description="Enter the current six-digit code from your authenticator app.">
       {loadError ? (
         <>

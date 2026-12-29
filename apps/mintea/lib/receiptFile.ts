@@ -33,6 +33,7 @@ const cameraReturnTimeoutMs = 3_000;
 const receiptPreparationTimeoutMs = 30_000;
 const receiptThumbnailTimeoutMs = 2_000;
 const pendingPickers = new Set<'file' | 'photo'>();
+let thumbnailPending = false;
 
 async function withNativePicker<T>(kind: 'file' | 'photo', pick: (release: () => void) => Promise<T>) {
   if (pendingPickers.has(kind)) {
@@ -118,11 +119,19 @@ async function preparePhoto(asset: ImagePicker.ImagePickerAsset, signal: AbortSi
 
     // The receipt is ready. Let the optional thumbnail use its own deadline.
     finishPreparation();
+    if (thumbnailPending) return signal.aborted ? null : picked;
     const thumbnailSource = image;
-    image = undefined; // The preview operation owns this reference until its native work has finished.
-    const preview = await withRequestDeadline((previewSignal) =>
-      thumbnail(thumbnailSource, () => signal.aborted || previewSignal.aborted).finally(() => thumbnailSource.release()),
-      'The receipt preview took too long.', receiptThumbnailTimeoutMs).catch(() => undefined);
+    const preview = await withRequestDeadline(async (previewSignal) => {
+      // A deadline can end the UI wait while native code still owns the
+      // decoded image. Only that operation can release the preview slot.
+      thumbnailPending = true;
+      image = undefined;
+      try {
+        return await thumbnail(thumbnailSource, () => signal.aborted || previewSignal.aborted);
+      } finally {
+        try { thumbnailSource.release(); } finally { thumbnailPending = false; }
+      }
+    }, 'The receipt preview took too long.', receiptThumbnailTimeoutMs).catch(() => undefined);
     return signal.aborted ? null : { ...picked, thumbnail: preview };
   } finally {
     if (rendered) discardPickerCopy(rendered);
@@ -172,8 +181,14 @@ async function pickReceipt(source: ReceiptSource, cameraRequestState: () => Came
       return readReceipt(copy, asset.name, asset.mimeType, signal).finally(finishPreparation);
     }));
   }
-  const result = await withNativePicker('photo', () =>
-    launchPhotoPicker(source, () => signal.aborted ? 'canceled' : cameraRequestState()));
+  // Keep the slot through rendering, encoding and cleanup even after
+  // cancellation. The independent Files picker remains available.
+  return withNativePicker('photo', () => pickPhoto(source, cameraRequestState, signal, startPreparation));
+}
+
+async function pickPhoto(source: 'camera' | 'photos', cameraRequestState: () => CameraRequestState,
+  signal: AbortSignal, startPreparation: () => () => void): Promise<PickedReceiptFile | null> {
+  const result = await launchPhotoPicker(source, () => signal.aborted ? 'canceled' : cameraRequestState());
   if (!result || result.canceled) return null;
   try {
     if (signal.aborted) return null;

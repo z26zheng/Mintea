@@ -45,7 +45,7 @@ function groupedAmount(amount: string) {
 
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
-  openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
+  openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false, includesBankBalances = false,
   noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false, revealChart, summaryLayout = false, wideLayout = false,
 }: {
   data?: FinancialSeriesPoint[];
@@ -69,6 +69,7 @@ export function TrendPanel({
   onDisplay?: (display: TrendDisplay) => void;
   historyScope?: ReturnType<typeof overviewHistoryScope>;
   balancesStale?: boolean;
+  includesBankBalances?: boolean;
   allowPreview?: boolean;
   revealChart?: (toggle: View, plot: View, current: () => boolean) => void;
   summaryLayout?: boolean;
@@ -161,17 +162,18 @@ export function TrendPanel({
     singleObservation.coverage.recordedAccounts === singleObservation.coverage.eligibleAccounts ? singleObservation : null;
   const partialSingleBalance = singleObservation && partialCoverage &&
     singleObservation.coverage.recordedAccounts === singleObservation.coverage.coveredAccounts ? singleObservation : null;
+  const separateCurrentNetWorth = metric === 'netWorth' && summary && !balancesStale && !startingHistory && !partialSingleBalance &&
+    (error || total === null || partialCoverage || summary.netCents !== total) ? summary : null;
   const compactBalance = startingHistory || singleBalance !== null || partialSingleBalance !== null;
   const duplicateTotals = singleBalance && summary?.netCents === singleBalance.cents &&
     summary.assetsCents === singleBalance.cents && summary.liabilitiesCents === 0;
   const accountTotals = startingHistory || duplicateTotals ? null : summary;
-  const showCurrentTotals = Boolean(partialCoverage || singleBalance);
+  const showCurrentTotals = Boolean(partialCoverage || singleBalance || (separateCurrentNetWorth && total !== null));
   const motionAllowed = useMotionAllowed(historyScope !== undefined);
   const scope = useMemo(() => JSON.stringify([historyScope, currency]), [currency, historyScope]);
   const [expandedScope, setExpandedScope] = useState<string | null>(null);
   const toggle = useRef<View>(null);
-  const dateAxis = useRef<View>(null);
-  const revealRequested = useRef<string | null>(null);
+  const revealRequested = useRef<{ scope: string; view: string; opener?: View } | null>(null);
   const chartId = useId();
   // Keep the full explanation when history and current balances disagree,
   // or when a change in coverage would make a short comparison misleading.
@@ -189,19 +191,21 @@ export function TrendPanel({
   const canTransition = canRequestTransition && !preview && !noBalanceScope && !outOfRange && !singleBalance && !partialSingleBalance;
   const openPreview = () => {
     if (canRequestTransition) pendingTransition.current = { scope, view };
-    revealRequested.current = revealChart ? scope : null;
+    revealRequested.current = revealChart ? { scope, view } : null;
     setExpandedScope(scope);
   };
-  useLayoutEffect(() => {
+  const revealAxis = useCallback((axis: View) => {
     const requested = revealRequested.current;
     revealRequested.current = null;
-    if (!revealChart || !canPreview || preview || requested !== scope) return;
+    if (!revealChart || !requested || requested.scope !== scope || requested.view !== view || preview ||
+      (!requested.opener && !canPreview)) return;
     let live = true;
     const frame = requestAnimationFrame(() => {
-      const control = toggle.current;
-      const plot = dateAxis.current;
-      if (control && plot) revealChart(control, plot, () =>
-        live && toggle.current === control && dateAxis.current === plot);
+      const control = requested.opener ?? toggle.current;
+      const current = () => live && (Platform.OS !== 'web' || !document.hidden) && (requested.opener
+        ? Platform.OS !== 'web' || document.activeElement === (control as unknown as HTMLElement)
+        : toggle.current === control);
+      if (control && current()) revealChart(control, axis, current);
     });
     return () => { live = false; cancelAnimationFrame(frame); };
   }, [canPreview, preview, revealChart, scope, view]);
@@ -216,11 +220,16 @@ export function TrendPanel({
     return true;
   }, [scope, view]);
   useLayoutEffect(() => {
+    const reveal = revealRequested.current;
+    if (reveal && (!revealChart || preview || reveal.scope !== scope || reveal.view !== view ||
+        error || balancesStale || total === null || !series.length)) {
+      revealRequested.current = null;
+    }
     const pending = pendingTransition.current;
     if (pending && (!canTransition || pending.scope !== scope || pending.view !== view || (data !== undefined && series.length < 2))) {
       pendingTransition.current = null;
     }
-  }, [canTransition, data, scope, series.length, view]);
+  }, [balancesStale, canTransition, data, error, preview, revealChart, scope, series.length, total, view]);
   const start = first?.date;
   const change = balanceEndpoints?.hasUnverified ? null : balance.change;
   const up = (change?.changeCents ?? 0) > 0;
@@ -231,7 +240,7 @@ export function TrendPanel({
     ? formatShortDate(latest.date) : `${formatShortDate(latest.date)}, ${latest.date.slice(0, 4)}`);
   const carriedReading = preview && latestCoverage?.recordedAccounts === 0 ? recordedDate : undefined;
   const compactThrough = preview && latest
-    ? `${carriedReading ? 'last recorded' : 'as of'} ${showDate(carriedReading ?? latest.date)}` : null;
+    ? `${carriedReading ? 'last recorded' : includesBankBalances ? 'recorded' : 'as of'} ${showDate(carriedReading ?? latest.date)}` : null;
   const latestStatus = latest ? balancePointStatus(latest, recordedDate ? `Latest reading ${showDate(recordedDate)}` : undefined, false) : null;
   const context = [balance.scopeChanged ? 'Accounts in this trend changed' : null,
     !carriedReading && latestStatus !== 'Recorded' ? latestStatus : null].filter(Boolean).join(' · ');
@@ -239,6 +248,13 @@ export function TrendPanel({
     ? balanceEndpoints.last.valueCents === null
       ? `No verified ${currency} balance for ${formatFullDate(balanceEndpoints.last.date)}. Only verified amounts appear in the chart.`
       : `Some amounts have a different or unverified currency. The chart shows verified ${currency} balances only.`
+    : null;
+  // The query returns every requested day. The balance series starts when a value is available.
+  const requestedStart = data?.[0]?.date;
+  const shorterHistory = !preview && !error && first?.coverage && requestedStart && first.date > requestedStart;
+  const historyNotice = shorterHistory
+    ? change ? 'This comparison starts at the first available balance.'
+      : `Available balances begin ${formatFullDate(first.date)}.`
     : null;
   const cashFlowAction = metric === 'cashFlow' && openCashFlow ? (
     <Pressable accessibilityRole="button" onPress={openCashFlow}
@@ -253,6 +269,7 @@ export function TrendPanel({
     <View className="gap-0.5">
       {change && start ? (
         <View className="flex-row flex-wrap items-center gap-x-2">
+          {separateCurrentNetWorth ? <Text className="text-sm text-ink-600 dark:text-ink-300">Chart change</Text> : null}
           <Text className={`max-w-full text-sm font-semibold tabular-nums web:[overflow-wrap:anywhere] ${!change.changeCents
             ? 'text-ink-600 dark:text-ink-300' : favorable ? 'text-positive dark:text-mint-300' : 'text-negative dark:text-red-300'}`}>
             {formatMoney(change.changeCents, { currency, signDisplay: 'exceptZero' })}
@@ -264,6 +281,8 @@ export function TrendPanel({
           </Text>
         </View>
       ) : through ? <Text className="text-sm text-ink-600 dark:text-ink-300">Through {through}</Text> : null}
+      {historyNotice ? <Text aria-live="polite" accessibilityLiveRegion="polite"
+        className="max-w-full text-xs leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{historyNotice}</Text> : null}
       {context ? <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{context}</Text> : null}
     </View>
   );
@@ -342,7 +361,6 @@ export function TrendPanel({
   // Keep the headline and disclosure together while the plot and its controls change.
   const disclosure = canPreview ? {
     id: chartId,
-    dateAxis,
     view,
     ranges: selector,
     trigger: (
@@ -365,12 +383,17 @@ export function TrendPanel({
       </View>
     ),
   } : undefined;
+  const chartBalanceLabel = separateCurrentNetWorth ? 'Chart closing balance' : definition.periodLabel;
+  const spokenChartBalance = unverifiedNotice
+    ? `Verified ${separateCurrentNetWorth ? 'chart closing balance' : definition.label.toLowerCase()}` : chartBalanceLabel;
   const plot = total === null ? null : (
     <FinancialChart key={canPreview ? scope : `${scope}-${view}`}
       series={series} label={definition.label} headlineCents={total} headlineLabel={latest
-        ? `${unverifiedNotice ? `Verified ${definition.label.toLowerCase()}` : definition.periodLabel}, ${formatFullDate(latest.date)}` : definition.periodLabel}
+        ? `${spokenChartBalance}, ${formatFullDate(latest.date)}` : chartBalanceLabel}
       chartType={chart} granularity={granularity} currency={currency} featured webTextScale={webTextScale} comparison={comparison}
+      secondaryBalanceHeadline={Boolean(separateCurrentNetWorth)}
       overviewPreview={preview} overviewDisclosure={disclosure}
+      onOverviewAxisReady={revealChart ? revealAxis : undefined}
       onExplorePreview={preview ? openPreview : undefined} height={preview ? previewHeight : canPreview && isShortOverviewLandscape(windowWidth, windowHeight, fontScale)
         ? Math.min(plotHeight, 120) : plotHeight}
       takeTransition={canTransition && series.length > 1 ? takeTransition : undefined} includeZero={metric === 'cashFlow'} />
@@ -396,11 +419,25 @@ export function TrendPanel({
           onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
       ) : null}
       <TrendControls balanceAction={updateInHeading ? balanceButton : null} display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
-        onDisplay={(next) => { changeView(next, preset); setDisplay(next); }}
+        onDisplay={(next, opener) => {
+          if (opener && revealChart && (windowHeight / fontScale <= 620 || windowWidth / fontScale < 600)) {
+            revealRequested.current = { scope, view: `${next.metric}-${next.chart}-${preset}`, opener };
+          }
+          changeView(next, preset);
+          setDisplay(next);
+        }}
         currency={currency} currencies={currencies} onCurrency={(next) => {
           if (currency !== next) pendingTransition.current = null;
           onCurrency(next);
         }} onCombined={openCombined} />
+      {separateCurrentNetWorth ? (
+        <View className="mx-3 mb-2 min-w-0 gap-0.5 border-b border-ink-100 px-1 pb-2 pt-1 dark:border-ink-800 sm:mx-4">
+          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
+            {includesBankBalances ? 'Latest saved net worth' : 'Current net worth'}
+          </Text>
+          <FittedAccountBalance cents={separateCurrentNetWorth.netCents} currency={currency} />
+        </View>
+      ) : null}
       {!canPreview && !inlineRanges ? selector : null}
       {error && !balancesStale && !noBalanceScope ? <ErrorNotice message={data ? 'History couldn’t refresh. Showing the last loaded values.' : 'History couldn’t load.'} onRetry={retry} /> : null}
       {balancesStale ? (
@@ -418,9 +455,10 @@ export function TrendPanel({
       ) : currentTotal || singleBalance || partialSingleBalance ? (
         <View className={`gap-1.5 px-4 pb-2 ${summaryLayout && startingHistory ? 'pt-3' : `grow justify-center ${conciseStart ? '' : 'pt-1 sm:pt-2'}`}`}>
           {!conciseStart ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
-            {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
+            {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : includesBankBalances ? 'Latest saved total' : 'Current total'}
           </Text> : null}
-          <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} />
+          <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency}
+            size={separateCurrentNetWorth ? 'detail' : 'hero'} />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
               : singleBalance ? 'A second balance date starts the trend.'
@@ -430,7 +468,7 @@ export function TrendPanel({
       ) : data === undefined ? error ? null : (
         <View aria-live="polite" accessibilityLiveRegion="polite" className="gap-2 px-4 pb-4">
           <Text className="text-sm text-ink-500 dark:text-ink-400">Loading history…</Text>
-          <View aria-hidden className="h-12 w-48 max-w-full rounded-xl bg-ink-100 dark:bg-ink-800" />
+          {!separateCurrentNetWorth ? <View aria-hidden className="h-12 w-48 max-w-full rounded-xl bg-ink-100 dark:bg-ink-800" /> : null}
           <View aria-hidden style={{ height: 44 * fontScale }} />
           <View aria-hidden className="justify-center" style={{ height: plotHeight + 44 }}>
             <View className="border-t border-dashed border-ink-200 dark:border-ink-700" />
@@ -442,10 +480,12 @@ export function TrendPanel({
         </Text>
       ) : total === null ? (
         <View className="gap-2 px-4 py-5">
-          {metric === 'netWorth' && summary && !unverifiedNotice ? <FittedAccountBalance cents={summary.netCents} currency={currency} /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
       ) : plot}
+      {includesBankBalances && metric !== 'cashFlow' && !balancesStale && (summary || total !== null) ? (
+        <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">Bank balance dates show when Mintea recorded the amounts.</Text>
+      ) : null}
       {!balancesStale && total !== null && unverifiedNotice ? (
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}

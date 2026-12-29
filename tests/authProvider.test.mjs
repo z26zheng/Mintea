@@ -232,7 +232,7 @@ function authProvider(path, first, callback, {
     'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
     'expo-linking': {
       getLinkingURL: () => cachedUrl, getInitialURL,
-      createURL: (route, { queryParams }) => `mintea:///${route}?${new URLSearchParams(queryParams)}`,
+      createURL: (route, { queryParams }) => `mintea://${route}?${new URLSearchParams(queryParams)}`,
       addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
     },
     'expo-crypto': { randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
@@ -277,7 +277,7 @@ function authProvider(path, first, callback, {
         resend: (credentials) => confirmationHttp ? sendSdkConfirmation('resend', credentials, publishVerifier, signal, beforeRequest)
           : sendConfirmation(credentials.email, credentials.options, publishVerifier, signal, beforeRequest),
         signInWithOAuth: async (credentials) => {
-          await beforeOAuthAuthorize?.();
+          await beforeOAuthAuthorize?.(signal);
           verifier = platform === 'web' ? randomUUID() : 'fixture-verifier';
           return authorize(credentials);
         },
@@ -539,7 +539,8 @@ test('a failed security-check exit cannot restore access from the old credential
   assert.equal(view.render().session, null);
 });
 
-test('a failed browser exit covers active, restored and new tabs for the same login only', async () => {
+test('a failed browser exit covers active, restored and new tabs for the same login only', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const status of ['signed-out', 'switch-account']) {
     const sharedItems = new Map();
     const login = randomUUID();
@@ -591,6 +592,12 @@ test('a failed browser exit covers active, restored and new tabs for the same lo
     await assert.rejects(fresh.render().signOut(), /session changed/);
     assert.equal(JSON.parse(sharedItems.get(fresh.key)).access_token, replacement.render().session.access_token);
     assert.equal(fresh.render().queryViewer, null);
+    // Run each tab's deferred storage check before the next fixture can
+    // arm its own document-wide recovery after sign-out.
+    t.mock.timers.tick(150);
+    await tick();
+    assert.equal(replacement.render().queryViewer, 'first');
+    assert.equal(replacement.render().isCurrentSession(), true);
   }
 });
 
@@ -1370,8 +1377,10 @@ test('only a confirmed web sign-out arms recovery, including when only shared st
     if (signal === 'storage') {
       view.store(null);
       view.storageChanged();
-      t.mock.timers.tick(150);
-      await tick();
+      // A removed credential covers the old reader synchronously, before
+      // the SDK or a delayed cross-tab reconciliation could run.
+      assert.equal(view.exitCommits, 1);
+      assert.equal(view.render().session, null);
     } else if (signal !== 'cold') {
       view.receive('SIGNED_OUT', null);
       await tick();
@@ -1396,7 +1405,7 @@ function openTaskSignIn(view) {
   return pathname;
 }
 
-function passwordResetRoute() {
+function passwordResetRoute(platform = 'web') {
   const file = new URL('../apps/mintea/app/(auth)/reset-password.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -1419,7 +1428,7 @@ function passwordResetRoute() {
       useCallback: (callback) => callback,
       useEffect() {},
     },
-    'react-native': { View: 'View' },
+    'react-native': { Platform: { OS: platform }, View: 'View' },
     'expo-router': { useFocusEffect() {}, useIsFocused: () => true, useRouter: () => ({}) },
     '../../lib/auth': { useAuth: () => auth }, '../../lib/authFlow': flow,
     '../../components/auth/AuthFrame': {
@@ -1463,9 +1472,25 @@ function passwordResetRoute() {
       type: tree?.type,
       passwords: nodes.filter(({ type }) => type === 'PasswordField').map(({ props }) => props),
       save: nodes.find(({ props }) => props.label === 'Save password')?.props.onPress,
+      switchAccount: nodes.find(({ props }) => props.label === 'Switch account')?.props.onPress,
+      notice: [nodes.find(({ type }) => type === 'Notice')?.props.children].flat().join(''),
     };
   };
 }
+
+test('the password reset exit review describes the scope of browser and device sign-out', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const route = passwordResetRoute(platform);
+    const context = {
+      sessionScope: {}, session: knownSession('reader'), isRecoveringPassword: true, mfaStatus: 'ready',
+      authTask: flow.createAuthTask(),
+    };
+    route(context).switchAccount();
+    assert.match(route(context).notice, platform === 'web'
+      ? /You’ll sign out in all tabs at this Mintea web address/
+      : /You’ll sign out on this device/);
+  }
+});
 
 for (const platform of ['web', 'ios']) {
   test(`a replacement between recovery preflight and password submission on ${platform} never receives the draft`, async () => {
@@ -1870,6 +1895,7 @@ test('cold signed-out web entries survive a sign-in reload and return to the saf
     ['/import?household=old&next=%2Faccount%2Fprivate', '/import'],
     ['/budget?month=2027-04-01&account=old', { pathname: '/(tabs)/budget', params: { month: '2027-04' } }],
     ['/transactions?review=1&account=old#private', { pathname: '/(tabs)/transactions', params: { review: '1' } }],
+    ['/bills?section=subscriptions&billId=old-account#private', { pathname: '/(tabs)/bills', params: { section: 'subscriptions' } }],
   ]) {
     const opened = authProvider(uri, null);
     opened.render();
@@ -1930,6 +1956,30 @@ test('an unrelated or cross-tab login cannot claim an open web task', async () =
   outsideLogin.signIn(knownSession('other'));
   assert.equal(outsideLogin.render().finishAuthTask('other').path, null);
   assert.equal(outsideLogin.tabItems.has('mintea.web-sign-in-task'), false);
+});
+
+test('signed-out iOS and Android Subscriptions links resume once after password sign-in', async () => {
+  const url = 'mintea:///bills?section=subscriptions&billId=old-account#private';
+  const destination = { pathname: '/(tabs)/bills', params: { section: 'subscriptions' } };
+  for (const platform of ['ios', 'android']) {
+    for (const launch of ['cold', 'warm']) {
+      const view = authProvider('/bills', null, null, { platform, initialUrl: launch === 'cold' ? url : null });
+      view.render();
+      await tick();
+      if (launch === 'warm') {
+        view.link(url);
+        await tick();
+      }
+      view.render().authTask.rememberGuarded('/bills');
+      assert.deepEqual(view.render().authTask.peek(), { kind: 'bill-subscriptions' }, `${platform} ${launch}`);
+      view.setPasswordSession(knownSession('reader'));
+      await view.render().signIn('reader@example.test', 'Fictional password');
+      await tick();
+      const signedIn = view.render();
+      assert.deepEqual(flow.signedInDestination(null, signedIn.finishAuthTask('reader').path), destination);
+      assert.equal(signedIn.finishAuthTask('reader').path, null);
+    }
+  }
 });
 
 test('navigation away, a rejected password and password recovery retire the open task', async () => {
@@ -2076,6 +2126,116 @@ test('a queued web OAuth launch is dropped when Back leaves sign-in', async () =
   assert.deepEqual(view.redirects, []);
   assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
   assert.equal(result, false);
+});
+
+test('stalled web Google preparation leaves the auth lock free and stops on cancel or timeout', { timeout: 3000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const exit of ['cancel', 'timeout']) {
+    const started = Promise.withResolvers();
+    const oldReply = Promise.withResolvers();
+    const sharedItems = new Map();
+    const serial = boundaries.createAuthCommandQueue();
+    const locks = { request: (_key, { signal }, command) => serial(command, signal) };
+    const first = authProvider('/sign-in', null, null, {
+      sharedItems, locks, beforeOAuthAuthorize(signal) { started.resolve(signal); return oldReply.promise; },
+    });
+    const second = authProvider('/sign-in', null, null, { sharedItems, locks });
+    first.render();
+    second.render();
+    await tick();
+    const controller = new AbortController();
+    const opening = first.render().signInWithProvider('google', null, false, undefined, controller.signal);
+    const result = exit === 'cancel' ? opening : assert.rejects(opening, /Google sign-in timed out/);
+    const preparation = await started.promise;
+    assert.equal(preparation.aborted, false);
+    assert.ok(sharedItems.has(boundaries.webExchangeKey(first.key)));
+    assert.equal(first.tabItems.has(`${first.key}-web-oauth`), false);
+
+    const replacement = knownSession('replacement');
+    second.setPasswordSession(replacement);
+    await second.render().signIn('replacement@example.test', 'Fictional password');
+    assert.deepEqual(second.render().session, replacement);
+    assert.equal(preparation.aborted, false);
+    if (exit === 'cancel') {
+      controller.abort();
+      assert.equal(await result, false);
+    } else {
+      t.mock.timers.tick(20_000);
+      await result;
+    }
+    assert.equal(preparation.aborted, true);
+    oldReply.resolve();
+    await tick();
+    assert.deepEqual(first.redirects, []);
+    assert.equal(first.tabItems.has(`${first.key}-web-oauth`), false);
+    assert.deepEqual(JSON.parse(sharedItems.get(first.key)), replacement);
+    assert.equal(sharedItems.has(boundaries.webExchangeKey(first.key)), false);
+  }
+});
+
+test('canceling web Google preparation retires its reservation and lets the same tab retry', { timeout: 3000 }, async () => {
+  const started = Promise.withResolvers();
+  const oldReply = Promise.withResolvers();
+  let firstAttempt = true;
+  const view = authProvider('/sign-in', null, null, {
+    beforeOAuthAuthorize() {
+      if (!firstAttempt) return;
+      started.resolve();
+      return oldReply.promise;
+    },
+  });
+  view.render();
+  await tick();
+  const controller = new AbortController();
+  const opening = view.render().signInWithProvider('google', null, false, undefined, controller.signal);
+  await started.promise;
+  controller.abort();
+  assert.equal(await opening, false);
+  await tick();
+  assert.equal(view.items.has(boundaries.webExchangeKey(view.key)), false);
+  assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
+
+  firstAttempt = false;
+  await view.render().signInWithProvider('google');
+  const receipt = new Map(view.items);
+  const tabReceipt = new Map(view.tabItems);
+  oldReply.resolve();
+  await tick();
+  assert.equal(view.redirects.length, 1);
+  assert.deepEqual(view.items, receipt);
+  assert.deepEqual(view.tabItems, tabReceipt);
+});
+
+test('a slow web Google preparation cannot replace a newer chooser', { timeout: 3000 }, async () => {
+  const started = Promise.withResolvers();
+  const oldReply = Promise.withResolvers();
+  const sharedItems = new Map();
+  const first = authProvider('/sign-in', null, null, {
+    sharedItems, beforeOAuthAuthorize() { started.resolve(); return oldReply.promise; },
+  });
+  const second = authProvider('/sign-in', null, null, { sharedItems });
+  first.render();
+  second.render();
+  await tick();
+  const stale = assert.rejects(first.render().signInWithProvider('google'), /session changed/);
+  await started.promise;
+  const controller = new AbortController();
+  await second.render().signInWithProvider('google', null, false, undefined, controller.signal);
+  // Page hide after the redirect can abort the source screen without retiring the published callback.
+  controller.abort();
+  const receipt = new Map(sharedItems);
+  oldReply.resolve();
+  await stale;
+  await tick();
+  assert.deepEqual(first.redirects, []);
+  assert.equal(first.tabItems.has(`${first.key}-web-oauth`), false);
+  assert.deepEqual(sharedItems, receipt);
+  const incoming = authProvider(webOAuthReturn(second), null, knownSession('new-reader'), {
+    sharedItems, tabStored: second.tabItems,
+  });
+  incoming.render();
+  await tick();
+  assert.equal(incoming.render().session?.user.id, 'new-reader');
 });
 
 test('a delayed password response cannot sign in after leaving the web form', async () => {
@@ -2721,6 +2881,7 @@ function nativeStartupStorage() {
       },
       async setItem(name, value) { values.set(name, value); },
       async removeItem(name) { values.delete(name); },
+      activateSignIn(name, value) { values.set(name, value); },
     };
   }
   const nativeStorage = createNativeSessionStorage(storage(secure), storage(legacy));
@@ -2958,6 +3119,87 @@ test('web startup cleans auth returns before navigation and hands off each callb
     } else assert.equal(callback, null, fixture.path);
     assert.equal(startup.takeInitialWebAuthReturn(), null, fixture.path);
   }
+});
+
+test('legacy Home failures retain a safe retry after scrubbing the original address', async () => {
+  for (const path of ['/?code=private-fixture', '/?error=private-fixture', '/?error_code=private-fixture',
+    '/?error_description=private-fixture', '/#type=recovery&error=private-fixture', '/#access_token=private-fixture']) {
+    const location = new URL('https://example.test' + path);
+    const startup = loadWebAuthStartup({ location, history: {
+      replaceState(_state, _title, clean) { location.href = location.origin + clean; },
+    } });
+    assert.equal(location.href, 'https://example.test/', path);
+    assert.equal(startup.startedWithHomeAuthReturn, true, path);
+    assert.ok(startup.takeInitialWebAuthReturn());
+    assert.equal(startup.startedWithHomeAuthReturn, true);
+    const view = authProvider(path, null, null);
+    view.render();
+    await tick();
+    const current = view.render();
+    assert.equal(view.browser.location.href, view.browser.location.origin + '/');
+    assert.equal(current.isLoading, false, path);
+    assert.equal(current.session, null);
+    assert.match(current.linkError, /expired/);
+    assert.doesNotMatch(current.linkError, /private-fixture/);
+    assert.equal(current.authReturn?.flow, path.includes('recovery') ? 'recovery' : undefined);
+    current.clearLinkError();
+    assert.equal(view.render().linkError, null);
+  }
+  for (const path of ['/', '/#features', '/auth/callback?error=fixture', '/reset-password?error=fixture']) {
+    const startup = loadWebAuthStartup({ location: new URL('https://example.test' + path), history: { replaceState() {} } });
+    assert.equal(startup.startedWithHomeAuthReturn, false, path);
+  }
+});
+
+test('early web Welcome requires a bare original root and readable empty sign-in storage', () => {
+  const origin = 'https://example.test';
+  function start(path = '/', localKeys = [], tabKeys = []) {
+    const location = new URL(origin + path);
+    const browser = {
+      location,
+      localStorage: { get length() { return localKeys.length; }, key: (index) => localKeys[index] },
+      sessionStorage: { get length() { return tabKeys.length; } },
+      history: { replaceState(_state, _title, href) { location.href = origin + href; } },
+    };
+    return { ...loadWebAuthStartup(browser), browser };
+  }
+  assert.equal(start().canShowWelcomeWhileOpening(), true);
+  assert.equal(start('/', ['mintea.theme-preference']).canShowWelcomeWhileOpening(), true);
+  for (const [path, local, tab] of [
+    ['/?flow=recovery&code=fixture'],
+    ['/#access_token=fixture'],
+    ['/#features'],
+    ['/family/accept#token=fixture'],
+    ['/sign-in?status=switch-account'],
+    ['/?resume=family'],
+    ['/', ['sb-project-auth-token']],
+    ['/', ['mintea.auth-recovery']],
+    ['/', ['sb-project-auth-token-leaving-fixture']],
+    ['/', ['sb-project-auth-token-web-exchange']],
+    ['/', [], ['sb-project-auth-token-interrupted-exit']],
+    ['/', [], ['sb-project-auth-token-web-oauth']],
+  ]) {
+    const startup = start(path, local, tab);
+    startup.takeInitialWebAuthReturn();
+    startup.browser.location.href = origin + '/';
+    assert.equal(startup.canShowWelcomeWhileOpening(), false, path + String(local ?? tab ?? ''));
+  }
+  const local = [];
+  const startup = start('/', local);
+  for (const section of ['#top', '#main-content', '#features', '#how', '#pricing', '#questions', '#about']) {
+    startup.browser.location.hash = section;
+    assert.equal(startup.canShowWelcomeWhileOpening(), true, section);
+  }
+  for (const path of ['/#unknown', '/#access_token=fixture', '/#pricing&access_token=fixture', '/?resume=family#questions', '/preview#questions']) {
+    startup.browser.location.href = origin + path;
+    assert.equal(startup.canShowWelcomeWhileOpening(), false, path);
+  }
+  startup.browser.location.href = origin + '/#questions';
+  local.push('sb-project-auth-token');
+  assert.equal(startup.canShowWelcomeWhileOpening(), false);
+  local.length = 0;
+  Object.defineProperty(startup.browser, 'sessionStorage', { get() { throw new Error('Unavailable'); } });
+  assert.equal(startup.canShowWelcomeWhileOpening(), false);
 });
 
 test('a denied history update keeps startup available without an exchangeable code', () => {
@@ -4597,6 +4839,149 @@ test('a signed-in reset link cannot exchange under a different browser session',
 const ios = { platform: 'ios', flags: { iosGoogleAndApple: true } };
 const android = { platform: 'android', flags: { androidGoogle: true } };
 
+for (const [flowName, configuration] of [['signup', ios], ['recovery', android]]) {
+  test(`an interrupted native ${flowName} exchange retires its verifier and offers a fresh email or sign-in`, async () => {
+    const { nativeStorage } = nativeStartupStorage();
+    const exchange = Promise.withResolvers();
+    const redirects = [];
+    const emailResponse = async (url) => {
+      redirects.push(new URL(url).searchParams.get('redirect_to'));
+      return Response.json({});
+    };
+    const view = authProvider('/sign-in', null, null, {
+      ...configuration, nativeStorage, deferExchange: exchange.promise, confirmationHttp: emailResponse, resetHttp: emailResponse,
+    });
+    const invite = 'a'.repeat(64);
+    const draft = 'draft@example.test';
+    const address = 'mail@example.test';
+    const send = (auth, token) => flowName === 'signup'
+      ? auth.resendConfirmation(address, token)
+      : auth.requestPasswordReset(address, token);
+    view.render();
+    await tick();
+    view.render().setPasswordResetDraft(draft);
+    if (flowName === 'signup') await view.render().signUp(address, 'Fictional password', invite);
+    else await send(view.render(), invite);
+    const url = new URL(redirects.at(-1));
+    const route = flowName === 'signup' ? 'auth/callback' : 'reset-password';
+    assert.ok(url.href.startsWith(`mintea://${route}?flow=${flowName}&attempt=mail.`));
+    url.searchParams.set('code', 'interrupted-code');
+
+    const verifierKey = `${view.key}-code-verifier`;
+    const verifier = await nativeStorage.getItem(verifierKey);
+    assert.ok(verifier);
+    assert.equal(JSON.parse(verifier).endsWith('/recovery'), flowName === 'recovery');
+    view.link(url.href);
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['interrupted-code', verifier]]);
+    assert.equal(await nativeStorage.getItem(verifierKey), null, 'the exchange spends the local verifier before contacting Auth');
+    exchange.reject(new TypeError('fixture transport disconnected'));
+    await tick();
+    const failed = view.render();
+    assert.equal(failed.isLoading, false);
+    assert.equal(failed.session, null);
+    assert.equal(failed.isRecoveringPassword, false);
+    assert.equal(failed.passwordResetDraft, draft);
+    assert.deepEqual(failed.authReturn, { flow: flowName, outcome: 'failed', invite, userId: null });
+    assert.match(failed.linkError, /couldn’t finish opening this link/i);
+    assert.equal(await nativeStorage.getItem(verifierKey), null);
+
+    view.link(url.href);
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['interrupted-code', verifier]]);
+    assert.equal(await nativeStorage.getItem(verifierKey), null);
+
+    await send(view.render(), invite);
+    const fresh = new URL(redirects.at(-1));
+    assert.notEqual(fresh.searchParams.get('attempt'), url.searchParams.get('attempt'));
+    const freshVerifier = await nativeStorage.getItem(verifierKey);
+    assert.ok(freshVerifier);
+    assert.notEqual(freshVerifier, verifier);
+    view.link(url.href);
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['interrupted-code', verifier]]);
+    assert.equal(await nativeStorage.getItem(verifierKey), freshVerifier);
+    assert.equal(view.render().authReturn.invite, null);
+
+    const replacement = knownSession('password-reader');
+    view.setPasswordSession(replacement);
+    await view.render().signIn(replacement.user.email, 'Fictional password');
+    view.render();
+    await tick();
+    const signedIn = view.render();
+    assert.deepEqual(signedIn.session, replacement);
+    assert.equal(signedIn.queryViewer, replacement.user.id);
+    assert.equal(signedIn.authReturn, null);
+    assert.equal(signedIn.linkError, null);
+    assert.equal(signedIn.passwordResetDraft, '');
+    assert.deepEqual(JSON.parse(await nativeStorage.getItem(view.key)), replacement);
+  });
+}
+
+test('a late native email failure cannot attach its invitation or draft to a replacement login', async () => {
+  const { nativeStorage } = nativeStartupStorage();
+  const exchange = Promise.withResolvers();
+  const view = authProvider('/sign-in', null, null, { ...ios, nativeStorage, deferExchange: exchange.promise });
+  const invite = 'b'.repeat(64);
+  view.render();
+  await tick();
+  view.render().setPasswordResetDraft('previous@example.test');
+  await view.render().signUp('mail@example.test', 'Fictional password', invite);
+  const url = new URL(view.calls.at(-1)[1]);
+  url.searchParams.set('code', 'late-code');
+  view.link(url.href);
+  await tick();
+  assert.equal(view.storedCodeExchanges.length, 1);
+
+  const replacement = knownSession('replacement-reader');
+  await nativeStorage.setItem(view.key, JSON.stringify(replacement));
+  view.notify('SIGNED_IN', replacement);
+  view.render().setPasswordResetDraft('replacement-draft@example.test');
+  exchange.reject(new TypeError('fixture transport disconnected'));
+  await tick();
+  const signedIn = view.render();
+  assert.deepEqual(signedIn.session, replacement);
+  assert.equal(signedIn.queryViewer, replacement.user.id);
+  assert.equal(signedIn.authReturn, null);
+  assert.equal(signedIn.linkError, null);
+  assert.equal(signedIn.passwordResetDraft, 'replacement-draft@example.test');
+  assert.equal(await nativeStorage.getItem(`${view.key}-code-verifier`), null);
+  assert.deepEqual(JSON.parse(await nativeStorage.getItem(view.key)), replacement);
+});
+
+test('a failed native settings recovery leaves the original device login intact', async () => {
+  const { key, nativeStorage } = nativeStartupStorage();
+  const original = knownSession('original-reader');
+  await nativeStorage.setItem(key, JSON.stringify(original));
+  const exchange = Promise.withResolvers();
+  const view = authProvider('/settings', null, null, {
+    ...android, nativeStorage, deferExchange: exchange.promise, resetVerifier: 'fixture-verifier/recovery',
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const signedIn = view.render();
+  assert.equal(signedIn.queryViewer, original.user.id);
+  await signedIn.requestPasswordReset(original.user.email);
+  const url = new URL(view.calls.at(-1)[1]);
+  assert.match(url.href, /^mintea:\/\/reset-password\?flow=recovery&attempt=signed-in\./);
+  url.searchParams.set('code', 'interrupted-settings-code');
+  view.link(url.href);
+  await tick();
+  assert.deepEqual(view.storedCodeExchanges, [['interrupted-settings-code', 'fixture-verifier/recovery']]);
+  exchange.reject(new TypeError('fixture transport disconnected'));
+  await tick();
+  const failed = view.render();
+  assert.deepEqual(failed.authReturn, { flow: 'recovery', outcome: 'failed', invite: null, userId: null });
+  assert.deepEqual(failed.session, original);
+  assert.equal(failed.queryViewer, original.user.id);
+  assert.equal(failed.isRecoveringPassword, false);
+  assert.equal(await nativeStorage.getItem(`${view.key}-code-verifier`), null);
+  assert.equal(await nativeStorage.getItem('mintea.auth-recovery'), null);
+  assert.deepEqual(JSON.parse(await nativeStorage.getItem(view.key)), original);
+});
+
 test('a cold native reset can exchange before the initial session notification arrives', async () => {
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
   const reader = knownSession('first');
@@ -4614,6 +4999,52 @@ test('a cold native reset can exchange before the initial session notification a
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
 });
 
+test('a live native settings reset can follow only its verified saved login during startup', async () => {
+  for (const configuration of [ios, android]) {
+    for (const change of ['restore', 'refresh', 'switch']) {
+      const reader = knownSession('first');
+      const recovered = knownSession('first', 1, 'recovery-session');
+      const startupRead = Promise.withResolvers();
+      const startupReady = Promise.withResolvers();
+      const returnRead = Promise.withResolvers();
+      const returnReady = Promise.withResolvers();
+      let reads = 0;
+      const view = authProvider('/', reader, recovered, {
+        ...configuration,
+        afterSessionRead() {
+          if (++reads === 1) { startupRead.resolve(); return startupReady.promise; }
+          if (reads === 2) { returnRead.resolve(); return returnReady.promise; }
+        },
+      });
+      const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+      view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 60_000 }));
+      const verifierKey = `${view.key}-code-verifier`;
+      view.items.set(verifierKey, 'fixture-verifier/recovery');
+      view.render();
+      await startupRead.promise;
+      view.link(`mintea://reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
+      await returnRead.promise;
+
+      startupReady.resolve();
+      await tick();
+      assert.equal(view.render().session?.access_token, reader.access_token);
+      const replacement = change === 'switch' ? knownSession('other') : null;
+      if (replacement) view.receive('SIGNED_IN', replacement);
+      else if (change === 'refresh') view.receive('TOKEN_REFRESHED', knownSession('first', 2));
+
+      returnReady.resolve();
+      await tick();
+      const auth = view.render();
+      assert.equal(auth.isRecoveringPassword, !replacement, `${configuration.platform} ${change}`);
+      assert.equal(auth.session.access_token, (replacement ?? recovered).access_token);
+      assert.deepEqual(view.storedCodeExchanges, replacement ? [] : [['fixture-code', 'fixture-verifier/recovery']]);
+      assert.equal(auth.authReturn?.flow ?? null, replacement ? null : 'recovery');
+      assert.equal(auth.linkError, null);
+      assert.equal(view.items.has(verifierKey), Boolean(replacement));
+    }
+  }
+});
+
 test('a native recovery return accepts a refreshed reader and rejects a different returned user', async () => {
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
   const reader = knownSession('first');
@@ -4626,7 +5057,7 @@ test('a native recovery return accepts a refreshed reader and rejects a differen
     view.items.set(`${view.key}-code-verifier`, 'fixture-verifier/recovery');
     view.render();
     await tick();
-    view.link(`mintea:///reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
+    view.link(`mintea://reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
     await tick();
     assert.deepEqual(view.storedCodeExchanges, [['fixture-code', 'fixture-verifier/recovery']]);
     view.receive('TOKEN_REFRESHED', refreshed);
@@ -4917,6 +5348,34 @@ test('cancel and sign-out retire the attempt and reject old native returns durin
   await tick();
   assert.deepEqual(view.calls, []);
   assert.equal(view.render().session, null);
+});
+
+test('Google sign-in can reopen Subscriptions after Mintea restarts without carrying any account details', async () => {
+  for (const configuration of [ios, android]) {
+    const launch = authProvider('/bills', null, null, { ...configuration,
+      initialUrl: 'mintea:///bills?section=subscriptions&billId=private#old-household' });
+    launch.render();
+    await tick();
+    const pending = launch.render().signInWithProvider('google', null, false);
+    await tick();
+    const record = JSON.parse(launch.items.get(`${launch.key}-native-oauth`));
+    const stored = [...launch.items];
+    const initialUrl = `${launch.authorizations[0].options.redirectTo}&code=return`;
+    launch.browserOpen.resolve({ type: 'cancel' });
+    await pending;
+    assert.deepEqual(record.destination, { kind: 'bill-subscriptions' });
+    assert.doesNotMatch(JSON.stringify(record), /billId|old-household|private/);
+    const resumed = authProvider('/', null, knownSession('reader'), { ...configuration, initialUrl, stored });
+    resumed.render();
+    await tick();
+    const signedIn = resumed.render();
+    assert.equal(signedIn.session?.user.id, 'reader', configuration.platform);
+    assert.equal(signedIn.authReturn?.outcome, 'success', configuration.platform);
+    assert.deepEqual(signedIn.authTask.peek(), { kind: 'bill-subscriptions' }, configuration.platform);
+    assert.deepEqual(flow.signedInDestination(null, signedIn.finishAuthTask('reader').path),
+      { pathname: '/(tabs)/bills', params: { section: 'subscriptions' } });
+    assert.equal(signedIn.finishAuthTask('reader').path, null);
+  }
 });
 
 test('a cold native provider return restores only a fresh matching continuation', async () => {

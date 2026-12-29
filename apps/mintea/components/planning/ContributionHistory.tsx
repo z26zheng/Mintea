@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { fetchReviewedSavingsContributionActivity, formatFullDate, formatMoney, profileQuery, reportingTimestampFormatter } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
 import { useHouseholdCalendar, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { withQueryDeadline } from '../../lib/requestDeadline';
 import { useTheme } from '../../lib/theme';
 import { BudgetDialog } from '../budget/BudgetDialog';
@@ -16,7 +17,7 @@ type Correction = {
   scope: string;
   savedCents: number;
   blocked: boolean;
-  reverse: (contributionId: string, cents: number) => Promise<void>;
+  reverse: (contributionId: string, cents: number, dueOn: string | null) => Promise<void>;
   refresh: () => Promise<number>;
 };
 type Activity = Awaited<ReturnType<typeof fetchReviewedSavingsContributionActivity>>[number];
@@ -56,6 +57,8 @@ function Entries({ id, name, revision, correction, toggle }: {
 }) {
   const { client, session, mfaStatus, sessionScope, isCurrentSession } = useAuth();
   const [count, setCount] = useState(6);
+  const retryButton = useRef<View>(null);
+  const [retryFocus, setRetryFocus] = useState<{ sessionScope: object } | null>(null);
   const [outcome, setOutcome] = useState<{
     id: string; revision: number; status: 'saving' | 'stale' | 'unknown' | 'checking' | 'saved';
   }>();
@@ -78,6 +81,30 @@ function Entries({ id, name, revision, correction, toggle }: {
     gcTime: 0,
     refetchOnWindowFocus: 'always',
   });
+  const offline = profile.isPaused || history.isPaused;
+  const failed = profile.error || history.error || (!profile.isPending && !household);
+  const loading = history.isPending || history.isFetching || !profile.data;
+  useLayoutEffect(() => {
+    if (!retryFocus) return;
+    if (retryFocus.sessionScope !== sessionScope || mfaStatus !== 'ready' || !calendarReady || !isCurrentSession()) {
+      setRetryFocus(null);
+      return;
+    }
+    if (profile.isFetching || history.isFetching || (!offline && !failed && loading)) return;
+    setRetryFocus(null);
+    focusReturnedControl({ opener: retryButton.current, fallback: () => toggle.current }, document);
+  }, [calendarReady, failed, history.isFetching, isCurrentSession, loading, mfaStatus, offline, profile.isFetching, retryFocus, sessionScope, toggle]);
+
+  async function retry(read: () => Promise<unknown>) {
+    const restoreFocus = Platform.OS === 'web' && typeof document !== 'undefined' &&
+      retryButton.current !== null && (retryButton.current as unknown) === document.activeElement;
+    try {
+      await read();
+    } finally {
+      if (restoreFocus && isCurrentSession()) setRetryFocus({ sessionScope });
+    }
+  }
+
   if (mfaStatus !== 'ready' || !calendarReady) return null;
   const reviewed = correction?.scope === `${user}:${household}` ? correction : undefined;
   async function refresh() {
@@ -100,21 +127,19 @@ function Entries({ id, name, revision, correction, toggle }: {
     setOutcome({ ...request, status: 'saving' });
     try {
       requireCalendar();
-      await reviewed.reverse(entry.id, entry.amount_cents);
+      await reviewed.reverse(entry.id, entry.amount_cents, entry.dueOn);
       setOutcome({ ...request, status: 'saved' });
     } catch (error) {
       const stale = error instanceof Error && 'code' in error && error.code === '40001';
       setOutcome({ ...request, status: stale ? 'stale' : 'unknown' });
     }
   }
-  if (profile.isPaused || history.isPaused) return <ErrorNotice message="Connect to verify contribution history." />;
-  if (profile.error || history.error || (!profile.isPending && !household)) {
-    return <ErrorNotice message="Couldn’t load contribution history." onRetry={() => {
-      if (profile.error || !household) void profile.refetch();
-      else void refresh();
-    }} />;
+  if (offline) return <ErrorNotice message="Connect to verify contribution history." />;
+  if (failed) {
+    return <ErrorNotice message="Couldn’t load contribution history." retryRef={retryButton}
+      onRetry={() => { void retry(profile.error || !household ? () => profile.refetch() : refresh); }} />;
   }
-  if (history.isPending || history.isFetching || !profile.data) return <Skeleton className="my-3 h-16" />;
+  if (loading) return <Skeleton className="my-3 h-16" />;
   const dateTime = reportingTimestampFormatter(profile.data.timezone);
   const reviewedEntry = outcome && history.data.find((entry) => entry.id === outcome.id);
   const unresolved = outcome && revision === outcome.revision && !reviewedEntry?.reversedAt;
@@ -122,17 +147,21 @@ function Entries({ id, name, revision, correction, toggle }: {
   // Keep the result visible even when that refresh loaded a newer revision.
   const stillRecorded = outcome && revision !== outcome.revision && reviewedEntry && !reviewedEntry.reversedAt &&
     (outcome.status === 'stale' || outcome.status === 'unknown');
+  const datesUnavailable = history.data[0]?.datesUnavailable;
+  const undoUnavailable = reviewed && history.data[0]?.undoUnavailable;
   return (
     <View className="gap-2 pt-1">
       <Text className="text-xs leading-5 text-ink-500 dark:text-ink-400">
         {history.data.length ? 'Starting amounts, edits and linked balances are separate.' : 'No contributions recorded yet.'}
       </Text>
-      {history.data[0]?.datesUnavailable ? (
+      {datesUnavailable || undoUnavailable ? (
         <View className="items-start gap-1">
           <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-700 dark:text-ink-200">
-            {reviewed ? 'Couldn’t verify planned dates. Undo is paused.' : 'Couldn’t verify planned dates.'}
+            {datesUnavailable ? (reviewed ? 'Couldn’t verify planned dates. Undo is paused.' : 'Couldn’t verify planned dates.')
+              : 'Undo is currently unavailable. Try reviewing the activity again.'}
           </Text>
-          {!unresolved ? <Button label="Retry planned dates" variant="ghost" onPress={() => { void history.refetch(); }} /> : null}
+          {!unresolved ? <Button ref={retryButton} label={datesUnavailable ? 'Retry planned dates' : 'Retry contribution review'} variant="ghost"
+            onPress={() => { void retry(() => history.refetch()); }} /> : null}
         </View>
       ) : null}
       {stillRecorded && reviewed ? (
@@ -197,11 +226,23 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
   const [review, setReview] = useState<{ sessionScope: object } | null>(null);
   const selected = review?.sessionScope === sessionScope ? review : null;
   const current = useRef<object | null>(null);
+  const mountedScope = useRef<object | null>(null);
   const trigger = useRef<View>(null);
   useLayoutEffect(() => {
-    current.current = selected;
-    return () => { current.current = null; };
-  }, [selected]);
+    mountedScope.current = sessionScope;
+    // Activity can reconnect with its previous state. Require a fresh Undo review.
+    setReview(null);
+    return () => {
+      mountedScope.current = null;
+      current.current = null;
+    };
+  }, [sessionScope]);
+  function open() {
+    if (mountedScope.current !== sessionScope || current.current) return;
+    const next = { sessionScope };
+    current.current = next;
+    setReview(next);
+  }
   function close(confirm: boolean) {
     if (!selected || current.current !== selected) return;
     current.current = null;
@@ -210,22 +251,27 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
   }
   const contribution = dueDate ? 'planned contribution' : 'contribution';
   const formattedAmount = formatMoney(amount);
+  const reviewId = useId();
+  const datesId = `${reviewId}-date`;
+  const recordedId = `${reviewId}-recorded`;
+  const balanceId = `${reviewId}-balance`;
+  const description = dueDate && recorded ? `${datesId} ${recordedId} ${balanceId}` : `${datesId} ${balanceId}`;
   return (
     <>
       <Button ref={trigger} label={`Undo ${contribution}`} variant="ghost"
         accessibilityLabel={`Undo ${formattedAmount} ${contribution} to ${name}${dueDate ? ` for ${dueDate}` : ''}`}
-        onPress={() => setReview({ sessionScope })} />
+        onPress={open} />
       {selected ? <>
         <DialogFocusReturn fallback={trigger} section={toggle} />
         <BudgetDialog title={`Undo ${contribution}?`} subtitle={name} close={() => close(false)}>
-          <Text className="text-base leading-6 text-ink-800 dark:text-ink-100">
+          <Text nativeID={datesId} className="text-base leading-6 text-ink-800 dark:text-ink-100">
             {dueDate ? `Undo the ${formattedAmount} contribution planned for ${dueDate}?`
               : `Undo the ${formattedAmount} you recorded${recorded ? ' on ' + recorded : ''}?`}
           </Text>
-          {dueDate && recorded ? <Text className="text-sm text-ink-600 dark:text-ink-300">Recorded {recorded}</Text> : null}
+          {dueDate && recorded ? <Text nativeID={recordedId} className="text-sm text-ink-600 dark:text-ink-300">Recorded {recorded}</Text> : null}
           <View className="gap-2 rounded-2xl bg-ink-50 p-4 dark:bg-ink-950">
             <Text className="text-sm text-ink-600 dark:text-ink-300">Saved now · {formatMoney(savedCents)}</Text>
-            <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">After undo · {formatMoney(savedCents - amount)}</Text>
+            <Text nativeID={balanceId} className="text-lg font-semibold text-ink-900 dark:text-ink-50">After undo · {formatMoney(savedCents - amount)}</Text>
           </View>
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             No money moves. The entry stays in goal activity and stops counting toward your savings.
@@ -234,7 +280,7 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
             This date stays resolved and the plan continues on its existing schedule. To correct the amount, record a separate contribution.
           </Text> : null}
           <View className="flex-row flex-wrap gap-2">
-            <Button label={`Undo ${formattedAmount}`} variant="danger" onPress={() => close(true)} />
+            <Button label={`Undo ${formattedAmount}`} variant="danger" describedBy={description} onPress={() => close(true)} />
             <Button label="Keep contribution" variant="secondary" onPress={() => close(false)} />
           </View>
         </BudgetDialog>

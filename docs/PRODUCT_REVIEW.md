@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 26, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 27, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -13,7 +13,217 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### Free setup and provider limits
+
+At `fc0be796`, a 390-pixel Chrome session received a simulated pause on
+new bank connections. Import and manual entry stayed available. A single
+QFX file survived adding a private USD checking account. Choosing that
+account returned keyboard focus to **Change account**. Posting still needed
+confirmation and a preview. The receipt and Activity both showed $4.50 in,
+$12.75 out and a net of −$8.25. The account balance stayed at $241.75.
+The revised editor and preview now explain that distinction.
+
+**Switch account** cleared the first household's data before the next login.
+The second household's saved goal opened from Overview at 390 pixels.
+At 1,110 pixels, Escape returned focus from the layout editor to **Edit
+overview** and Tab advanced to **Refresh overview**. The welcome page kept
+the demo and account actions visible at 320, 390, 667, 768, 865 and 1,460
+pixels. These were browser viewports with fictional data and local Auth.
+
+The same candidate passed 43 ledger and seven account deletion checks
+on PostgreSQL and PostgREST. The clean install had 289 migrations. The
+populated Family preview upgraded from 22 to 292 records. Competing
+sessions tried to spend the final production pilot and live balance
+allowances. An interrupted reply kept its reservation. A paused pilot
+blocked fresh requests while allowing verified repairs. All provider
+calls used simulated responses.
+
+### Website cost and availability
+
+At `0a18f7c0`, the production-style export and both [static hosting
+packages](STATIC_HOSTING.md) passed local verification. With two production
+publishes and 30 credits held back each month, the [Netlify estimate](STATIC_HOSTING.md#estimate-the-monthly-traffic-budget)
+left 240 credits for traffic. Home and its explicitly linked resources
+used 11 requests and 983,874 gzip bytes. Including the packaged landing
+artwork raised that to 15 requests and 1,344,448 gzip bytes. At the
+published rates that allows about 8,029 such page loads, or 2,903 if
+those bodies are sent uncompressed. Later navigation, bots and other
+requests consume additional credits. These figures estimate file delivery
+only. They do not measure visits, active households or hosted performance.
+
+### Where development and production differ
+
+The December 27 [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)
+checked the public release marker twice and all 17 worker preflights. The
+earlier hosted installation did not report the candidate revision. Hosted
+Auth reported email confirmation and Google sign-in enabled. Delivery to
+external inboxes and signed native sign-in remain separate tests.
+
+At `a600d760`, the web build, iOS and Android exports and both native
+client configuration checks passed. The run covered 5,210 Node tests,
+149 Edge Function tests, 77 Python tests and all 21 Expo Doctor checks.
+Signed builds and store review remain separate steps.
+
+The development candidate at `a1c1c68e` passed 41 ledger checks and seven
+account deletion checks on isolated PostgreSQL 17 and PostgREST. A populated
+Family fixture upgraded from 22 to 290 migration records. During a SimpleFIN
+save, a second database client paused the service and waited for the first
+import to commit. An exact retry returned the existing receipt. An outstanding
+review could no longer save, including after reopening. A new review saved
+the second posting once.
+
+A [fictional transfer rehearsal](AUTOMATED_SAVINGS.md) dropped a successful
+reply and revoked enrollment. The operator recovered the original transfer
+and waited for both legs to settle. The test recorded one transfer submission,
+one charge against the savings limit and no change to the household ledger.
+This exercises the local integration. [Provider access and approval](PRODUCTION_INTEGRATIONS.md)
+still need separate evidence.
+
+### Corrections after the first review
+
+In an imported Rocket Money file, two accounts had the same name,
+institution and masked number. One was checking and one was savings.
+The new review blocks the conflicting source even when a row with missing
+details names one of those types. An independent account still imports.
+
+In the credit form, **Other or unknown** survives a brief browser tab
+switch. The reader must still choose a supported model to save. Returning
+online after an interrupted deletion clears the reconnect message and
+keeps the manual check available. A network connection alone cannot
+resume device plan saving.
+
+### Session search, device storage and monthly plans
+
+A search for “sign out of another browser” used to select this browser.
+Workspace and Settings tests now distinguish the current sign-in from
+other devices. Both destinations still open a review.
+
+On the iPhone 17e simulator at `c3cb02c6`, a fictional reader saved a local
+goal and monthly scenario. Both survived a restart. Canceling deletion or
+changing the device cleanup choice cleared the typed confirmation. The
+local server simulated a lost reply. Saving stayed paused across a restart
+and pending, malformed and failed status checks. A verified check let the
+reader save a new goal. Switching readers exposed neither the first
+reader’s goals nor their scenario. The server recorded one simulated
+request, four recovery checks, zero repeats and zero real deletions.
+
+The phone keyboard could obscure the first amount after typing a
+scenario name. The revised editor advances from the name to income
+and keeps adjustments out of the initial form. A component test projects
+a six-month surplus of $1,200 on $800 monthly income and $600 spending.
+A $25 monthly pay cut, $10 more spending each month and a $90 one-time
+expense reduce that to $900. The test checks the closed summary,
+invalid dates, saved values, reopening and starting a fresh plan.
+
+### First visit, statements and credit entries
+
+The updated Overview pairs account setup with Budget on a wide display.
+At 667 pixels in landscape, both setup choices fit above the bottom tabs.
+At 320 pixels and 200% text, **Import statements** previously broke inside
+words. Its label, the statement instructions and **Destination account** now
+wrap at spaces. Opening the manual form from Import and pressing Escape
+returned focus to **Add manual account**. A second Escape focused
+**Import statements**. Signing out cleared open forms across three views.
+
+Opening **Add manual account** before selecting a file exposed another
+layout issue. At 320 pixels and twice the default text size, “Investment”
+and “Credit card” split in the middle. The updated form kept all six
+account types readable. Right Arrow moved from Credit card to Loan.
+Tab reached the currency control. **Keep editing** restored that control
+and preserved the selection and **Only me** privacy setting.
+
+In a fictional credit history, entering 713 on December 24 and 729 on
+December 25 for the same bureau and model showed a 16-point increase.
+**Add another score** kept that source and started with no score or date.
+The separate blank form cleared the source as well. Signing out closed
+an unfinished third entry in all three views. The test used manual entries
+and did not request a credit report.
+
+The blank form action is now **Add for another bureau or model**.
+Component tests cover **Other or unknown**, which prevents saving until a
+supported model is selected, preserves the remaining draft fields and keeps
+unlike score models out of the selected history. A test also moved the
+reporting day past midnight while saving. A manually entered date stays
+fixed, while **Today** requires the current reporting date.
+
+In Search, pressing Enter for “alternative to Plaid” focused the bank
+coverage guide. **Check SimpleFIN** opened the correct section in Import.
+The local server omitted the optional service, so the app offered Retry.
+No provider session started.
+
+### Switching accounts and recovering a budget
+
+In a 320-pixel browser, saving the first monthly cap during an outage in
+the spending query hid the cap and showed a technical error. After the
+fix, the saved $1,750 limit remained visible at 320, 390 and 667 pixels.
+Reopening the editor showed $1,750.00. Closing it returned keyboard
+focus to **Edit monthly cap**. Spending stayed unavailable until retry.
+
+The public walkthrough reduced the budget amount from $868.32 to
+$781.90 and bills from $1,935.98 to $1,920.99. Undo restored each
+starting value. At 390 pixels and twice the usual text size, the
+recovery and confirmation links stayed separate. Opening recovery
+focused the heading.
+
+On a phone, Overview now spells out **Add transaction** instead of
+**Add**. In Chrome at 320 and 390 pixels, it remained readable at
+default and doubled text size. More kept **Profile & sign out**,
+**Alerts** and Search above Bills and Plan. Signing out in a narrow
+window cleared the previous reader at all three widths. The second
+reader could sign in and out independently.
+
+In **Add manual account** at 320 pixels and double-size text, the
+balance picker split “Overdrawn” across two lines. After the fix, the
+two choices stacked at 320 and 390 pixels. They fit side by side at
+667 pixels. Tab went from **Overdrawn balance** to the amount, then
+to **Only me**. Signing out in one view closed both open forms in the
+other views and returned all three to sign-in. These checks used a
+fictional account in Chrome. No account was added.
+
+In Weekly review, expanding the bill list focused the first newly
+visible bill. On the month picker, Left Arrow moved from December
+to November without changing the selected month. In Settings, the
+tag color changed from Slate through Mint to Blue, and closing the
+editor restored focus to Tags.
+
+### Statement files and credit Help
+
+Before the fix, a file with a $500 transfer and a $25 purchase offered
+both for import. The importer now lists explicit OFX, QFX and QBO
+transfers under **Skipped**. The focused checks cover files containing
+only transfers, a mix of credits and debits, and switching between
+manual, owned and shared linked destinations. The duplicate review
+leaves the bank posting visible.
+
+One bank deposit posted on December 20 with a December 14 authorization.
+With a matching statement entry on each date, the original review
+suggested hiding the December 20 entry. The database test now requires
+no suggestion for either entry and rejects an outdated hide request.
+Nine generic memos also stopped producing suggestions, including
+**MOBILE CHECK DEPOSIT**. Named deposits and refunds still qualified.
+
+Searching for the exact Help title **Where can I get a free U.S. credit
+report?** previously returned no result. That title and **Get a free US
+credit report** now find the report guide first. These checks concern
+navigation to a public resource. They do not pull a report or a score.
+
 ### First-account and bill review
+
+In Chrome at 320 pixels, two checked consent boxes and a selected charge
+looked correct but read as unchecked. After the fix, each control reported
+its visible state. A $9 posted charge on a $12 monthly schedule showed
+$3 less for that charge. The price prompt cleared and the debit appeared
+once in December. Closing its editor returned focus to the same payment.
+
+Editing the debit to $9.50 removed it from verified spending and moved
+focus to the spending section on return. Reviewing that amount flagged
+the mismatch with the confirmed $9 rate. The $12 schedule stayed intact.
+On a repeat check, Upcoming and Manage both kept the scheduled $12 and
+stopped prompting for a second price review of the verified debit. A
+possible match still required a separate decision about the due date.
+In Compare prices, selecting the $9 rate preserved a $7.50 offer.
+The comparison withheld projected savings until the dates could be
+verified.
 
 The fictional Bills screen showed $1,935.98 due across 30 days while
 its initial list accounted for only $74.99. The agenda now shows the
@@ -49,8 +259,289 @@ the credit entry available for date review.
 
 ### Current release candidate
 
-The development build passed 32 PostgreSQL and PostgREST ledger checks and
-six account-deletion checks at contract `20261226075000`. Two readers
+At `da9ce506`, a local Chrome check used two fictional households.
+**Profile → Switch account** returned to a blank sign-in form. After a
+second reader signed in and reloaded, only the second household's activity
+was present. **Profile → Sign out** returned to sign-in and stayed signed
+out on reload. The test used a local Auth substitute and PostgREST.
+
+At 320 × 568, 390 × 844 and 667 × 375, the sample offered account creation
+and sign-in before scrolling through the tasks. Back restored focus to the
+chosen link at each width. In the signed-in Overview, a $24.99 purchase and
+equal refund remained visible under **Offset by credits**. A $10 purchase
+and $15.25 refund showed a $5.25 net credit. The detail rows accounted for
+both results.
+
+On December 27, the [FinBank Sandbox check](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
+observed one mock checking account and seven credits. The [Dwolla check](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access)
+verified an application token and the Sandbox API root. The
+[mobile configuration](IOS_ANDROID_PLAN.md#current-state) matched the
+public release settings. No customer data, transfers or store uploads
+were part of these checks.
+
+On December 27, Google Search Console confirmed ownership of the public
+domain. The linked Play account showed **Website verified** and **Trader**
+after reload. Google was still reviewing the uploaded documents. The
+account could not yet verify phone numbers or create an app. Domain
+ownership establishes who controls the site. The [public links](STORE_SUBMISSION.md#public-urls)
+and signed builds need separate checks before submission.
+
+On December 27, a local iPhone 17e simulator build at `2d326438` kept
+monthly adjustments across restart and cleared the deletion confirmation
+when the device-copy choice changed. After the single simulated deletion
+request lost its reply, the app kept saving paused through another restart,
+a pending status, a malformed response and a failed check. The next valid
+status restored saving. A second fictional reader could not see the
+original plans. The test removed its local credentials and shut down the
+simulator.
+
+On Android API 36 at `e211f9bb`, an ARM64 test build used a local fixture
+with a test-only loopback exception. A saved goal and a monthly scenario
+survived a cold start and stayed private from a second reader. Changing
+the device-copy choice cleared the typed confirmation. After one simulated
+deletion lost its reply, the app kept saving paused across a restart and
+three inconclusive checks. The fourth check restored the option to save
+without restoring either removed item. No real account was deleted.
+The test removed its login and shut down the emulator.
+
+At `3715deb3`, an isolated PostgreSQL 17 and PostgREST installation
+applied 286 migrations and passed 40 ledger and seven deletion cases.
+The populated Family preview upgraded from 22 to 289 migration records.
+The service-only credit check returned configuration flags and counts.
+Tests denied both anonymous and signed-in users, rejected expired and
+simulator-only enrollment, and kept the check separate from report consent.
+These tests used fictional identities.
+
+At `d06af960`, the isolated PostgreSQL 17 and PostgREST stack applied
+275 migrations and passed 39 ledger cases. A fictional private purchase
+had three matching category corrections. A second reader and an
+unrelated reader could neither see nor accept the suggestion. A save
+waited for a concurrent category rename and then rejected the outdated
+choice. A fresh choice saved successfully. Undo restored the original
+category. Neither action changed the three corrections. The deployment
+tests also rejected altered permissions and a modified check in the
+editor. These tests used fictional bank entries.
+
+At `07d7bd8f`, typechecking and 477 focused checks passed across sign-in,
+deletion, planning and recovery. The browser harness covered canceling
+Google sign-in, restoring focus and ignoring a delayed attempt after
+another login. The native deletion tests changed the cleanup choice,
+interrupted the final review after removing local copies and dropped a
+server reply. Only the affected reader's local plan saves pause after an
+unconfirmed device-first attempt. That version kept the pause only until
+the app closed. A fresh **Check deletion status** result can release that pause
+when it verifies deletion is no longer in progress. A stale response
+cannot clear a newer attempt. These tests used simulated providers and
+device storage.
+
+The later native client saves a per-reader flag in secure storage before
+sending the request. The flag contains no plan or financial information.
+Versions without the flag cannot recover an earlier interrupted attempt
+after a restart. Simulated cold starts covered an unreadable store,
+a different reader and a stale status result. A regression also showed
+that a last Family owner could stay paused indefinitely. A fresh status
+check now lets that owner save plans again when no deletion is in progress.
+The ownership restriction still prevents account deletion. With the new
+backend, the check also expires an earlier confirmation that has yet
+to start. Once the server has started the request, device saving remains
+paused. Earlier clients only read the status and cannot stop a delayed
+request from starting later.
+
+In statement tests, a credit with a destination account could affect
+income when the file omitted the transfer code. Automatic duplicate
+suggestions could also include a masked memo or a transfer with underscores
+in the description. The updated checks reject these cases. A competing
+pending credit now invalidates an earlier confirmation.
+
+At `074ba64f`, a Release build on an iPhone 17e simulator read $3.49,
+$4.75 and $2.25 from a fictional receipt and again from its saved photo.
+Both scans completed with the loopback backend unavailable and no upload
+during recognition. The first **Save receipt** committed and lost its
+reply. The second call reused the request. PostgreSQL contained one
+available attachment and one matching image. **Save split** stayed
+disabled until the reader approved allocating the $0.83 difference,
+then disabled again on withdrawal. Reapproval and an explicit save
+recorded $3.77 for Groceries and $7.55 for Uncategorized against the
+original $11.32 purchase. Authentication and object storage were local
+substitutes. The test left the simulator's radios unchanged.
+
+On the same revision, the Android 16 Pixel 8 ARM64 emulator read the
+same three prices with the local API unavailable. The first save lost its
+reply. Two upload attempts with the same request left one receipt and
+one matching stored image. The approval, withdrawal and reapproval
+steps enabled, disabled and enabled **Save split** respectively.
+PostgreSQL held the same $3.77 and $7.55 allocations.
+
+At `8a6f080e`, Chrome showed $868.32 left in planned categories.
+Assigning the $86.42 purchase to Groceries reduced that to $781.90.
+Undo restored $868.32. Changing
+monthly savings from $400 to $800 moved the goal estimate from October
+31 to August 31. Paying one bill reduced the amount due from $1,935.98
+to $1,920.99 and Undo restored it. At phone width the header obscured
+the June 8 chart reading after selection. Check the date and $72,694.10
+balance together after opening the second page of chart values.
+
+At `ee6a7bd1` in Chrome, the same 320-pixel chart showed June 8 and
+$72,694.10 together below the header. **View values** stayed on readings
+13–24 of 32. From the landing page, changing the sample budget and
+marking a bill paid carried the revised amounts into the corresponding
+budget and bill calendar.
+
+At 320, 390 and 667 pixels, **Switch account** cleared the previous
+household from all three open views. A new reader saw account setup.
+They recorded a private $1,450.25 checking balance and a $7.85 expense.
+Recent activity and net cash flow showed the expense once. The manually
+recorded balance remained $1,450.25, as explained on both sides of the
+save. The deletion review counted one account and zero bank connections.
+Its final action was disabled. The sole owner of a Family with other
+members instead saw **Manage family**. Neither preview submitted deletion.
+Signing out from Profile returned all three views to sign-in with no
+visible account names, reader identifiers or amounts.
+
+These browser checks used fictional accounts, local PostgreSQL and
+PostgREST, and simulated authentication. At double text size, the
+390-pixel sign-in controls split a word and stranded a question mark.
+Retest both recovery actions and their focus order after changing the
+layout.
+
+On December 26 Chrome opened the older home page instead of the
+requested content on **both** production addresses. Direct navigation
+to `/help`, `/privacy`, `/delete-account` and `/security/delete-account`
+reproduced this while signed out. The local public pages opened the
+expected guides, including the link from Privacy to Delete account.
+The [hosted check](https://github.com/z26zheng/Mintea/actions/runs/51977580727)
+found the same 22 migration records, no Storage objects and no completed
+backup visible. These checks provided no evidence of a production upgrade.
+
+The local PostgreSQL and PostgREST rehearsal at `afc62d12` passed
+36 ledger and six account deletion cases. The encrypted fictional Family
+database moved from 22 to 274 migration records, including the three
+historical versions. A clean database has 271 migrations. The rehearsal
+also rejected an occupied restore target, a changed migration history
+and unsupported Storage content. Production recovery remains unverified.
+
+At `1fa67875`, PostgreSQL 17 and PostgREST passed all 38 local ledger
+scenarios. A separate rehearsal blocked IP connections and IP listeners
+for the process and its children. The four recovery checks passed with
+a fictional encrypted Family copy, including the upgrade from 22 to
+277 migration records. The [hosted preflight](https://github.com/z26zheng/Mintea/actions/runs/51993600169)
+still found 22 records and no visible completed backup.
+
+The [read-only production check](https://github.com/z26zheng/Mintea/actions/runs/51969637344)
+at `cd0f7060` found 22 migrations and no visible completed backup.
+The linked role could read the checked schemas, tables and sequences.
+The Storage catalogs were empty. Keep the hosted upgrade separate until
+the operator has verified backup coverage, a restore and the final writes.
+
+At `3b77f822` in Chrome, **Highest charge** put $120 a year ahead of
+$42.50 a month, $12 a month and $3 a week. **Annual cost** ranked them
+at $510, $156, $144 and $120. At 320 pixels, a simulated bank startup
+failure kept one free statement import action and disclosed the SimpleFIN
+fee. Opening Import worked. In the score comparison, changing the later
+date from December 24 to December 19 kept December 11 as the starting
+date and changed the difference from 13 points down to 8 points down.
+The earlier design emphasized individual payments under **Annual cost**
+and wrapped each score and date across multiple lines. The revised layout
+gives priority to yearly totals and separates the point change from the
+dated readings.
+
+At `7c6da51e` all 4,847 Node tests, 69 Python tests and 113 Edge tests
+passed. Web, iOS and Android exports passed. The local database passed
+35 ledger, 6 deletion and 3 Family checks including the encrypted
+22-to-272 rehearsal. At 390 × 202 in Chrome, Tab reached **Show results**
+with a blank search. Enter focused **Transaction results**. The next
+three purchases stayed readable as focus moved below the date header.
+Signing out removed the previous identity and cleared the email field.
+
+In Chrome at 390 pixels, a search for 125 fictional $5 purchases showed a
+net of −$250 for 50, −$500 for 100 and −$625 for all 125. **Load more**
+moved keyboard focus to purchases 51 and 101 as they appeared. Tab
+continued to 102. After sign-out, the form showed no ledger rows, earlier
+name or email address.
+
+The mobile Budget summary explained the $276.55 shortfall under a $40
+flexible plan, including $216.55 in uncategorized spending. The same
+household still had $1,633.45 under a $1,950 cap. In Credit center,
+**Older scores** reached a 718 entry dated December 11. The comparison
+with 705 on December 24 showed **Down 13 points** at both 320 and 390
+pixels. **Done** returned focus to **Compare scores**. These were
+manually entered values in a test household.
+
+In the desktop savings example, changing the contribution to $800
+gave an August 31 completion date. Back returned to **Compare savings
+dates** with the chosen amount and date. Tab moved to **See your accounts**.
+
+In a local browser with two fictional households, switching accounts
+cleared all three open views at 320, 390 and 667 pixels. The next login
+showed only the second household’s balance and activity. At 200% zoom the
+Profile shortcut and both session actions remained accessible. A daily
+chart with 92 readings let the keyboard reach the previous day, the first
+day and the latest day. The Overview shortcut for a December 29 bill
+moved focus to that date in the agenda. A failed sign-in link offered
+sign-in and an expired recovery link reached the reset form.
+
+In the browser at 390 pixels, opening the November 24 Juniper Stream
+payment and returning restored the expanded subscription and keyboard focus.
+A second Experian FICO 8 entry for December 1 showed the saved 717 next
+to the proposed 724. **Back to draft** restored 724, the date, bureau
+and model, with focus in the score field. Profile offered both account
+actions. Signing out returned to an empty form. All data was fictional.
+
+On the Vercel preview of [#167](https://github.com/z26zheng/Mintea/pull/167),
+moving the fictional $86.42 Cove Market purchase to Groceries reduced the
+remaining budget from $868.32 to $781.90. Lowering the Groceries limit to
+$400 left $631.90 overall. Focus returned to **Edit Groceries limit**.
+Reopening Budget showed $429.58 of $400 and a colored meter. The $29.58
+overage was missing from the text. The new tests check the exact warning
+after returning, a zero limit, a limit equal to spending and the
+category count on both phones. The signed-in Overview tests cover a
+refund, an excluded category and an incomplete report.
+
+The spending comparison explained a $173.56 increase as $203.56 more
+in uncategorized spending and $30 less on groceries. Browser Back from
+the $86.42 purchase returned focus to **Explain spending change**. Back
+from a $102.38 purchase under **Largest expenses** returned to **Ask
+Mintea**. These checks exercised remounted controls after a data refresh.
+
+At 390 × 202 pixels, Tab reached **Show results** after leaving an empty
+search. Enter moved to the results region and Tab reached the first
+purchase. Its date still covered the top of the row. Activity now unpins
+the date when the controls, date and full purchase cannot fit together.
+
+At contract `20261226145500`, 35 ledger checks and six deletion checks
+passed on a fresh 269-migration cluster. A separate encrypted restore
+rehearsal upgraded a fictional Family installation from 22 to 272 records.
+A held account update outlasted the original session. Neither a replay nor
+a new SimpleFIN preview returned details to the expired session. The
+test feed stopped a duplicate $12 purchase after a $10 restaurant hold,
+including when the provider removed the hold 167 hours earlier. The same
+hold stopped blocking at 168 hours. These were isolated tests.
+
+The earlier candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
+ledger checks and six account-deletion checks. The clean database applied
+268 migrations. A separate cluster restored the encrypted 22-record Family
+fixture and upgraded it to 271 records. When two clients saved the same
+SimpleFIN posting to different accounts, only one save succeeded. The
+original request recovered the result after a lost response. A read-only
+receipt check waited for the save and returned its original count. The
+check withheld the count for another session or a visibility change. A later
+preview skipped the same posting after edits and deletion, and held
+changed bank details for manual review. A concurrent sharing change
+invalidated the original destination. These tests used synthetic bank data.
+[Import checks](RELEASE.md#simplefin-operator-checks)
+
+The previous build passed 32 PostgreSQL and PostgREST ledger checks and
+six account-deletion checks at contract `20261226102500`. A separate local
+cluster restored a fictional encrypted 22-record Family database and upgraded
+it to 269 records. The final charge
+check returned the saved bill after a lost reply and a duplicate attempt.
+It rejected a stale review, another reader and a hidden account on either
+bill. Deleting the charge allowed a new review and preserved the old request
+as used. A second session could rename the bill and choose the cancellation
+date. The database rejected changing it to monthly, scheduling it earlier
+or erasing its original cutoff. [Subscription cancellation](roadmap/P4-recurring-bills.md#record-a-cancellation)
+
+Two readers
 acting as the same owner undid the same scheduled deposit while another
 client retried the original recording. The goal balance fell once. The
 recorded count fell from two to one, and the due dates stayed intact.
@@ -70,6 +561,30 @@ names. Web Back and the iOS swipe both offer to keep or discard a previous
 draft. An eligible SimpleFIN subscriber can add a first destination after
 previewing the currency. Tests use fictional accounts and provider replies.
 
+On Android 16, a Release build at `89ac1b18` read a fictional $11.32
+purchase from the file picker. The [three item prices](ANDROID_RECEIPTS.md#verification)
+totaled $10.49. The local server refused requests throughout the scan
+and received no upload until **Save receipt**. It committed the first
+save and withheld the reply. The retry returned the same request and
+attachment.
+
+On an iPhone 17e simulator running iOS 27, the Release build at
+`077856b5` opened the fictional receipt from Photos. A slow initial
+load and six default simulator pictures made the first attempts
+unreliable. The successful run selected the paper receipt, then blocked
+the test backend during recognition. Vision found $3.49, $4.75 and
+$2.25, totaling $10.49. It excluded $0.83 in tax and the $11.32 total.
+The first save committed and lost its reply. Retrying the same request
+left one receipt and one stored file. The gallery downloaded that file,
+and a second scan with the backend blocked returned the same three
+prices with no further upload. The split draft was discarded.
+
+This test isolates recognition from the network. During a separate run,
+the routine foreground access check fell inside the outage. Mintea hid
+the private screen until it could verify access. Both successful scans
+started with verified access and an image already on the device.
+The test used neither a physical camera nor a store-signed binary.
+
 A native photo test finished validating the main image at 29 seconds.
 A stalled preview crossed the original 30-second deadline. The image
 remained usable when the separate thumbnail deadline expired. Cancel
@@ -85,11 +600,18 @@ three category columns at those widths. Groceries showed a checkmark and
 announced its selected state. Subscriptions kept its over-limit warning.
 Restoring the category returned the budget to $868.32 at each width.
 
-An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
+A separate two-cluster PostgreSQL rehearsal at `f953bafa` captured the
+original migration names and SQL, changed a transaction and added a
+private file. The first capture no longer matched. The final one passed
+after restore, including the files checked separately from their database
+metadata. Missing or damaged files, a revoked grant and a modified archive
+each failed their checks. This exercised fictional data only.
+
+An earlier encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
 archive and recovered the 22-version fictional Family database in a new
 database on the same isolated cluster. With the fixture’s roles already
 present, the restored database preserved shared and private access, then
-passed the upgrade to 266 migration records. The test discarded the archive
+passed the upgrade to 267 migration records. The test discarded the archive
 and encryption key. [Rehearsal instructions](RELEASE.md#family-preview-history)
 
 On December 26 the populated upgrade at `663448b1` applied 257 migrations
@@ -1536,7 +2058,7 @@ purchases, accounts, email addresses and provider responses were fictional.
 
 | Task | Result with fictional data |
 |---|---|
-| Read a saved picture | On Android 16, the account owner opened a saved PNG on an unsplit purchase and chose **Read item prices on this device**. **Keep reviewing** retained three selected items after a close attempt. The calculator distributed $0.83 over $10.49 of items. The adjusted prices were $3.77, $5.12 and $2.43. The review grouped these into $3.77 and $7.55. After saving, the local database held one $11.32 parent, two matching parts and the same single attachment. Recheck saved pictures on iOS and physical hardware. |
+| Read a saved picture | On Android 16, the account owner opened a saved PNG on an unsplit purchase and chose **Read item prices on this device**. **Keep reviewing** retained three selected items after a close attempt. The calculator distributed $0.83 over $10.49 of items. The adjusted prices were $3.77, $5.12 and $2.43. The review grouped these into $3.77 and $7.55. After saving, the local database held one $11.32 parent, two matching parts and the same single attachment. The [iPhone simulator check](#current-release-candidate) covered reopening and scanning without saving a split. Physical camera checks remain open. |
 | Check the savings rate | With $92.99 of spending, an unclassified $1.13 refund was the only income. The review explained why the rate came to −8,129.2%. Moving the refund to Groceries left $91.86 of spending and no income. Net cash flow remained −$91.86. The explanation now said positive net income was needed. |
 | Reach Profile without scrolling the whole sidebar | At 1280 × 720 the desktop sidebar kept Search, Appearance and Profile visible around the navigation links. The links can scroll independently. |
 

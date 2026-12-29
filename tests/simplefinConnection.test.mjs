@@ -14,6 +14,7 @@ const connectionId = '251718ea-1544-4811-95f3-e6a045439a03';
 const scope = { ownerId, householdId };
 const status = { enabled: true, connectionId, refreshAfter: null };
 const account = {
+  reviewId: 'f530365c-8906-4210-8820-f81b01a32554',
   name: 'Fictional checking', currency: 'USD', balanceCents: 5_000, availableBalanceCents: 4_000,
   balanceDate: '2026-11-27', transactions: [{ date: '2026-11-27', amountCents: -444, description: 'Bakery' }],
 };
@@ -64,6 +65,10 @@ test('SimpleFIN replaces server error text and requires explicit status recovery
     (error) => error.checkStatus && !/private|quota/.test(error.message));
 
   const invalidPayloads = [
+    ...[undefined, null, 'raw-provider-id'].map((reviewId) => ({
+      ...status, snapshot: { accounts: [{ ...account, reviewId }], skippedPendingCount: 0, warnings: [] },
+    })),
+    { ...status, snapshot: { accounts: [account, { ...account, name: 'Second' }], skippedPendingCount: 0, warnings: [] } },
     { ...status, refreshAfter: '2026-02-31T11:00:00.000Z' },
     { ...status, claimState: 'unconfirmed' },
     { ...status, connectionId: 'raw provider data' },
@@ -214,7 +219,7 @@ function harness(invoke, acceptsChoice = () => true) {
       visit(node.props.children);
     }
     visit(ui.statement ? jsx(exports.SimplefinStatementActions, ui.statement) :
-      jsx(exports.SimplefinConnection, { disabled: false, onChoose: (selected, snapshot) => {
+      jsx(exports.SimplefinConnection, { disabled: false, managementOnly: ui.managementOnly, onChoose: (selected, snapshot) => {
         if (!acceptsChoice()) return false;
         ui.chosen.push(selected);
         ui.chosenSnapshot = snapshot;
@@ -296,6 +301,24 @@ test('default-closed iOS and Android show connection management without setup or
   }
 });
 
+test('only eligible native readers are directed to SimpleFIN in the browser', async () => {
+  for (const platform of ['ios', 'android']) for (const enabled of [true, false]) {
+    const app = harness(async () => ok({ ...status, enabled, connectionId: null }));
+    Object.assign(app.ui, { platform, nativeSimplefin: false });
+    app.render();
+    const guidance = /sign in to the same Mintea account in a browser\. In Import, choose Open SimpleFIN/;
+    assert.doesNotMatch(app.ui.text.join(' '), guidance);
+    app.press('Manage SimpleFIN connection');
+    app.render();
+    await app.settle();
+    const text = app.ui.text.join(' ');
+    assert.equal(guidance.test(text), enabled);
+    assert.match(text, /Use a statement file to import transactions on this device/);
+    assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+  }
+});
+
 test('boolean true opens the native flow and web stays subject to the service response', async () => {
   for (const [platform, nativeSimplefin, enabled] of [['ios', true, true], ['android', true, true], ['web', false, true], ['web', 'true', false]]) {
     const calls = [];
@@ -345,6 +368,37 @@ test('management-only builds direct unconfirmed setup to provider revocation', a
     assert.equal(app.ui.field, undefined);
     assert.equal(app.ui.checkbox, undefined);
     assert.deepEqual(app.ui.links, []);
+  }
+});
+
+test('managing Bridge access during a Plaid review can check and forget, never claim or preview', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const calls = [];
+    const app = harness(async (_name, { body }) => {
+      calls.push(body.action);
+      if (body.action === 'forget') return ok({ ...status, connectionId: null });
+      return ok(status);
+    });
+    Object.assign(app.ui, { platform, managementOnly: true, nativeSimplefin: true });
+    app.render();
+    assert.deepEqual(calls, []);
+    app.press('Manage SimpleFIN connection');
+    app.render();
+    await app.settle();
+    assert.deepEqual(calls, ['status']);
+    assert.match(app.ui.text.join(' '), /saved SimpleFIN connection in this household/);
+    assert.doesNotMatch(app.ui.text.join(' '), /same Mintea account in a browser/);
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+    app.press('Forget SimpleFIN connection');
+    app.render();
+    assert.deepEqual(calls, ['status']);
+    app.press('Forget connection');
+    await app.settle();
+    assert.deepEqual(calls, ['status', 'forget']);
+    assert.equal(app.ui.field, undefined);
+    assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+    assert.match(app.ui.text.join(' '), /Mintea forgot the connection/);
   }
 });
 
@@ -563,13 +617,17 @@ test('an old forget confirmation cannot run after the household changes', async 
   assert.equal(app.ui.buttons.has('Open SimpleFIN'), true);
 });
 
-test('same-name SimpleFIN choices have stable positions before and during review', async () => {
-  const excluded = { ...account, currency: 'EUR' };
-  const other = { ...account, providerId: 'private account reference',
+test('SimpleFIN switching shows source balances and can add a missing currency from the same preview', async () => {
+  const canadian = { ...account, reviewId: '37b91110-6e0a-47aa-ba45-3757d4a3a11b', currency: 'CAD' };
+  const other = { ...account, reviewId: '7ef6f080-b196-4a64-bc4b-c7be07042d28', providerId: 'private account reference',
+    balanceCents: 9000, balanceDate: '2026-11-26',
     transactions: [{ ...account.transactions[0], description: 'Books' }] };
-  const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
-    ...status, snapshot: { accounts: [account, excluded, other], warnings: [], skippedPendingCount: 0 },
-  } : status));
+  const actions = [];
+  const app = harness(async (_name, { body }) => {
+    actions.push(body.action);
+    return ok(body.action === 'read' ? { ...status, refreshAfter: new Date(Date.now() + 60_000).toISOString(),
+      snapshot: { accounts: [account, canadian, other], warnings: [], skippedPendingCount: 0 } } : status);
+  });
   app.render();
   app.press('Open SimpleFIN');
   app.render();
@@ -580,20 +638,31 @@ test('same-name SimpleFIN choices have stable positions before and during review
   assert.match(app.ui.text.join(' '), /Fictional checking · USD · 1 posted transaction · Account 1/);
   assert.match(app.ui.text.join(' '), /Fictional checking · USD · 1 posted transaction · Account 3/);
   assert.doesNotMatch(app.ui.text.join(' '), /private account reference/);
-  app.press(`Review ${label} · Account 1`);
+  app.press(`Review ${label} · Account 1. 5000 USD balance as of 2026-11-27`);
   const [selected] = app.ui.chosen;
   assert.deepEqual(selected, account);
   const switched = [];
-  app.ui.statement = { snapshot: app.ui.chosenSnapshot, account: selected, currencies: ['USD'],
-    onChange: (entry) => switched.push(entry) };
+  const setups = [];
+  app.ui.statement = { snapshot: app.ui.chosenSnapshot, account: selected, destinations: { state: 'ready', currencies: ['USD'] },
+    onChange: (entry) => switched.push(entry), onAddDestination: (preview) => setups.push(preview) };
   app.render();
   app.press('Review another SimpleFIN account');
   app.render();
-  assert.equal(app.ui.buttons.has(`${label} · Account 2`), false);
-  app.press(`${label} · Account 3`);
+  assert.match(app.ui.text.join(' '), /5000 USD balance as of 2026-11-27/);
+  assert.match(app.ui.text.join(' '), /9000 USD balance as of 2026-11-26/);
+  assert.doesNotMatch(app.ui.text.join(' '), /private account reference/);
+  const add = app.ui.buttons.get('Add a CAD manual account');
+  const opener = {};
+  add.ref(opener);
+  add.onPress();
+  assert.equal(setups[0].getOpener(), opener);
+  assert.equal(setups[0].account, app.ui.chosenSnapshot.accounts[1]);
+  assert.equal(setups[0].snapshot, app.ui.chosenSnapshot);
+  app.press(`Review ${label} · Account 3. 9000 USD balance as of 2026-11-26`);
   assert.equal(switched[0], app.ui.chosenSnapshot.accounts[2]);
   assert.equal(switched[0].transactions[0].description, 'Books');
   assert.equal(Object.hasOwn(switched[0], 'providerId'), false);
+  assert.deepEqual(actions, ['status', 'read']);
 });
 
 test('choosing a preview account hands off the normalized rows and clears the private panel', async () => {
@@ -663,8 +732,8 @@ test('eligible currencies and manual account setup are available before an appro
 test('a preview offers account setup even when the currency is already available, without another hourly read', async (t) => {
   const actions = [];
   const eligible = { ...account, name: 'Fictional Canadian card', currency: 'CAD' };
-  const empty = { ...account, name: 'Empty history', currency: 'EUR', transactions: [] };
-  const oversized = { ...account, name: 'Large history', currency: 'GBP',
+  const empty = { ...account, reviewId: null, name: 'Empty history', currency: 'EUR', transactions: [] };
+  const oversized = { ...account, reviewId: null, name: 'Large history', currency: 'GBP',
     transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
   const result = { ...status, refreshAfter: new Date(Date.now() + 60_000).toISOString() };
   const app = harness(async (_name, { body }) => {
@@ -770,7 +839,7 @@ test('an access change before a read reply discards the data and releases the pa
 });
 
 test('an oversized SimpleFIN account does not consume the usable preview', async () => {
-  const oversized = { ...account, name: 'Large history', transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
+  const oversized = { ...account, reviewId: null, name: 'Large history', transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
   let accept = false;
   const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
     ...status, snapshot: { accounts: [account, oversized], warnings: [], skippedPendingCount: 0 },

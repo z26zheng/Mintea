@@ -19,6 +19,8 @@ IPHONE = APP["ios"]["bundleIdentifier"]
 TEAM = "ABCD123456"
 BUILD = "8"
 ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains"
+WALLET_PICKER = "com.apple.developer.financekit.transaction-picker"
+WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 PLAID_DOMAIN = "applinks:app.example.com"
 PLAID_REDIRECT = "https://app.example.com/link/ios"
 PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
@@ -71,6 +73,9 @@ def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE,
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
         f'package="{package}" android:versionName="{APP["version"]}" android:versionCode="{version}">'
         f'<uses-sdk android:minSdkVersion="{sdk["minSdkVersion"]}" android:targetSdkVersion="{sdk["targetSdkVersion"]}"/>'
+        '<uses-feature android:name="android.hardware.camera" android:required="false"/>'
+        '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>'
+        '<uses-feature android:name="android.hardware.camera.any" android:required="false"/>'
         f'{permissions}{permission}<application android:allowBackup="false" {flags}>'
         f'{activity}{components}</application></manifest>'
     )
@@ -113,21 +118,23 @@ class TestStoreBuild(unittest.TestCase):
     def test_native_sign_in_must_match_the_embedded_platform_configuration(self):
         check = script["check_native_sign_in"]
         switch = "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"
-        config = {"extra": {"nativeSignIn": {"androidGoogle": True, "iosGoogleAndApple": True}}}
-        check({}, "android", {})
+        base = {"scheme": APP["scheme"]}
+        config = {**base, "extra": {"nativeSignIn": {"androidGoogle": True, "iosGoogleAndApple": True}}}
+        check(base, "android", {})
         check(config, "android", {switch: "true"})
         with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
             check(config, "android", {switch: "false"})
         with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
-            check({}, "android", {switch: "true"})
+            check(base, "android", {switch: "true"})
 
     def test_ios_store_rejects_social_sign_in_even_if_it_matches_environment(self):
         check = script["check_native_sign_in"]
         switch = "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"
-        config = {"extra": {"nativeSignIn": {"iosGoogleAndApple": True}}}
-        check({}, "ios", {})
-        check({}, "ios", {switch: "false"})
-        for embedded, env in ((config, {switch: "true"}), (config, {}), ({}, {switch: "true"})):
+        base = {"scheme": APP["scheme"]}
+        config = {**base, "extra": {"nativeSignIn": {"iosGoogleAndApple": True}}}
+        check(base, "ios", {})
+        check(base, "ios", {switch: "false"})
+        for embedded, env in ((config, {switch: "true"}), (config, {}), (base, {switch: "true"})):
             with self.subTest(embedded=embedded, env=env), self.assertRaisesRegex(SystemExit, "Apple token revocation"):
                 check(embedded, "ios", env)
 
@@ -158,6 +165,8 @@ class TestStoreBuild(unittest.TestCase):
         for manifest, message in (
             (android_manifest(package="com.example.demo"), "package"),
             (android_manifest(version="7"), "versionCode"),
+            (android_manifest().replace('camera.autofocus" android:required="false"', 'camera.autofocus" android:required="true"'),
+             "android.hardware.camera.autofocus"),
             (android_manifest(permission='<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>'),
              "Unexpected permission"),
             (android_manifest(permission='<uses-permission-sdk-23 android:name="android.permission.READ_MEDIA_IMAGES"/>'),
@@ -200,11 +209,12 @@ class TestStoreBuild(unittest.TestCase):
             bundle = Path(directory) / "fixture.aab"
             bundletool = Path(directory) / "bundletool.jar"
             bundletool.touch()
-            with ZipFile(bundle, "w") as archive:
-                archive.writestr("base/manifest/AndroidManifest.xml", b"fixture")
-                archive.writestr("base/assets/app.config", json.dumps({"name": APP["name"]}))
-                archive.writestr("base/assets/index.android.bundle", b"fixture")
-                archive.writestr("base/lib/arm64-v8a/libthirdparty.so", b"checked by check_package")
+            def write_bundle(config):
+                with ZipFile(bundle, "w") as archive:
+                    archive.writestr("base/manifest/AndroidManifest.xml", b"fixture")
+                    archive.writestr("base/assets/app.config", json.dumps({"name": APP["name"], **config}))
+                    archive.writestr("base/assets/index.android.bundle", b"fixture")
+                    archive.writestr("base/lib/arm64-v8a/libthirdparty.so", b"checked by check_package")
             checked = []
 
             def run(command, _):
@@ -236,7 +246,12 @@ class TestStoreBuild(unittest.TestCase):
                 "run": run, "runpy": SimpleNamespace(run_path=read_receipt_or_manifest),
                 "check_bundle": lambda data, url, key: self.assertEqual(data, b"fixture"),
             }):
+                write_bundle({"scheme": APP["scheme"]})
                 check(bundle, bundletool, BUILD, "https://example.test", "fixture")
+                for config in ({}, {"scheme": "other"}, {"scheme": ["other", APP["scheme"]]}):
+                    write_bundle(config)
+                    with self.subTest(config=config), self.assertRaisesRegex(SystemExit, "embedded Expo callback scheme"):
+                        check(bundle, bundletool, BUILD, "https://example.test", "fixture")
             self.assertEqual(checked, ["labels", "native libraries"])
 
     def test_simplefin_is_off_by_default_and_matches_reviewed_native_build(self):
@@ -369,6 +384,69 @@ class TestStoreBuild(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check({**entitlements, **changes}, TEAM, IPHONE, False)
+
+    def test_ios_wallet_picker_requires_boolean_app_marker_entitlement_and_profile(self):
+        check_info = script["check_ios_info"]
+        check_entitlements = script["check_ios_entitlements"]
+        check_profile = script["check_profile"]
+        identity = {"application-identifier": f"{TEAM}.{IPHONE}", "com.apple.developer.team-identifier": TEAM}
+        certificate = b"test-distribution-certificate"
+
+        def profile_with(value):
+            profile = ios_profile()
+            profile["Entitlements"][WALLET_PICKER] = value
+            return profile
+
+        check_info({**ios_info(), WALLET_PICKER_MARKER: True}, IPHONE, BUILD, False, wallet_picker=True)
+        check_entitlements({**identity, WALLET_PICKER: True, ASSOCIATED_DOMAINS: [PLAID_DOMAIN],
+                            "aps-environment": "production"}, TEAM, IPHONE, True,
+                           wallet_picker=True, plaid_domain=PLAID_DOMAIN)
+        check_profile(profile_with(True), TEAM, IPHONE, False, certificate, wallet_picker=True)
+        with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker marker"):
+            check_info(ios_info(), IPHONE, BUILD, False, wallet_picker=True)
+        with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+            check_entitlements(identity, TEAM, IPHONE, False, wallet_picker=True)
+        with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+            check_profile(ios_profile(), TEAM, IPHONE, False, certificate, wallet_picker=True)
+        for value in (False, 1, "true", [True]):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker marker"):
+                    check_info({**ios_info(), WALLET_PICKER_MARKER: value}, IPHONE, BUILD, False, wallet_picker=True)
+                with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+                    check_entitlements({**identity, WALLET_PICKER: value}, TEAM, IPHONE, False, wallet_picker=True)
+                with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+                    check_profile(profile_with(value), TEAM, IPHONE, False, certificate, wallet_picker=True)
+
+    def test_ios_wallet_picker_rejects_widget_default_and_direct_financekit(self):
+        check_info = script["check_ios_info"]
+        check_entitlements = script["check_ios_entitlements"]
+        check_profile = script["check_profile"]
+        certificate = b"test-distribution-certificate"
+        for widget in (False, True):
+            identifier = f"{IPHONE}.widgets" if widget else IPHONE
+            entitlements = {"application-identifier": f"{TEAM}.{identifier}", "com.apple.developer.team-identifier": TEAM}
+            profile = ios_profile(identifier)
+            with self.subTest(widget=widget):
+                check_info(ios_info(identifier, widget=widget), identifier, BUILD, widget)
+                check_entitlements(entitlements, TEAM, identifier, False)
+                check_profile(profile, TEAM, identifier, False, certificate)
+                with self.assertRaisesRegex(SystemExit, "Unexpected Wallet picker marker"):
+                    check_info({**ios_info(identifier, widget=widget), WALLET_PICKER_MARKER: False},
+                               identifier, BUILD, widget, wallet_picker=widget)
+                with self.assertRaisesRegex(SystemExit, "Unexpected Wallet picker entitlement"):
+                    check_entitlements({**entitlements, WALLET_PICKER: True}, TEAM, identifier, False, wallet_picker=widget)
+                profile["Entitlements"][WALLET_PICKER] = True
+                with self.assertRaisesRegex(SystemExit, "Unexpected Wallet picker entitlement"):
+                    check_profile(profile, TEAM, identifier, False, certificate, wallet_picker=widget)
+                with self.assertRaisesRegex(SystemExit, "direct FinanceKit usage description"):
+                    check_info({**ios_info(identifier, widget=widget), "NSFinancialDataUsageDescription": "Fixture"},
+                               identifier, BUILD, widget)
+                for key in ("com.apple.developer.financekit", "com.apple.developer.financekit.background-delivery"):
+                    with self.assertRaisesRegex(SystemExit, "Unexpected FinanceKit capability"):
+                        check_entitlements({**entitlements, key: ["financial-data"]}, TEAM, identifier, False)
+                    profile["Entitlements"][key] = ["financial-data"]
+                    with self.assertRaisesRegex(SystemExit, "Unexpected FinanceKit capability"):
+                        check_profile(profile, TEAM, identifier, False, certificate)
 
     def test_ios_product_reads_xml_entitlements_for_app_and_widget(self):
         check = script["check_ios_product"]
@@ -588,19 +666,33 @@ class TestStoreBuild(unittest.TestCase):
             (app / "main.jsbundle").write_bytes(b"fixture")
             (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY]}))
             link = {"associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT}
-            config.write_text(json.dumps({"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}))
+            plaid_config = {"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}
+            config.write_text(json.dumps({**plaid_config, "scheme": APP["scheme"]}))
             calls = []
-            with patch.dict(os.environ, {"MINTEA_IOS_TEAM_ID": TEAM}), patch.dict(check.__globals__, {
+            with patch.dict(os.environ, {"MINTEA_IOS_TEAM_ID": TEAM}, clear=True), patch.dict(check.__globals__, {
                 "expected_ios_plaid_link": lambda team: link,
                 "check_ios_product": lambda *args, **kwargs: calls.append((args, kwargs)),
                 "check_bundle": lambda *_: None,
             }):
                 check(app, BUILD, "fixture-url", "fixture-key")
                 self.assertEqual(calls, [
-                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN}),
+                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN, "wallet_picker": False}),
                     ((widget, f"{IPHONE}.widgets", BUILD, TEAM), {"widget": True}),
                 ])
-                config.write_text("{}")
+                calls.clear()
+                with patch.dict(os.environ, {"MINTEA_WALLET_PICKER": "1"}):
+                    check(app, BUILD, "fixture-url", "fixture-key")
+                self.assertEqual(calls, [
+                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN, "wallet_picker": True}),
+                    ((widget, f"{IPHONE}.widgets", BUILD, TEAM), {"widget": True}),
+                ])
+                with patch.dict(os.environ, {"MINTEA_WALLET_PICKER": "true"}), self.assertRaisesRegex(SystemExit, "0 or 1"):
+                    check(app, BUILD, "fixture-url", "fixture-key")
+                for callback in ({}, {"scheme": "other"}, {"scheme": None}):
+                    config.write_text(json.dumps({**plaid_config, **callback}))
+                    with self.subTest(callback=callback), self.assertRaisesRegex(SystemExit, "embedded Expo callback scheme"):
+                        check(app, BUILD, "fixture-url", "fixture-key")
+                config.write_text(json.dumps({"scheme": APP["scheme"]}))
                 with self.assertRaisesRegex(SystemExit, "approved iOS Plaid callback"):
                     check(app, BUILD, "fixture-url", "fixture-key")
                 (app / PRIVACY_MANIFEST).unlink()

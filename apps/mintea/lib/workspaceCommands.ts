@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import type Ionicons from '@expo/vector-icons/Ionicons';
 import type { Href } from 'expo-router';
 import { serviceSearch } from './serviceSearch.js';
+import { sessionSearch } from './sessionSearch.js';
 
 export type WorkspaceCommand = {
   id: string;
@@ -63,6 +64,8 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'public-credit-report', label: 'Get a free credit report', detail: 'Help → Official U.S. credit report site', icon: 'document-text-outline',
     href: { pathname: '/help', params: { topic: 'free-credit-reports' } }, keywords: 'annualcreditreport official request obtain copy download',
     exactAliases: ['annual credit report', 'annualcreditreport', 'annualcreditreport com'] },
+  { id: 'credit-protection-guide', label: 'Official credit report dispute links', detail: 'Help → Dispute an error with a credit bureau',
+    icon: 'shield-checkmark-outline', href: { pathname: '/help', params: { topic: 'credit-protection' } }, keywords: '', exactMatchOnly: true },
   { id: 'dispute-charge', label: 'How to dispute a charge', detail: 'Help → Check a charge with your bank or card issuer',
     icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'wrong-charge' } }, keywords: '', exactMatchOnly: true },
   { id: 'all-currencies', label: 'All currencies', detail: 'Accounts → Combined net worth', icon: 'globe-outline', href: { pathname: '/(tabs)/accounts', params: { currency: 'combined' } }, keywords: 'converted combined exchange rates currency conversion foreign fx ecb balance net worth' },
@@ -70,6 +73,10 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'settings', label: 'Settings', detail: 'Profile, banks, tools and access', icon: 'settings-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } }, keywords: 'preferences options configuration', quick: true },
   { id: 'more', label: 'More', detail: 'Additional pages and shortcuts', icon: 'ellipsis-horizontal', href: '/(tabs)/more', keywords: 'menu' },
   { id: 'bills', label: 'Bills', detail: 'Upcoming payments and subscriptions', icon: 'calendar-outline', href: '/(tabs)/bills', keywords: 'bill payments' },
+  { id: 'subscriptions', label: 'Subscriptions', detail: 'See saved subscriptions and upcoming renewals', icon: 'repeat-outline',
+    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'subscriptions' } },
+    keywords: 'list show see find view review manage existing active ended recurring repeating payments charges due dates renewals',
+    exactAliases: ['subscription list', 'recurring payments', 'recurring renewals', 'subscription renewals'] },
   { id: 'bill-calendar', label: 'Bill calendar', detail: 'Upcoming bills and subscriptions', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } }, keywords: 'bills recurring calendar due dates subscriptions payments renewals agenda' },
   { id: 'bill-cancellation', label: 'Find cancellation steps', detail: 'Use your provider or app store, then record the confirmed date', icon: 'close-circle-outline',
     href: { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } }, keywords: 'cancel subscriptions cancellation unsubscribe end recurring renewal options',
@@ -120,24 +127,11 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'session', label: 'Sign out or switch account',
     detail: 'Review sign-out for this app or browser. Tabs sharing the browser sign-in sign out together.',
     icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } },
-    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser this device here',
-    exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
-      'sign out on this computer', 'log out on this computer', 'sign out on this browser', 'log out on this browser',
-      'sign out this device', 'log out this device', 'sign out this browser', 'log out this browser',
-      'sign out on this phone', 'log out on this phone', 'logout on this phone',
-      'sign out this phone', 'log out this phone',
-      'sign out all tabs', 'log out all tabs', 'logout all tabs', 'log off all tabs',
-      'sign out all browser tabs', 'log out all browser tabs', 'logout all browser tabs',
-      'sign out all tabs in this browser', 'log out all tabs in this browser'], quick: true },
+    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser this device here', quick: true },
   { id: 'other-sessions', label: 'Sign out other devices',
     detail: 'Review sign-out for other devices. This sign-in and any tabs sharing it stay active.',
     icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'other-sessions' } },
-    keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left',
-    exactAliases: ['sign out on another device', 'log out on another device', 'logout on another device',
-      'sign out another device', 'log out another device', 'logout another device',
-      'sign out all devices', 'log out all devices', 'logout all devices',
-      'sign out on all devices', 'log out on all devices', 'logout on all devices',
-      'sign out everywhere', 'log out everywhere', 'logout everywhere'] },
+    keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
   { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'manage bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
   { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
@@ -166,6 +160,10 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'tags', label: 'Tags', detail: 'Manage tags for activity', icon: 'pricetags-outline', href: '/tags', keywords: 'label tags organize annotate trip project' },
   { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis', icon: 'bar-chart-outline', href: '/holdings', keywords: 'stocks investments portfolio positions shares securities returns performance time weighted dietz external cash flows lot lots purchases cost basis allocation gains' },
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history', icon: 'copy-outline', href: '/account/duplicates', keywords: 'duplicate merge history compare accounts' },
+  { id: 'bank-alternatives-guide', label: 'Ways to add activity without Plaid', detail: 'Help for free statement import and other options',
+    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'unsupported-bank' } }, keywords: '', exactMatchOnly: true },
+  { id: 'simplefin-access', label: 'Check SimpleFIN access', detail: 'Review availability or manage saved SimpleFIN access',
+    icon: 'link-outline', href: { pathname: '/import', params: { source: 'simplefin' } }, keywords: '', exactMatchOnly: true },
   { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability',
     icon: 'cloud-upload-outline', href: '/import',
     keywords: 'import csv ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card wallet monthly statement',
@@ -173,6 +171,16 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
       'bank not listed', 'bank isn t listed', 'bank isn t supported'] },
   { id: 'export', label: 'Export data', detail: 'Open account and transaction exports', icon: 'download-outline', href: '/export', keywords: 'export csv download statement spreadsheet accounts transactions' },
   { id: 'archive', label: 'Download a JSON archive', detail: 'Review a portable data archive', icon: 'archive-outline', href: '/export/archive', keywords: 'archive data export json download backup portability' },
+  { id: 'pricing-guide', label: 'How much does Mintea cost?', detail: 'Help → What’s included for free',
+    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'pricing' } }, keywords: '', exactMatchOnly: true },
+  { id: 'no-bank-guide', label: 'Can I start without a bank connection?', detail: 'Help → Manual accounts and statement imports',
+    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'manual' } }, keywords: '', exactMatchOnly: true },
+  { id: 'manual-rules-guide', label: 'How do rules work without a bank connection?', detail: 'Help → Set up rules for manual entries and statement imports',
+    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'manual-rules' } }, keywords: '', exactMatchOnly: true },
+  { id: 'split-purchase-guide', label: 'Split a transaction', detail: 'Help → Allocate a purchase across categories',
+    icon: 'git-branch-outline', href: { pathname: '/help', params: { topic: 'split-purchase' } }, keywords: '', exactMatchOnly: true },
+  { id: 'organize-purchase-guide', label: 'Add a memo or tag', detail: 'Help → Organize a new or saved purchase',
+    icon: 'pricetags-outline', href: { pathname: '/help', params: { topic: 'organize-purchase' } }, keywords: '', exactMatchOnly: true },
   { id: 'help', label: 'Help', detail: 'Answers about accounts, totals and sign-in', icon: 'help-circle-outline', href: '/help',
     keywords: 'contact support guide troubleshooting faq questions', exactAliases: ['getting started', 'report problem', 'report issue'] },
   { id: 'privacy', label: 'Privacy policy', detail: 'What’s stored and who can see it', icon: 'lock-closed-outline', href: '/privacy', keywords: 'permissions family sharing retention control privacy', exactAliases: ['privacy and data'] },
@@ -197,11 +205,15 @@ export function searchWorkspaceCommands(query: string, native = false): Workspac
   if (!words.length) return [];
   const phrase = words.join(' ');
   const preferred = serviceSearch(text)?.command;
+  const signOut = sessionSearch(phrase);
   const matches = (words: string[], terms: string[]) =>
     words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
     if (!supported(command)) return [];
     if (command.id === preferred) return [{ command, rank: -1 }];
+    if (signOut && (command.id === 'session' || command.id === 'other-sessions')) {
+      return command.id === signOut ? [{ command, rank: -1 }] : [];
+    }
     if (command.exactAliases?.includes(phrase)) return [{ command, rank: 1 }];
     // Require an explicit entry request so searches for existing activity or
     // managing savings transfers do not offer a new entry by default.

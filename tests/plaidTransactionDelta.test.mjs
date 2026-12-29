@@ -7,6 +7,34 @@ import { plaidTransactionCurrency } from '../supabase/functions/_shared/plaidTra
 import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../supabase/functions/_shared/plaidConsent.ts';
 import { plaidAccountRefreshFeedback, plaidConnectionRefreshFeedback, syncIssueNotice } from '../packages/core/src/domain/plaidSync.ts';
 
+test('deferred requests report no new bank update and keep warnings for skipped banks', () => {
+  const previous = plaidAccountRefreshFeedback({
+    connectionsAttempted: 2, unsupportedBalanceConnections: 1,
+    balanceObservations: [{ itemId: 'one', outcome: 'unsupported' }, { itemId: 'two', outcome: 'complete' }],
+  });
+  const deferred = plaidAccountRefreshFeedback({
+    connectionsAttempted: 0, errors: ['older client fallback'],
+    refreshDeferrals: [{ itemId: 'one', reason: 'in_progress', retryAfterSeconds: 300 },
+      { itemId: 'two', reason: 'recent', retryAfterSeconds: 35 }],
+    balanceObservations: [{ itemId: 'one', outcome: 'unchanged' }, { itemId: 'two', outcome: 'unchanged' }],
+  }, previous);
+  assert.deepEqual(deferred.balanceIssues, { one: 'unsupported' });
+  assert.equal(deferred.notice.severity, 'warning');
+  assert.equal(deferred.notice.action, null);
+  assert.match(deferred.notice.message, /started no bank updates.*already running.*last recorded amounts/);
+  assert.doesNotMatch(deferred.notice.message, /older client fallback|5 minutes/);
+
+  const partial = plaidAccountRefreshFeedback({
+    connectionsAttempted: 1, reconnectRequired: 1,
+    refreshDeferrals: [{ itemId: 'one', reason: 'retry_later', retryAfterSeconds: 10 }],
+    balanceObservations: [{ itemId: 'one', outcome: 'unchanged' }, { itemId: 'two', outcome: 'incomplete' }],
+  }, deferred);
+  assert.equal(partial.notice.action, 'connections');
+  assert.match(partial.notice.message, /One bank was skipped.*about 10 seconds.*reconnect the affected bank/);
+  assert.deepEqual(partial.balanceIssues, { one: 'unsupported', two: 'incomplete' });
+  assert.equal(partial.connectionsAttempted, 2);
+});
+
 const corePrefix = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(
@@ -15,7 +43,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
     context,
   );
 } });
-const { createLinkToken, exchangePublicToken, fetchPlaidExchangeStatus, syncPlaidItem } = await import('../packages/core/src/plaid/index.ts');
+const { createLinkToken, exchangePublicToken, fetchPlaidExchangeStatus, fetchPlaidLinkAvailability, syncPlaidItem } = await import('../packages/core/src/plaid/index.ts');
 hooks.deregister();
 
 const fakeTransaction = (transaction_id, amount = 1) => ({ transaction_id, amount });
@@ -23,6 +51,70 @@ const response = (fields = {}) => ({
   added: [], modified: [], removed: [], next_cursor: 'end', has_more: false, ...fields,
 });
 const remove = (transaction_id) => ({ transaction_id });
+
+test('cached-only balance feedback distinguishes saved amounts from a real-time refresh', () => {
+  const result = { connectionsAttempted: 3, transactionsSynced: 3, balanceRefreshes: 1, cachedBalanceFallback: true,
+    balanceRefreshesSkipped: 1, balanceRefreshCooldownSeconds: 3600 };
+  const notice = {
+    kind: 'balances', severity: 'info', action: null,
+    message: 'Some accounts show the last available balances. Check your bank for current amounts.',
+  };
+  const feedback = plaidAccountRefreshFeedback(result);
+  assert.deepEqual(feedback.notice, notice);
+  assert.equal(feedback.balancesUnresolved, true);
+  assert.deepEqual(syncIssueNotice({ ...result, errors: ['Cached balance information from an older worker'] }), notice);
+  assert.deepEqual(plaidConnectionRefreshFeedback(result, { afterReconnect: false }).notice, notice);
+  assert.deepEqual(plaidAccountRefreshFeedback({ connectionsAttempted: 3, transactionsSynced: 3, balanceRefreshes: 3 }, feedback), {
+    connectionsAttempted: 3, balancesUnresolved: false, notice: null,
+  });
+});
+
+test('verified cached coverage clears only the recovered Item and keeps current-balance guidance', () => {
+  const base = { connectionsAttempted: 2, transactionsSynced: 2, cachedBalanceFallback: true };
+  const failed = plaidAccountRefreshFeedback({ ...base, unsupportedBalanceConnections: 1, balanceObservations: [
+    { itemId: 'blocked', outcome: 'unsupported' }, { itemId: 'other', outcome: 'unchanged' },
+  ] });
+  const unrelated = plaidAccountRefreshFeedback({ ...base, balanceObservations: [
+    { itemId: 'blocked', outcome: 'unchanged' }, { itemId: 'other', outcome: 'complete' },
+  ] }, failed);
+  assert.equal(unrelated.unsupportedBalancesUnresolved, true);
+  const mixed = plaidAccountRefreshFeedback({ ...base, balanceRefreshesPartial: 1, balanceObservations: [
+    { itemId: 'blocked', outcome: 'complete' }, { itemId: 'other', outcome: 'incomplete' },
+  ] }, unrelated);
+  assert.deepEqual(mixed.balanceIssues, { other: 'incomplete' });
+  assert.equal(mixed.unsupportedBalancesUnresolved, undefined);
+  assert.equal(mixed.notice.severity, 'warning');
+
+  const recovered = plaidAccountRefreshFeedback({ ...base, balanceRefreshesSkipped: 1, balanceObservations: [
+    { itemId: 'blocked', outcome: 'unchanged' }, { itemId: 'other', outcome: 'complete' },
+  ] }, mixed);
+  assert.equal(recovered.balancesUnresolved, false);
+  assert.equal(recovered.notice.severity, 'info');
+  assert.match(recovered.notice.message, /last available balances/);
+
+  const differentScope = plaidAccountRefreshFeedback({ ...base, balanceObservations: [
+    { itemId: 'new', outcome: 'unchanged' }, { itemId: 'other', outcome: 'unchanged' },
+  ] }, failed);
+  assert.equal(differentScope.balancesUnresolved, false);
+  assert.deepEqual(differentScope.balanceIssues, {});
+});
+
+test('mixed cached-only refreshes keep setup, history, and actionable connection health visible', () => {
+  const cached = { cachedBalanceFallback: true, transactionsSynced: 1, connectionsAttempted: 2 };
+  for (const [flag, kind] of [['pendingSetup', 'setup'], ['pendingHistory', 'history']]) {
+    const feedback = plaidAccountRefreshFeedback({ ...cached, [flag]: 1 });
+    assert.equal(feedback.notice.kind, kind);
+    assert.match(feedback.notice.message, /last available balances/);
+    assert.equal(feedback.balancesUnresolved, true);
+  }
+  const reconnect = syncIssueNotice({ ...cached, balanceRefreshesFailed: 1, reconnectRequired: 1 });
+  assert.equal(reconnect.action, 'connections');
+  const unsupported = syncIssueNotice({ ...cached, balanceRefreshesFailed: 1, unsupportedConnections: 1, unsupportedBalanceConnections: 1 });
+  assert.match(unsupported.message, /can’t refresh some balances/);
+  assert.equal(unsupported.severity, 'warning');
+  const superseded = syncIssueNotice({ balanceRefreshesFailed: 1, supersededSyncs: 1 });
+  assert.equal(superseded.message, 'Some balances could not update. Try refreshing again later.');
+});
 
 test('a pagination mutation restarts from the stored cursor and discards abandoned rows', async () => {
   const seen = [];
@@ -402,4 +494,36 @@ test('reconnect uses permanent error codes only from the expected Item', () => {
     assert.equal(isPermanentPlaidCoverageError(error_code), false);
   }
   assert.equal(readPlaidItemErrorCode({ item_id: 'bank', error: 'ITEM_NOT_SUPPORTED' }, 'bank'), null);
+});
+
+test('availability is an isolated no-token action on the read-capable worker and rejects legacy or malformed replies', async () => {
+  const requests = [];
+  let reply;
+  const client = createClient('https://local.example.test', 'synthetic-key', {
+    accessToken: async () => 'replacement-reader',
+    global: { fetch: async (url, init) => {
+      requests.push([new URL(url).pathname, new Headers(init.headers).get('Authorization'), JSON.parse(init.body), init.signal]);
+      return reply;
+    } },
+  });
+  const { signal } = new AbortController();
+  const check = () => fetchPlaidLinkAvailability(client, 'original-reader', signal);
+  const periodEndsAt = new Date(Date.now() + 86400000).toISOString();
+  for (const row of [{ availability: 'available', periodEndsAt }, { availability: 'unavailable', periodEndsAt: null },
+    { availability: 'unknown', periodEndsAt: null }]) {
+    reply = Response.json(row);
+    assert.deepEqual(await check(), row);
+  }
+  for (const row of [{ availability: 'available', periodEndsAt: '2027-02-30T00:00:00.000Z' },
+    { availability: 'available', periodEndsAt: '2020-02-15T00:00:00.000Z' },
+    { availability: 'unknown', periodEndsAt }, { availability: 'available', periodEndsAt, extra: 'secret' },
+    { availability: 'available' }, { status: 'none' }, null]) {
+    reply = Response.json(row);
+    await assert.rejects(check(), /Could not check bank availability/);
+  }
+  reply = Response.json({ error: 'Invalid bank connection status request.' }, { status: 400 });
+  await assert.rejects(check(), /Could not check bank availability/);
+  assert.ok(requests.every(([path, bearer, body, requestSignal]) => path === '/functions/v1/plaid-exchange' &&
+    bearer === 'Bearer original-reader' && Object.keys(body).length === 1 &&
+    body.action === 'availability-v1' && requestSignal === signal));
 });

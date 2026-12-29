@@ -1,5 +1,5 @@
-import { Guide } from '../components/Guide';
+import { PublicGuide } from '../components/PublicGuide';
 
 export default function Help() {
-  return <Guide kind="help" />;
+  return <PublicGuide kind="help" />;
 }

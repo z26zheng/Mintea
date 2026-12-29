@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -25,7 +25,7 @@ const CARDS: Record<OverviewCard, { icon: ComponentProps<typeof Ionicons>['name'
   balances: { icon: 'wallet-outline', title: 'Account balances' },
 };
 
-export function useOverviewLayout(userId: string) {
+export function useOverviewLayout(userId: string, section: RefObject<unknown>) {
   const key = overviewStorageKey(userId);
   const trigger = useRef<View>(null);
   const [saved, setSaved] = useState<{ key: string; layout: OverviewLayout } | null>(null);
@@ -51,7 +51,7 @@ export function useOverviewLayout(userId: string) {
     edit: () => setEditing(true),
     editor: editing && ready ? (
       <>
-        <DialogFocusReturn fallback={trigger} />
+        <DialogFocusReturn fallback={trigger} section={section} />
         <LayoutEditor key={key} layout={layout} close={close}
           save={async (next) => {
             await AsyncStorage.setItem(key, JSON.stringify(next));

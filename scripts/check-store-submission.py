@@ -13,10 +13,10 @@ from zipfile import BadZipFile, ZipFile
 
 
 ROOT = Path(__file__).resolve().parent.parent
-# Independently reviewed publisher, role contact and canonical origin. This
-# checksum detects a typo shared by both store and build settings. It is
-# neither a credential nor proof of signing authority. See STORE_SUBMISSION.
-PUBLIC_IDENTITY = json.loads((ROOT / "scripts/production-identity.json").read_text(encoding="utf-8"))
+IDENTITY_FILE = "scripts/production-identity.json"
+MOBILE_FILES = (IDENTITY_FILE, "apps/mintea/app.json", "scripts/check-store-build.py",
+                "scripts/check-store-listings.mjs", "scripts/check-client-export.mjs")
+BACKEND_FILES = (IDENTITY_FILE, "scripts/check-client-export.mjs", "scripts/verify-production-readiness.mjs")
 EAS_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
 GIT_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 SHA256 = re.compile(r"[a-f0-9]{64}", re.I | re.ASCII)
@@ -59,7 +59,7 @@ def verify_eas_build(artifact, platform, project_id, build_id, revision):
     return extra
 
 
-def check_publisher(env):
+def check_publisher(env, source):
     # The public site and signed bundle can agree on the same misspelling.
     verified = env.get("MINTEA_VERIFIED_PUBLISHER_NAME", "")
     if not verified.strip():
@@ -70,10 +70,48 @@ def check_publisher(env):
     email = env.get("EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL", "")
     origin = env.get("EXPO_PUBLIC_MINTEA_SITE_URL", "").removesuffix("/")
     values = (verified, email, origin)
-    if (origin != PUBLIC_IDENTITY["origin"]
+    try:
+        identity = json.loads((source / IDENTITY_FILE).read_text(encoding="utf-8"))
+        approved_origin, approved_digest = identity["origin"], identity["sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError("Could not read the approved Mintea release identity from the pinned checkout.") from None
+    if (origin != approved_origin
             or any(not value or "\n" in value or "\r" in value for value in values)
-            or hashlib.sha256("\n".join(values).encode("utf-8")).hexdigest() != PUBLIC_IDENTITY["sha256"]):
+            or hashlib.sha256("\n".join(values).encode("utf-8")).hexdigest() != approved_digest):
         raise ValueError("Check the publisher, support email and site against the approved Mintea release identity.")
+
+
+def source_git(source, *arguments):
+    # A caller's Git environment can redirect repository, index or object reads.
+    env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+    return subprocess.run(["git", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false",
+                           "-C", str(source), *arguments], env=env, timeout=15, capture_output=True, check=True).stdout
+
+
+def approved_checkout(checkout, revision, role, required_files):
+    option = f"--{role}-checkout"
+    try:
+        source = (checkout or ROOT).resolve(strict=True)
+        root, head = source_git(source, "rev-parse", "--show-toplevel", "HEAD^{commit}").splitlines()
+        actual_root = Path(os.fsdecode(root)).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        raise ValueError(f"Supply the root of the approved {role} source checkout with {option}.") from None
+    if actual_root != source or head != revision.encode("ascii"):
+        raise ValueError(f"{option} must point to the root of a checkout at the approved {role} revision.")
+    try:
+        status = source_git(source, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+        index = source_git(source, "ls-files", "-v", "-z")
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError(f"Could not verify the source in {option}.") from None
+    index_entries = index.split(b"\0")
+    if status or any(entry[:1] == b"S" or entry[:1].islower() for entry in index_entries):
+        raise ValueError(f"{option} must be a clean, complete checkout with no hidden index changes.")
+    tracked = {entry[2:] for entry in index_entries}
+    for file in required_files:
+        path = source / file
+        if os.fsencode(file) not in tracked or not path.is_file() or path.resolve() != path:
+            raise ValueError(f"{option} is missing required tracked release checks or configuration.")
+    return source
 
 
 def artifact_digest(artifact):
@@ -89,9 +127,9 @@ def verify_artifact_digest(artifact, digest):
         raise ValueError("The upload file changed during verification. Check the current file again.")
 
 
-def run_check(command, env, failure, timeout):
+def run_check(command, env, failure, timeout, *, cwd):
     try:
-        subprocess.run(command, cwd=ROOT, env=env, timeout=timeout, check=True, capture_output=True)
+        subprocess.run(command, cwd=cwd, env=env, timeout=timeout, check=True, capture_output=True)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise ValueError(failure) from None
 
@@ -111,9 +149,6 @@ def check_submission(args, env, run=run_check):
     if args.platform == "android" and not args.bundletool:
         raise ValueError("Supply the bundletool all-in-one JAR with --bundletool.")
 
-    check_publisher(env)
-    # This local comparison needs no extra setting in Expo, the site or the probes.
-    env = {key: value for key, value in env.items() if key != "MINTEA_VERIFIED_PUBLISHER_NAME"}
     digest = artifact_digest(artifact)
     if args.artifact_sha256 is not None and digest != args.artifact_sha256.lower():
         raise ValueError("The upload file SHA-256 does not match the recorded candidate.")
@@ -122,23 +157,48 @@ def check_submission(args, env, run=run_check):
     ios_bank_return = args.platform == "ios" and "plaidIosLink" in extra
     if args.platform == "ios" and ios_bank_return != bool(env.get("MINTEA_PLAID_IOS_TEAM_ID")):
         raise ValueError("Match MINTEA_PLAID_IOS_TEAM_ID to the IPA's iOS bank return settings.")
+
+    backend_files = (*BACKEND_FILES, "scripts/plaid-ios-association.mjs") if ios_bank_return else BACKEND_FILES
+    mobile = approved_checkout(args.mobile_checkout, args.mobile_revision, "mobile", MOBILE_FILES)
+    backend = approved_checkout(args.backend_checkout, args.backend_revision, "backend", backend_files)
+    check_publisher(env, mobile)
+    if backend != mobile:
+        check_publisher(env, backend)
+    if args.platform == "android":
+        try:
+            config = json.loads((mobile / "apps/mintea/app.json").read_text(encoding="utf-8"))
+            android_package = config["expo"]["android"]["package"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ValueError("Could not read the Android package ID from the pinned mobile checkout.") from None
+        if not isinstance(android_package, str) or not android_package:
+            raise ValueError("Could not read the Android package ID from the pinned mobile checkout.")
+    # This local comparison needs no extra setting in Expo, the site or the probes.
+    env = {key: value for key, value in env.items() if key != "MINTEA_VERIFIED_PUBLISHER_NAME"}
+
     command = [sys.executable, "scripts/check-store-build.py", args.platform, str(artifact),
                "--build-number", args.build_number]
     if args.bundletool:
         command.extend(["--bundletool", str(args.bundletool.resolve())])
-    run(command, env, "Signed package validation failed. Run scripts/check-store-build.py with the same inputs for details.", 600)
+    run(command, env, "Signed package validation failed. Run scripts/check-store-build.py from the mobile checkout for details.",
+        600, cwd=mobile)
     run(["node", "scripts/check-store-listings.mjs"], env,
-        "Store listing validation failed. Run scripts/check-store-listings.mjs for details.", 30)
+        "Store listing validation failed. Run scripts/check-store-listings.mjs from the mobile checkout for details.",
+        30, cwd=mobile)
     verify_artifact_digest(artifact, digest)
+    approved_checkout(mobile, args.mobile_revision, "mobile", MOBILE_FILES)
+    approved_checkout(backend, args.backend_revision, "backend", backend_files)
     # The production website and backend are promoted from the same revision.
     site_command = ["node", "scripts/check-client-export.mjs", "store-site", "--revision", args.backend_revision]
     if ios_bank_return:
         site_command.append("--ios-bank-return")
     run(site_command, env,
-        f"The published store pages could not be verified. Run {' '.join(site_command)} for details.", 20)
+        f"The published store pages could not be verified. Run {' '.join(site_command)} from the backend checkout for details.",
+        20, cwd=backend)
     if ios_bank_return:
+        approved_checkout(backend, args.backend_revision, "backend", backend_files)
         run(["node", "scripts/plaid-ios-association.mjs"], env,
-            "The published Apple association could not be verified. Run scripts/plaid-ios-association.mjs for details.", 20)
+            "The published Apple association could not be verified. Run scripts/plaid-ios-association.mjs from the backend checkout for details.",
+            20, cwd=backend)
     backend_command = ["node", "--input-type=module", "-e", BACKEND_PROBE, args.backend_revision]
     backend_failure = "The approved production backend revision could not be verified. Check the release and public Supabase configuration."
     if ios_bank_return:
@@ -148,12 +208,14 @@ def check_submission(args, env, run=run_check):
                            "Check the release, public Supabase configuration and PLAID_IOS_REDIRECT_URI.")
     if args.platform == "android":
         # The package check already matched the signed manifest to this package ID.
-        package = json.loads((ROOT / "apps/mintea/app.json").read_text(encoding="utf-8"))["expo"]["android"]["package"]
-        backend_command.append(json.dumps({"plaidAndroidPackage": package}))
+        backend_command.append(json.dumps({"plaidAndroidPackage": android_package}))
         backend_failure = ("The approved production backend revision or Android Plaid package could not be verified. "
                            "Check the release, public Supabase configuration and PLAID_ANDROID_PACKAGE_NAME.")
-    run(backend_command, env, backend_failure, 45)
+    approved_checkout(backend, args.backend_revision, "backend", backend_files)
+    run(backend_command, env, backend_failure, 45, cwd=backend)
     verify_artifact_digest(artifact, digest)
+    approved_checkout(mobile, args.mobile_revision, "mobile", MOBILE_FILES)
+    approved_checkout(backend, args.backend_revision, "backend", backend_files)
     return digest
 
 
@@ -174,6 +236,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--eas-build-id", action=SingleValue, required=True, help="Approved EAS production build UUID")
     parser.add_argument("--mobile-revision", action=SingleValue, required=True, help="Approved full Git revision of the mobile source")
     parser.add_argument("--backend-revision", action=SingleValue, required=True, help="Approved full Git revision of the production backend and website")
+    parser.add_argument("--mobile-checkout", action=SingleValue, type=Path, help="Clean checkout at the approved mobile revision")
+    parser.add_argument("--backend-checkout", action=SingleValue, type=Path, help="Clean checkout at the approved backend revision")
     parser.add_argument("--artifact-sha256", action=SingleValue, help="Previously recorded SHA-256 of the approved upload file")
     parser.add_argument("--bundletool", action=SingleValue, type=Path, help="Android bundletool all-in-one JAR")
     return parser.parse_args(argv)

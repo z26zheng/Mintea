@@ -309,6 +309,23 @@ test('a unique unlinked occurrence replaces the estimate without taking its acco
   assert.equal(model.events.find(({ date }) => date === '2027-01-23').bill.id, estimate.id);
 });
 
+test('a uniquely matched unlinked recurring plan removes its duplicate tracking suggestion', () => {
+  const tracked = plan({ account_id: null });
+  const estimate = suggested({ nextDate: '2026-12-24' });
+  const model = workspace({ plans: [tracked], detected: [estimate] });
+  assert.deepEqual(model.suggestions, []);
+  assert.deepEqual(model.visible.map(({ id }) => id), [tracked.id]);
+  assert.deepEqual(model.bills.map(({ id }) => id), [tracked.id]);
+  assert.equal(model.events.find(({ paymentId }) => paymentId === 'known-history').bill.id, estimate.id);
+
+  for (const separate of [
+    { nextDate: '2026-12-30' }, { estimatedAmountCents: 1200 }, { cadence: 'weekly' }, { currency: 'CAD' },
+  ]) {
+    assert.deepEqual(workspace({ plans: [tracked], detected: [{ ...estimate, ...separate }] }).suggestions
+      .map(({ id }) => id), [estimate.id]);
+  }
+});
+
 test('marks, moves and cancellations govern the same occurrence instead of revealing its estimate', () => {
   const tracked = plan({ account_id: null, classification: 'subscription' });
   const inputs = { plans: [tracked], detected: [suggested()] };
@@ -333,6 +350,7 @@ test('marks, moves and cancellations govern the same occurrence instead of revea
   assert.deepEqual(moved.upcoming.map(({ bill, nominalDate, date }) => [bill.id, nominalDate, date]), [
     [tracked.id, tracked.anchor_date, movedDate],
   ]);
+  assert.deepEqual(moved.suggestions.map(({ id }) => id), ['suggested-pattern']);
 });
 
 test('an ambiguous estimate stays visible and cannot take priority over a second saved schedule', () => {
@@ -343,6 +361,7 @@ test('an ambiguous estimate stays visible and cannot take priority over a second
   const bothEstimates = workspace({ plans: [tracked], detected: [estimate, second], accounts });
   assert.deepEqual(bothEstimates.upcoming.filter(({ hasPossibleScheduleOverlap }) => hasPossibleScheduleOverlap)
     .map(({ bill }) => bill.id), [estimate.id, second.id]);
+  assert.deepEqual(bothEstimates.suggestions.map(({ id }) => id), [estimate.id, second.id]);
   assert.equal(bothEstimates.replacedEstimates.size, 0);
   assert.deepEqual(bothEstimates.totals, [{ currency: 'USD', amountCents: 4500, possibleOverlapCents: 3000 }]);
 
@@ -351,6 +370,7 @@ test('an ambiguous estimate stays visible and cannot take priority over a second
   assert.equal(bothPlans.upcoming.length, 3);
   assert.deepEqual(bothPlans.totals, [{ currency: 'USD', amountCents: 4500, possibleOverlapCents: 1500 }]);
   assert.equal(bothPlans.upcoming.find(({ bill }) => bill.id === estimate.id).hasPossibleScheduleOverlap, true);
+  assert.deepEqual(bothPlans.suggestions.map(({ id }) => id), [estimate.id]);
 
   const deliberatelyTracked = plan({
     id: 'linked-choice', source_payment_id: 'known-history', evidence_ids: ['known-history'],
@@ -975,6 +995,53 @@ test('a manual subscription with a changed charge stays due until its scheduled 
   const accepted = workspace({ ...input, plans: [{ ...subscription, amount_cents: charge.amountCents }] });
   assert.deepEqual(accepted.upcoming, []);
   assert.equal(accepted.events[0].paymentId, charge.id);
+});
+
+test('provider-marked transfers cannot suggest or obscure a subscription price change', () => {
+  const subscription = plan({ classification: 'subscription' });
+  const history = payment({ id: 'known-history', date: '2026-11-23' });
+  const estimate = suggested({ payments: [payment({ id: 'transfer', amountCents: 1900 }), history] });
+  const detectedPlan = { ...subscription, source_payment_id: history.id, evidence_ids: [history.id] };
+  const row = { id: 'transfer', date: TODAY, account_id: 'checking', amount_cents: -1900,
+    currency: 'USD', description: 'Hearth' };
+  const reference = { accounts: [privateChecking], merchants: [], categories: [], groups: [] };
+  for (const plaidCategory of [
+    { primary: 'TRANSFER_IN' },
+    { primary: 'TRANSFER_OUT' },
+    { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ]) {
+    const [transfer] = collectBillPayments([{ ...row, plaid_category: plaidCategory }], reference, TODAY);
+    for (const inputs of [{ plans: [subscription] }, { plans: [detectedPlan], detected: [estimate] }]) {
+      const result = workspace({ ...inputs, ledger: [history, transfer] });
+      assert.equal(subscriptionPriceChange(result.tracked[0]), undefined);
+      assert.ok(result.tracked[0].payments.every(({ id }) => id !== transfer.id));
+      const renewal = result.events.find(({ nominalDate }) => nominalDate === subscription.anchor_date);
+      assert.equal(renewal.status, 'expected');
+      assert.equal(renewal.hasPossibleMatch, undefined);
+    }
+    const genuine = payment({ id: 'purchase', amountCents: 1700 });
+    const aroundRenewal = workspace({ plans: [subscription], ledger: [transfer, genuine] });
+    assert.equal(subscriptionPriceChange(aroundRenewal.tracked[0])?.payment.id, genuine.id);
+    const exactTransfer = { ...transfer, amountCents: subscription.amount_cents };
+    const unpaid = workspace({ plans: [subscription], ledger: [exactTransfer] });
+    assert.equal(unpaid.events[0].status, 'expected');
+  }
+
+  const [loan] = collectBillPayments([
+    { ...row, plaid_category: { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CAR_PAYMENT' } },
+  ], reference, TODAY);
+  const ordinaryBill = plan({ classification: 'bill', amount_cents: 1900 });
+  const paid = workspace({ plans: [ordinaryBill], ledger: [loan] });
+  assert.equal(paid.events[0].paymentId, loan.id);
+});
+
+test('a provider transfer nearby does not suppress an overdue subscription', () => {
+  const subscription = plan({ classification: 'subscription', anchor_date: '2026-12-10' });
+  const { events } = workspace({ plans: [subscription] });
+  const nearby = payment({ date: '2026-12-11' });
+  const review = (debit) => reviewOverdueBills(events, TODAY, new Set(['checking']), '2026-11-01', [debit]);
+  assert.deepEqual(review(nearby), []);
+  assert.deepEqual(review({ ...nearby, providerTransfer: true }).map(({ date }) => date), [subscription.anchor_date]);
 });
 
 test('an exact charge settles its own subscription before another can claim it as a price change', () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
+import { canExitLockedSession, createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 import recents from '../apps/mintea/plugins/withRecentsPrivacy.cjs';
 
 test('the Android launcher hides stored and live Recents content without blocking ordinary screenshots', () => {
@@ -263,9 +263,12 @@ test('returning while enabling the lock keeps the workspace covered until storag
     await writeStarted.promise;
 
     lock.updateAppState('background');
+    assert.equal(canExitLockedSession(lock.getSnapshot(), 'reader-a'), false);
     lock.updateAppState('active');
     assert.equal(lock.getSnapshot().busy, 'enable');
     assert.equal(covered(), true);
+    assert.equal(canExitLockedSession(lock.getSnapshot(), 'reader-a'), true);
+    assert.equal(canExitLockedSession(lock.getSnapshot(), 'reader-b'), false);
 
     finishWrite.resolve();
     await enable;
@@ -286,6 +289,34 @@ test('returning while enabling the lock keeps the workspace covered until storag
   }
 });
 
+test('the locked session can leave while disabling finishes saving, after device authentication succeeds', async () => {
+  const writeStarted = defer();
+  const finishWrite = defer();
+  const { lock, covered, prompts } = fixture({ optedIn: { 'reader-a': true }, hooks: {
+    writePreference: async () => {
+      writeStarted.resolve();
+      await finishWrite.promise;
+    },
+  } });
+  await lock.setUser('reader-a');
+  const unlock = lock.action('unlock');
+  await Promise.resolve();
+  prompts[0].resolve(success);
+  await unlock;
+  const disable = lock.action('disable');
+  await Promise.resolve();
+  assert.equal(canExitLockedSession(lock.getSnapshot(), 'reader-a'), false);
+  prompts[1].resolve(success);
+  await writeStarted.promise;
+  lock.updateAppState('background');
+  lock.updateAppState('active');
+  assert.equal(covered(), true);
+  assert.equal(canExitLockedSession(lock.getSnapshot(), 'reader-a'), true);
+  finishWrite.resolve();
+  await disable;
+  assert.equal(covered(), false);
+});
+
 test('first enable through an older Android credential activity resumes once after verification', async () => {
   const { lock, covered, prompts, writes } = fixture({ hooks: { usesSeparateCredentialActivity: true } });
   await lock.setUser('reader-a');
@@ -294,6 +325,7 @@ test('first enable through an older Android credential activity resumes once aft
   lock.updateAppState('background');
   lock.updateAppState('active');
   assert.equal(covered(), true);
+  assert.equal(canExitLockedSession(lock.getSnapshot(), 'reader-a'), false);
   prompts[0].resolve(canceled);
   await cancelEnable;
   assert.equal(covered(), false);

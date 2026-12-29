@@ -534,6 +534,8 @@ export type TransactionRow = {
   /** Bank-generated reconciliation entry for a changed split total. */
   plaid_split_adjustment: boolean;
   transfer_pair_id: string | null;
+  /** The import source identified this entry as a transfer. */
+  source_transfer: boolean;
   plaid_category: Json | null;
   created_at: string;
   updated_at: string;
@@ -577,6 +579,7 @@ export type TransactionRuleRow = {
   enabled: boolean;
   historical_application_count: number;
   last_applied_at: string | null;
+  manual_account_only: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -861,10 +864,15 @@ export type AutomatedSavingsOccurrence = {
   reason: 'missed-date' | 'inactive' | 'prerequisites' | 'unverified-balance' | 'reserve' |
     'another-transfer' | 'cap' | 'provider' | null;
 };
+export type UnresolvedAutomatedSavingsTransfer = Pick<AutomatedSavingsOccurrence, 'date' | 'amountCents' | 'requiresReview'> & {
+  status: 'submitting' | 'pending' | 'unknown';
+  sourceName: string | null;
+};
 export type AutomatedSavingsSnapshot = {
   setup: AutomatedSavingsSetup | null;
   rule: AutomatedSavingsRule | null;
   eligibleSavingsNames: string[];
+  unresolvedTransfer?: UnresolvedAutomatedSavingsTransfer | null;
   history: AutomatedSavingsOccurrence[];
   events: {
     action: 'activated' | 'paused' | 'resumed' | 'revoked' | 'completed';
@@ -1008,6 +1016,7 @@ export type BillPlanRow = {
   reviewed_renewal_date: string | null;
   cancellation_effective_date: string | null;
   cancellation_payee_key: string | null;
+  final_charge_on_or_after: string | null;
   subscription_price_history: { before: string; amount_cents: number }[];
   source_payment_id: string | null;
   evidence_ids: string[];
@@ -1039,6 +1048,33 @@ export type ReviewedBillPaymentMatch = {
   payment_revision: string;
   review_token: string;
   payment_description: string;
+};
+
+export type SubscriptionRateReview = {
+  id: string;
+  bill_id: string;
+  plan_revision: string;
+  baseline_cents: number;
+  confirmed_cents: number;
+  first_charge_on: string;
+  currency: string;
+  cadence: Exclude<BillPlanRow['cadence'], 'once'>;
+  comparable: boolean;
+  revision: number;
+  current: boolean;
+  evidence_needs_review: boolean;
+  payment_id: string | null;
+  payment_date: string | null;
+  payment_cents: number | null;
+  payment_revision?: string | null;
+};
+
+export type SubscriptionRatePayment = {
+  payment_id: string;
+  payment_revision: string;
+  payment_date: string;
+  payment_cents: number;
+  description: string;
 };
 
 export type BillOccurrenceRow = {
@@ -1316,6 +1352,7 @@ export type Database = {
         | 'category_overridden'
         | 'review_overridden'
         | 'merchant_overridden'
+        | 'source_transfer'
         | 'deleted_at'
         | 'parent_id'
         | 'has_splits'
@@ -1342,6 +1379,7 @@ export type Database = {
         | 'flag_for_review'
         | 'historical_application_count'
         | 'last_applied_at'
+        | 'manual_account_only'
         | Timestamps
       >;
       saved_reports: TableDef<SavedReportRow, 'id' | Timestamps>;
@@ -1353,7 +1391,7 @@ export type Database = {
         BillPlanRow,
         'id' | 'state' | 'account_id' | 'source_payment_id' | 'evidence_ids' | 'month_anchor_day'
         | 'classification' | 'review_renewal' | 'reviewed_renewal_date' | 'cancellation_effective_date' | 'cancellation_payee_key'
-        | 'subscription_price_history'
+        | 'subscription_price_history' | 'final_charge_on_or_after'
         | 'card_account_id' | 'statement_date' | 'statement_amount_cents' | 'statement_minimum_cents' | 'statement_planned_cents' | Timestamps
       >;
       recurring_bill_occurrences: TableDef<BillOccurrenceRow, 'moved_date' | 'updated_at' | 'status' | 'ignored_payment_ids'>;
@@ -1443,6 +1481,10 @@ export type Database = {
       assisted_bill_staff_queue: {
         Args: Record<string, never>;
         Returns: Json;
+      };
+      assisted_bill_staff_published: {
+        Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result: Json };
+        Returns: boolean;
       };
       assisted_bill_staff_case: {
         Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result?: Json };
@@ -1684,6 +1726,14 @@ export type Database = {
           p_due_date: string; p_account_id: string | null };
         Returns: string;
       };
+      check_reviewed_final_bill_charge_request: {
+        Args: { p_household_id: string; p_request_id: string };
+        Returns: 'saved' | 'missing' | 'deleted';
+      };
+      read_reviewed_final_bill_charge: {
+        Args: { p_household_id: string; p_subscription_id: string; p_plan_revision: string; p_cancellation_date: string };
+        Returns: string | null;
+      };
       list_reviewed_bill_payment_candidates: {
         Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string; p_limit: number };
         Returns: ReviewedBillPaymentMatch[];
@@ -1691,6 +1741,31 @@ export type Database = {
       read_reviewed_bill_payment_matches: {
         Args: { p_household_id: string };
         Returns: ReviewedBillPaymentMatch[];
+      };
+      read_subscription_rate_reviews: {
+        Args: { p_household_id: string };
+        Returns: SubscriptionRateReview[];
+      };
+      list_subscription_rate_review_payments: {
+        Args: { p_household_id: string; p_review_id: string; p_revision: number };
+        Returns: SubscriptionRatePayment[];
+      };
+      create_subscription_rate_review: {
+        Args: { p_household_id: string; p_bill_id: string; p_plan_revision: string; p_currency: string; p_review_id: string;
+          p_confirmed_cents: number; p_first_charge_on: string; p_comparable: boolean };
+        Returns: void;
+      };
+      confirm_subscription_rate_review_payment: {
+        Args: { p_household_id: string; p_review_id: string; p_revision: number; p_payment_id: string; p_payment_revision: string };
+        Returns: void;
+      };
+      remove_subscription_rate_review: {
+        Args: { p_household_id: string; p_review_id: string; p_revision: number };
+        Returns: void;
+      };
+      finish_subscription_rate_review_create: {
+        Args: { p_household_id: string; p_review_id: string };
+        Returns: void;
       };
       save_reviewed_bill_payment_match: {
         Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string;
@@ -1910,8 +1985,16 @@ export type Database = {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionActivityRow[];
       };
+      list_savings_contribution_activity_v2: {
+        Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
+        Returns: (SavingsContributionActivityRow & { due_on: string | null })[];
+      };
       reverse_reviewed_savings_contribution: {
         Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_contribution_id: string; p_amount_cents: number };
+        Returns: boolean;
+      };
+      reverse_reviewed_savings_contribution_v2: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_contribution_id: string; p_amount_cents: number; p_due_on: string | null };
         Returns: boolean;
       };
       list_unread_savings_contributions: {
@@ -1980,6 +2063,13 @@ export type Database = {
           p_cadence: SavingsContributionCadence | null; p_amount_cents: number | null; p_first_due_on: string | null;
         };
         Returns: undefined;
+      };
+      check_savings_contribution_plan_occurrence: {
+        Args: {
+          p_reader_id: string; p_household_id: string; p_goal_id: string; p_revision: number;
+          p_plan_id: string; p_due_on: string; p_amount_cents: number;
+        };
+        Returns: string;
       };
       resolve_savings_contribution_plan_occurrence: {
         Args: {
@@ -2256,6 +2346,17 @@ export type Database = {
         };
         Returns: TransactionRuleApplyResultRow[];
       };
+      read_manual_account_rule: {
+        Args: { p_transaction_id: string; p_source_revision: string };
+        Returns: Pick<TransactionRuleRow, 'id' | 'manual_account_only'>[];
+      };
+      create_manual_account_rule: {
+        Args: {
+          p_transaction_id: string; p_source_revision: string; p_account_id: string; p_match_description: string;
+          p_merchant_id: string | null; p_category_id: string | null; p_tag_id: string | null; p_flag_for_review: boolean;
+        };
+        Returns: string;
+      };
       create_manual_account: {
         Args: {
           p_household_id: string;
@@ -2315,6 +2416,7 @@ export type Database = {
           p_transfer_account_id?: string;
           p_expected_account_visibility: AccountVisibility;
           p_expected_transfer_visibility?: AccountVisibility;
+          p_skip_saved_rules?: boolean;
         };
         Returns: { transaction_id: string; counterpart_id: string | null }[];
       };
@@ -2442,7 +2544,7 @@ export type Database = {
       };
       import_reviewed_bank_statement: {
         Args: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Args'] & {
-          p_format: 'simplefin' | 'ofx' | 'qfx' | 'camt' | 'apple-card'; p_reader_id: string; p_request_id: string; p_destination: Json;
+          p_format: 'ofx' | 'qfx' | 'camt' | 'apple-card'; p_reader_id: string; p_request_id: string; p_destination: Json;
           p_previous_request_id?: string;
         };
         Returns: (Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'][number] & {
@@ -2450,6 +2552,18 @@ export type Database = {
         })[];
       };
       import_reviewed_apple_card: Database['public']['Functions']['import_reviewed_bank_statement'];
+      check_simplefin_import_receipt: {
+        Args: { p_household_id: string; p_request_id: string };
+        Returns: number | null;
+      };
+      import_reviewed_simplefin_statement: {
+        Args: Omit<Database['public']['Functions']['import_reviewed_bank_statement']['Args'], 'p_format'> & {
+          p_simplefin_review_id: string;
+        };
+        Returns: (Database['public']['Functions']['import_reviewed_bank_statement']['Returns'][number] & {
+          changed_posting_lines: number[];
+        })[];
+      };
       import_reviewed_csv_transactions_v4: {
         Args: {
           p_account_id: string;
@@ -2462,6 +2576,15 @@ export type Database = {
           p_category_review: Json;
         };
         Returns: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'];
+      };
+      import_reviewed_csv_transactions_v5: {
+        Args: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Args'] & {
+          p_category_review?: Json;
+          p_override_evidence?: Json;
+        };
+        Returns: (Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'][number] & {
+          possible_match_evidence: Json;
+        })[];
       };
       read_csv_purchase_overlaps: {
         Args: { p_account_id: string; p_start: string; p_end: string };
@@ -2628,6 +2751,11 @@ export type Database = {
       transaction_category_suggestion: {
         Args: { p_transaction_id: string; p_expected_updated_at: string };
         Returns: { category_id: string; correction_count: number }[];
+      };
+      read_reviewed_category_suggestion: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string };
+        Returns: { category_id: string; correction_count: number; review_stamp: string; source: 'plaid' | 'apple-card';
+          category_name: string; category_updated_at: string }[];
       };
       save_transaction_edit: {
         Args: {

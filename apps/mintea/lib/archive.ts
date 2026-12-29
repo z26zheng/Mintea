@@ -32,6 +32,7 @@ export const ARCHIVE_FIELDS = {
   bill_plans: ['id', 'account_id', 'name', 'amount_cents', 'currency', 'cadence', 'anchor_date', 'month_anchor_day', 'state', 'classification', 'review_renewal', 'reviewed_renewal_date', 'cancellation_effective_date', 'subscription_price_history', 'source_payment_id', 'evidence_ids', 'card_account_id', 'statement_date', 'statement_amount_cents', 'statement_minimum_cents', 'statement_planned_cents'],
   bill_occurrences: ['bill_id', 'nominal_date', 'moved_date', 'status', 'ignored_payment_ids'],
   bill_payment_matches: ['bill_id', 'nominal_date', 'transaction_id'],
+  subscription_rate_reviews: ['bill_id', 'baseline_cents', 'confirmed_cents', 'first_charge_on', 'currency', 'cadence', 'comparable', 'transaction_id'],
   budget_category_plans: ['id', 'category_id', 'month', 'planned_cents', 'carry_forward_cents', 'bucket_type'],
   budget_month_caps: ['month', 'cap_cents'],
   budget_tag_plans: ['id', 'tag_id', 'month', 'cap_cents', 'created_at', 'updated_at'],
@@ -54,11 +55,11 @@ export function canArchiveBill(plan: ArchiveRow, accountIds: ReadonlySet<string>
 }
 
 /** A payment link is portable only when both records are part of the owner's private archive scope. */
-export function archiveBillPaymentScope(access: ArchiveAccess, bills: ArchiveRow[], ledger: ArchiveRow[]) {
+export function archiveBillPaymentScope(access: ArchiveAccess, bills: ArchiveRow[], ledger: ArchiveRow[], includeDetectedSubscriptions = false) {
   const privateAccounts = archiveIds(access.accounts.filter((row) => row.owner_user_id === access.readerId &&
     row.visibility === 'private' && row.is_hidden === false));
   const billAccounts = new Map(bills.filter((row) => row.state === 'tracked' && row.card_account_id == null &&
-    !(row.classification === 'subscription' && row.source_payment_id) && archiveReference(row.account_id, privateAccounts))
+    (includeDetectedSubscriptions || !(row.classification === 'subscription' && row.source_payment_id)) && archiveReference(row.account_id, privateAccounts))
     .map((row) => [row.id, row.account_id]));
   const paymentAccounts = new Map(ledger.filter((row) => row.is_hidden === false && row.is_pending === false &&
     row.deleted_at == null && row.parent_id == null && row.transfer_pair_id == null && archiveReference(row.account_id, privateAccounts))
@@ -319,6 +320,10 @@ export function assembleArchive(
   const bills = rows.bill_plans.filter((row) => canArchiveBill(row, accountIds, activeAccountIds));
   const billIds = archiveIds(bills);
   const hasBillPayment = archiveBillPaymentScope(access, bills, ledger);
+  const hasRatePayment = archiveBillPaymentScope(access, bills, ledger, true);
+  const privateAccountIds = archiveIds(access.accounts.filter(({ visibility, owner_user_id, is_hidden }) =>
+    visibility === 'private' && owner_user_id === access.readerId && is_hidden === false));
+  const privateBillIds = archiveIds(bills.filter(({ account_id }) => archiveReference(account_id, privateAccountIds)));
   const repeatGroups = new Map<string, string>();
   function repeatGroup(seriesId: ArchiveValue | undefined) {
     if (typeof seriesId !== 'string' || !seriesId) return null;
@@ -392,6 +397,8 @@ export function assembleArchive(
     bill_occurrences: rows.bill_occurrences.filter((row) => archiveReference(row.bill_id, billIds)).map((row) => ({ ...row, ignored_payment_ids: archiveReferences(row.ignored_payment_ids, transactionIds) })),
     bill_payment_matches: rows.bill_payment_matches.filter(({ bill_id, nominal_date, transaction_id }) =>
       typeof nominal_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(nominal_date) && hasBillPayment(bill_id, transaction_id)),
+    subscription_rate_reviews: rows.subscription_rate_reviews.filter(({ bill_id }) => archiveReference(bill_id, privateBillIds))
+      .map((row) => ({ ...row, transaction_id: hasRatePayment(row.bill_id, row.transaction_id) ? row.transaction_id : null })),
     account_rules: rows.account_rules.filter(scoped).map((row) => ({
       ...row, category_id: archiveReference(row.category_id, categoryIds), merchant_id: archiveReference(row.merchant_id, merchantIds),
       tag_id: archiveReference(row.tag_id, tagIds),

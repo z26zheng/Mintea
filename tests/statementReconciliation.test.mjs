@@ -3,7 +3,8 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 
-import { filterStatementRows, formatStatementCents, statementComparison, statementMovementCents } from '../packages/core/src/domain/statementReconciliation.ts';
+import { canExcludeStatementDuplicate, filterStatementRows, formatStatementCents, isStatementDuplicateExcluded,
+  statementComparison, statementMovementCents } from '../packages/core/src/domain/statementReconciliation.ts';
 import { asUser, card, cash, home, linked, member, outsider, owner, rows, scenario } from './support/household.mjs';
 
 const source = new URL('../packages/core/src/', import.meta.url).href;
@@ -39,6 +40,32 @@ test('statement arithmetic is exact for large ledger amounts, overdrafts and eit
   assert.equal(isStatementDate('2026-02-29'), false);
   assert.equal(isStatementDate('0000-01-01'), false);
   assert.equal(statementMovementCents('-9223372036854775808', false), 9223372036854775808n);
+});
+
+test('a duplicate exclusion applies to the selected hidden posting and its exact revision', () => {
+  const kept = { id: 'kept', updated_at: 'original', currency: 'CAD', amount_cents: '-5100', is_hidden: false, is_pending: false };
+  const extra = { ...kept, id: 'duplicate', is_hidden: true };
+  const fee = { ...extra, id: 'hidden-fee', amount_cents: '-500' };
+  const pending = { ...extra, id: 'pending', is_pending: true };
+  const ledger = [kept, extra, fee, pending];
+  const amounts = { openingCents: 10000, endingCents: 4400 };
+  const baseline = statementComparison(ledger, amounts, 'CAD');
+  assert.equal(baseline.totals.differenceCents, 5100n);
+
+  const exclusions = new Map([[extra.id, extra.updated_at], [pending.id, pending.updated_at], [kept.id, kept.updated_at]]);
+  assert.equal(canExcludeStatementDuplicate(extra), true);
+  assert.equal(canExcludeStatementDuplicate(kept), false);
+  assert.equal(canExcludeStatementDuplicate(pending), false);
+  assert.equal(isStatementDuplicateExcluded(fee, exclusions), false);
+  const compared = statementComparison(ledger, amounts, 'CAD', true, exclusions);
+  assert.deepEqual(compared, {
+    pendingCount: 1, postedCount: 2, otherCurrencies: [],
+    totals: { movementCents: -5600n, expectedEndingCents: 4400n, differenceCents: 0n },
+  });
+  const reread = ledger.map((row) => row === extra ? { ...row, updated_at: 'edited' } : row);
+  assert.deepEqual(statementComparison(reread, amounts, 'CAD', true, exclusions), baseline);
+  exclusions.delete(extra.id);
+  assert.deepEqual(statementComparison(ledger, amounts, 'CAD', true, exclusions), baseline);
 });
 
 /** Exercise the SDK query against PGlite with a deliberately smaller response cap. */

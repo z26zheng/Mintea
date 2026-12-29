@@ -43,12 +43,15 @@ const AnimatedView = cssInterop(Animated.View, { className: 'style' });
 export function Screen({
   children,
   header,
+  standalone = false,
   scroll = false,
   className = '',
   maxWidth = '3xl',
 }: {
   children: ReactNode;
   header?: ReactNode;
+  /** Full-screen routes without the tab bar or workspace sidebar own all native insets. */
+  standalone?: boolean;
   scroll?: boolean | 'form';
   className?: string;
   maxWidth?: '3xl' | '5xl' | '6xl' | 'workspace';
@@ -77,11 +80,10 @@ export function Screen({
     <View className="flex-1">{children}</View>
   );
 
-  // The native workspace sidebar reserves the left inset. The content
-  // still owns the trailing window edge.
+  // The workspace already reserves the navigation insets for its children.
   return (
     <SafeAreaView
-      edges={Platform.OS === 'web' ? ['top'] : ['top', 'right']}
+      edges={Platform.OS === 'web' ? ['top'] : standalone ? ['top', 'right', 'bottom', 'left'] : ['top', 'right']}
       className={`flex-1 bg-ink-50 dark:bg-ink-950 ${className}`}
     >
       {/* Wide screens get a centred column; phones fill the width. */}
@@ -568,15 +570,17 @@ export function Loading({ label }: { label?: string }) {
 export function ErrorNotice({
   message,
   onRetry,
+  retryRef,
 }: {
   message: string;
   onRetry?: () => void;
+  retryRef?: Ref<View>;
 }) {
   return (
     <View className="m-4 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
       <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{message}</Text>
       {onRetry ? (
-        <Pressable accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
+        <Pressable ref={retryRef} accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
           <Text className="text-sm font-semibold text-red-700 dark:text-red-300">
             Try again
           </Text>

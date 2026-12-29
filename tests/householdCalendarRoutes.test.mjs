@@ -326,6 +326,7 @@ function screen(name, limitStore, platform = 'web') {
       };
     },
     setWidth(value) { width = value; },
+    invalidateSession() { viewer = null; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       slot = 0;
       limitControls.clear();
@@ -421,10 +422,10 @@ test('Plan keeps the offline Local workspace separate from unverified Synced and
   assert.notEqual(view.limitControls.get('local goals')?.active, true);
 });
 
-test('Plan requires confirmation before turning off device storage for local goals and kept scenarios', () => {
+test('Plan opened from deletion review requires confirmation before turning off device saving', () => {
   const view = screen('plan', {}, 'ios');
   view.setWidth(320);
-  view.setParams({ section: 'goals', goalLocation: 'local' });
+  view.setParams({ section: 'goals', goalLocation: 'local', fromDeletionReview: '1' });
   const verified = { isSuccess: true, data: reader };
   const localGoal = { id: 'local', name: 'Emergency fund' };
   const saved = { remember: true, goals: [localGoal], scenarios: [{ id: 'scenario' }] };
@@ -442,6 +443,8 @@ test('Plan requires confirmation before turning off device storage for local goa
   const review = view.render(verified);
   assert.equal(view.limitControls.get('dialog').title, 'Turn off device saving?');
   assert.match(review, /removes the saved copies of your local goals and kept cash flow scenarios.*until this session ends/);
+  assert.match(view.limitControls.get('Remove device copies').accessibilityHint,
+    /Local goals and kept cash flow scenarios will stop being saved on this device/);
   assert.deepEqual(writes, []);
 
   const canceled = view.limitControls.get('Remove device copies').onPress;
@@ -474,6 +477,75 @@ test('Plan requires confirmation before turning off device storage for local goa
   assert.deepEqual(writes, [{ ...saved, remember: false }]);
   assert.match(view.render(verified), /Local plans stay in this session/);
   assert.equal(view.limitControls.has('Save on this device'), true);
+});
+
+test('device saving requires the originating sign-in both on press and when the queued operation starts', async () => {
+  for (const remember of [true, false]) {
+    for (const queued of [true, false]) {
+      const view = screen('plan', {}, 'ios');
+      const saved = { remember, goals: [{ id: 'local' }], scenarios: [{ id: 'scenario' }] };
+      const release = Promise.withResolvers();
+      const updates = [];
+      const workspace = {
+        data: saved, localGoals: saved.goals, canRemember: true, sync: { goals: [] },
+        update(change) {
+          const task = release.promise.then(() => { workspace.data = change(workspace.data); });
+          updates.push(task);
+          return task;
+        },
+      };
+      const verified = { isSuccess: true, data: reader };
+      view.setPlanningWorkspace(workspace);
+      view.render(verified);
+      if (remember) {
+        view.limitControls.get('Turn off device saving').onPress();
+        view.render(verified);
+      }
+      const press = view.limitControls.get(remember ? 'Remove device copies' : 'Save on this device').onPress;
+      if (!queued) view.invalidateSession();
+      press();
+      assert.equal(updates.length, queued ? 1 : 0);
+      if (queued) view.invalidateSession();
+      release.resolve();
+      if (queued) await assert.rejects(updates[0], /sign-in changed/);
+      assert.equal(workspace.data, saved);
+    }
+  }
+});
+
+test('a deferred device-copy removal preserves saving if local goals or kept scenarios changed after confirmation', async () => {
+  for (const collection of ['goals', 'scenarios']) {
+    const view = screen('plan', {}, 'ios');
+    const verified = { isSuccess: true, data: reader };
+    const saved = { remember: true, goals: [{ id: 'local' }], scenarios: [{ id: 'scenario' }] };
+    const release = Promise.withResolvers();
+    const updates = [];
+    const workspace = {
+      data: saved, localGoals: saved.goals, canRemember: true, sync: { goals: [] },
+      update(change) {
+        const operation = release.promise.then(() => { workspace.data = change(workspace.data); });
+        updates.push(operation);
+        return operation;
+      },
+    };
+    view.setPlanningWorkspace(workspace);
+    view.render(verified);
+    view.limitControls.get('Turn off device saving').onPress();
+    view.render(verified);
+    view.limitControls.get('Remove device copies').onPress();
+    assert.equal(updates.length, 1);
+
+    const changed = { ...saved, [collection]: [...saved[collection], { id: `new-${collection}` }] };
+    workspace.data = changed;
+    workspace.localGoals = changed.goals;
+    release.resolve();
+    await assert.rejects(updates[0], /Your plans changed\. Review device saving again\./);
+
+    assert.equal(workspace.data, changed);
+    assert.match(view.render(verified), /Local goals and kept scenarios are stored securely on this device/);
+    assert.equal(view.limitControls.has('Turn off device saving'), true);
+    assert.equal(view.limitControls.has('Remove device copies'), false);
+  }
 });
 
 test('retained device-copy reviews cannot confirm or cancel after effects reconnect or the app hides', () => {

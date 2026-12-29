@@ -1,36 +1,46 @@
 /** Exchange a single-use Plaid token and keep partial account setup recoverable. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { householdPlaidEnvironment, loadItemForCaller, requireCaller } from '../_shared/supabase.ts';
+import { permitsNewPlaidEnrollment, PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
+import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
-import { beginOrResumeExchange } from './exchange.ts';
+import { beginOrResumeExchange, PlaidLinkConfirmationPending, PlaidLinkExchangeBusy } from './exchange.ts';
+import { scheduleInitialPlaidSync } from './initialSync.ts';
 import { recoverSavedAuthorization, recoveryAction } from './recovery.ts';
-import { isExchangeStatusRequest, readExchangeStatus } from './status.ts';
+import { isExchangeStatusRequest, isLinkAvailabilityRequest, readExchangeStatus, readLinkAvailability } from './status.ts';
 
-type Body = { publicToken?: unknown; phoneNumber?: unknown };
+type Body = { action?: unknown; publicToken?: unknown; phoneNumber?: unknown; initialSync?: unknown };
 type Attached = { phase: string; saved_item_id: string | null };
 
 Deno.serve(handler(async (req) => {
   const caller = await requireCaller(req);
   const body = await readJson<Body | null>(req);
   const recovery = recoveryAction(body);
-  const statusRequest = !recovery && isExchangeStatusRequest(body);
+  const continuing = body?.action === 'continue-link';
+  const availabilityRequest = isLinkAvailabilityRequest(body);
+  const statusRequest = !recovery && !continuing && !availabilityRequest && isExchangeStatusRequest(body);
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
 
-  const bearer = req.headers.get('Authorization')!.slice(7);
-  const { data, error } = await caller.admin.auth.getClaims(bearer);
-  const claims = data?.claims;
-  if (error || claims?.sub !== caller.userId || !claims.session_id || !claims.aal) {
-    throw new HttpError(401, 'Verify your sign-in.');
-  }
+  const session = await requireCallerSession(req, caller);
   if (recovery) {
     return recoverSavedAuthorization(caller.admin, {
       p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: await householdPlaidEnvironment(caller),
-      p_session_id: claims.session_id, p_aal: claims.aal,
+      ...session,
     }, recovery, req.signal);
+  }
+  if (availabilityRequest) {
+    const environment = await householdPlaidEnvironment(caller);
+    const result = environment === 'sandbox'
+      ? { availability: 'available', periodEndsAt: null }
+      : permitsNewPlaidEnrollment(environment, caller.userId)
+        ? await readLinkAvailability(caller, session)
+        : { availability: 'unavailable', periodEndsAt: null };
+    const response = json(result);
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
   }
   if (statusRequest) {
     const environment = await householdPlaidEnvironment(caller);
-    const status = await readExchangeStatus(caller, environment, claims.session_id, claims.aal);
+    const status = await readExchangeStatus(caller, environment, session.p_session_id, session.p_aal);
     const response = json({ status });
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
@@ -45,19 +55,45 @@ Deno.serve(handler(async (req) => {
   }
 
   const environment = await householdPlaidEnvironment(caller);
+  if (continuing && (environment !== 'production' ||
+    Object.keys(body ?? {}).some(key => key !== 'action' && key !== 'publicToken' && key !== 'phoneNumber'))) {
+    throw new HttpError(400, 'This retry must use the original live bank connection.');
+  }
   const scope = {
     p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: environment,
-    p_session_id: claims.session_id, p_aal: claims.aal,
+    ...session,
   };
-  const attempt = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal);
+  let exchange;
+  try {
+    exchange = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal, { checkOnce: continuing });
+  } catch (error) {
+    if (error instanceof PlaidEnrollmentPaused) return plaidEnrollmentPausedResponse();
+    if (error instanceof PlaidLinkConfirmationPending || error instanceof PlaidLinkExchangeBusy) {
+      const response = json({ code: error.code, error: error.message }, error.status);
+      response.headers.set('Cache-Control', 'private, no-store');
+      return response;
+    }
+    throw error;
+  }
 
   const { data: attached, error: attachError } = await caller.admin.rpc('attach_plaid_exchange', {
-    ...scope, ...attempt, p_phone: phoneNumber ?? null,
+    ...scope, ...exchange.attempt, p_phone: phoneNumber ?? null,
   }).single<Attached>();
   if (attachError || attached?.phase !== 'saved' || !attached.saved_item_id) {
     throw new HttpError(503, 'Could not finish saving the bank connection. Review Bank connections.');
   }
   const itemId = attached.saved_item_id;
+  const saved = { itemId, institutionName: null, accountsLinked: 0 };
+  let initialSync: 'scheduled' | 'needs-refresh' | undefined;
+  if (!continuing && body?.initialSync === 'background') {
+    if (!exchange.stagedNewGrant) initialSync = 'needs-refresh';
+    else if (scheduleInitialPlaidSync(caller, itemId, environment)) initialSync = 'scheduled';
+  }
+  if (continuing || initialSync) {
+    const response = json(initialSync ? { ...saved, setupPending: true, initialSync } : saved);
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
+  }
   const item = await loadItemForCaller(caller, itemId);
   try {
     const result = await finishPlaidSetup(caller.admin, {
@@ -69,6 +105,6 @@ Deno.serve(handler(async (req) => {
     if (failure instanceof HttpError && failure.status === 409) throw failure;
     // The Item and its token now belong to the workspace. The next Refresh
     // or same-token retry resumes setup without a second exchange.
-    return json({ itemId, institutionName: null, accountsLinked: 0, setupPending: true });
+    return json({ ...saved, setupPending: true });
   }
 }));

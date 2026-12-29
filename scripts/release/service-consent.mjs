@@ -1,19 +1,27 @@
 // Keep the callable desk and savings RPCs tied to the consent checks in the
 // approved migrations. Never invoke either service from a deployment probe.
+const publication = '20261226102500_check_assisted_bill_publication.sql';
 const playbooks = '20261226061000_enforce_assisted_bill_playbooks.sql';
 const desk = '20261225170000_guard_assisted_bill_desk_actions.sql';
 const savings = '20261225171000_check_savings_activation_time.sql';
 const verification = '20261222110200_verified_savings_sandbox_enrollment.sql';
 const intake = '20261222122000_assisted_bill_lifecycle.sql';
 const confirmations = '20261225213500_assisted_bill_confirmation_days.sql';
+const scheduleReview = '20261226172100_bind_assisted_bill_schedule_review.sql';
 const reportingCalendar = '20260728000400_reporting_timezone.sql';
 const assistedBills = '20261222100000_assisted_bills.sql';
 const localResolution = 'public.assisted_bill_resolve_local(uuid,integer,uuid,text,date,text)';
 const legacyResolution = 'public.assisted_bill_resolve(uuid,integer,uuid,text,date)';
+const publicationRead = 'public.assisted_bill_staff_published(uuid,integer,uuid,text,jsonb)';
 const staffAction = 'public.assisted_bill_staff_case(uuid,integer,uuid,text,jsonb)';
 const timeZone = 'public.is_valid_reporting_timezone(text)';
 const eventWriter = 'bill_concierge.record_event(bill_concierge.cases,uuid,uuid,text,jsonb)';
 const definitions = [
+  [scheduleReview, 'bill_concierge', 'owner_view', 'bill_concierge.cases', 'c', 'jsonb', 'internal'],
+  [assistedBills, 'bill_concierge', 'current_scope', 'uuid,uuid,uuid,timestamptz,uuid,text',
+    'owner_id,household,bill,plan_revision,member_token,requested', 'boolean', 'internal'],
+  [publication, 'public', 'assisted_bill_staff_published', 'uuid,integer,uuid,text,jsonb',
+    'p_case_id,p_revision,p_request_id,p_action,p_result', 'boolean', 'read'],
   [confirmations, 'public', 'assisted_bill_resolve_local', 'uuid,integer,uuid,text,date,text',
     'p_case_id,p_revision,p_request_id,p_action,p_confirmation_date,p_time_zone', 'uuid', 'action'],
   [confirmations, 'public', 'assisted_bill_resolve', 'uuid,integer,uuid,text,date',
@@ -66,6 +74,8 @@ export function serviceConsentGuard(migrationDigest) {
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225171000')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225213500')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226061000')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226102500')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226172100')
   and exists (
     select 1 from pg_catalog.pg_trigger t
     where t.tgrelid = to_regclass('bill_concierge.providers')
@@ -99,11 +109,18 @@ export function serviceConsentGuard(migrationDigest) {
   and not exists (
     select 1 from (values
       ('${legacyResolution}', '${localResolution}'),
+      ('public.assisted_bill_request(uuid)', 'bill_concierge.owner_view(bill_concierge.cases)'),
+      ('public.assisted_bill_history(uuid)', 'bill_concierge.owner_view(bill_concierge.cases)'),
+      ('bill_concierge.owner_view(bill_concierge.cases)', 'bill_concierge.current_scope(uuid,uuid,uuid,timestamptz,uuid,text)'),
       ('${localResolution}', '${timeZone}'),
       ('${localResolution}', 'bill_concierge.identity()'),
       ('${localResolution}', 'bill_concierge.replayed(bill_concierge.cases,uuid,uuid,text,jsonb)'),
       ('${localResolution}', '${eventWriter}'),
       ('${staffAction}', '${eventWriter}'),
+      ('${publicationRead}', 'bill_concierge.staff_identity()'),
+      ('${publicationRead}', 'bill_concierge.is_enabled()'),
+      ('${publicationRead}', 'bill_concierge.shift_end_for_request(uuid)'),
+      ('${publicationRead}', 'bill_concierge.scope_is_current_at(bill_concierge.cases,timestamptz)'),
       ('${staffAction}', 'bill_concierge.scope_is_current_at(bill_concierge.cases,timestamptz)'),
       ('public.assisted_bill_submit(uuid,uuid,timestamptz,text,jsonb,integer)', 'bill_concierge.intake_is_open_at(uuid,timestamptz)'),
       ('public.assisted_bill_options(uuid,timestamptz,text)', 'bill_concierge.playbook_state(bill_concierge.providers,timestamptz)'),

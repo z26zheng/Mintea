@@ -52,11 +52,18 @@ test('the interactive chart supplies the current amount when its latest point ag
 test('an older matching value never verifies a newer bank reading in another currency', () => {
   for (const currency of ['CAD', null]) {
     const text = render([{ ...latest, currency }, earlier], { is_manual: false, current_balance_cents: 255832 });
-    assert.match(text, /Current balance unavailable/);
+    assert.match(text, /latest saved balance could not be verified/);
     assert.match(text, /Recorded December 12, 2026 USD 255832/);
     assert.doesNotMatch(text, /Current ·|247659/);
     assert.equal(text.match(/USD 255832/g)?.length, 1);
   }
+});
+
+test('a matching bank observation is dated when Mintea recorded it', () => {
+  const text = render([latest], { is_manual: false });
+  assert.match(text, /Recorded December 21, 2026.*USD 247659/);
+  assert.match(text, /Dates show when Mintea recorded the amounts/);
+  assert.doesNotMatch(text, /Current ·/);
 });
 
 test('debt, zero, missing and out-of-range cases preserve the correct amount and evidence', () => {

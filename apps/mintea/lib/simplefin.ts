@@ -1,4 +1,5 @@
 import type { MinteaClient } from '@mintea/core';
+import { CSV_IMPORT_ROW_LIMIT } from '@mintea/core/domain/csvImport';
 
 export type SimplefinWarning = 'service' | 'service_configuration' | 'authorization' |
   'connection' | 'connection_authentication' | 'account' | 'account_failed' | 'account_incomplete' |
@@ -19,6 +20,7 @@ export const simplefinWarningCopy: Readonly<Record<SimplefinWarning, string>> = 
 };
 
 export type SimplefinPreviewAccount = {
+  reviewId: string | null;
   name: string;
   currency: string;
   balanceCents: number;
@@ -87,6 +89,7 @@ function checkedSnapshot(value: unknown): SimplefinSnapshot | null {
       !validCents(value.skippedPendingCount) || value.skippedPendingCount < 0) return null;
 
   const accounts: SimplefinPreviewAccount[] = [];
+  const issuances = new Set<string>();
   for (const raw of value.accounts) {
     if (!isRecord(raw)) return null;
     const { currency, balanceCents, availableBalanceCents, balanceDate } = raw;
@@ -94,6 +97,11 @@ function checkedSnapshot(value: unknown): SimplefinSnapshot | null {
     if (!name || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency) ||
         !validCents(balanceCents) || (availableBalanceCents !== null && !validCents(availableBalanceCents)) ||
         !validDate(balanceDate) || !Array.isArray(raw.transactions)) return null;
+    const reviewId = raw.reviewId;
+    if (raw.transactions.length && raw.transactions.length <= CSV_IMPORT_ROW_LIMIT) {
+      if (!validUuid(reviewId) || issuances.has(reviewId.toLowerCase())) return null;
+      issuances.add(reviewId.toLowerCase());
+    } else if (reviewId !== null) return null;
     const transactions: SimplefinPreviewAccount['transactions'] = [];
     for (const row of raw.transactions) {
       if (!isRecord(row) || !validDate(row.date) || !validCents(row.amountCents)) return null;
@@ -101,7 +109,7 @@ function checkedSnapshot(value: unknown): SimplefinSnapshot | null {
       if (!description) return null;
       transactions.push({ date: row.date, amountCents: row.amountCents, description });
     }
-    accounts.push({ name, currency, balanceCents, availableBalanceCents, balanceDate, transactions });
+    accounts.push({ reviewId: reviewId?.toLowerCase() ?? null, name, currency, balanceCents, availableBalanceCents, balanceDate, transactions });
   }
   const warnings = new Set<SimplefinWarning>();
   for (const raw of value.warnings) {

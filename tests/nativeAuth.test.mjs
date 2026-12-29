@@ -180,18 +180,18 @@ test('duplicate auth events exchange once and only suppress a successful return 
   assert.equal(events.length, 12);
 });
 
-test('a failed link cannot block retry or a separate return', async () => {
+test('unsuccessful callback processing leaves the native link queue available', async () => {
   const queue = createNativeLinkQueue();
   let calls = 0;
-  const retry = () => queue(async () => 'same', async () => {
+  const deliver = () => queue(async () => 'same', async () => {
     calls++;
     if (calls === 1) throw Error('offline');
     return calls > 2;
   });
-  await assert.rejects(retry(), /offline/);
-  await retry();
-  await retry();
-  await retry();
+  await assert.rejects(deliver(), /offline/);
+  await deliver();
+  await deliver();
+  await deliver();
   assert.equal(calls, 3);
   await assert.rejects(queue(async () => { throw Error('unavailable'); }, () => false), /unavailable/);
   await queue(async () => 'other', async () => { calls++; return true; });

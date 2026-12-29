@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bankConnectionsHref, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import {
   isWorkspaceSearchShortcut, moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, workspaceCommands,
 } from '../apps/mintea/lib/workspaceCommands.ts';
@@ -20,6 +21,31 @@ test('search ranks exact destinations before aliases and handles case, spacing, 
   assert.deepEqual(searchWorkspaceCommands('example private account 123'), []);
   assert.deepEqual(searchWorkspaceCommands('🔒'), []);
   assert.deepEqual(searchWorkspaceCommands('how do I'), []);
+});
+
+test('Search distinguishes alternative bank guidance, a SimpleFIN access check, and ordinary import', () => {
+  for (const native of [false, true]) {
+    const search = query => searchWorkspaceCommands(query, native);
+    const guide = { pathname: '/help', params: { topic: 'unsupported-bank' } };
+    for (const phrase of ['Alternative to Plaid', 'Plaid alternative', 'other bank provider', 'another bank connection method',
+      'Is there an alternative to Plaid?', 'How can I link my bank without Plaid?']) {
+      assert.deepEqual(search(phrase)[0]?.href, guide, phrase);
+      assert.deepEqual(submittedSearchResult(phrase, '', 0, [], search)?.href, guide, phrase);
+    }
+    for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'Manage SimpleFIN connection', 'check Simple FIN Bridge availability']) {
+      assert.deepEqual(search(phrase)[0]?.href, simplefinImportHref, phrase);
+      assert.deepEqual(submittedSearchResult(phrase, '', 0, [], search)?.href, simplefinImportHref, phrase);
+    }
+    for (const phrase of ['SimpleFIN', 'SimpleFIN Bridge', 'Import transactions', 'QFX', 'can’t find my bank']) {
+      assert.equal(search(phrase)[0]?.href, '/import', phrase);
+    }
+    assert.deepEqual(search('Bank connections')[0]?.href, bankConnectionsHref);
+    assert.equal(search('Record a transfer')[0]?.id, 'record-transfer');
+    for (const phrase of ['alternative payment provider', 'other bank transfer', 'Plaid alternative payout',
+      'open SimpleFIN receipt', 'check my SimpleFIN access reader@example.test']) {
+      assert.ok(!search(phrase).some(({ id }) => id === 'bank-alternatives-guide' || id === 'simplefin-access'), phrase);
+    }
+  }
 });
 
 test('the empty search is curated and every selectable item is a fixed internal destination', () => {
@@ -89,13 +115,14 @@ test('credit journal and exact test-report searches open the private Credit cent
 test('questions about getting a score lead to Help and journal tasks open Credit center', () => {
   for (const native of [false, true]) {
     for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score',
-      'get a free credit score', 'check my credit score', 'How do I check my current credit score?']) {
+      'get a free credit score', 'check my credit score', 'How do I check my current credit score?',
+      'current credit score', 'my latest credit score', 'request my credit score', 'request a free VantageScore']) {
       assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: 'credit-score' } }, query);
     }
     for (const query of ['credit score reporting', 'export credit history', 'export my credit scores',
       'download my credit history', 'export review dates', 'VantageScore', 'FICO score', 'add a score',
       'track my credit score', 'check my saved credit score', 'view saved credit history', 'record a credit score', 'credit report reminder',
-      'plan a report check-in', 'credit report calendar']) {
+      'plan a report check-in', 'credit report calendar', 'latest saved score', 'Where can I find my latest saved credit score?']) {
       assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/credit', query);
     }
   }
@@ -130,7 +157,8 @@ test('official credit report searches open the public guide before any external 
   const help = { pathname: '/help', params: { topic: 'free-credit-reports' } };
   for (const native of [false, true]) {
     for (const phrase of ['get credit report', 'How do I get my credit report?', 'free credit reports',
-      'request my credit report', 'download my credit report', 'AnnualCreditReport.com', 'get a copy of my credit report']) {
+      'request my credit report', 'download my credit report', 'AnnualCreditReport.com', 'get a copy of my credit report',
+      'Where can I get a free U.S. credit report?', 'Get a free US credit report', 'Free U.S. credit reports']) {
       assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href, help, phrase);
     }
     assert.equal(searchWorkspaceCommands('test credit report', native)[0]?.href, '/credit');
@@ -231,6 +259,23 @@ test('service task searches open the relevant review screen without running an a
   ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, { pathname, params }, phrase);
 });
 
+test('subscription list and renewal searches open Subscriptions without changing other bill tasks', () => {
+  const href = { pathname: '/(tabs)/bills', params: { fromOverview: 'subscriptions' } };
+  for (const native of [false, true]) {
+    for (const phrase of ['subscriptions', 'show my subscriptions', 'manage subscriptions', 'subscription list',
+      'renewals', 'recurring renewals', 'upcoming renewal', 'recurring charges', 'renewal dates', 'subscription renewals', 'recurring payments']) {
+      const [command] = searchWorkspaceCommands(phrase, native);
+      assert.equal(command?.label, 'Subscriptions', phrase);
+      assert.deepEqual(command.href, href, phrase);
+    }
+    for (const [phrase, id] of [['bills', 'bills'], ['bill calendar', 'bill-calendar'], ['track a subscription', 'add-subscription'],
+      ['cancel my streaming subscription', 'bill-cancellation'], ['subscription cancellation history', 'bill-requests'],
+      ['recurring contributions', 'recurring-savings'], ['check my current credit score', 'credit-score-guide']]) {
+      assert.equal(searchWorkspaceCommands(phrase, native)[0]?.id, id, phrase);
+    }
+  }
+});
+
 test('bill searches identify provider actions and preserve access to private request history', () => {
   for (const native of [false, true]) {
     for (const phrase of ['stop a subscription', 'end my subscription', 'stop a recurring subscription', 'unsubscribe',
@@ -244,7 +289,8 @@ test('bill searches identify provider actions and preserve access to private req
     }
     for (const phrase of ['negotiation request status', 'check my cancellation request', 'bill request status',
       'cancellation request history', 'negotiation request history', 'bill negotiation requests',
-      'subscription cancellation history', 'status of my negotiation request']) {
+      'subscription cancellation history', 'status of my negotiation request', 'check the status of my cancellation request',
+      'check the status of my negotiation request', 'what’s the status of my bill request?']) {
       assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
         { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, phrase);
     }

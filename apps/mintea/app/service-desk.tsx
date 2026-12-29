@@ -14,7 +14,7 @@ import { Button, Card, ErrorNotice, IconButton, Loading } from '../components/ui
 import { useAuth } from '../lib/auth';
 import {
   DeskActionRejected, deskCanClaim, deskCanPublishQuote, deskCanWork, deskDeadline, deskReasons, handoffSteps,
-  prepareBillDeskContact, quoteContactRequired, readBillDesk,
+  isDeskPublication, prepareBillDeskContact, quoteContactRequired, readBillDesk, readBillDeskPublication,
   setBillDeskShift, updateBillDeskCase,
   type DeskAction, type DeskCase, type DeskSnapshot,
 } from '../lib/assistedBillDesk';
@@ -25,6 +25,7 @@ import { withRequestDeadline } from '../lib/requestDeadline';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50';
+const publicationUnconfirmed = 'Could not confirm that the result was published. Review the current desk before continuing.';
 
 function utcLabel(timestamp: string) {
   const utc = new Date(timestamp).toISOString();
@@ -32,7 +33,7 @@ function utcLabel(timestamp: string) {
 }
 
 type ActiveTask = { task: DeskTask; id: string; revision: number };
-type CaseWrite = { kind: 'case'; target: Pick<DeskCase, 'id' | 'revision'>; key: string; command: DeskAction };
+type CaseWrite = { kind: 'case'; target: Pick<DeskCase, 'id' | 'revision'>; key: string; command: DeskAction; receiptOnly?: boolean };
 type ShiftWrite = { kind: 'shift'; onDuty: boolean; previousEnd: string | null };
 type DeskWrite = CaseWrite | ShiftWrite;
 
@@ -45,6 +46,7 @@ function deskForeground() {
 }
 
 function matchingCase(write: CaseWrite, snapshot: DeskSnapshot, now: number) {
+  if (write.receiptOnly) return;
   const claim = write.command.action === 'claim';
   const entry = (claim ? snapshot.queue : snapshot.assigned).find(({ id, revision }) =>
     id === write.target.id && revision === write.target.revision);
@@ -149,6 +151,8 @@ function DeskWorkspace() {
   const [actionError, setActionError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [recovery, setRecovery] = useState<DeskWrite | null>(pendingWrite);
+  const currentTask = useRef(task);
+  currentTask.current = task;
   const active = useRef(false);
   const action = useRef<AbortController | null>(null);
   const load = useRef<AbortController | null>(null);
@@ -169,7 +173,7 @@ function DeskWorkspace() {
   }, [pendingWrite, sessionScope]);
 
   const refresh = useCallback(async () => {
-    if (!canUseDesk() || action.current || load.current) return;
+    if (!staffId || !canUseDesk() || action.current || load.current) return;
     const controller = new AbortController();
     load.current = controller;
     setRefreshing(true);
@@ -183,15 +187,41 @@ function DeskWorkspace() {
       setLoadError('');
       setNow(checkedAt);
       const pending = pendingWrite();
-      if (pending && (pending.kind === 'shift' || !matchingCase(pending, state, checkedAt))) {
+      if (!pending || (pending.kind === 'case' && matchingCase(pending, state, checkedAt))) return;
+      if (pending.kind === 'shift' || !isDeskPublication(pending.command)) {
         clearRecovery(pending);
         setFeedback(deskOutcome(pending, state, checkedAt));
+        return;
       }
+      if (!state.intake_enabled || !deskDeadline(state.available_until, checkedAt)) {
+        clearRecovery(pending);
+        setFeedback(publicationUnconfirmed);
+        return;
+      }
+      // Once the original assignment no longer verifies, never show its draft
+      // or offer a replay again, even if the receipt lookup is interrupted.
+      const receipt = pending.receiptOnly ? pending : { ...pending, receiptOnly: true };
+      if (receipt !== pending) {
+        dispatchedDeskWrites.set(sessionScope, { staffId, write: receipt });
+        setRecovery(receipt);
+      }
+      const command = pending.command;
+      const published = await withRequestDeadline(
+        (signal) => readBillDeskPublication(client, pending.target, pending.key, command, signal),
+        'Checking the publication took too long. Check again.', 15_000, controller);
+      if (!isCurrent() || pendingWrite() !== receipt) return;
+      const shiftCurrent = deskDeadline(state.available_until, Date.now());
+      // The interrupted write may still commit after this read.
+      if (published || !shiftCurrent) clearRecovery(receipt);
+      setFeedback(published && shiftCurrent ? 'Result published for the owner.' : publicationUnconfirmed);
     } catch (failure) {
       if (!isCurrent()) return;
       showSnapshot(null);
       const pending = pendingWrite();
-      if (pending && failure instanceof DeskActionRejected && failure.code === '42501') clearRecovery(pending);
+      if (pending && failure instanceof DeskActionRejected && (failure.code === '42501' || failure.code === '55000')) {
+        clearRecovery(pending);
+        setFeedback(failure.code === '55000' ? publicationUnconfirmed : '');
+      }
       setLoadError(failure instanceof Error ? failure.message : 'Could not load the service desk.');
     } finally {
       if (load.current === controller) {
@@ -199,7 +229,7 @@ function DeskWorkspace() {
         if (canUseDesk()) setRefreshing(false);
       }
     }
-  }, [canUseDesk, clearRecovery, client, pendingWrite, showSnapshot]);
+  }, [canUseDesk, clearRecovery, client, pendingWrite, sessionScope, showSnapshot, staffId]);
 
   useLayoutEffect(() => {
     active.current = true;
@@ -328,6 +358,7 @@ function DeskWorkspace() {
   }
 
   const retry = recovery?.kind === 'case' && snapshot ? matchingCase(recovery, snapshot, now) : undefined;
+  const receiptRecovery = recovery?.kind === 'case' && recovery.receiptOnly ? recovery : null;
   function leaveRetry(write: CaseWrite) {
     if (!canUseDesk() || pendingWrite() !== write || action.current || load.current) return;
     clearRecovery(write);
@@ -337,6 +368,16 @@ function DeskWorkspace() {
   function retryCase(write: CaseWrite) {
     if (pendingWrite() !== write || !desk.current || load.current || !matchingCase(write, desk.current, Date.now())) return;
     submitCase(write);
+  }
+  function stopChecking(write: CaseWrite) {
+    if (!canUseDesk() || pendingWrite() !== write || action.current) return;
+    clearRecovery(write);
+    const reading = load.current;
+    load.current = null;
+    reading?.abort();
+    setRefreshing(false);
+    setFeedback('Stopped checking. The original update may still arrive.');
+    void refresh();
   }
 
   return (
@@ -375,9 +416,13 @@ function DeskWorkspace() {
                 </>
               ) : (
                 <>
-                  <Text className={detail}>Check the current desk before trying again.</Text>
-                  <Button label="Check desk status" variant="secondary" className="self-start" loading={refreshing}
-                    disabled={busy} onPress={() => void refresh()} />
+                  <Text className={detail}>{receiptRecovery ? 'Check whether the result was published.' : 'Check the current desk before trying again.'}</Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button label={receiptRecovery ? 'Check publication' : 'Check desk status'}
+                      variant="secondary" loading={refreshing} disabled={busy} onPress={() => void refresh()} />
+                    {receiptRecovery ? <Button label="Stop checking" variant="ghost" disabled={busy}
+                      onPress={() => stopChecking(receiptRecovery)} /> : null}
+                  </View>
                 </>
               )}
             </Card>
@@ -419,7 +464,7 @@ function DeskWorkspace() {
       {task && item && snapshot ? (
         <DeskRequestDialog task={task.task} item={item} snapshot={snapshot} now={now} busy={busy} error={actionError}
           close={() => { if (!action.current) { setTask(null); setActionError(''); } }}
-          save={(command) => save(item, command)}
+          save={(command) => { if (currentTask.current === task) save(item, command); }}
           verify={() => desk.current && deskCanWork(item, desk.current, Date.now())
             ? run((signal) => prepareBillDeskContact(client, item, signal))
             : Promise.resolve(undefined)} />

@@ -30,8 +30,11 @@ function accountsPage(rows, width = 390, fontScale = 1) {
   const scrolls = [];
   const layoutEffects = [];
   const refetches = [];
+  const refreshActions = [];
   const reads = {};
   let receipt = { outcome: null, revision: 0 };
+  let enrollmentPaused = false;
+  let exchangeReview = null;
   let online = true;
   let slot = 0;
   let focused = true;
@@ -81,6 +84,8 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     '../../lib/bankConnectionLabels': { bankConnectionLabels: () => new Map() },
     '../../lib/bankConnectionNavigation': {},
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
+    '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ enrollmentPaused, review: exchangeReview,
+      store: { isEnrollmentPaused: () => enrollmentPaused, read: () => exchangeReview } }) },
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
     '../../lib/accountAccess': { verifiedOutcomeAccount },
     '../../lib/accountAccessBoundary': { useAccountOutcome: () => receipt },
@@ -88,7 +93,9 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     '../../lib/overview': overview,
     '../../components/AppNavigation': types('ProfileShortcut'),
     '../../components/ui': types('Badge Button Card Divider ErrorNotice IconBadge IconButton Loading Money PageHeader Row Screen'),
-    '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({}) },
+    '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({
+      reload: () => refreshActions.push('saved'), refresh: () => refreshActions.push('banks'),
+    }) },
     '../../components/RecentManualAccountRecovery': types('RecentManualAccountRecovery'),
     '../../components/accounts/AccountOutcomeNotice': types('AccountOutcomeNotice'),
     '../../components/accounts/CardUsageSummary': types('CardUsageSummary'),
@@ -112,6 +119,10 @@ function accountsPage(rows, width = 390, fontScale = 1) {
       tree,
       profile: tree.find(({ type }) => type === 'PageHeader')?.props.action,
       rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
+      addAction: (label) => {
+        const add = tree.find(({ type }) => type?.name === 'AddAccounts');
+        return add && nodes(add.type(add.props)).find(({ props }) => props.label === label)?.props;
+      },
       input: tree.find(({ type }) => type === 'TextInput')?.props,
       summary: tree.find(({ type }) => type?.name === 'AccountsSummary')?.props,
       balances: () => {
@@ -129,7 +140,8 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     };
   }
   return {
-    data, render, visits, scrolls, reads, refetches,
+    data, render, visits, scrolls, reads, refetches, refreshActions,
+    setEnrollmentPause(review) { enrollmentPaused = true; exchangeReview = review; },
     confirm(outcome, revision) { receipt = { outcome, revision }; },
     setOnline(value) { online = value; },
     setFocused(value) { focused = value; },
@@ -137,6 +149,23 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     openRecovery(request) { params = { ...params, ...request }; },
   };
 }
+
+test('Accounts can request bank sync explicitly while the pull gesture reloads saved data', () => {
+  for (const owner of ['reader', 'family-reader']) {
+    const page = accountsPage([account('checking', 'USD', {
+      is_manual: false, plaid_item_id: 'bank', owner_user_id: owner, visibility: 'family',
+    })]);
+    const { tree } = page.render();
+    const scroll = tree.find(({ type }) => type === 'ScrollView');
+    scroll.props.refreshControl.props.onRefresh();
+    assert.deepEqual(page.refreshActions, ['saved']);
+    const hasOwner = owner === 'reader';
+    const action = tree.find(({ props }) => props.label === (hasOwner ? 'Refresh banks' : 'Refresh accounts'));
+    assert.ok(action);
+    action.props.onPress();
+    assert.deepEqual(page.refreshActions, ['saved', hasOwner ? 'banks' : 'saved']);
+  }
+});
 
 test('Accounts uses the fitted balance for signed net worth and both subtotals', () => {
   const page = accountsPage([
@@ -482,6 +511,51 @@ test('show hidden uses the authorized search scope and returns to the selected c
   page.render().clear();
   assert.deepEqual(page.render().rows.map(({ account }) => account.id), ['Cash']);
   assert.equal(page.render().hidden, undefined);
+});
+
+test('the hidden-account shortcut reveals verified accounts across currencies and keeps manual creation available', () => {
+  const usd = account('Stored wallet', 'USD', { is_hidden: true });
+  const cad = account('Canadian savings', 'CAD', { is_hidden: true });
+  const page = accountsPage([usd, cad]);
+  page.render().input.onChangeText('yesterday’s search');
+  page.openRecovery({ currency: 'combined', reviewHidden: '1' });
+  page.reads.accounts = { isFetching: true };
+  assert.deepEqual(page.render().rows, []);
+  assert.deepEqual(page.visits, []);
+  page.reads.accounts = {};
+  page.data.profile = { ...page.data.profile, id: 'another-reader' };
+  assert.deepEqual(page.render().rows, []);
+  assert.deepEqual(page.visits, []);
+  page.data.profile = { ...page.data.profile, id: 'reader' };
+  page.render();
+  const shown = page.render();
+  assert.equal(shown.input.value, '');
+  assert.equal(shown.hidden['aria-expanded'], true);
+  assert.deepEqual(shown.rows.map(({ account }) => account.id).sort(), [usd.id, cad.id].sort());
+  assert.deepEqual(page.visits, [{ fromOverview: undefined, reviewHidden: undefined }]);
+  shown.tree.find(({ props }) => props.label === 'Add account').props.onPress();
+  page.render().addAction('Add manual account').onPress();
+  assert.equal(page.visits.at(-1), '/account/new');
+});
+
+test('Accounts keeps manual entry and imports available for a pause before Link, but blocks them during post-Link review', () => {
+  const page = accountsPage([account('Cash')]);
+  page.render().tree.find(({ props }) => props.label === 'Add account').props.onPress();
+  const labels = ['Add manual account', 'Import statements'];
+  page.setEnrollmentPause(null);
+  const actions = labels.map(label => page.render().addAction(label));
+  assert.deepEqual(actions.map(action => action.disabled), [false, false]);
+  page.setEnrollmentPause({ phase: 'unconfirmed' });
+  for (const old of actions) old.onPress();
+  for (const label of labels) {
+    const action = page.render().addAction(label);
+    assert.equal(action.disabled, true);
+    action.onPress();
+  }
+  assert.deepEqual(page.visits, []);
+  page.setEnrollmentPause(null);
+  page.render().addAction('Import statements').onPress();
+  assert.deepEqual(page.visits, ['/import']);
 });
 
 test('a single account has the same search and clear path', () => {

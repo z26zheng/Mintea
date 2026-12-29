@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useRouter } from 'expo-router';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useNavigation, useRouter } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { normalizePlaidPhoneNumber } from '@mintea/core';
 
+import { BankAvailability } from './BankAvailability';
 import { LinkAccountButton } from './PlaidLink';
 import type { BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button, Field } from './ui';
@@ -11,8 +12,10 @@ import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnection
 
 const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', importCsv: true };
 const firstBankAlternatives: BankLinkAlternatives = {
-  manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true,
+  manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true, firstAccount: true,
 };
+const newConnectionLimit = 'Starting a new login may count toward a household connection limit, even if setup is interrupted.';
+const newConnectionDetails = `One bank login can cover several accounts. ${newConnectionLimit}`;
 
 /**
  * New Link sessions normally let Plaid reuse the returning-user profile it
@@ -31,26 +34,38 @@ export function PlaidConnectOptions({
   /** The Accounts card already shows manual entry and CSV next to this control. */
   hasManualActions?: boolean;
   statementHelp?: boolean;
-  firstSetup?: { actions: ReactNode; fitContent: boolean };
+  firstSetup?: { actions: ReactNode; fitContent: boolean; bankStatus?: ReactNode; alternateProfileScope: object | undefined };
 }) {
   const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
-  const [showDifferentAccount, setShowDifferentAccount] = useState(false);
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const { review } = usePlaidExchangeReview();
-  const needsReview = !!review && (!!firstSetup || review.phase !== 'exchanging');
+  const navigation = useNavigation();
+  const [profileDraft, setProfileDraft] = useState<{ scope: object | undefined; phoneNumber: string } | null>(null);
+  const { review, enrollmentPaused, checkAvailability, store: exchange } = usePlaidExchangeReview();
+  const scope = firstSetup?.alternateProfileScope;
+  const canKeepDraft = !enrollmentPaused && !review && (!firstSetup || scope !== undefined);
+  const canChooseProfile = canKeepDraft && firstSetup?.bankStatus === undefined;
+  const draft = canKeepDraft && profileDraft?.scope === scope ? profileDraft : null;
+  const hasDraft = draft !== null;
+  const phoneNumber = draft?.phoneNumber ?? '';
   const differentAccountButton = useRef<View>(null);
+  const profileArea = useRef<View>(null);
   const returnFocus = useRef(false);
   useEffect(() => {
-    if (!showDifferentAccount && returnFocus.current) {
+    if (!hasDraft && returnFocus.current) {
       returnFocus.current = false;
-      differentAccountButton.current?.focus();
+      (differentAccountButton.current ?? profileArea.current)?.focus();
     }
-  }, [showDifferentAccount]);
-  useEffect(() => {
-    if (!needsReview) return;
-    setShowDifferentAccount(false);
-    setPhoneNumber('');
-  }, [needsReview]);
+  }, [hasDraft]);
+  useLayoutEffect(() => {
+    if (!profileDraft || hasDraft) return;
+    returnFocus.current = false;
+    setProfileDraft(null);
+  }, [hasDraft, profileDraft]);
+  useLayoutEffect(() => {
+    const clearDraft = () => { returnFocus.current = false; setProfileDraft(null); };
+    const unsubscribe = navigation.addListener('blur', clearDraft);
+    // Hidden account access and lock scenes disconnect layout effects.
+    return () => { unsubscribe(); clearDraft(); };
+  }, [navigation]);
 
   const normalizedPhoneNumber = normalizePlaidPhoneNumber(phoneNumber);
   const phoneError =
@@ -58,25 +73,30 @@ export function PlaidConnectOptions({
       ? 'Enter a valid phone number. Include + and the country code outside the US or Canada.'
       : undefined;
 
-  const closeDifferentAccount = () => {
-    setShowDifferentAccount(false);
-    setPhoneNumber('');
-  };
+  const closeDifferentAccount = () => setProfileDraft(null);
+  const connectionDescription = firstSetup
+    ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${newConnectionLimit}`
+    : newConnectionDetails;
 
   return (
-    <View className={firstSetup ? 'gap-1' : 'gap-3'}>
+    <View ref={profileArea} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+      className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
-        beforeLink={firstSetup?.actions} fitContent={firstSetup?.fitContent}
-        description={firstSetup ? 'Optional. Read-only sync of balances and transactions.' : undefined}
-        statementHelp={statementHelp && !showDifferentAccount} />
+        beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
+        description={connectionDescription}
+        statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
 
-      {needsReview ? null : showDifferentAccount ? (
+      {(!review || review.differentBank) && firstSetup?.bankStatus === undefined && checkAvailability ? (
+        <BankAvailability check={checkAvailability} scope={review ?? undefined} enrollment={exchange} />
+      ) : null}
+
+      {draft ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
           <View>
-            <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+            <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
               Different Plaid account
             </Text>
-            <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1">
+            <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400 web:[overflow-wrap:anywhere]">
               Enter the phone number associated with the other Plaid profile.
               Mintea saves it on this connection so each imported account shows
               which Plaid profile it uses.
@@ -87,7 +107,8 @@ export function PlaidConnectOptions({
             label="Plaid phone number"
             value={phoneNumber}
             autoFocus={Platform.OS === 'web'}
-            onChangeText={setPhoneNumber}
+            onChangeText={(value) => setProfileDraft((current) => current && current.scope === draft.scope
+              ? { ...current, phoneNumber: value } : current)}
             autoComplete="tel"
             keyboardType="phone-pad"
             textContentType="telephoneNumber"
@@ -98,10 +119,11 @@ export function PlaidConnectOptions({
           <LinkAccountButton
             label="Continue with this number"
             phoneNumber={normalizedPhoneNumber ?? undefined}
-            disabled={!normalizedPhoneNumber}
+            disabled={!canChooseProfile || !normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
             alternatives={alternatives}
-            statementHelp={statementHelp}
+            description={newConnectionLimit}
+            statementHelp={statementHelp} hasStatementImport={hasManualActions || Boolean(firstSetup?.actions)}
           />
 
           <Pressable
@@ -114,10 +136,10 @@ export function PlaidConnectOptions({
             </Text>
           </Pressable>
         </View>
-      ) : (
+      ) : canChooseProfile ? (
         <Pressable
           ref={differentAccountButton}
-          onPress={() => setShowDifferentAccount(true)}
+          onPress={() => setProfileDraft({ scope, phoneNumber: '' })}
           accessibilityRole="button"
           aria-expanded={false}
           accessibilityState={{ expanded: false }}
@@ -127,7 +149,7 @@ export function PlaidConnectOptions({
             {firstSetup ? 'Use a different Plaid profile' : 'Connect to a different Plaid account'}
           </Text>
         </Pressable>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -137,12 +159,13 @@ export function PlaidConnectionFeedback() {
   const router = useRouter();
   const { feedback, isPending, dismiss, retry } = usePlaidConnectionFeedback();
   if (!feedback) return null;
-  const { notice, linked } = feedback;
+  const { notice, linked, initialImport } = feedback;
   return (
     <View className="mb-3 gap-3 rounded-2xl border border-mint-200 bg-mint-50 p-4 dark:border-mint-900 dark:bg-mint-950/60">
       <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
         <Text className="font-semibold text-ink-900 dark:text-ink-50">
-          {linked && notice.kind !== 'unsupported' && notice.kind !== 'setup' ? 'Bank connected' : 'Bank connection'}
+          {initialImport ? 'Bank connection saved'
+            : linked && notice.kind !== 'unsupported' && notice.kind !== 'setup' ? 'Bank connected' : 'Bank connection'}
         </Text>
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">{notice.message}</Text>
       </View>

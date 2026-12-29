@@ -6,16 +6,24 @@ import { checkBackendTarget } from './deploy-backend.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
 export const recoveryCatalogSql = `
-  with source_tables as (
+  with source_schemas as (
+    select oid, pg_catalog.has_schema_privilege(oid, 'USAGE') as usable
+    from pg_catalog.pg_namespace
+    where nspname in ('public', 'auth', 'storage', 'supabase_migrations', 'bill_concierge')
+      or pg_catalog.starts_with(nspname::text, 'mintea_')
+  ), source_tables as (
     select relation.oid,
-      pg_catalog.has_schema_privilege(namespace.oid, 'USAGE')
+      source.usable
         and pg_catalog.has_table_privilege(relation.oid, 'SELECT')
         and not pg_catalog.row_security_active(relation.oid::regclass) as readable
     from pg_catalog.pg_class relation
-    join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
+    join source_schemas source on source.oid = relation.relnamespace
     where relation.relkind in ('r', 'p')
-      and (namespace.nspname in ('public', 'auth', 'storage', 'supabase_migrations', 'bill_concierge')
-        or pg_catalog.starts_with(namespace.nspname::text, 'mintea_'))
+  ), source_sequences as (
+    select source.usable and pg_catalog.has_sequence_privilege(relation.oid, 'SELECT') as readable
+    from pg_catalog.pg_class relation
+    join source_schemas source on source.oid = relation.relnamespace
+    where relation.relkind = 'S'
   )
   select pg_catalog.to_regclass('auth.users') is not null as auth_present,
     pg_catalog.to_regclass('storage.buckets') is not null as buckets_present,
@@ -23,7 +31,9 @@ export const recoveryCatalogSql = `
     coalesce((select readable from source_tables where oid = pg_catalog.to_regclass('storage.buckets')), false)
       and coalesce((select readable from source_tables where oid = pg_catalog.to_regclass('storage.objects')), false)
       as storage_readable,
+    not exists (select from source_schemas where not usable) as source_schema_usage,
     not exists (select from source_tables where not readable) as source_tables_readable,
+    not exists (select from source_sequences where not readable) as source_sequences_readable,
     not exists (
       select from (values ('anon'), ('authenticated'), ('authenticator'), ('service_role'),
         ('supabase_auth_admin'), ('supabase_storage_admin')) as expected(name)
@@ -34,12 +44,47 @@ export const recoveryCatalogSql = `
 export const storageInventorySql = `
   select not pg_catalog.row_security_active('storage.buckets'::regclass)
       and not pg_catalog.row_security_active('storage.objects'::regclass) as storage_unfiltered,
-    exists (select from storage.buckets) or exists (select from storage.objects) as storage_entries_present
+    exists (select from storage.buckets) as bucket_rows_present,
+    exists (select from storage.objects) as object_rows_present
 `;
 
-function runCli(args) {
+export const writerCatalogSql = `
+  select pg_catalog.pg_is_in_recovery() as in_recovery,
+    pg_catalog.current_setting('transaction_read_only') = 'on' as transaction_read_only,
+    exists (select from pg_catalog.pg_extension where extname = 'pg_cron') as cron_installed,
+    not exists (
+      select from (values ('users'), ('identities')) as required(table_name)
+      where not exists (
+        select from pg_catalog.pg_class relation
+        join pg_catalog.pg_namespace source on source.oid = relation.relnamespace
+        where source.nspname = 'auth' and relation.relname = required.table_name
+          and relation.relkind in ('r', 'p')
+          and pg_catalog.has_schema_privilege(source.oid, 'USAGE')
+          and pg_catalog.has_table_privilege(relation.oid, 'SELECT')
+          and not pg_catalog.row_security_active(relation.oid::regclass)
+      )
+    ) as auth_unfiltered
+`;
+
+export const cronInventorySql = `
+  select not pg_catalog.row_security_active('cron.job'::regclass) as cron_unfiltered,
+    exists (select from cron.job where active) as active_jobs_visible
+`;
+
+export const writerLockInventorySql = `
+  select exists (
+    select from pg_catalog.pg_locks
+    where database = (select oid from pg_catalog.pg_database where datname = pg_catalog.current_database())
+      and pid is distinct from pg_catalog.pg_backend_pid()
+      and locktype = 'relation'
+      and mode in ('RowExclusiveLock', 'ShareUpdateExclusiveLock', 'ShareLock',
+        'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+  ) as write_or_maintenance_locks
+`;
+
+function runCli(args, timeout = 90_000) {
   return execFileSync('supabase', args, {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000,
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout,
   });
 }
 
@@ -56,9 +101,42 @@ function readInventoryFlags(run, sql, fields) {
   throw new Error('Could not verify the hosted recovery inventory.');
 }
 
+function readOptionalInventoryFlags(run, sql, fields) {
+  try {
+    return readInventoryFlags(run, sql, fields);
+  } catch {
+    return {};
+  }
+}
+
+function reportWriterInventory(run, log) {
+  const catalog = readOptionalInventoryFlags(run, writerCatalogSql, [
+    'in_recovery', 'transaction_read_only', 'cron_installed', 'auth_unfiltered',
+  ]);
+  const locks = readOptionalInventoryFlags(run, writerLockInventorySql, ['write_or_maintenance_locks']);
+  let activeJobs = catalog.cron_installed === false ? false : undefined;
+  if (catalog.cron_installed) {
+    const cron = readOptionalInventoryFlags(run, cronInventorySql, ['cron_unfiltered', 'active_jobs_visible']);
+    if (cron.active_jobs_visible || cron.cron_unfiltered) activeJobs = cron.active_jobs_visible;
+  }
+
+  const report = (label, observation) => {
+    const value = observation === undefined ? 'unknown' : observation ? 'yes' : 'no';
+    log(`${label} ${value}`);
+  };
+  log('Writer inventory is a point-in-time observation. Verify a continuous writer pause separately.');
+  report('Connected PostgreSQL server in recovery', catalog.in_recovery);
+  report('Preflight transaction read-only', catalog.transaction_read_only);
+  report('Concurrent write or maintenance lock evidence', locks.write_or_maintenance_locks);
+  report('Local pg_cron extension installed', catalog.cron_installed);
+  report('Active entries in the local pg_cron catalog', activeJobs);
+  report('Unfiltered reads of both Auth identity tables', catalog.auth_unfiltered);
+}
+
 function checkRecoveryInventory(run, log, populated) {
   const inventory = readInventoryFlags(run, recoveryCatalogSql, [
-    'auth_present', 'buckets_present', 'objects_present', 'storage_readable', 'source_tables_readable', 'standard_roles_present',
+    'auth_present', 'buckets_present', 'objects_present', 'storage_readable',
+    'source_schema_usage', 'source_tables_readable', 'source_sequences_readable', 'standard_roles_present',
   ]);
   if (populated && !inventory.auth_present) throw new Error('Could not verify the hosted Auth recovery inventory.');
 
@@ -66,18 +144,30 @@ function checkRecoveryInventory(run, log, populated) {
     if (!inventory.buckets_present || !inventory.objects_present || !inventory.storage_readable) {
       throw new Error('The linked Storage inventory is incomplete or unreadable.');
     }
-    const storage = readInventoryFlags(run, storageInventorySql, ['storage_unfiltered', 'storage_entries_present']);
-    if (!storage.storage_unfiltered) throw new Error('The linked Storage inventory is incomplete or unreadable.');
-    log(storage.storage_entries_present
-      ? 'Storage catalogs contain entries. Verify bucket settings and the backing objects separately.'
-      : 'Storage catalogs appear empty. Confirm external Storage coverage separately.');
+    const storage = readInventoryFlags(run, storageInventorySql, ['storage_unfiltered', 'bucket_rows_present', 'object_rows_present']);
+    if (!storage.storage_unfiltered || (storage.object_rows_present && !storage.bucket_rows_present)) {
+      throw new Error('The linked Storage inventory is incomplete or unreadable.');
+    }
+    if (storage.object_rows_present) {
+      log('Storage catalogs contain entries. Verify bucket settings and the backing objects separately.');
+    } else if (storage.bucket_rows_present) {
+      log('Storage buckets are configured. The unfiltered object inventory is empty. Verify bucket settings and confirm external Storage coverage separately.');
+    } else {
+      log('Storage catalogs appear empty. Confirm external Storage coverage separately.');
+    }
   } else {
     log('Storage catalogs are absent. Confirm external Storage coverage separately.');
   }
 
+  log(inventory.source_schema_usage
+    ? 'The linked role has USAGE on the checked source schemas.'
+    : 'The linked role lacks USAGE on some checked source schemas. Verify export permissions separately.');
   log(inventory.source_tables_readable
     ? 'The linked role has unfiltered SELECT access to the checked source tables.'
     : 'The linked role lacks unfiltered SELECT access to some checked source tables. Verify export permissions separately.');
+  log(inventory.source_sequences_readable
+    ? 'The linked role has SELECT access to the checked source sequences.'
+    : 'The linked role lacks SELECT access to some checked source sequences. Verify export permissions separately.');
   log(inventory.standard_roles_present
     ? 'The expected API and service roles are present. Verify their grants and RLS on the restored database.'
     : 'Some expected API or service roles are absent. Verify roles, grants, and RLS on the restored database.');
@@ -109,10 +199,10 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
     log('Backup metadata was unavailable. Confirm a recovery point separately.');
   }
 
-  const checkedRun = (args) => {
+  const checkedRun = (args, timeout) => {
     const step = args[0] === 'link' ? 'project link' : args[1] === 'push' ? 'migration dry run' : 'catalog check';
     try {
-      return run(args);
+      return run(args, timeout);
     } catch (error) {
       const reason = String(error.stderr ?? '');
       const hint = /unauthorized|invalid access token|invalid jwt/i.test(reason) ? ' Check the deployment token.'
@@ -121,8 +211,12 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
       throw new Error('Supabase failed the ' + step + '.' + hint);
     }
   };
-  const state = checkBackendTarget(checkedRun, log);
-  checkRecoveryInventory(checkedRun, log, state.populated);
+  // checkBackendTarget passes a boolean capture-output flag as its second
+  // argument. The hosted CLI always captures output and expects milliseconds.
+  const standardRun = args => checkedRun(args, 90_000);
+  const state = checkBackendTarget(standardRun, log);
+  checkRecoveryInventory(standardRun, log, state.populated);
+  reportWriterInventory(args => checkedRun(args, 10_000), log);
   log('Hosted PostgreSQL compatibility check passed.');
   log('Verified the project, migration plan, PostgreSQL collation and gateway configuration.');
   if (!state.populated) log('The initial account schema is absent.');

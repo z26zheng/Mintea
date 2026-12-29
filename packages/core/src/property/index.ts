@@ -2,15 +2,17 @@
  * Client-side wrappers around the property Edge Functions.
  *
  * The app never calls RentCast directly — the API key lives in the function,
- * for the same reason the Plaid secret does. Routing through the function also
- * gives one place to enforce the free tier's monthly call budget.
+ * for the same reason the Plaid secret does.
  */
 import { invokeFunction, type MinteaClient } from '../db/client';
+
+type RequestSignal = Parameters<typeof invokeFunction>[4];
 
 export type PropertyValueResult = {
   refreshed: number;
   skipped: number;
   failed: number;
+  deferred?: number;
   errors: Array<{ accountId: string; message: string }>;
 };
 
@@ -57,27 +59,28 @@ export const previewPropertyValue = (
     bathrooms?: number | null;
     squareFootage?: number | null;
   },
+  signal?: RequestSignal,
 ) =>
   invokeFunction<{ preview: ValuePreview }>(client, 'property-value', {
     ...input,
     providerConsent: true,
-  }).then((result) => result.preview);
+  }, undefined, signal).then((result) => result.preview);
 
 /**
  * Re-values a saved property from the AVM.
  *
- * With an `accountId` this is an explicit user action: it always calls the
- * provider, and switches a manually-valued property over to automatic updates.
- * Without one it sweeps the household, skipping manual properties and anything
- * valued recently.
+ * An individual request identifies the exact version the owner reviewed.
+ * Omit the selection for a bounded batch of older, opted-in properties.
  */
 export const refreshPropertyValue = (
   client: MinteaClient,
-  accountId?: string,
-  monthly?: boolean,
+  selection?: { accountId: string; expectedRevision: string; monthly: boolean },
+  signal?: RequestSignal,
 ) =>
   invokeFunction<PropertyValueResult>(
     client,
     'property-value',
-    accountId ? { accountId, providerConsent: true, monthly } : {},
+    selection ? { ...selection, providerConsent: true } : {},
+    undefined,
+    signal,
   );

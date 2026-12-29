@@ -116,6 +116,7 @@ export type ColumnRole = 'date' | 'description' | 'amount' | 'debit' | 'credit' 
   | 'pending' | 'status' | 'hidden' | 'splitOf' | 'accountId' | 'sourceAccount' | 'originalDescription';
 
 const POSTED_DATE_HEADERS = ['posted date', 'post date', 'posting date', 'date posted', 'clearing date'];
+const TRANSACTION_DATE_HEADERS = ['transaction date', 'trans date'];
 const ACCOUNT_NUMBER_HEADERS = ['account number', 'account mask', 'account #', 'account no', 'account no.'];
 const ACCOUNT_NAME_HEADERS = ['source account', 'account name', 'account', 'bank account', 'financial account'];
 const INSTITUTION_HEADERS = ['institution name', 'financial institution', 'institution', 'bank name'];
@@ -168,7 +169,7 @@ export function csvAmountHeaderCurrency(heading: string, fieldNames: readonly st
 
 /** Header names seen across common bank exports, lowercased. */
 const HEADER_HINTS: Record<ColumnRole, string[]> = {
-  date: [...POSTED_DATE_HEADERS, 'date', 'transaction date', 'trans date'],
+  date: [...POSTED_DATE_HEADERS, 'date', ...TRANSACTION_DATE_HEADERS],
   description: ['description', 'name', 'payee', 'merchant', 'memo', 'details', 'transaction'],
   amount: ['amount', 'transaction amount', 'value'],
   debit: ['debit', 'withdrawal', 'withdrawals', 'money out', 'paid out'],
@@ -242,6 +243,7 @@ function rocketIdentityConflict(headings: readonly string[]) {
   const fields = [
     { label: 'account number', aliases: ACCOUNT_NUMBER_HEADERS },
     { label: 'account name', aliases: ACCOUNT_NAME_HEADERS },
+    { label: 'account type', aliases: ['account type'] },
     { label: 'institution', aliases: INSTITUTION_HEADERS },
   ];
   return fields.find(({ aliases }) => headings.filter((heading) => aliases.includes(heading)).length > 1)?.label;
@@ -332,6 +334,7 @@ export function parseTransactionCsvFile(text: string) {
 }
 
 const statementTitle = /^(?:account statement|(?:bank )?statement|(?:account )?transaction (?:history|report)|transactions)$/i;
+const statementPeriodTitle = /^(?:(?:bank )?statement|transactions) for (.+)$/i;
 const statementMonth = /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/i;
 
 function isStatementPeriod(value: string) {
@@ -350,7 +353,7 @@ function isStatementMetadata(cells: string[]) {
   if (values.length > 1) return false;
   if (!values.length) {
     if (statementTitle.test(first)) return true;
-    const period = /^(?:(?:bank )?statement|transactions) for (.+)$/i.exec(first);
+    const period = statementPeriodTitle.exec(first);
     if (period) return isStatementPeriod(period[1]!);
   }
   const colon = first.indexOf(':');
@@ -374,10 +377,24 @@ function hasTransactionColumns(columns: ColumnMapping) {
     [amount, debit, credit].some((column) => column !== undefined && column !== date && column !== description);
 }
 
-const statementLabel = /^(?:(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?|account|(?:bank |account )?statement|transactions?|(?:(?:transaction|posting) )?status)\s*[:=]?$/i;
-const statusLabel = /^(?:(?:transaction|posting) )?status\s*[:=]?$/i;
+const statementLabel = /^(?:(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?|account|(?:bank |account )?statement|transactions?)\s*[:=]?$/i;
+const scopedStatementLabel = /^(?:account(?: (?:name|number|type))?|(?:bank |account )?statement|transactions?|export|report)\s*[:=]\s*/i;
+const statusLabel = /^(?:(?:transaction|posting)[ _-]+)?status\s*[:=]?$/i;
+const inlineStatus = /^(?:(transaction|posting)[ _-]+)?status\s*[:=]\s*(.+)$/i;
 const currencyLabel = /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]?$/i;
-const statusValue = /^(?:pending|unposted|uncleared|processing|authori[sz]ed|posted|cleared|settled|completed?|void(?:ed)?|cancelled|canceled|declined|failed)(?: only)?$/i;
+const statementCurrencyLabel = /^(?:account|statement|base|reporting) currency\b/i;
+const statusValue = /^(?:pending|unposted|uncleared|processing|authori[sz]ed|posted|cleared|settled|completed?|void(?:ed)?|cancelled|canceled|declined|failed)$/i;
+const pendingSectionTitle = /^(?:only )?(?:pending|unposted|uncleared|processing|authori[sz]ed)(?: only)? transactions?(?: only)?$/i;
+const barePendingSectionTitle = /^(?:pending|unposted|uncleared)(?:\s*[:.!?;]+)?$/i;
+const referenceHeader = /^(?:(?:transaction|bank|payment) )?ref(?:erence)?(?: (?:number|no\.?|#|id|code))?$/i;
+
+function statementStatusKind(value: string) {
+  const words = value.replace(/[\s_:\u2013\u2014-]+/g, ' ').replace(/[.!?;]+ *$/, '').trim();
+  if (pendingSectionTitle.test(words)) return 'section';
+  const status = words.replace(/^only | only$/gi, '');
+  if (!statusValue.test(status)) return null;
+  return status === words ? 'row' : 'section';
+}
 
 // Look for declarations even when the table uses unfamiliar column names.
 // A label such as "Pending" is a valid column. "Pending only" changes the
@@ -387,25 +404,41 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean, datedRow
   // A dated purchase may mention "Currency: EUR" in its memo. A section
   // starting with a declaration can itself include a date and a reference.
   for (const field of datedRow ? fields.slice(0, 1) : fields) {
-    const value = field.replace(/^(?:account(?: (?:name|number|type))?|(?:bank |account )?statement|transactions?|export|report)\s*[:=]\s*/i, '');
-    if (/^(?:(?:transaction|posting) )?status\s*[:=]\s*(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(value) ||
+    const value = field.replace(scopedStatementLabel, '');
+    const status = inlineStatus.exec(value)?.[2] ?? '';
+    if (/^(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(status) ||
         /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]\s*\S/i.test(value)) return true;
     const title = value.replace(/^(?:statement|transactions?|export|report) (?:for )?/i, '').replace(/[-_]/g, ' ');
-    if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)?(?: transactions?)?(?: only)?$/i.test(title) &&
+    if ((pendingSectionTitle.test(title) || /^(?:only )?(?:pending|unposted|uncleared|processing|authori[sz]ed)(?: only)?$/i.test(title)) &&
         (field !== title || /\b(?:only|transactions?)\b/i.test(title))) return true;
   }
 
   const [first = ''] = fields;
   if (/^(?:account |bank )?statement for\b/i.test(first)) return !isStatementMetadata(fields);
+  // A balance amount with its own units is statement metadata even when
+  // the following table uses unfamiliar names. It must not become a header.
+  if (!datedRow && /^(?:opening|closing) balance(?:\s*[:=]|$)/i.test(first) &&
+      fields.some((field) => /\d/u.test(field))) return true;
   if (tableHeader || isStatementMetadata(fields)) return false;
   // A label followed by a value above the actual table can use a currency
   // name in any language. Do not rely on a list of English names or symbols.
   if (/^account(?: (?:name|number|type))?\s*[:=]/i.test(first)) return true;
-  return statementLabel.test(first) && fields.length > 1;
+  return (statementLabel.test(first) || statusLabel.test(first)) && fields.length > 1;
 }
 
 function hasCsvDate(cells: string[]) {
-  return cells.some(cell => csvDatePattern.test(cell.trim()));
+  return cells.some(cell => isCsvDateField(cell.trim()));
+}
+
+function hasStatementRowDate(row: string[], columns: ColumnMapping, headings: readonly string[]) {
+  if (columns.date === undefined) return hasCsvDate(row);
+  const date = row[columns.date]?.trim() ?? '';
+  if (date) return isCsvDateField(date);
+  // A pending transaction may have a transaction date before it has a posted date.
+  if (row.length !== headings.length || !POSTED_DATE_HEADERS.includes(normalizedHeader(headings[columns.date] ?? '')) ||
+      !readCsvRowState(row, columns).pending) return false;
+  return headings.some((heading, index) => TRANSACTION_DATE_HEADERS.includes(normalizedHeader(heading)) &&
+    (parseCsvDate(row[index] ?? '', 'mdy') || parseCsvDate(row[index] ?? '', 'dmy')));
 }
 
 function hasCsvAmount(value: string) {
@@ -418,53 +451,157 @@ function isStatementCurrencyValue(value: string) {
 
 function explicitSectionHeading(label: string) {
   // These explicit section headings can carry a numeric reference in an amount column.
-  if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)? transactions(?: only)?$/i.test(label.replace(/[-_]/g, ' '))) return true;
+  if (pendingSectionTitle.test(label.replace(/[-_]/g, ' '))) return true;
+  if (scopedStatementLabel.test(label) && hasStatementDeclaration([label], true)) return true;
   // Explicit account-level units can be written out in any language. A
   // reference in the amount position does not make this a purchase.
   const statementCurrency = /^(?:account|statement|base|reporting) currency(?: code)?\s*[:=]\s*\S/i;
   if (statementCurrency.test(label)) return true;
-  const [, postingStatus] = /^posting status\s*[:=]\s*(.+)$/i.exec(label) ?? [];
-  return !!postingStatus && statusValue.test(postingStatus);
+  const [, qualifier, postingStatus] = inlineStatus.exec(label) ?? [];
+  const kind = postingStatus && statementStatusKind(postingStatus);
+  return kind === 'section' || (!!qualifier && kind === 'row');
 }
 
-function isStatementSection(row: string[], columns?: ColumnMapping) {
-  const dated = columns?.date === undefined ? hasCsvDate(row) : csvDatePattern.test(row[columns.date]?.trim() ?? '');
-  if (!dated) return hasStatementDeclaration(row, false);
-  const first = row.findIndex(cell => cell.trim() !== '');
-  const dateFirst = csvDatePattern.test(row[first]?.trim() ?? '');
-  const leading = dateFirst ? row.findIndex((cell, index) => index > first && cell.trim() !== '') : first;
-
-  // A bank can export the amount or a reference before the description.
-  // Keep free-form notes out of this check when the header identifies them.
-  if (!columns && row.some(cell => explicitSectionHeading(cell.trim().replace(/\s+/g, ' ')))) return true;
-  for (const index of new Set([leading, columns?.description, columns?.originalDescription])) {
-    if (index !== undefined && index >= 0 && isDatedSectionLabel(row, index, columns, index === leading && !dateFirst)) return true;
-  }
-  return false;
+// The caller visits labels in column order. Reuse the next candidate across
+// labels so each kind of declaration scans the row at most once.
+function followingStatementValue(fields: readonly string[], accepts: (field: string, index: number) => boolean) {
+  let next = -1;
+  return (labelIndex: number) => {
+    if (next <= labelIndex) {
+      next = labelIndex + 1;
+      while (next < fields.length && !accepts(fields[next]!, next)) next++;
+    }
+    return next < fields.length ? next : -1;
+  };
 }
 
-function isDatedSectionLabel(row: string[], labelIndex: number, columns: ColumnMapping | undefined, startsRow: boolean) {
-  const label = (row[labelIndex] ?? '').trim().replace(/\s+/g, ' ');
-  if (!label) return false;
-  if (explicitSectionHeading(label)) return true;
-  const status = statusLabel.test(label);
-  const currency = currencyLabel.test(label);
-  if (!status && !currency && (!startsRow || !hasStatementDeclaration(row, false, true))) return false;
-  const valueIndex = row.findIndex((cell, index) => index > labelIndex && cell.trim() !== '' && !csvDatePattern.test(cell.trim()));
-  const value = (row[valueIndex] ?? '').trim().replace(/\s+/g, ' ');
-  // The date and description positions distinguish a memo from an
-  // unmatched declaration. Row review handles missing or invalid amounts.
-  const mappedMemo = columns?.description === labelIndex || columns?.originalDescription === labelIndex;
-  if (status && statusValue.test(value)) {
-    return !mappedMemo || (valueIndex !== columns?.status && valueIndex !== columns?.pending);
+function isStatementSection(row: string[], columns?: ColumnMapping, headings?: readonly string[]) {
+  const dated = columns && headings ? hasStatementRowDate(row, columns, headings) : hasCsvDate(row);
+  const fields = row.map((cell) => cell.trim().replace(/\s+/g, ' '));
+  const first = fields.findIndex(Boolean);
+  if (barePendingSectionTitle.test(fields[first] ?? '') && fields.slice(first + 1).every((field) => !field)) return true;
+  if ([columns?.status, columns?.pending].some((index) =>
+    index !== undefined && statementStatusKind(fields[index] ?? '') === 'section')) return true;
+  const memoColumns = [columns?.description, columns?.originalDescription];
+  const mappedColumns = Object.values(columns ?? {});
+  const amountColumns = [columns?.amount, columns?.debit, columns?.credit];
+  const dateAndAmountColumns = [columns?.date, ...amountColumns];
+  const hasMappedAmount = () => amountColumns.some((index) => {
+    const amount = fields[index ?? -1] ?? '';
+    return Boolean(parseCsvAmount(amount) || parseCsvAmount(amount, 'decimal-comma'));
+  });
+  const hasMoneyNotation = () => (columns ? amountColumns.map((index) => fields[index ?? -1] ?? '') : fields)
+    .some((field) => /[^0-9]/.test(field) && hasCsvAmount(field));
+  if (!dated) {
+    // A missing date is a row error when a mapped memo and amount still
+    // describe a purchase. Keep checking explicitly scoped declarations.
+    const declaration = hasMappedAmount() ? fields.map((field, index) =>
+      memoColumns.includes(index) && /^status\s*[:=]/i.test(field) && !explicitSectionHeading(field)
+        ? '' : field) : fields;
+    if (hasStatementDeclaration(declaration, false)) return true;
   }
-  if (currency && /[\p{L}\p{Sc}]/u.test(value) && !hasCsvAmount(value)) {
-    if (mappedMemo && valueIndex === columns?.currency) return false;
-    return !mappedMemo || /^(?:account|statement|base|reporting) /i.test(label) || isStatementCurrencyValue(value);
-  }
+  const leading = fields.findIndex((field) => field && !isCsvDateField(field));
+  const hasIndependentPurchase = (labelIndex: number) => dated && !mappedColumns.includes(labelIndex) &&
+    memoColumns.some((index) => index !== undefined && Boolean(fields[index])) && hasMappedAmount();
+  const pairValue = (field: string) => Boolean(field) && !isCsvDateField(field) && !hasCsvAmount(field);
+  const currencyValue = (field: string) => /[\p{L}\p{Sc}]/u.test(field) && pairValue(field);
+  const nextValueAfter = followingStatementValue(fields, pairValue);
+  const nextCurrencyAfter = followingStatementValue(fields, currencyValue);
+  const nextScopedStatusAfter = followingStatementValue(fields, (field, index) => pairValue(field) &&
+    (!referenceHeader.test(normalizedHeader(headings?.[index] ?? '')) || !!statementStatusKind(field)));
 
-  // A bare label can be a merchant, and dated memos may mention currency or status.
-  return !mappedMemo && !status && !currency;
+  return fields.some((label, labelIndex) => {
+    if (!label) return false;
+    const mappedMemo = memoColumns.includes(labelIndex);
+    // An inline notice in an auxiliary note must not override a purchase's
+    // own description. A split declaration can appear after a date or reference.
+    if (explicitSectionHeading(label)) {
+      if (hasIndependentPurchase(labelIndex)) return false;
+      if (!columns || mappedMemo || labelIndex === leading) return true;
+    }
+    const status = statusLabel.test(label);
+    const currency = currencyLabel.test(label);
+    if (!status && !currency) {
+      return labelIndex === first && labelIndex === leading && !mappedMemo && hasStatementDeclaration(row, false, true);
+    }
+
+    // A bank reference can separate a posting-status label from its value.
+    // Only cross known reference columns. Ordinary prose ends the pair.
+    const scopedStatus = status && !/^status\b/i.test(label);
+    const accountCurrency = currency && statementCurrencyLabel.test(label);
+    if (!columns && accountCurrency && isStatementCurrencyValue(fields[labelIndex - 1] ?? '')) return true;
+    const nextValue = accountCurrency ? nextCurrencyAfter(labelIndex)
+      : scopedStatus ? nextScopedStatusAfter(labelIndex) : nextValueAfter(labelIndex);
+    // Some exports place the mapped status or currency column before the memo.
+    const priorMappedValue = (status ? [columns?.status, columns?.pending] : [columns?.currency])
+      .find((index) => index !== undefined && index < labelIndex && fields[index]);
+    // A statement can also put the currency name before its label, with the
+    // date and numeric reference between them.
+    let priorCurrency = -1;
+    if (accountCurrency && nextValue === -1 && priorMappedValue === undefined && !dateAndAmountColumns.includes(labelIndex)) {
+      for (let index = labelIndex - 1; index >= 0; index--) {
+        if (!dateAndAmountColumns.includes(index) && currencyValue(fields[index] ?? '')) {
+          priorCurrency = index;
+          break;
+        }
+      }
+    }
+    const valueIndex = nextValue === -1 ? priorMappedValue ?? priorCurrency : nextValue;
+    const value = fields[valueIndex] ?? '';
+    const independentPair = !mappedColumns.includes(valueIndex) && hasIndependentPurchase(labelIndex);
+    if (status) {
+      const kind = statementStatusKind(value);
+      return kind === 'section' || (kind === 'row' && !independentPair &&
+        (!dated || (valueIndex !== columns?.status && valueIndex !== columns?.pending) ||
+          (scopedStatus && !hasMappedAmount())));
+    }
+    if (!/[\p{L}\p{Sc}]/u.test(value)) return false;
+    if (accountCurrency && dated && mappedMemo && columns?.currency !== undefined && fields[columns.currency] &&
+        hasMappedAmount() && hasMoneyNotation()) return false;
+    if (dated && columns && valueIndex === columns.currency) {
+      // A bare "Currency" can be a merchant even on a row with a bad amount.
+      // An explicit account-level label can supply units for the entire
+      // table. An unsigned integer here could just be the account reference.
+      return accountCurrency && (!hasMappedAmount() || !hasMoneyNotation());
+    }
+    if (priorCurrency !== -1) {
+      // A dated purchase may put a currency-related note after the merchant.
+      const hasPurchase = columns ? hasIndependentPurchase(labelIndex) : dated;
+      return !independentPair && !(hasPurchase && hasMoneyNotation());
+    }
+    // A leading currency label can put its written-out value in the
+    // description column, with a date and numeric reference beside it.
+    const currencyInMemo = !mappedMemo && labelIndex === leading && memoColumns.includes(valueIndex) &&
+      fields.every((field, index) => !field || index === labelIndex || mappedColumns.includes(index));
+    return accountCurrency || (!independentPair && (isStatementCurrencyValue(value) || currencyInMemo));
+  });
+}
+
+function hasAlternateStatementSection(line: string, tableDelimiter: string) {
+  return csvDelimiters.some((delimiter) => {
+    if (delimiter === tableDelimiter || !line.includes(delimiter)) return false;
+    try {
+      const row = parseCsvFile(line, delimiter).grid[0];
+      return !!row && row.length > 1 && isStatementSection(row);
+    } catch {
+      return false;
+    }
+  });
+}
+
+// A date in a separate cell is sometimes a statement's as-of date. Require
+// full column names here, since detectColumns also guesses from memo text.
+function hasTransactionLabels(cells: string[]) {
+  if (cells.length < 3 || !cells.some(cell => /date/i.test(cell) && HEADER_HINTS.date.includes(normalizedHeader(cell)))) return false;
+  const labels = cells.map(normalizedHeader);
+  return labels.some(label => HEADER_HINTS.description.includes(label) || HEADER_HINTS.originalDescription.includes(label)) &&
+    cells.some(cell => matchesCsvAmountHeader(cell, HEADER_HINTS.amount) ||
+      matchesCsvAmountHeader(cell, HEADER_HINTS.debit) || matchesCsvAmountHeader(cell, HEADER_HINTS.credit));
+}
+
+function hasPurchaseFields(row: string[], columns: ColumnMapping) {
+  return [columns.description, columns.originalDescription].some(index => index !== undefined && row[index]?.trim()) &&
+    [columns.amount, columns.debit, columns.credit].some(index => index !== undefined && hasCsvAmount(row[index] ?? ''));
 }
 
 type CsvHeaderReview = ReturnType<typeof parseTransactionCsvFile> & { headerLine: number };
@@ -472,15 +609,17 @@ type CsvHeaderReview = ReturnType<typeof parseTransactionCsvFile> & { headerLine
 function inspectTransactionCsvHeader(
   text: string,
   parsed?: ReturnType<typeof parseTransactionCsvFile>,
-  firstRowIsHeader = false,
+  mapped?: ColumnMapping,
 ): CsvHeaderReview | { blockedLine: number } | null {
   const source = stripBom(text);
   const physicalLines = source.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g);
   // A mapped first row needs no recovery. Still check the rest of the file
   // for another table that would inherit the first one's units or status.
-  let rowIndex = firstRowIsHeader ? 1 : 0;
+  let rowIndex = mapped ? 1 : 0;
   let headerLine = 0;
-  let safePreamble = !firstRowIsHeader;
+  let safePreamble = !mapped;
+  let provisionalEmptyRows = 0;
+  let emptyRowDelimiters = csvDelimiters;
   let selected: { delimiter: string; columns: ColumnMapping } | undefined;
 
   for (const match of physicalLines) {
@@ -493,9 +632,11 @@ function inspectTransactionCsvHeader(
     // A comma-separated phrase in an unquoted semicolon-delimited memo
     // can resemble a header. Check the selected delimiter before trying others.
     const row = parsed?.grid[rowIndex];
-    if (rowIndex > 0 && row && hasCsvDate(row) && (!safePreamble || !isStatementMetadata(row))) {
-      // Even a short dated row can contain a memo with another delimiter.
-      // Let row review report missing fields and keep looking for later tables.
+    if (rowIndex > 0 && row && (hasCsvDate(row) || (mapped && hasPurchaseFields(row, mapped))) &&
+        (!safePreamble || !isStatementMetadata(row)) && !hasTransactionLabels(row)) {
+      // Even a short row or one without a date can contain a memo that
+      // looks like a header in another delimiter. Section notices still
+      // go through isStatementSection before we offer column mapping.
       safePreamble = false;
       rowIndex++;
       continue;
@@ -517,7 +658,7 @@ function inspectTransactionCsvHeader(
     const headers = interpretations.flatMap(({ delimiter, cells }) => {
       // The mapper tolerates partial header words. A purchase like "Date
       // night" can otherwise turn an ordinary transaction into a heading.
-      if (cells.length < 3 || hasCsvDate(cells)) return [];
+      if (cells.length < 3 || (hasCsvDate(cells) && !hasTransactionLabels(cells))) return [];
       const columns = detectColumns(cells);
       return hasTransactionColumns(columns) ? [{ delimiter, cells, columns }] : [];
     });
@@ -529,10 +670,27 @@ function inspectTransactionCsvHeader(
       selected = { delimiter: header.delimiter, columns: header.columns };
       break;
     }
+    const emptyIn = interpretations.filter(({ cells }) => cells.length === 0).map(({ delimiter }) => delimiter);
+    if (safePreamble && emptyIn.length) {
+      // The initial parse can count a delimiter-only record as text. Each
+      // such record must be empty in the recovered table's delimiter.
+      emptyRowDelimiters = emptyRowDelimiters.filter((delimiter) => emptyIn.includes(delimiter));
+      provisionalEmptyRows++;
+      rowIndex++;
+      continue;
+    }
     // A longer interpretation may contain transaction fields in a different delimiter.
     // Check it before accepting a shorter interpretation of the same physical line.
     const widest = Math.max(...interpretations.map(({ cells }) => cells.length));
-    if (!interpretations.length || interpretations.some(({ cells }) => cells.length === widest && !isStatementMetadata(cells))) safePreamble = false;
+    // A decimal balance or statement date can contain a comma without
+    // forming a comma-delimited metadata row. Revalidate it after recovery.
+    const decimalBalance = widest === 2 && interpretations.some(({ delimiter, cells }) =>
+      delimiter !== ',' && cells.length === 2 && /^(?:opening|closing) balance$/i.test(cells[0]!.trim()) &&
+      /^[+-]?\d[\d. ]*,\d{1,3}$/.test(cells[1]!.trim()) && isStatementMetadata(cells));
+    const dateTitle = interpretations.some(({ delimiter, cells }) => delimiter !== ',' && cells.length === 1 &&
+      statementPeriodTitle.test(cells[0]!.trim()) && isStatementMetadata(cells));
+    if (!interpretations.length || interpretations.some(({ delimiter, cells }) =>
+      cells.length === widest && !((decimalBalance || dateTitle) && delimiter === ',') && !isStatementMetadata(cells))) safePreamble = false;
     rowIndex++;
   }
   if (!selected) return null;
@@ -542,13 +700,14 @@ function inspectTransactionCsvHeader(
   try {
     const { grid, lines } = parseCsvFile(text, delimiter);
     const index = lines.indexOf(headerLine);
-    if (index !== rowIndex || index + 1 >= grid.length) return blocked;
+    if (!emptyRowDelimiters.includes(delimiter) || index !== rowIndex - provisionalEmptyRows || index + 1 >= grid.length) return blocked;
     if (grid.slice(0, index).some((row) => !isStatementMetadata(row))) return blocked;
     const width = grid[index]!.length;
     // Recovery requires one continuous transaction table. Another header or a
     // section footer must never become a silently skipped transaction row.
     for (const row of grid.slice(index + 1)) {
-      if (row.length !== width || !csvDatePattern.test(row[columns.date!]!.trim()) || isStatementSection(row, columns)) return blocked;
+      if (row.length !== width || !hasStatementRowDate(row, columns, grid[index]!) ||
+          hasTransactionLabels(row) || isStatementSection(row, columns, grid[index])) return blocked;
     }
     return { grid: grid.slice(index), lines: lines.slice(index), delimiter, headerLine };
   } catch {
@@ -573,21 +732,33 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
   }
   const firstHeader = csv?.grid[0];
   const columns = firstHeader && detectColumns(firstHeader);
-  const firstRowIsHeader = !!columns && !!firstHeader && !hasStatementDeclaration(firstHeader, true) &&
+  const firstRowIsDatedSection = !!firstHeader && hasCsvDate(firstHeader) && isStatementSection(firstHeader);
+  const firstRowIsHeader = !!columns && !!firstHeader && !firstRowIsDatedSection && !hasStatementDeclaration(firstHeader, true) &&
     !importColumnProblem(columns, firstHeader);
-  const result = inspectTransactionCsvHeader(text, csv, firstRowIsHeader);
+  const result = inspectTransactionCsvHeader(text, csv, firstRowIsHeader ? columns : undefined);
   if (result && 'blockedLine' in result) {
     throw new Error(`Mintea couldn’t safely use the statement header on line ${result.blockedLine}. Export one table with column names first. Keep currency and pending status in the table.`);
   }
   if (result) return result;
   if (csv) {
     const next = csv.grid[1];
+    let physicalLines: string[] | undefined;
     for (const [index, row] of csv.grid.entries()) {
       if (!index && firstRowIsHeader) continue;
       const customHeader = index === 0 && !hasCsvDate(row) && !!next && hasCsvDate(next) && !isStatementMetadata(next);
-      if (index === 0 ? isStatementMetadata(row) || hasStatementDeclaration(row, customHeader)
-        : isStatementSection(row, firstRowIsHeader ? columns : undefined)) {
-        throw new Error(`Check the statement details on line ${csv.lines[index]}. Export one table with column names first. Keep currency and pending status in the table.`);
+      const section = index === 0 ? firstRowIsDatedSection || isStatementMetadata(row) || hasStatementDeclaration(row, customHeader)
+        : isStatementSection(row, firstRowIsHeader ? columns : undefined, firstHeader);
+      // A mapped purchase memo can resemble another delimiter's notice even
+      // with an empty date. A nonempty invalid date can itself be a notice.
+      const purchaseWithoutDate = index > 0 && firstRowIsHeader && columns.date !== undefined && !row[columns.date]?.trim() &&
+        row.length === firstHeader.length && hasPurchaseFields(row, columns);
+      const dated = firstRowIsHeader ? hasStatementRowDate(row, columns, firstHeader) : hasCsvDate(row);
+      const line = csv.lines[index]!;
+      const alternate = !section && !purchaseWithoutDate && !dated && row.some((field) =>
+        csvDelimiters.some((delimiter) => delimiter !== csv.delimiter && field.includes(delimiter))) &&
+        hasAlternateStatementSection((physicalLines ??= stripBom(text).split(/\r\n?|\n/))[line - 1] ?? '', csv.delimiter);
+      if (section || alternate) {
+        throw new Error(`Check the statement details on line ${line}. Export one table with column names first. Keep currency and pending status in the table.`);
       }
     }
     return csv;
@@ -662,8 +833,9 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
     return column === rocketNumberColumn ? JSON.stringify(details) : value;
   }
   // A protected ID already identifies the account. Other selections must
-  // agree with every available name, masked number and institution.
+  // agree with every available name, masked number, institution and Rocket account type.
   const identityHeaders = new Set([...ACCOUNT_NAME_HEADERS, ...ACCOUNT_NUMBER_HEADERS, ...INSTITUTION_HEADERS]);
+  if (requiresRocketAccountDetails) identityHeaders.add('account type');
   const qualifiers = headings.flatMap((name, index) => identityHeaders.has(name) || isCardNumberHeader(name) ? [index] : []);
   const values = new Map<string, { labels: Map<number, Set<string>>; count: number }>();
   let unassigned = 0;
@@ -698,7 +870,32 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
       ...(institution ? { institution } : {}), ...(accountNumber ? { accountNumber } : {}),
       ...(ambiguous ? { ambiguous: true } : {}) };
   });
-  return { column, groups, unassigned, missingAccountDetails, sourceValue };
+  // Offer individual review only for an incomplete detailed Rocket row
+  // with two fields that agree with exactly one complete source in the file.
+  // A matching pair only makes a row eligible to verify against a statement.
+  const possibleSources = new Map<string, CsvSourceAccount | null>();
+  if (missingAccountDetails && !conflictingRocketHeaders && column === rocketNumberColumn) {
+    for (const group of groups) {
+      const details = [group.accountNumber?.trim(), group.label.trim(), group.institution?.trim()];
+      for (const missing of details.keys()) {
+        const key = JSON.stringify(details.map((value, index) => index === missing ? '' : value));
+        possibleSources.set(key, possibleSources.has(key) || group.ambiguous ? null : group);
+      }
+    }
+  }
+  function rocketReviewSource(cells: readonly string[]) {
+    if (!possibleSources.size || cells.length !== header!.length) return undefined;
+    const details = [cells[rocketNumberColumn]?.trim(), cells[nameColumn]?.trim(), cells[institutionColumn]?.trim()];
+    if (details.filter(Boolean).length !== 2) return undefined;
+    const group = possibleSources.get(JSON.stringify(details.map((value) => value ?? '')));
+    if (!group) return undefined;
+    // Preserve additional source evidence, such as a card column.
+    const labels = values.get(group.value)?.labels;
+    return qualifiers.every((index) => index === rocketNumberColumn || index === nameColumn ||
+      index === institutionColumn || !cells[index]?.trim() || labels?.get(index)?.has(cells[index]!.trim()))
+      ? group.value : undefined;
+  }
+  return { column, groups, unassigned, missingAccountDetails, sourceValue, rocketReviewSource };
 }
 
 /** Only an unambiguous, fully assigned single-source statement may be selected automatically. */
@@ -873,6 +1070,11 @@ function pad(value: number): string {
 }
 
 const csvDatePattern = /^(\d{1,2}|\d{4})([/\-.])(\d{1,2})\2(\d{1,2}|\d{4})$/;
+const csvTimestampPattern = /^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/i;
+
+function isCsvDateField(value: string) {
+  return csvDatePattern.test(value) || csvTimestampPattern.test(value);
+}
 
 function shortYearNeedsCorrection(raw: string, reportingYear: number | undefined) {
   if (reportingYear === undefined) return false;
@@ -882,7 +1084,10 @@ function shortYearNeedsCorrection(raw: string, reportingYear: number | undefined
 
 /** An ISO date, or null if the text is not a date in the given order. */
 export function parseCsvDate(raw: string, order: DateOrder): string | null {
-  const match = csvDatePattern.exec(raw.trim());
+  const value = raw.trim();
+  // A posting timestamp's offset describes its clock. Keep the calendar
+  // date shown by the statement without converting it to UTC.
+  const match = csvDatePattern.exec(value) ?? csvDatePattern.exec(csvTimestampPattern.exec(value)?.[1] ?? '');
   if (!match) return null;
 
   const [, a, , b, c] = match as unknown as [string, string, string, string, string];
@@ -937,6 +1142,7 @@ export type ParseResult = {
   rows: ParsedRow[];
   problems: RowProblem[];
   unassignedProblems?: RowProblem[];
+  recoverableUnassignedRows?: ParsedRow[];
   fileProblem?: string;
   dateOrder: DateOrder | null;
   /** True when the order had to be assumed because the data did not prove it. */
@@ -960,7 +1166,7 @@ function csvFlag(raw: string | undefined) {
   return null;
 }
 
-function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hidden: boolean; skip?: string; allocation?: true } {
+function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hidden: boolean; skip?: string; allocation?: true; pending?: true } {
   const read = (column?: number) => column === undefined ? undefined : cells[column];
   const hidden = csvFlag(read(mapping.hidden));
   if (read(mapping.splitOf)?.trim()) {
@@ -972,7 +1178,7 @@ function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hi
   const rawStatus = read(mapping.status)?.trim() ?? '';
   const status = rawStatus.toLowerCase();
   if (pending || ['pending', 'authorized', 'authorised', 'processing'].includes(status)) {
-    return { hidden, skip: 'Pending transaction skipped. Import it after it posts' };
+    return { hidden, pending: true, skip: 'Pending transaction skipped. Import it after it posts' };
   }
   if (['void', 'voided', 'canceled', 'cancelled', 'declined', 'failed'].includes(status)) {
     return { hidden, skip: `${rawStatus} transaction skipped because it did not post` };
@@ -1059,6 +1265,7 @@ export function buildImportRows(
   options: {
     dateOrder?: DateOrder; hasHeader?: boolean; currency?: string; amountSign?: AmountSign; amountFormat?: CsvAmountFormat;
     lines?: number[]; sourceAccountValue?: string; requireSourceAccount?: boolean; reportingYear?: number;
+    confirmedRocketLines?: ReadonlySet<number>;
   } = {},
 ): ParseResult {
   const hasHeader = options.hasHeader ?? true;
@@ -1089,21 +1296,25 @@ export function buildImportRows(
   const unassignedProblems: RowProblem[] = [];
   const scopedRows = body.flatMap((cells, index) => {
     const line = options.lines?.[index + offset - 1] ?? index + offset;
-    if (!accountScope) return [{ cells, line }];
+    if (!accountScope) return [{ cells, line, rocketRecovery: false }];
     const rowSource = accountScope.sourceValue(cells);
     if (rowSource === undefined) {
       const reason = cells.length !== header?.length ? ROW_WIDTH_PROBLEM
         : cells[accountScope.column]?.trim() ? 'Missing account details needed to distinguish this source'
           : 'The mapped source account cell is blank';
       unassignedProblems.push({ line, reason });
-      return [];
+      return options.confirmedRocketLines && options.currency && options.sourceAccountValue &&
+        selectedSource && !selectedSource.ambiguous && accountScope.rocketReviewSource(cells) === sourceValue
+        ? [{ cells, line, rocketRecovery: true }] : [];
     }
-    return rowSource === sourceValue ? [{ cells, line }] : [];
+    return rowSource === sourceValue ? [{ cells, line, rocketRecovery: false }] : [];
   });
   if ((!accountScope && options.sourceAccountValue !== undefined) ||
     (accountScope && (!selectedSource || selectedSource.ambiguous))) {
     const groupCount = accountScope?.groups.length ?? 0;
-    const reason = selectedSource?.ambiguous ? 'This source value matches multiple account names, numbers, or institutions. Choose a column that separates them or split the CSV by account.'
+    const reason = selectedSource?.ambiguous ? (header && isDetailedRocketStatement(header.map(normalizedHeader))
+      ? 'This source combines different account types or other conflicting account details. Use a separate statement for each account.'
+      : 'This source value matches multiple account names, numbers, or institutions. Choose a column that separates them or split the CSV by account.')
       : !accountScope ? 'Choose a source account column for this selection.'
       : groupCount > 1 ? 'This file contains more than one account. Choose a source account to import.'
         : groupCount ? 'Choose the source account to import.'
@@ -1127,10 +1338,7 @@ export function buildImportRows(
       ? [{ column, field: sourceFieldHeaders[heading]! }] : []);
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const sourceText = (raw: string) => (isMinteaExport ? minteaExportText(raw) : raw).trim();
-  const sourceScope = accountScope ? {
-    selected: scopedRows.length, otherAccounts: body.length - scopedRows.length - accountScope.unassigned,
-    unassigned: accountScope.unassigned,
-  } : undefined;
+  const assignedRows = scopedRows.filter(({ rocketRecovery }) => !rocketRecovery);
 
   const dateColumn = mapping.date!;
   const amountColumns = (mapping.amount === undefined ? [mapping.debit, mapping.credit] : [mapping.amount])
@@ -1189,13 +1397,13 @@ export function buildImportRows(
   const duplicateIds = new Set<string>();
   const idColumn = normalized.indexOf('id');
   const splitParentIds = idColumn !== -1 && mapping.splitOf !== undefined
-    ? new Set(scopedRows.map(({ cells }) => read(cells, mapping.splitOf).toLowerCase()).filter(Boolean))
+    ? new Set(assignedRows.map(({ cells }) => read(cells, mapping.splitOf).toLowerCase()).filter(Boolean))
     : new Set<string>();
   const sourceAmountColumn = normalized.indexOf('amount');
   const ledgerAmountColumn = normalized.indexOf('ledger amount');
   if (isMinteaExport) {
     const seenIds = new Set<string>();
-    for (const { cells } of scopedRows) {
+    for (const { cells } of assignedRows) {
       const id = read(cells, idColumn).toLowerCase();
       if (!id) continue;
       if (seenIds.has(id)) duplicateIds.add(id);
@@ -1234,7 +1442,7 @@ export function buildImportRows(
   const usesDirection = mapping.amount !== undefined && options.amountSign === 'direction-column' && !isMinteaExport;
   const sampleFormats: CsvAmountFormat[] = fixedFormat ? [fixedFormat] : ['decimal-point', 'decimal-comma'];
   const sampleOrders: DateOrder[] = options.dateOrder ? [options.dateOrder] : ['mdy', 'dmy'];
-  const formatSamples = scopedBody.filter(({ cells, skip }) => !skip && (!header || cells.length === header.length) &&
+  const formatSamples = scopedBody.filter(({ cells, skip, rocketRecovery }) => !rocketRecovery && !skip && (!header || cells.length === header.length) &&
     !currencyProblem(cells) && readDescription(cells).description &&
     (!usesDirection || csvDirection(read(cells, mapping.direction)) !== null) &&
     sampleOrders.some((order) => parseCsvDate(cells[dateColumn] ?? '', order)) &&
@@ -1254,42 +1462,45 @@ export function buildImportRows(
   const categoryByLine = new Map<number, string>();
   let skippedAllocations = 0;
 
-  scopedBody.forEach(({ cells, line, hidden, skip, allocation }) => {
+  const recoverableUnassignedRows: ParsedRow[] = [];
+  const confirmedRocketLines = new Set<number>();
+  scopedBody.forEach(({ cells, line, hidden, skip, allocation, rocketRecovery }) => {
+    const rowProblems = rocketRecovery ? undefined : problems;
     if (hasHeader && cells.length !== grid[0]?.length) {
-      problems.push({ line, reason: ROW_WIDTH_PROBLEM });
+      rowProblems?.push({ line, reason: ROW_WIDTH_PROBLEM });
       return;
     }
     if (skip) {
-      if (allocation) skippedAllocations++;
-      problems.push({ line, reason: skip });
+      if (allocation && !rocketRecovery) skippedAllocations++;
+      rowProblems?.push({ line, reason: skip });
       return;
     }
     const incompatibleCurrency = currencyProblem(cells);
     if (incompatibleCurrency) {
-      problems.push({ line, reason: incompatibleCurrency });
+      rowProblems?.push({ line, reason: incompatibleCurrency });
       return;
     }
     const date = parseCsvDate(cells[dateColumn] ?? '', dateOrder);
     if (!date) {
-      problems.push({ line, reason: `Could not read the date "${cells[dateColumn] ?? ''}"` });
+      rowProblems?.push({ line, reason: `Could not read the date "${cells[dateColumn] ?? ''}"` });
       return;
     }
 
     const { description, originalDescription } = readDescription(cells);
     if (!description) {
-      problems.push({ line, reason: 'No description' });
+      rowProblems?.push({ line, reason: 'No description' });
       return;
     }
 
     let amountCents = readAmount(cells, amountFormat);
     if (amountCents === null) {
-      problems.push({ line, reason: mapping.amount === undefined ? 'Expected one valid debit or credit amount' : 'Could not read the amount' });
+      rowProblems?.push({ line, reason: mapping.amount === undefined ? 'Expected one valid debit or credit amount' : 'Could not read the amount' });
       return;
     }
     if (usesDirection) {
       const sign = csvDirection(read(cells, mapping.direction));
       if (sign === null) {
-        problems.push({ line, reason: 'Could not read the direction. Use an explicit value such as debit or credit' });
+        rowProblems?.push({ line, reason: 'Could not read the direction. Use an explicit value such as debit or credit' });
         return;
       }
       amountCents = sign * Math.abs(amountCents);
@@ -1297,14 +1508,22 @@ export function buildImportRows(
       amountCents = -amountCents;
     }
     if (amountCents === 0) {
-      problems.push({ line, reason: 'Amount is zero' });
+      rowProblems?.push({ line, reason: 'Amount is zero' });
       return;
     }
 
     const transferCandidate = csvFlag(cells[linkedTransferColumn]) === true ||
       categoryColumns.some((column) => transferCategories.has(categoryKey(sourceText(cells[column] ?? ''))));
-    rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
-      ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
+    const row: ParsedRow = { line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
+      ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) };
+    if (rocketRecovery) {
+      if (hidden || transferCandidate || dateOrderAssumed || amountFormatAssumed ||
+          (mapping.amount !== undefined && options.amountSign === undefined)) return;
+      recoverableUnassignedRows.push(row);
+      if (!options.confirmedRocketLines?.has(line)) return;
+      confirmedRocketLines.add(line);
+    }
+    rows.push(row);
     const fields = new Set<CsvSourceField>();
     for (const { column, field } of sourceFields) {
       const value = read(cells, column);
@@ -1317,8 +1536,16 @@ export function buildImportRows(
     }
   });
 
+  const remainingUnassigned = unassignedProblems.filter(({ line }) => !confirmedRocketLines.has(line));
+  const sourceScope = accountScope ? {
+    selected: assignedRows.length + confirmedRocketLines.size,
+    otherAccounts: body.length - assignedRows.length - accountScope.unassigned,
+    unassigned: remainingUnassigned.length,
+  } : undefined;
+
   return { rows, problems, dateOrder, dateOrderAssumed, amountFormat, amountFormatAssumed, sourceScope,
-    ...(unassignedProblems.length ? { unassignedProblems } : {}),
+    ...(remainingUnassigned.length ? { unassignedProblems: remainingUnassigned } : {}),
+    ...(recoverableUnassignedRows.length ? { recoverableUnassignedRows } : {}),
     ...(declaredCurrency ? { declaredCurrency } : {}),
     ...(fieldsByLine.size || skippedAllocations ? { sourceReview: {
       fieldsByLine, skippedAllocations, ...(categoryByLine.size ? { categoryByLine } : {}),
@@ -1343,7 +1570,11 @@ export type ClassifiedRow = ParsedRow & { duplicate: boolean };
 export type ImportPlan = {
   toImport: ParsedRow[];
   duplicates: ParsedRow[];
+  /** The source updated a previously imported posting. Never a user-overridable match. */
+  changedPostings?: ParsedRow[];
   possibleMatches: ParsedRow[];
+  /** Server fingerprints for the possible matches in an ordinary CSV preview. */
+  possibleMatchEvidence?: Readonly<Record<string, string>>;
   pendingMatches: (ParsedRow & { retryAfter?: string })[];
   rows: ClassifiedRow[];
 };

@@ -204,6 +204,11 @@ test('tracking a subscription checks current scope and payments before every sav
   let plans = [];
   let overrides = [];
   let reviewedPaymentMatches;
+  let currentRateSession = true;
+  let rateQuery = { isSuccess: false };
+  let rateInvalidated = false;
+  const activeRateScope = { current: null };
+  const rateRefreshes = [];
   let afterTrackingRead;
   let afterPlanRead;
   let manualDeadline;
@@ -222,16 +227,18 @@ test('tracking a subscription checks current scope and payments before every sav
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const hooks = {};
   const dependencies = {
-    react: { useCallback: (fn) => fn, useEffect() {}, useRef: (current) => ({ current }),
+    react: { useCallback: (fn) => fn, useEffect() {}, useLayoutEffect: (fn) => fn(),
+      useRef: (current) => current === null ? activeRateScope : { current },
       useMemo: (fn) => fn(), useState: () => [null, () => {}] },
     '@tanstack/react-query': {
-      useQueryClient: () => ({ getQueryState: () => ({ isInvalidated: false }),
+      useQueryClient: () => ({ getQueryState: (key) => ({ isInvalidated: key[1] === 'subscription-rate-reviews' && rateInvalidated }),
         invalidateQueries: ({ queryKey }) => refreshed.push(queryKey[0]) }),
       useQuery: (query) => {
-        if (query.queryKey[0] === 'profile') return { ...profileRead, error: null };
+        const refetch = async () => ({ data: query.initial });
+        if (query.queryKey[0] === 'profile') return { ...profileRead, error: null, refetch };
         if (query.enabled !== false) calendarReads.push(query.queryKey);
         if (historyFailed && query.queryKey[0] === 'history') return { isError: true, data: query.initial };
-        return { isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial };
+        return { isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial, refetch };
       },
       useMutation: ({ mutationFn, onError }) => ({ mutateAsync: async (input) => {
         try { return await mutationFn(input); } catch (error) { await onError(error, input); throw error; }
@@ -265,9 +272,14 @@ test('tracking a subscription checks current scope and payments before every sav
     },
     './useReportingDate': { useReportingDate: (timezone) => timezone === 'UTC' ? '2027-01-02' : today,
       reportingProfileRefresh: () => ({}) },
-    './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
+    './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {}, isCurrentSession: () => currentRateSession }) },
     './requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, manualDeadline ?? ms) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
+    './subscriptionRates': { useSubscriptionRateReviews: (scope, enabled) => ({ ...rateQuery, refetch: async () => {
+      rateRefreshes.push({ scope, enabled });
+      return rateQuery;
+    } }),
+      subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
   };
   new Function('require', 'exports', outputText)((key) => {
     assert.ok(Object.hasOwn(dependencies, key), key);
@@ -323,7 +335,7 @@ test('tracking a subscription checks current scope and payments before every sav
       updated_at: match.plan_revision, state: 'tracked', currency: 'USD', classification: 'subscription', cadence: 'monthly',
       anchor_date: match.nominal_date, amount_cents: match.amount_cents, source_payment_id: null, evidence_ids: [] }];
     reviewedPaymentMatches = [match];
-    const read = () => hooks.useRecurringBills(false, undefined, false, true, true).subscriptionHistory;
+    const read = () => hooks.useRecurringBills(false, undefined, false, true, 'history').subscriptionHistory;
     displayedHistory = { accounts: [account], bills: [], payments: [], truncated: true, paymentRevisions: new Map() };
     assert.equal(read().months[0].currencies[0].amountCents, 1299n);
     // Recategorizing the payment can remove it from the debit projection.
@@ -340,6 +352,110 @@ test('tracking a subscription checks current scope and payments before every sav
     displayedHistory = initial;
     reviewedPaymentMatches = undefined;
     plans = [];
+  });
+  await context.test('Refresh bills waits for the rate query only when its current scope is enabled', async () => {
+    const render = (focused, mode) => hooks.useRecurringBills(false, undefined, false, focused, mode);
+    const focused = render(true, 'history');
+    assert.deepEqual((await focused.refetch()).at(-1), rateQuery);
+    assert.deepEqual(rateRefreshes, [{ scope: { userId: 'reader', householdId: 'family' }, enabled: true }]);
+
+    rateQuery = { isSuccess: false, fetchStatus: 'fetching' };
+    const upcoming = render(true, 'rates');
+    assert.equal(upcoming.isRefreshing, true);
+    await upcoming.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    const blurred = render(false, 'history');
+    assert.equal(blurred.isRefreshing, false);
+    await blurred.refetch();
+    await upcoming.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    const disabled = render(true, 'off');
+    assert.equal(disabled.isRefreshing, false);
+    await disabled.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    const oldHousehold = render(true, 'history');
+    profileRead = { isSuccess: true, data: { ...profile, household_id: 'another-family' } };
+    render(true, 'history');
+    await oldHousehold.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    profileRead = { isSuccess: true, data: profile };
+    const active = render(true, 'history');
+    currentRateSession = false;
+    await active.refetch();
+    assert.equal(render(true, 'history').isRefreshing, false);
+    currentRateSession = true;
+
+    profileRead = { isSuccess: true, data: profile, isPlaceholderData: true };
+    const missingScope = render(true, 'history');
+    assert.equal(missingScope.isRefreshing, false);
+    await missingScope.refetch();
+    assert.equal(rateRefreshes.length, 2);
+    profileRead = { isSuccess: true, data: profile };
+    rateQuery = { isSuccess: false };
+  });
+  await context.test('monthly totals require a settled current-session rate read and preserve earlier payment links', () => {
+    const account = { ...REFERENCE.accounts[0], household_id: 'family', owner_user_id: 'reader', currency: 'USD', visibility: 'private' };
+    const plan = { id: 'video', name: 'Video', account_id: account.id, user_id: 'reader', household_id: 'family',
+      updated_at: 'schedule', state: 'tracked', currency: 'USD', classification: 'subscription', cadence: 'monthly',
+      anchor_date: '2026-11-14', amount_cents: 1299, source_payment_id: null, evidence_ids: [] };
+    const date = '2026-12-14';
+    const payment = { id: 'new-rate-debit', accountId: account.id, currency: 'USD', date, amountCents: 949,
+      updatedAt: 'exact-revision', payee: 'Video', normalizedName: 'video', description: 'Video' };
+    const rate = { bill_id: plan.id, plan_revision: plan.updated_at, baseline_cents: 1299, confirmed_cents: 949,
+      cadence: plan.cadence, currency: plan.currency, first_charge_on: date, comparable: true, current: true,
+      evidence_needs_review: false, payment_id: payment.id, payment_date: date, payment_cents: 949, payment_revision: payment.updatedAt };
+    const read = () => hooks.useRecurringBills(false, undefined, false, true, 'history').subscriptionHistory;
+    plans = [plan];
+    reviewedPaymentMatches = [{ bill_id: plan.id, nominal_date: plan.anchor_date, payment_id: 'earlier', payment_date: plan.anchor_date,
+      amount_cents: 1299, plan_revision: plan.updated_at, occurrence_revision: null, payment_revision: 'earlier-revision' }];
+    displayedHistory = { accounts: [account], bills: [], payments: [payment], truncated: false };
+    const settled = { isSuccess: true, isFetchedAfterMount: true, fetchStatus: 'idle', data: [rate] };
+    for (const state of [
+      { isSuccess: false, isError: true, error: { code: 'PGRST202' } },
+      { isFetchedAfterMount: false }, { fetchStatus: 'fetching' }, { fetchStatus: 'paused' }, { isPlaceholderData: true },
+      { isSuccess: false, isFetchedAfterMount: false, data: undefined }, { isInvalidated: true },
+    ]) {
+      const { isInvalidated = false, ...result } = state;
+      rateInvalidated = isInvalidated;
+      rateQuery = { ...settled, ...result };
+      const subscription = hooks.useRecurringBills(false, undefined, false, true, 'history');
+      assert.equal(subscription.currentSubscriptionRates, undefined);
+      assert.equal(subscription.subscriptionRateEvidence, undefined);
+      const { incomplete, months } = subscription.subscriptionHistory;
+      assert.equal(incomplete, true);
+      assert.deepEqual(months.map(({ month }) => month), ['2026-11']);
+      assert.equal(months[0].currencies[0].amountCents, 1299n);
+      assert.equal(months[0].currencies[0].subscriptions[0].payments[0].id, 'earlier');
+    }
+    rateInvalidated = false;
+    rateQuery = { ...settled, data: [{ ...rate, payment_revision: undefined }] };
+    assert.deepEqual(read().months.map(({ month }) => month), ['2026-11']);
+    rateQuery = { ...settled, data: [] };
+    assert.equal(read().incomplete, false);
+    assert.equal(read().months[0].currencies[0].subscriptions[0].payments[0].id, 'earlier');
+    rateQuery = settled;
+    assert.equal(read().incomplete, false);
+    assert.equal(read().months[0].currencies[0].amountCents, 949n);
+    const upcoming = hooks.useRecurringBills(true, undefined, false, true, 'rates');
+    assert.deepEqual(upcoming.subscriptionRateEvidence.rates, [rate]);
+    assert.deepEqual(upcoming.subscriptionRateEvidence.ledger, [payment]);
+    assert.deepEqual(upcoming.subscriptionRateEvidence.plans, [plan]);
+    assert.deepEqual(upcoming.subscriptionRateEvidence.reviewedPaymentMatches, reviewedPaymentMatches);
+    assert.equal(upcoming.subscriptionHistory, undefined);
+    assert.equal(hooks.useRecurringBills(false, undefined, false, false, 'history').subscriptionRateEvidence, undefined);
+    assert.equal(hooks.useRecurringBills(false, undefined, false, true).subscriptionRateEvidence, undefined);
+    currentRateSession = false;
+    assert.equal(read(), undefined);
+    assert.equal(hooks.useRecurringBills(true, undefined, false, true, 'rates').subscriptionRateEvidence, undefined);
+    currentRateSession = true;
+    displayedHistory = initial;
+    reviewedPaymentMatches = undefined;
+    plans = [];
+    rateQuery = { isSuccess: false };
   });
   const input = { ...hooks.billInputFromEstimate(estimate), classification: 'subscription', name: 'TV', amount_cents: 1300,
     anchor_date: '2027-01-30' };
@@ -501,12 +617,14 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
   };
   let checked = null;
   const counter = { current: 0 };
+  const activeRateScope = { current: null };
   let callback;
   let effect;
   let commit;
   const same = (a, b) => a?.length === b.length && b.every((value, index) => Object.is(a[index], value));
   const react = {
-    useMemo: (fn) => fn(), useRef: () => counter, useState: () => [checked, (value) => { checked = value; }],
+    useMemo: (fn) => fn(), useRef: (initial) => initial === 0 ? counter : activeRateScope,
+    useLayoutEffect: (fn) => fn(), useState: () => [checked, (value) => { checked = value; }],
     useCallback(fn, deps) {
       if (!same(callback?.deps, deps)) callback = { fn, deps };
       return callback.fn;
@@ -537,6 +655,7 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
     './useReportingDate': { useReportingDate: () => today, reportingProfileRefresh: () => ({}) },
     './requestDeadline': { withRequestDeadline },
+    './subscriptionRates': { useSubscriptionRateReviews: () => ({ isSuccess: false }) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
   };
   const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);
@@ -636,6 +755,19 @@ test('estimates follow distinct streams at the same merchant, across accounts an
     { currency: 'CAD', amountCents: 1500 },
     { currency: 'USD', amountCents: 3197 },
   ]);
+});
+
+test('provider-marked transfers cannot seed recurring estimates or change a known price', () => {
+  const dates = ['2026-01-05', '2026-02-05', '2026-03-05'];
+  for (const plaid_category of [
+    { primary: 'TRANSFER_IN' }, { primary: 'TRANSFER_OUT' }, { detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ]) {
+    assert.deepEqual(detect(series(dates, { plaid_category }), '2026-04-06'), []);
+    const charge = transaction('2026-04-05', { amount_cents: -1899, plaid_category });
+    const [bill] = detect([...series(dates), charge], '2026-04-06');
+    assert.equal(bill.amountChange, null);
+    assert.equal(bill.payments.length, 3);
+  }
 });
 
 test('legacy CAD casing preserves the next expected charge and its currency subtotal', () => {
@@ -749,6 +881,25 @@ test('an unmatched estimate remains in a bounded review outside the calendar, ev
   assert.deepEqual(workspace('2027-04-20', history, [schedule]).overdueEstimates, []);
   assert.deepEqual(workspace('2027-04-20', history, [{ ...schedule, account_id: null, evidence_ids: [] }]).overdueEstimates, []);
   assert.deepEqual(workspace('2027-04-20', history, [{ ...schedule, state: 'dismissed' }]).overdueEstimates, []);
+});
+
+test('an overdue weekly estimate stays open when a charge could belong to its next cycle', () => {
+  const today = '2026-12-26';
+  const history = series(['2026-11-14', '2026-11-21', '2026-11-28', '2026-12-05']);
+  function overdueDates(chargeDate) {
+    const rows = [...history, transaction(chargeDate)];
+    const detected = detect(rows, today);
+    const overdueEstimates = detectOverdueEstimates(rows, REFERENCE, today, detected);
+    return buildRecurringWorkspace({
+      accounts: REFERENCE.accounts, today, detected, overdueEstimates,
+      ledger: collectBillPayments(rows, REFERENCE, today), plans: [], overrides: [],
+    }).overdueEstimates.map(({ nextDate }) => nextDate);
+  }
+
+  assert.deepEqual(overdueDates('2026-12-17'), []);
+  for (const chargeDate of ['2026-12-18', '2026-12-19', '2026-12-20']) {
+    assert.deepEqual(overdueDates(chargeDate), ['2026-12-12'], chargeDate);
+  }
 });
 
 test('calendar arithmetic is stable across a leap day and DST boundary', () => {

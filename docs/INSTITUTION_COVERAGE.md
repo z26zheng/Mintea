@@ -57,6 +57,38 @@ observation leaves coverage unverified. `overlap` indicates verified automatic
 coverage on both routes. A `reviewed-import` row identifies a manual review option.
 The report includes permission scopes and evidence dates and omits private references.
 
+## Observe account types for a fictional FinBank login
+
+Use the [Mastercard Sandbox settings](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+for an approved, already linked fictional FinBank customer. In the private operator
+environment, set the Sandbox opt-in, application key and short-lived token, exact
+testing username and customer ID, and the verified institution and institution login IDs.
+The account ID and date settings are only required for the transaction check.
+
+```sh
+node --experimental-strip-types scripts/check-finicity-sandbox.mjs --accounts
+```
+
+The command verifies the exact testing customer before listing accounts for that
+institution login. It verifies each returned account's customer, institution and
+login and rejects duplicate account IDs. It makes two bounded GET requests with
+a shared 15-second deadline and 1 MiB limit and reads at most 100 account records.
+The output contains counts only.
+[Mastercard Open Finance US API specification](https://github.com/Mastercard/open-banking-us-openapi/blob/d154f8fd597f80751badb1aaca716b0a9b4b7740/openbanking-us.yaml)
+
+`observedAccounts` counts all verified account records returned by that login.
+`accountTypes` counts recognized types, such as checking, savings and credit cards,
+for active USD accounts with a successful aggregation and no reported authorization
+date blocking access. `nonUsd` counts non-USD accounts. `notReady` counts the remaining
+USD accounts without verified active aggregation or with a future or expired
+authorization. `unclassified` counts otherwise eligible accounts without a recognized
+type. Missing types and empty results leave coverage unverified. Use the separate
+transaction check to observe activity on a reviewed checking account. Production
+coverage and permission to add a provider route require separate verification.
+
+Run the synthetic checks without credentials or networking with
+`node --experimental-strip-types --test tests/finicitySandbox.test.mjs`.
+
 ## Rehearse selection and reconnect
 
 The [catalog and routing functions](../packages/core/src/domain/institutionCoverage.ts)
@@ -76,8 +108,62 @@ original provider and environment even if the recommendation for a new link chan
 or the original consent expired. Record consent expiry as a UTC timestamp ending
 in `Z`. Missing, invalid or ambiguous values leave the consent status unverified.
 
-The CLI and fixtures exercise the offline foundation. The app still uses Plaid
-for automatic connectivity and SimpleFIN for reviewed imports. A live second feed
+Use the [MX Integration catalog](MX_INTEGRATION.md) to check an exact
+institution and its reported products. The separate
+[member check](MX_INTEGRATION.md#check-an-authorized-fictional-member)
+counts observed account types for a connected fictional test member.
+The [checking account test](MX_INTEGRATION.md#check-transactions-on-one-approved-fictional-checking-account)
+reports posting and pending counts for one fictional USD account, with
+separate counts for unsupported rows and postings outside the selected dates.
+The [Finicity Sandbox reader](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+checks posted activity for a previously authorized fictional FinBank account.
+The offline replay compares signed cents, a transaction date and a
+separate UTC posting date against independent fictional evidence. An
+unrelated account, an incomplete read or an ambiguous posting cannot
+establish a match. The operator sees counts. These tests leave production
+account types and coverage unverified.
+
+The catalog comparison and replay fixtures run offline. The provider checks
+use approved test accounts when explicitly enabled. The app still uses Plaid
+for automatic connectivity and offers gated SimpleFIN review. A live second feed
 needs approved provider access, coverage and consent checks on the approved tenant,
 and the storage and reviewed duplicate handling described in the
-[connectivity roadmap](roadmap/P8-connectivity.md#p81--a-second-aggregation-provider-mx).
+[connectivity roadmap](roadmap/P8-connectivity.md#p81--a-second-aggregation-provider).
+
+## Verify Mastercard testing access
+
+On December 27, the Mintea US Sandbox project authenticated and found the
+exact fictional testing customer. A separate account check after the initial
+refresh returned one active USD checking account. From November 27 through
+December 26, 2026 UTC, the transaction check saw seven posted credits,
+no debits, no shadows, no zero amounts and no postings outside the window.
+It wrote nothing to Mintea. This verifies the reader against FinBank.
+Debit signs, page boundaries and real institution coverage still need
+independent checks.
+
+The [reviewed import rehearsal](FINBANK_REVIEW.md) uses fictional postings
+and a disposable database. Follow the [production plan](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
+before implementing customer access.
+
+Use the [access check](../scripts/check-finicity-access.mjs) only from an operator
+workspace with an approved Mastercard Open Finance US Sandbox project and an
+existing, approved fictional testing customer. Confirm the project and customer
+privately before running it. Inject these settings for one invocation through
+your private credential tooling. Keep the values out of shell history, logs and
+client builds.
+
+| Settings | What they identify |
+| --- | --- |
+| `MINTEA_FINICITY_ACCESS_QA=1` | Explicit opt-in to the credential and customer check |
+| `MINTEA_FINICITY_SANDBOX_APP_KEY`, `MINTEA_FINICITY_SANDBOX_PARTNER_ID`, `MINTEA_FINICITY_SANDBOX_PARTNER_SECRET` | App key and partner credentials for the same approved Sandbox project |
+| `MINTEA_FINICITY_TEST_CUSTOMER`, `MINTEA_FINICITY_TEST_USERNAME` | Exact testing customer ID and fictional username (6–255 ASCII letters, digits, hyphens or underscores) |
+
+Run `node scripts/check-finicity-access.mjs` with Node 22. Finicity uses a shared
+API host. The check authenticates once and uses the temporary token in memory for
+one exact username lookup filtered to `testing`. It requires a single matching
+ID, username and customer type with no further pages. It creates no customer,
+reads no linked accounts and prints only a fixed status. Review your settings
+before another invocation after an authentication failure. Mastercard locks the
+partner account after five failed attempts. A `testing_customer_verified` result
+confirms access to that testing customer only. Coverage and consent still need
+their own evidence.

@@ -18,6 +18,8 @@ import * as sample from '../apps/mintea/lib/sample.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
+import * as plot from '../apps/mintea/lib/plot.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
@@ -30,6 +32,7 @@ import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
+import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
 import { creditBureaus, creditProtectionDirectory, creditReportSite, creditResources, creditScoreGuideSite } from '../packages/core/src/domain/creditJournal.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
@@ -108,6 +111,7 @@ function findElement(node, type, match = () => true) {
   return Children.toArray(node.props.children).map((child) => findElement(child, type, match)).find(Boolean);
 }
 
+const lisbonSkyline = loadRoute('components/sample/LisbonSkyline.web.tsx', {});
 const previewNavigation = loadRoute('lib/samplePreviewNavigation.ts', { './sample': sample });
 const sampleBudget = loadRoute('lib/sampleBudget.ts', { '@mintea/core': { ...budget, ...money } });
 
@@ -1085,7 +1089,7 @@ test('the signed-out public guides show the configured contact on web and native
     for (const [screen, heading, privacyPolicy] of [
       [createElement(Guide, { kind: 'help' }), 'Account support'],
       [createElement(Guide, { kind: 'privacy' }), 'Privacy contact', true],
-      [createElement(DeleteAccount), 'Help with account deletion'],
+      [createElement(DeleteAccount), 'Request account deletion by email'],
     ]) {
       const html = renderToStaticMarkup(screen);
       if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>/);
@@ -1096,6 +1100,7 @@ test('the signed-out public guides show the configured contact on web and native
       assert.ok(html.includes(`<h2>${heading}</h2>`));
       assert.match(html, /Published by Fixture &amp; Company/);
       assert.match(html, /help\+mintea@example\.test/);
+      if (heading === 'Request account deletion by email') assert.match(html, /email this address to request deletion of your Mintea account/);
       if (platform === 'web') assert.match(html, /href="mailto:help%2Bmintea@example\.test"/);
       else assert.match(html, /Open email app/);
     }
@@ -1395,6 +1400,36 @@ test('sign-in restoration Help renders at 320px while signed out and returns thr
   hasBack = false;
   close();
   assert.deepEqual(actions, ['back', '/']);
+});
+
+test('Free Help explains paused signups and links to the demo and free workflows', () => {
+  for (const status of ['signed out', 'verified', 'stale']) {
+    const session = status === 'signed out' ? null : { user: { id: 'reader' } };
+    const links = [];
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      'expo-router': { useFocusEffect: empty, useLocalSearchParams: () => ({ topic: 'pricing' }),
+        Link: ({ href, children }) => { links.push(href); return children; } },
+      'react-native': {
+        Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+        Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }),
+      },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: () => ({ session, mfaStatus: 'ready', retainingSession: status === 'stale' }) },
+      '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+      '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true },
+      '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
+      './ui': { DecorativeIcon: empty }, ...billGuideComponents,
+      './PublicResources': { PublicResourceLink: ({ href, label }) => { links.push(href); return label; },
+        PublicResourceHeader: empty, PublicSupportContact: empty },
+    });
+    const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /When signups are open, you can create an account without a payment card/);
+    assert.equal(links.includes('/preview'), status === 'signed out');
+    assert.equal(links.includes('/import'), status === 'verified');
+    for (const topic of ['split-purchase', 'organize-purchase', 'manual-rules']) {
+      assert.ok(links.some((href) => href?.pathname === '/help' && href.params?.topic === topic), topic);
+    }
+  }
 });
 
 test('a public bill guide exposes provider instructions and a template without an account or a service request', () => {
@@ -1701,7 +1736,7 @@ test('public sign-in Help offers only the action available for the current auth 
     '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
     '../lib/useDismiss': loadRoute('lib/useDismiss.ts', {
-        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => null },
+        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => auth },
       }),
     '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
     ...billGuideComponents, './PublicResources': {
@@ -1710,7 +1745,7 @@ test('public sign-in Help offers only the action available for the current auth 
       PublicResourceLink: ({ href, label }) => createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label),
     },
   });
-  const render = () => renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+  const render = (kind = 'help') => renderToStaticMarkup(createElement(Guide, { kind }));
   auth = { session: null, isLoading: true, mfaStatus: 'checking' };
   assert.doesNotMatch(render(), /href="\/\(auth\)\/forgot-password"/);
   auth = { session: null, isLoading: false };
@@ -1746,6 +1781,52 @@ test('public sign-in Help offers only the action available for the current auth 
   from = undefined;
   auth = { session, isLoading: false, mfaStatus: 'ready', isRecoveringPassword: true };
   assert.match(render(), /href="\/\(auth\)\/reset-password">Continue password reset/);
+
+  navigation.length = 0;
+  const verified = {
+    session, queryViewer: session.user.id, mfaStatus: 'ready', isCurrentSession: () => true,
+    authTask: authFlow.createAuthTask(),
+  };
+  auth = { ...verified, authReturn: { flow: 'oauth', outcome: 'success', invite: null } };
+  render();
+  close();
+  canGoBack = true;
+  close();
+  assert.deepEqual(navigation, ['/(tabs)/dashboard', 'back']);
+
+  navigation.length = 0;
+  canGoBack = false;
+  auth = { ...verified, isCurrentSession: () => false };
+  render();
+  close();
+  assert.deepEqual(navigation, []);
+
+  const guardedTask = authFlow.createAuthTask();
+  guardedTask.rememberGuarded('/bills');
+  for (const state of [
+    { session: null, queryViewer: null },
+    { isLoading: true, queryViewer: null },
+    { isRecoveringPassword: true, queryViewer: null },
+    { retainingSession: true, mfaStatus: 'checking' },
+    { isSigningOut: true },
+    { verificationExit: 'failed', queryViewer: null },
+    { authReturn: { flow: 'oauth', outcome: 'success', invite: 'a'.repeat(64) } },
+    { authTask: guardedTask },
+  ]) {
+    auth = { ...verified, ...state };
+    render();
+    close();
+    assert.equal(navigation.pop(), '/', JSON.stringify(state));
+  }
+
+  auth = verified;
+  from = 'verification';
+  render();
+  close();
+  from = undefined;
+  render('privacy');
+  close();
+  assert.deepEqual(navigation, ['/', '/']);
 });
 
 test('the fictional preview remains available without an account check and private destinations stay gated', () => {
@@ -1984,7 +2065,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     assert.doesNotMatch(html, /private/);
     assert.match(html, phase === 'unavailable' ? /Could not verify account access/ : /Checking account access/);
     if (phase === 'checking') assert.doesNotMatch(html, /Sign out|Check account deletion status/);
-    else assert.match(html, /Switch account.*Sign out of this browser.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy policy/);
+    else assert.match(html, /Switch account.*Sign out here.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy policy/);
   }
   status.status = 'ready';
   reader.mfaStatus = 'checking';
@@ -1995,7 +2076,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   for (const phase of ['checking-slow', 'unavailable', 'retrying']) {
     status.status = phase;
     const delayed = render();
-    assert.match(delayed, /selected navigator.*Switch account.*Sign out of this browser/);
+    assert.match(delayed, /selected navigator.*Switch account.*Sign out here/);
     assert.doesNotMatch(delayed, /private|Check account deletion status|Try again/);
   }
   status.status = 'ready';
@@ -2208,7 +2289,7 @@ test('slow and failed account access offer public help and review safe exits bef
     controls.get(opener).onPress();
     const reviewed = render();
     assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);
-    assert.match(reviewed, platform === 'web' ? /All Mintea tabs in this browser will sign out/ : /You’ll sign out on this device/);
+    assert.match(reviewed, platform === 'web' ? /You’ll sign out in all tabs at this Mintea web address/ : /You’ll sign out on this device/);
     if (status === 'switch-account') assert.match(reviewed, /Connect to the internet to sign in with another account/);
     accessRead.reject(new Error('Still offline'));
     await inspector.verify();
@@ -2365,9 +2446,11 @@ function loadLanding(overrides = {}, globals = {}) {
     'expo-router': { useFocusEffect: empty },
     '../../lib/appDestinations': appDestinations,
     '../../lib/modalRouteFocus': modalRouteFocus,
+    '../../lib/plot': plot,
     '../../lib/publicResources': { getPublicSupportContact: () => null },
     './LandingLink.web': landingLink,
     './PublicCompany.web': publicCompany,
+    './PurchasePlanner.web': { PurchasePlanner: () => 'purchase calculator' },
     '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
     './sampleGraph': graph, '../../lib/sample': sample,
     '@mintea/core': { ...money, ...dates },
@@ -2385,7 +2468,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   const landscape = css.split('@media (max-height: 498px) and (min-width: 620px)')[1];
   assert.match(landscape, /\.mt-hero \{[^}]*align-items: start;/);
   assert.match(css, /container: landing \/ inline-size;/);
-  assert.match(css, /@container landing \(max-width: 52\.5rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
+  assert.match(css, /@container landing \(max-width: 61rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
   assert.match(landscape, /@container landing \(max-width: 30rem\) \{\s*\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.875rem; \}/);
   assert.match(css, /@container landing \(max-width: 27rem\) \{[^}]*\.mt-account \.mt-plain \+ \.mt-pill \{ display: none; \}/);
@@ -2397,32 +2480,89 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(css, /\.mt-art::before \{[^}]*grid-area: 1 \/ 1;[^}]*aspect-ratio:/);
   assert.match(css, /\.mt-balance \{[^}]*grid-area: 1 \/ 1;/);
   assert.match(phone, /\.mt-account \.mt-pill \{ min-height: 44px; font-size: \.875rem;/);
-  assert.match(phone, /\.mintea-landing \.mt-green \{ min-height: 50px;/);
-  assert.match(css, /\.mintea-landing \.mt-green \{ font-size: \.9375rem;/);
+  assert.match(phone, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 50px;/);
+  assert.match(css, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ font-size: \.9375rem;/);
+  assert.match(landscape, /\.mt-hero :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 44px;/);
+  assert.match(smallPhone, /@container landing \(max-width: 27rem\) \{[\s\S]*?\.mt-actions\[data-entry-actions\] \{ display: grid; grid-template-columns: minmax\(0, \.94fr\) minmax\(0, 1\.06fr\);/);
+  assert.match(smallPhone, /@container landing \(max-width: 22rem\) \{\s*\.mt-actions\[data-entry-actions\] \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(css, /\.mintea-landing \.mt-hero-secondary:is\(:hover, :focus-visible\) \{[^}]*border-color: var\(--green\);/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.mintea-landing, \.mintea-landing \*[^}]*transition: none !important;[^}]*animation: none !important;[^}]*scroll-behavior: auto !important;/);
   assert.match(css, /\.mt-intro p \{ font-size: 1\.0625rem;/);
   assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
-  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Start free/);
-  assert.match(welcome, /<h1 id="headline">.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
+  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Create account/);
+  assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
+  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create free account/);
 });
 
 test('Welcome describes the demo separately from signup and uses the resolved theme for chart inspection', () => {
   const Landing = loadLanding();
   for (const configured of [true, false]) {
     const page = renderToStaticMarkup(createElement(Landing, { configured }));
-    assert.match(page, /href="\/preview"[^>]*aria-describedby="demo-note"[^>]*>Try the demo/);
-    assert.match(page, /id="demo-note"[^>]*>No sign-up or bank login needed for the demo\./);
+    const hero = page.match(/<section class="mt-shell mt-hero"[^>]*>.*?<\/section>/)?.[0] ?? '';
+    assert.match(hero, /href="\/preview"[^>]*class="mt-pill mt-green"[^>]*aria-describedby="demo-note"[^>]*>Try the demo/);
     assert.match(page, /stroke="var\(--spark-line\)"/);
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
-    if (configured) assert.match(page, /href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
-    else assert.doesNotMatch(page, /Create account/);
+    if (configured) {
+      assert.match(hero, /Bank linking is optional\./);
+      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Create free account/);
+      assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
+    } else {
+      assert.doesNotMatch(hero, /data-entry-actions|Create (?:free )?account|Bank linking/);
+      assert.match(hero, /id="demo-note"[^>]*>No account needed to try the demo\./);
+    }
   }
   for (const interruptedSignOut of [true, false]) {
     const page = renderToStaticMarkup(createElement(Landing, { isAuthenticated: true, interruptedSignOut }));
-    assert.doesNotMatch(page, /demo-note|Create account/);
-    if (interruptedSignOut) assert.match(page, /<div class="mt-account"><a [^>]*class="mt-pill"[^>]*>Finish signing out/);
+    assert.doesNotMatch(page, /href="\/sign-in\?mode=sign-up"|demo-note/);
+    if (interruptedSignOut) {
+      assert.match(page, /<div class="mt-account"><a [^>]*class="mt-pill"[^>]*>Finish signing out/);
+      assert.match(page, /<div class="mt-actions"><a href="\/dashboard"[^>]*class="mt-pill mt-green"[^>]*>Finish signing out/);
+      assert.doesNotMatch(page, /href="\/preview"|class="mt-balance"|interactive examples|closing scene/);
+    } else {
+      assert.match(page, /<div class="mt-actions"><a href="\/dashboard"[^>]*class="mt-pill mt-green"[^>]*>Open app<\/a><a href="\/preview"[^>]*class="mt-plain"[^>]*>Try the demo/);
+    }
   }
+});
+
+test('Pricing shows only the current free household plan and keeps account actions scoped to sign-in state', () => {
+  const Landing = loadLanding();
+  const page = (props) => renderToStaticMarkup(createElement(Landing, props));
+  for (const [props, action] of [[{}, /href="\/sign-in\?mode=sign-up"[^>]*>Create free account/],
+    [{ isAuthenticated: true }, /href="\/dashboard"[^>]*data-landing-account="open-app"[^>]*>Open app/],
+    [{ authPending: true }, null]]) {
+    const html = page(props);
+    assert.equal((html.match(/href="#pricing"/g) ?? []).length, 2, 'full and compact navigation');
+    const section = html.match(/<section [^>]*id="pricing"[^>]*>.*?<\/section>/)?.[0] ?? '';
+    assert.match(section, /tabindex="-1" aria-labelledby="pricing-title"/i);
+    assert.match(section, /Mintea Free.*\$0.*per household.*per month.*No trial or payment card/);
+    assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules for private manual accounts/);
+    assert.match(section, /href="\/help\?topic=import"[^>]*data-landing-pricing=""[^>]*>Import a CSV from Monarch Money or Rocket Money/);
+    assert.equal(/href="\/preview"[^>]*data-landing-pricing=""[^>]*>try the demo/.test(section), !props.isAuthenticated && !props.authPending);
+    assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
+    assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription.*on the web before subscribing/);
+    assert.equal(section.includes('If signups are paused'), !props.isAuthenticated && !props.authPending);
+    assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
+    if (action) assert.match(section, action);
+    else assert.doesNotMatch(section, /href="\/(?:sign-in|dashboard)/);
+  }
+  for (const props of [{ configured: false }, { isAuthenticated: true, interruptedSignOut: true }]) {
+    assert.doesNotMatch(page(props), /id="pricing"|href="#pricing"/);
+  }
+});
+
+test('the public FAQ answers what Mintea costs and how to get started', () => {
+  const Landing = loadLanding();
+  const page = renderToStaticMarkup(createElement(Landing));
+  const faq = /<details><summary>How much does Mintea cost\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
+  assert.match(faq, /free to use today.*When signups are open.*without a payment card/);
+  assert.match(faq, /Start with a statement import or a manual account.*Rules can organize activity in private manual cash, bank or credit card accounts.*export your records/);
+  assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
+  const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
+  assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
+  assert.match(bank, /transaction CSV from Monarch Money or Rocket Money/);
+  assert.match(bank, /Plaid availability depends on your institution.*connections are open for your household/);
+  assert.match(page, /Accept the invitation before you set up accounts or import records.*when signups are open/);
 });
 
 test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
@@ -2448,9 +2588,9 @@ test('compact Welcome navigation opens its section links and dismisses with focu
   const navigation = Children.toArray(header.props.children).at(-1).type;
   effects.length = 0;
   let cleanup;
-  function render(showAbout = true) {
+  function render(showAbout = true, showPricing = true) {
     cleanup?.();
-    const menu = navigation({ showAbout });
+    const menu = navigation({ showAbout, showPricing });
     menu.props.ref.current = menuElement;
     const button = findElement(menu, 'button');
     const panel = findElement(menu, 'nav');
@@ -2471,12 +2611,13 @@ test('compact Welcome navigation opens its section links and dismisses with focu
     const { type, props } = panel.children;
     return Children.toArray(type(props).props.children);
   };
-  assert.deepEqual(links(view.panel).map(({ props }) => props.href), ['#features', '#how', '#questions', '#about']);
-  assert.deepEqual(links(render(false).panel).map(({ props }) => props.href), ['#features', '#how', '#questions']);
+  assert.deepEqual(links(view.panel).map(({ props }) => props.href), ['#features', '#how', '#pricing', '#questions', '#about']);
+  assert.deepEqual(links(render(false).panel).map(({ props }) => props.href), ['#features', '#how', '#pricing', '#questions']);
+  assert.deepEqual(links(render(false, false).panel).map(({ props }) => props.href), ['#features', '#how', '#questions']);
 
   view.menu.onBlur({ currentTarget: menuElement, relatedTarget: linkNode });
   assert.equal(open, true);
-  const faq = links(view.panel)[2];
+  const faq = links(view.panel).find(({ props }) => props.href === '#questions');
   faq.props.onClick({ metaKey: true });
   assert.deepEqual(focus, []);
   assert.equal(open, true);
@@ -2514,13 +2655,14 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(about, /free personal finance app.*Connecting a bank is optional/);
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
-  assert.match(about, /href="\/privacy">Privacy policy/);
+  assert.match(about, /href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
-  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy">Privacy policy/);
+  assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
+  assert.match(visible, /<footer.*href="\/delete-account"[^>]*data-landing-resource[^>]*>Delete account/);
 
   for (const [publisher, email] of [
     [undefined, undefined], ['Fixture & Company LLC', ''], ['', 'help@example.test'],
@@ -2532,7 +2674,7 @@ test('the signed-out marketing page publishes About and its public routes only w
   }
 });
 
-test('a direct About fragment restores keyboard focus and scroll after the landing page mounts', () => {
+for (const section of ['about', 'pricing']) test('a direct ' + section + ' fragment restores keyboard focus and scroll after the landing page mounts', () => {
   const effects = [];
   const visits = [];
   const target = {
@@ -2545,17 +2687,101 @@ test('a direct About fragment restores keyboard focus and scroll after the landi
       publisherName: 'Fixture & Company LLC', email: 'help@example.test',
     }) },
   }, {
-    window: { location: { hash: '#about' } },
-    document: { getElementById: (id) => { assert.equal(id, 'about'); return target; } },
+    window: { location: { hash: '#' + section } },
+    document: { getElementById: (id) => { assert.equal(id, section); return target; } },
   });
   LandingPage({});
   for (const effect of effects) effect();
   assert.deepEqual(visits, [['focus', { preventScroll: true }], ['scroll', { behavior: 'instant', block: 'start' }]]);
 });
 
+test('the Welcome calculator stays out of account recovery, signed-in and pending screens', () => {
+  const Landing = loadLanding();
+  for (const options of [{}, { configured: false }]) {
+    assert.match(renderToStaticMarkup(createElement(Landing, options)), /purchase calculator/);
+  }
+  for (const options of [{ isAuthenticated: true }, { isAuthenticated: true, interruptedSignOut: true },
+    { authPending: true }, { failedHomeLink: 'recovery' }, { failedHomeLink: 'sign-in' }]) {
+    assert.doesNotMatch(renderToStaticMarkup(createElement(Landing, options)), /purchase calculator|href="#purchase"/);
+  }
+});
+
+test('the calculator compares whole-month choices, clears private inputs on navigation and rejects broken totals', () => {
+  const state = [];
+  const handlers = new Map();
+  let cleanup, index;
+  const { PurchasePlanner } = loadRoute('components/landing/PurchasePlanner.web.tsx', {
+    '@mintea/core': { ...money, ...planning },
+    'expo-router': { useFocusEffect: (callback) => { cleanup ??= callback(); } },
+    react: { ...require('react'), useId: () => 'guest', useCallback: (cb) => cb,
+      useState: (initial) => {
+        const key = index++;
+        if (!Object.hasOwn(state, key)) state[key] = initial;
+        return [state[key], (next) => { state[key] = typeof next === 'function' ? next(state[key]) : next; }];
+      } },
+  }, { window: {
+    addEventListener: (type, callback) => handlers.set(type, callback),
+    removeEventListener: (type, callback) => { assert.equal(handlers.get(type), callback); handlers.delete(type); },
+  } });
+  const view = () => { index = 0; return PurchasePlanner(); };
+  const html = () => renderToStaticMarkup(view());
+  const input = (key) => findElement(view(), 'input', (p) => p.id === 'guest-' + key);
+  const click = () => findElement(view(), 'button').props.onClick();
+  const change = (key, value) => {
+    const field = input(key);
+    field.props.onFocus();
+    field.props.onChange({ currentTarget: { value } });
+    field.props.onBlur();
+  };
+  const term = (label) => findElement(view(), 'label', (p) => renderToStaticMarkup(p.children).includes(label));
+  const choose = (label) => findElement(term(label), 'input').props.onChange();
+  assert.match(html(), /Enter all three amounts/);
+  assert.doesNotMatch(html(), /<form|action=|href=|type="submit"/);
+  assert.equal(html().match(/autoComplete="off"/ig).length, 3);
+  click();
+  assert.match(html(), /Example amounts.*?\$150<.*?\$550<.*?\$400</s);
+  choose('1 month');
+  assert.match(html(), /First month shortfall.*?\$650<.*?would take 3 months/s);
+  choose('6 months');
+  assert.match(html(), /\$350<.*?\$200</s);
+  change('price', '1,20.75');
+  assert.match(html(), /Edited example.*?aria-invalid="true".*?role="status".*?Enter all three amounts/s);
+  assert.doesNotMatch(html(), /\$350</);
+  change('price', '$1,200.01');
+  assert.match(html(), /\$349.99<.*?\$200.01<.*?last 5 months/s);
+  handlers.get('pageshow')({ persisted: false });
+  assert.match(html(), /1,200\.01/);
+  handlers.get('pagehide')();
+  assert.doesNotMatch(html(), /1,200|4,200|3,650|\$349|Edited example/);
+  click();
+  click();
+  assert.match(html(), /Use example.*?Enter all three amounts/s);
+  click();
+  handlers.get('pageshow')({ persisted: true });
+  assert.doesNotMatch(html(), /4,200/);
+  click();
+  change('income', '0');
+  assert.match(html(), /already exceed take-home pay/);
+  change('price', '0');
+  assert.match(html(), /aria-invalid="true".*?Enter .*?\$0.01/);
+  change('price', '1.009');
+  assert.equal(input('income').props.value, '0');
+  assert.equal(input('price').props['aria-describedby'], 'guest-price-error');
+  assert.match(html(), /Enter all three amounts/);
+  choose('3 months');
+  change('costs', '99999999.99');
+  change('price', '100000000');
+  assert.match(html(), /<strong data-long="true">\$133,<wbr\/>333,<wbr\/>333\.33<\/strong>/);
+  assert.match(html(), /<dd>\$99,<wbr\/>999,<wbr\/>999\.99<\/dd>/);
+  cleanup();
+  assert.equal(handlers.size, 0);
+  assert.doesNotMatch(html(), /3,650|1.009|99999999|100000000/);
+});
+
 test('release previews show the entire welcome page without offering unavailable account actions', () => {
   const LandingPage = loadLanding();
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: unexpected }, '../components/BrandMark': { MinteaMark: unexpected },
     '../components/auth/VerificationExit': { PendingVerification: unexpected },
     'expo-router': { Redirect: unexpected, useFocusEffect: unexpected },
     'react-native': { Platform: { OS: 'web' } },
@@ -2569,16 +2795,123 @@ test('release previews show the entire welcome page without offering unavailable
   assert.match(offline, /fictional household/);
   assert.match(offline, /\$76,<wbr\/>502\.68.*interactive examples.*tour.*closing scene/s);
   assert.match(offline, /href="\/preview"[^>]*>Try the demo/);
-  assert.match(offline, /href="#how">Take a tour/);
+  assert.match(offline, /href="#purchase">Plan a purchase/);
+  assert.match(offline, /purchase calculator/);
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
-  assert.doesNotMatch(offline, /sign-in|dashboard|Start free|Developer setup|Supabase/);
+  assert.doesNotMatch(offline, /href="\/(?:sign-in|dashboard)|Create account|Developer setup|Supabase/);
   const configured = renderToStaticMarkup(createElement(LandingPage));
   assert.match(configured, /href="\/sign-in"[^>]*data-landing-auth[^>]*>Sign in/);
-  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Start free/);
+  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Create account/);
   assert.match(configured, /href="\/preview"[^>]*data-landing-preview[^>]*>Try the demo/);
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
   assert.doesNotMatch(signedIn, /href="\/sign-in/);
+});
+
+test('a fresh web Welcome opens during startup with only public actions', () => {
+  const LandingPage = loadLanding();
+  const fresh = { isLoading: true, authTask: authFlow.createAuthTask() };
+  let auth = fresh;
+  let freshBrowser = true;
+  const { default: Home } = loadRoute('app/index.tsx', {
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
+    'expo-router': { Redirect: ({ href }) => `Redirect ${href}`, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'web' }, View: pass, Text: ({ children, role }) => createElement('span', { role }, children) },
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: () => freshBrowser },
+    '../components/BrandMark': { MinteaMark: () => 'Mintea mark' },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: unexpected },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage },
+  });
+  const page = () => renderToStaticMarkup(createElement(Home));
+  const opening = page();
+  assert.match(opening, /Your money/);
+  assert.match(opening, /href="\/preview"[^>]*>Try the demo/);
+  assert.match(opening, /href="\/help"[^>]*>Help/);
+  assert.doesNotMatch(opening, /href="\/(?:sign-in|dashboard|settings)|Personal accounts.*unavailable/);
+
+  freshBrowser = false;
+  assert.match(page(), /^Mintea mark<span role="status">Opening Mintea…<\/span>$/);
+  freshBrowser = true;
+  const task = authFlow.createAuthTask();
+  task.rememberGuarded('/bills');
+  for (const state of [
+    { session: { user: { id: 'reader' } } },
+    { signInRestore: { canForget: true } },
+    { verificationExit: 'failed' },
+    { isSigningOut: true },
+    { isRecoveringPassword: true },
+    { authReturn: { flow: 'oauth', outcome: 'failed', retryAccountSwitch: true } },
+    { linkError: 'Interrupted callback' },
+    { resumedInvite: 'a'.repeat(64) },
+    { familySwitch: { token: 'a'.repeat(64) } },
+    { authTask: task },
+    { authTask: { peek: () => null, signInStatus: () => 'switch-account' } },
+  ]) {
+    auth = { ...fresh, ...state };
+    assert.doesNotMatch(page(), /Try the demo|Open app|href="\/sign-in/);
+  }
+
+  auth = { ...fresh, isLoading: false };
+  assert.match(page(), /href="\/sign-in"[^>]*>Sign in/);
+  auth.isRecoveringPassword = true;
+  assert.equal(page(), 'Redirect /(auth)/reset-password');
+});
+
+test('Welcome keeps public links stable and reserves inert account space for either startup outcome', () => {
+  const LandingPage = loadLanding();
+  const render = (props) => renderToStaticMarkup(createElement(LandingPage, props));
+  const pendingProps = { authPending: true };
+  const pending = render(pendingProps);
+  const matches = (page, selector) => page.match(selector)?.[0];
+  const publicDemo = /<a href="\/preview"[^>]*>Try the demo<\/a>/;
+  const footerHelp = /<a href="\/help"[^>]*data-landing-resource[^>]*>Help<\/a>/;
+  const header = /<header id="top"[\s\S]*?<\/header>/;
+  const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
+  const footer = /<footer[\s\S]*?<\/footer>/;
+  const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
+  const reserved = ['Sign in', 'Profile', 'Create account', 'Open app', 'Create free account', 'Open app',
+    'Create account', 'Open app', 'Sign in', 'Overview'];
+  const reservedWithSignup = [...reserved.slice(0, 4), 'Create free account', ...reserved.slice(4)];
+
+  assert.deepEqual(placeholders(pending), reservedWithSignup);
+  assert.doesNotMatch(matches(pending, header), /href="\/(?:help|preview|sign-in|dashboard|settings)/);
+  assert.doesNotMatch(matches(pending, closing), /<a |tabindex=/);
+  assert.match(matches(pending, footer), footerHelp);
+  assert.match(pending, publicDemo);
+
+  const inspectLanding = loadLanding({ react: {
+    ...require('react'), useEffect: empty, useRef: (current) => ({ current }), useCallback: (fn) => fn,
+  } });
+  const heroLinks = (props) => Children.toArray(findElement(inspectLanding(props), 'div', ({ className }) => className === 'mt-actions').props.children);
+  const pendingDemo = heroLinks(pendingProps)[0];
+  assert.ok(pendingDemo.key);
+  for (const [authenticated, destination, label] of [[false, '/sign-in?mode=sign-up', 'Create account'], [true, '/dashboard', 'Open app']]) {
+    const props = { isAuthenticated: authenticated };
+    const ready = render(props);
+    assert.deepEqual(placeholders(ready), authenticated ? reserved : reservedWithSignup);
+    const links = heroLinks(props);
+    const readyDemo = links.find(({ props }) => props.href === '/preview');
+    assert.equal(readyDemo.type, pendingDemo.type);
+    assert.equal(readyDemo.key, pendingDemo.key);
+    if (authenticated) {
+      assert.equal(links[0].props.href, '/dashboard');
+      assert.notEqual(links[0].key, readyDemo.key);
+      assert.match(matches(ready, publicDemo), /class="mt-plain"/);
+    } else {
+      assert.equal(matches(ready, publicDemo), matches(pending, publicDemo));
+    }
+    assert.equal(matches(matches(ready, footer), footerHelp), matches(matches(pending, footer), footerHelp));
+    for (const section of [header, closing]) {
+      const links = matches(ready, section).match(/<a\b[^>]*>[^<]*<\/a>/g);
+      assert.ok(links.some((link) => link.includes('href="' + destination + '"') && link.endsWith('>' + label + '</a>')));
+    }
+  }
+  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
+  assert.match(css, /\.mt-account-placeholder \{ visibility: hidden; pointer-events: none; \}/);
+  assert.match(css, /@container landing \(max-width: 27rem\) \{[^}]*\.mt-account \.mt-plain \+ \.mt-pill \{ display: none; \}\s*\.mt-account > \.mt-account-slot \+ \.mt-account-slot \{ display: none; \}/);
 });
 
 test('the signed-in web welcome header links directly to Profile and keeps the demo in the page', () => {
@@ -2599,35 +2932,76 @@ test('the signed-in web welcome header links directly to Profile and keeps the d
   }
 });
 
-test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
-  const LandingPage = loadLanding();
-  const auth = { session: {}, verificationExit: 'failed' };
+test('a failed legacy Home link shows a safe retry only for the matching browser entry', () => {
+  const auth = { session: null, linkError: 'untrusted fixture-code and private@example.test' };
+  const startup = { canShowWelcomeWhileOpening: unexpected, startedWithHomeAuthReturn: true };
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': startup, '../components/BrandMark': { MinteaMark: unexpected },
     '../components/auth/VerificationExit': { PendingVerification: unexpected },
     'expo-router': { Redirect: unexpected, useFocusEffect: empty },
     'react-native': { Platform: { OS: 'web' } },
     '../lib/supabase': { isSupabaseConfigured: true },
-    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: unexpected },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: ({ label }) => label },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage: loadLanding() },
+  });
+  const page = () => renderToStaticMarkup(createElement(Home));
+  assert.match(page(), /role="alert".*This link didn’t work.*href="\/sign-in"[^>]*>Try signing in/);
+  assert.doesNotMatch(page(), /fixture-code|private@|\?code=|attempt=/);
+  auth.authReturn = { flow: 'recovery', outcome: 'failed' };
+  assert.match(page(), /href="\/forgot-password"[^>]*data-landing-auth[^>]*>Request a new reset link/);
+  auth.session = { user: { id: 'fixture-user' } };
+  assert.match(page(), /role="alert".*This link didn’t work.*href="\/reset-password"[^>]*>Review reset options/);
+  assert.doesNotMatch(page(), /href="\/sign-in|fixture-user/);
+  auth.authReturn = null;
+  assert.match(page(), /role="alert".*This link didn’t work.*still signed in.*href="\/help"/);
+  auth.verificationExit = 'failed';
+  assert.doesNotMatch(page(), /This link didn’t work/);
+  auth.verificationExit = null;
+  auth.session = null;
+  startup.startedWithHomeAuthReturn = false;
+  assert.doesNotMatch(page(), /This link didn’t work/);
+  startup.startedWithHomeAuthReturn = true;
+  auth.linkError = null;
+  assert.doesNotMatch(page(), /This link didn’t work/);
+});
+
+test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
+  const LandingPage = loadLanding();
+  const auth = { session: {}, verificationExit: 'failed', isSigningOut: false };
+  const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: unexpected }, '../components/BrandMark': { MinteaMark: unexpected },
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
+    'expo-router': { Redirect: unexpected, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'web' } },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: ({ label }) => label },
     '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
     '../components/SetupScreen': { SetupScreen: unexpected },
     '../components/landing/LandingPage': { LandingPage },
   });
   const page = () => renderToStaticMarkup(createElement(Home));
+  auth.isSigningOut = true;
+  assert.equal(page(), 'Signing out…');
+  auth.isSigningOut = false;
+  auth.verificationExit = 'pending';
+  assert.equal(page(), 'Signing out…');
+  auth.verificationExit = 'failed';
   const paused = page();
   assert.match(paused, /role="alert".*You’re still signed in/);
   assert.match(paused, /href="\/dashboard"[^>]*>Finish signing out/);
-  assert.match(paused, /href="\/preview"[^>]*>Try the demo/);
-  assert.doesNotMatch(paused, /Open app|task=identity|href="\/sign-in/);
+  assert.doesNotMatch(paused, /<a[^>]*>Open app|task=identity|href="\/(?:sign-in|preview)/);
   auth.verificationExit = null;
   assert.match(page(), /Open app/);
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
   auth.session = null;
   auth.verificationExit = 'failed';
-  assert.match(page(), /Start free/);
+  assert.match(page(), /Create account/);
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
 });
 
-test('returning from preview or an account form restores the exact homepage link once', () => {
+test('returning from preview, Help or an account form restores the exact Welcome link once', () => {
   let onFocus;
   const restored = [];
   const frames = new Map();
@@ -2640,6 +3014,7 @@ test('returning from preview or an account form restores the exact homepage link
   const tour = new Element();
   const child = new Element(tour, 'preview');
   const signup = new Element();
+  const help = new Element();
   const document = {};
   const LandingPage = loadLanding({
     react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
@@ -2647,8 +3022,8 @@ test('returning from preview or an account form restores the exact homepage link
     '../../lib/modalRouteFocus': { focusReturnedControl: (target, doc) => { assert.equal(doc, document); restored.push(target.opener); } },
   }, { Element, document, requestAnimationFrame: (run) => { frames.set(++frame, run); return frame; },
     cancelAnimationFrame: (id) => frames.delete(id) });
-  const page = LandingPage({});
-  const currentTarget = { querySelectorAll: () => [tour, signup] };
+  const page = LandingPage({ authPending: true });
+  const currentTarget = { querySelectorAll: () => [tour, help] };
   function flush() {
     for (const run of frames.values()) run();
     frames.clear();
@@ -2666,21 +3041,29 @@ test('returning from preview or an account form restores the exact homepage link
   onFocus();
   flush();
   assert.deepEqual(restored, [tour]);
-  page.props.onClick({ target: new Element(signup, 'auth'), defaultPrevented: true, currentTarget });
+  page.props.onClick({ target: new Element(help, 'resource'), defaultPrevented: true, currentTarget });
   onFocus();
   flush();
-  assert.deepEqual(restored, [tour, signup]);
-  page.props.onClick({ target: child, defaultPrevented: true, currentTarget });
+  assert.deepEqual(restored, [tour, help]);
+  const ready = LandingPage({});
+  ready.props.onClick({
+    target: new Element(signup, 'auth'), defaultPrevented: true,
+    currentTarget: { querySelectorAll: () => [tour, signup, help] },
+  });
+  onFocus();
+  flush();
+  assert.deepEqual(restored, [tour, help, signup]);
+  ready.props.onClick({ target: child, defaultPrevented: true, currentTarget });
   onFocus()();
   flush();
-  assert.deepEqual(restored, [tour, signup]);
+  assert.deepEqual(restored, [tour, help, signup]);
 });
 
 test('a remounted welcome page only restores the initiating link on the same browser entry', () => {
   const frames = [];
   const restored = [];
   const document = {};
-  const window = { history: { state: { id: 'welcome' } } };
+  const window = { location: { hash: '' }, history: { state: { id: 'welcome' } } };
   let onFocus;
   class Element {
     constructor(path) { this.path = path; }
@@ -2721,10 +3104,184 @@ test('a remounted welcome page only restores the initiating link on the same bro
   assert.equal(restored.length, 1);
 });
 
-test('Welcome returns focus to Profile or a visible link for the same account action', () => {
+test('Back to Welcome restores story and pricing links over browser fragment focus while respecting user focus and modals', () => {
+  const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    '../sample/LisbonSkyline.web': lisbonSkyline, './LandingLink.web': landingLink,
+    '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
+  });
+  const frames = new Map();
+  let nextFrame = 0;
+  const listeners = new Map();
+  const effects = [];
+  const window = { location: { hash: '#features' }, history: { state: { id: 'welcome' } } };
+  let dialogOpen = false;
+  const document = {
+    body: {}, visibilityState: 'visible', querySelectorAll: () => dialogOpen ? [dialog] : [],
+    getElementById: (id) => id === 'features' || id === 'pricing' ? fragment : null,
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: (name) => listeners.delete(name),
+  };
+  class Control {
+    constructor(href = null, storyLink = false) {
+      this.href = href;
+      this.storyLink = storyLink;
+      this.isConnected = true;
+      this.ownerDocument = document;
+    }
+    closest(selector) { return this.href && selector.includes('a[data-landing-preview]') ? this : null; }
+    getAttribute(name) {
+      if (name === 'href') return this.href;
+      if (name === 'data-landing-pricing' && this.pricingLink) return '';
+      return name === 'data-landing-story' && this.storyLink ? '' : null;
+    }
+    getClientRects() { return [{}]; }
+    focus() {
+      if (document.activeElement === this) return;
+      document.activeElement = this;
+      listeners.get('focusin')?.({ target: this });
+    }
+    scrollIntoView(options) { this.scroll = options; }
+  }
+  const fragment = new Control();
+  const other = new Control();
+  const dialog = Object.assign(new Control(), { contains: () => false });
+  document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  let focus;
+  const LandingPage = loadLanding({ react: {
+    ...require('react'), useRef: (current) => ({ current }), useCallback: (callback) => callback,
+    useEffect: (effect) => effects.push(effect),
+  }, 'expo-router': { useFocusEffect: (effect) => { focus = effect; } }, './MoneyStories.web': { Arrow: empty, MoneyStories } }, {
+    Element: Control, window, document,
+    requestAnimationFrame: (run) => { frames.set(++nextFrame, run); return nextFrame; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+  });
+  const launchHref = '/preview?section=goal&basket=1&paid=music&monthly=80000';
+  function flushFrame() {
+    const scheduled = [...frames.values()];
+    frames.clear();
+    for (const run of scheduled) run();
+  }
+  function navigate({
+    remount, entry = 'welcome', linkPresent = true, storyLink = true, originHash = '#features',
+    prefocused = fragment, modal = false, pricingHref,
+  }) {
+    assert.equal(frames.size, 0);
+    assert.equal(listeners.size, 0);
+    const original = new Control(pricingHref ?? launchHref, !pricingHref && storyLink);
+    original.pricingLink = Boolean(pricingHref);
+    const home = {
+      querySelectorAll: () => [original],
+      querySelector: (selector) => { assert.equal(selector, pricingHref ? '#pricing' : '#features'); return fragment; },
+    };
+    window.location.hash = originHash;
+    window.history.state.id = 'welcome';
+    const before = LandingPage({});
+    before.props.ref.current = home;
+    for (const effect of effects.splice(0)) effect();
+    before.props.onClickCapture();
+    window.location.hash = '';
+    window.history.state.id = 'preview';
+    before.props.onClick({ defaultPrevented: true, target: original, currentTarget: home });
+    original.isConnected = !remount && linkPresent;
+
+    window.location.hash = pricingHref ? '#pricing' : '#features';
+    window.history.state.id = entry;
+    document.activeElement = prefocused;
+    fragment.scroll = undefined;
+    dialogOpen = modal;
+    const landing = remount ? LandingPage({}) : before;
+    let restored = original;
+    if (remount && pricingHref) {
+      restored = new Control(pricingHref);
+      restored.pricingLink = true;
+    } else if (remount) {
+      const story = renderToStaticMarkup(findElement(landing, MoneyStories));
+      const href = /<a href="([^"]+)" class="mt-story-link" data-landing-story=""/.exec(story)?.[1]?.replaceAll('&amp;', '&');
+      if (entry === 'welcome') {
+        assert.equal(href, launchHref);
+        assert.match(story, /2 months.*2026-08-31/);
+      } else {
+        assert.equal(href, '/preview?section=budget');
+      }
+      restored = new Control(href, storyLink);
+    }
+    landing.props.ref.current = { ...home, querySelectorAll: () => linkPresent ? [restored] : [] };
+    const cleanup = focus();
+    for (const effect of effects.splice(0)) effect();
+    flushFrame();
+    return { restored, cleanup };
+  }
+
+  for (const remount of [false, true]) {
+    for (const pricingHref of ['/help?topic=import', '/preview', '/sign-in?mode=sign-up', '/dashboard']) {
+      const pricing = { remount, pricingHref, originHash: '#pricing' };
+      const link = navigate(pricing);
+      assert.equal(document.activeElement, link.restored);
+      fragment.focus();
+      flushFrame();
+      assert.equal(document.activeElement, link.restored);
+      navigate({ ...pricing, prefocused: other });
+      assert.equal(document.activeElement, other);
+      navigate({ ...pricing, originHash: '#features' });
+      assert.equal(document.activeElement, fragment);
+      navigate({ ...pricing, linkPresent: false, prefocused: document.body });
+      assert.equal(document.activeElement, fragment);
+    }
+
+    const early = navigate({ remount });
+    assert.equal(document.activeElement, early.restored);
+    assert.equal(early.restored.scroll?.behavior, 'instant');
+    flushFrame();
+
+    const late = navigate({ remount, prefocused: document.body });
+    assert.equal(document.activeElement, late.restored);
+    fragment.focus();
+    flushFrame();
+    assert.equal(document.activeElement, late.restored);
+
+    for (const move of [() => other.focus(), () => listeners.get('keydown')?.(), () => listeners.get('pointerdown')?.()]) {
+      navigate({ remount });
+      move();
+      fragment.focus();
+      flushFrame();
+      assert.equal(document.activeElement, fragment);
+    }
+
+    const leaving = navigate({ remount });
+    leaving.cleanup();
+    fragment.focus();
+    flushFrame();
+    assert.equal(document.activeElement, fragment);
+
+    navigate({ remount, prefocused: other });
+    assert.equal(document.activeElement, other);
+
+    navigate({ remount, linkPresent: false, prefocused: document.body });
+    assert.equal(document.activeElement, fragment);
+    assert.equal(fragment.scroll?.block, 'start');
+
+    for (const linkPresent of [true, false]) {
+      navigate({ remount, linkPresent, prefocused: document.body, modal: true });
+      assert.equal(document.activeElement, document.body);
+    }
+
+    navigate({ remount, originHash: '' });
+    assert.equal(document.activeElement, fragment);
+    navigate({ remount, storyLink: false });
+    assert.equal(document.activeElement, fragment);
+  }
+
+  navigate({ remount: true, entry: 'unrelated', prefocused: document.body });
+  assert.equal(document.activeElement, fragment);
+  assert.equal(fragment.scroll?.behavior, 'instant');
+  assert.equal(frames.size, 0);
+  assert.equal(listeners.size, 0);
+});
+
+test('Welcome restores the matching route link or the heading after the reset notice clears', () => {
   const frames = [];
   const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [] };
-  const window = { history: { state: { id: 'welcome' } } };
+  const window = { location: { hash: '' }, history: { state: { id: 'welcome' } } };
   let onFocus;
   class Anchor {
     constructor(href, { kind = 'account', action = null, hidden = false } = {}) {
@@ -2742,14 +3299,19 @@ test('Welcome returns focus to Profile or a visible link for the same account ac
     'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
   }, { Element: Anchor, document, window, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: empty });
 
-  function returnToWelcome(opener, returnedLinks, { remount = true, signedIn = true } = {}) {
-    document.activeElement = document.body;
-    const currentTarget = { querySelectorAll: () => [opener] };
-    const page = LandingPage({ isAuthenticated: signedIn });
+  function returnToWelcome(opener, returnedLinks, {
+    remount = true, signedIn = true, authPending = false, failedHomeLink, heading = null, activeElement = document.body,
+    originLinks = [opener],
+  } = {}) {
+    const currentTarget = { querySelectorAll: () => originLinks };
+    const page = LandingPage({ authPending, isAuthenticated: signedIn, failedHomeLink });
+    if (failedHomeLink) assert.ok(findElement(page, landingLink.LandingLink, ({ href }) => href === opener.href));
     page.props.onClickCapture();
     page.props.onClick({ target: opener, defaultPrevented: true, currentTarget });
     const landing = remount ? LandingPage({ isAuthenticated: signedIn }) : page;
     landing.props.ref.current = { querySelectorAll: returnedLinks };
+    findElement(landing, 'h1').props.ref.current = heading;
+    document.activeElement = activeElement;
     onFocus();
     for (const run of frames.splice(0)) run();
   }
@@ -2760,6 +3322,31 @@ test('Welcome returns focus to Profile or a visible link for the same account ac
   returnToWelcome(originalProfile, () => [restoredProfile]);
   assert.equal(document.activeElement, restoredProfile);
   assert.equal(restoredProfile.revealed, true);
+
+  for (const signedIn of [false, true]) {
+    const pendingHelp = new Anchor('/help', { kind: 'resource' });
+    const restoredHelp = new Anchor('/help', { kind: 'resource' });
+    const account = signedIn ? restoredProfile : new Anchor('/sign-in', { kind: 'auth' });
+    returnToWelcome(pendingHelp, () => [account, restoredHelp], { signedIn, authPending: true });
+    assert.equal(document.activeElement, restoredHelp);
+    assert.equal(restoredHelp.revealed, true);
+  }
+
+  for (const path of ['/privacy', '/delete-account']) {
+    const aboutLink = new Anchor(path, { kind: 'resource' });
+    const footerLink = new Anchor(path, { kind: 'resource' });
+    const returnedAbout = new Anchor(path, { kind: 'resource' });
+    const returnedFooter = new Anchor(path, { kind: 'resource' });
+    const signIn = new Anchor('/sign-in', { kind: 'auth' });
+    const returned = () => [signIn, returnedAbout, returnedFooter];
+    const options = { signedIn: false, authPending: true, originLinks: [aboutLink, footerLink] };
+    returnToWelcome(footerLink, returned, options);
+    assert.equal(document.activeElement, returnedFooter);
+    assert.equal(returnedFooter.revealed, true);
+    assert.equal(returnedAbout.revealed, undefined);
+    returnToWelcome(footerLink, returned, { ...options, activeElement: signIn });
+    assert.equal(document.activeElement, signIn);
+  }
 
   for (const remount of [false, true]) {
     const signup = '/sign-in?mode=sign-up';
@@ -2779,6 +3366,88 @@ test('Welcome returns focus to Profile or a visible link for the same account ac
   const interrupt = new Anchor(dashboard, { action: 'finish-sign-out' });
   returnToWelcome(interrupt, () => [openApp]);
   assert.equal(document.activeElement, document.body);
+
+  for (const moved of [false, true]) {
+    const heading = new Anchor();
+    const resetOptions = new Anchor('/reset-password', { kind: 'auth' });
+    returnToWelcome(resetOptions, () => [restoredProfile], {
+      failedHomeLink: 'recovery', heading, activeElement: moved ? restoredProfile : document.body,
+    });
+    assert.equal(document.activeElement, moved ? restoredProfile : heading);
+  }
+});
+
+test('Welcome moves focus to the heading when a live sign-in change removes the focused link', async () => {
+  const listeners = new Map();
+  const document = {
+    visibilityState: 'visible', body: {}, querySelectorAll: () => [],
+    hasFocus: () => document.visibilityState === 'visible',
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); },
+  };
+  class Element {
+    constructor(kind) { Object.assign(this, { kind, isConnected: true, ownerDocument: document }); }
+    closest(selector) { return this.kind && selector.includes(`a[data-landing-${this.kind}]`) ? this : null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  document.defaultView = { HTMLElement: Element, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const effects = [];
+  const refs = [];
+  let refIndex = 0;
+  const LandingPage = loadLanding({ react: {
+    ...require('react'), useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect),
+    useRef: (current) => refs[refIndex++] ??= { current },
+  } }, { window: { location: { hash: '' } } });
+  const headline = new Element();
+  let cleanups = [];
+  function render(isAuthenticated) {
+    for (const cleanup of cleanups) cleanup();
+    refIndex = 0;
+    const page = LandingPage({ isAuthenticated });
+    const heading = findElement(page, 'h1');
+    assert.equal(heading.props.tabIndex, -1);
+    heading.props.ref.current = headline;
+    cleanups = effects.splice(0).map((effect) => effect()).filter(Boolean);
+    return page;
+  }
+  function focus(page, anchor) {
+    anchor.focus();
+    page.props.onFocusCapture({ target: anchor });
+  }
+
+  let page = render(false);
+  const signIn = new Element('auth');
+  focus(page, signIn);
+  page.props.onBlurCapture({ target: signIn, relatedTarget: null });
+  signIn.isConnected = false;
+  document.activeElement = document.body;
+  page = render(true);
+  assert.equal(document.activeElement, headline);
+
+  const profile = new Element('account');
+  focus(page, profile);
+  document.visibilityState = 'hidden';
+  page.props.onBlurCapture({ target: profile, relatedTarget: null });
+  await Promise.resolve();
+  profile.isConnected = false;
+  document.activeElement = document.body;
+  page = render(false);
+  assert.equal(document.activeElement, document.body);
+  document.visibilityState = 'visible';
+  listeners.get('visibilitychange')();
+  assert.equal(document.activeElement, headline);
+  assert.equal(listeners.size, 0);
+
+  const createAccount = new Element('auth');
+  const help = new Element('help');
+  focus(page, createAccount);
+  page.props.onBlurCapture({ target: createAccount, relatedTarget: help });
+  focus(page, help);
+  createAccount.isConnected = false;
+  render(true);
+  assert.equal(document.activeElement, help);
 });
 
 test('native cold provider failures restore the switch form alongside any family invitation', () => {
@@ -2790,6 +3459,7 @@ test('native cold provider failures restore the switch form alongside any family
   };
   const Redirect = empty;
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: unexpected }, '../components/BrandMark': { MinteaMark: unexpected },
     '../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: { useCallback: (callback) => callback },
     'expo-router': { Redirect, useFocusEffect: empty },
@@ -2899,12 +3569,16 @@ test('landing sample net worth reveals the plotted date, amount and change for m
     return screen;
   }
 
-  const [first, interior, keyboard] = [sampleGraph.points[0], sampleGraph.points[16], sampleGraph.points[28]];
+  const first = sampleGraph.points[0];
+  const interior = sampleGraph.points.find(({ date }) => date === '2026-01-03');
+  const keyboardIndex = sampleGraph.points.findIndex(({ date }) => date === '2026-06-19');
+  const keyboard = sampleGraph.points[keyboardIndex];
   const latest = sampleGraph.points.at(-1);
   const summary = expectPoint(latest, false);
   assert.deepEqual(summary.amountParts.map((part) => typeof part === 'string' ? part : part.type),
     ['$76', ',', 'wbr', '502.68']);
   assert.equal(summary.input.type, 'range');
+  assert.equal(summary.input.max, 182);
   assert.equal(summary.input['aria-label'], 'Inspect sample net worth');
   const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
   const rangeStyles = css.match(/\.mt-spark-range \{([^}]*)\}/)?.[1];
@@ -2921,7 +3595,7 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   expectPoint(latest, false);
 
   render().input.onFocus();
-  expectPoint(latest).input.onChange({ currentTarget: { valueAsNumber: 28 } });
+  expectPoint(latest).input.onChange({ currentTarget: { valueAsNumber: keyboardIndex } });
   const keyValue = expectPoint(keyboard).input['aria-valuetext'];
   assert.ok(keyValue.includes(dates.formatFullDate(keyboard.date)));
   assert.ok(keyValue.includes(money.formatMoney(keyboard.cents)));
@@ -2956,8 +3630,21 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   render().plot.onPointerMove(move);
   expectPoint(interior).plot.onPointerUp(move);
   expectPoint(interior).plot.onPointerLeave(move);
-  const oneMonth = Children.toArray(expectPoint(interior).choices.props.children).find(({ props }) => props.children === '1 month');
-  oneMonth.props.onClick();
+  function selectPeriod(label) {
+    const option = Children.toArray(render().choices.props.children).find(({ props }) => props.children === label);
+    option.props.onClick();
+  }
+  expectPoint(interior);
+  selectPeriod('1 year');
+  const year = fixture('1Y');
+  const yearLow = year.points.find(({ date }) => date === '2025-07-03');
+  const yearScreen = expectPoint(year.points.at(-1), false);
+  assert.equal(yearScreen.input.max, 365);
+  const yearTap = pointer(yearLow, { type: 'touch' });
+  yearScreen.plot.onPointerDown(yearTap);
+  render().plot.onPointerUp(yearTap);
+  expectPoint(yearLow);
+  selectPeriod('1 month');
   expectPoint(fixture('1M').points.at(-1), false);
   assert.equal(render().input.max, fixture('1M').points.length - 1);
   cleanup?.();
@@ -2977,7 +3664,8 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
   };
   const hosts = {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    'react-native': { Image: empty, Pressable, ScrollView: pass, Text: pass, View: pass, Platform: { OS: 'ios' } },
+    'react-native': { Image: empty, Pressable, ScrollView: pass, Text: pass, View: pass, Platform: { OS: 'ios' },
+      useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../lib/theme': theme,
   };
@@ -3006,12 +3694,13 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning },
     '../lib/auth': { useAuth: unexpected },
-    '../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768, lg: 1024 }, useBreakpoint: () => ({ width: 390 }) },
     '../lib/supabase': { isSupabaseConfigured: false },
     '../lib/sample': sample,
     '../lib/sampleBudget': sampleBudget,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
+    '../lib/overviewLayout': overviewLayout,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/useInlineFocus': { inlineEscape: () => ({}) },
     '../components/BrandMark': { MinteaLockup: empty },
@@ -3019,6 +3708,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     '../components/overview/Activity': {},
     '../components/overview/MonthlyCards': { BudgetSnapshot: empty, CashSnapshot: empty },
     '../components/overview/TrendPanel': {},
+    '../components/sample/LisbonSkyline.web': lisbonSkyline,
     '../components/sample/SampleBillCalendar': { SampleBillCalendar: unexpected },
     '../components/ui': { Button: empty, Card: pass, IconBadge: empty, IconButton: empty, Money: empty },
   });
@@ -3043,12 +3733,14 @@ test('landing tour links describe actions visitors can perform in the sample', (
   assert.doesNotMatch(markup, /split a purchase|make a rule|entries behind each total/i);
 });
 
-test('landing what-if results expose the same cents and goal dates that the sample opens', () => {
+test('landing what-if results and instructions follow Budget and Bills edits, Undo, and the sample link', () => {
   let slot = 0;
   const states = [];
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
+      useMemo: (compute) => compute(),
       useState(initial) {
         const index = slot++;
         states[index] ??= typeof initial === 'function' ? initial() : initial;
@@ -3057,34 +3749,73 @@ test('landing what-if results expose the same cents and goal dates that the samp
     },
     '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
   });
-  const render = () => {
+  const render = (returnHref) => {
     slot = 0;
-    const tree = MoneyStories();
+    const tree = MoneyStories({ returnHref });
     const stage = findElement(tree, 'div', ({ id }) => id === 'feature-example');
-    const example = Children.toArray(stage.props.children).at(-1).props.children;
-    return { tree, example: example.type(example.props), html: renderToStaticMarkup(tree) };
+    const pages = Children.toArray(Children.toArray(stage.props.children).at(-1).props.children);
+    const detail = findElement(tree, 'div', ({ id }) => id === 'feature-detail');
+    assert.equal(detail.props['aria-live'], 'polite');
+    const details = Children.toArray(detail.props.children);
+    const labels = ['Budget', 'Bills', 'Goals'];
+    const active = labels.findIndex(label => findElement(tree, 'button', props => props.children === label).props['aria-pressed']);
+    assert.notEqual(active, -1);
+    for (const panels of [pages, details]) {
+      assert.equal(panels.length, labels.length);
+      for (const [i, { props }] of panels.entries()) {
+        assert.equal(props.inert, i !== active);
+        assert.equal(props['aria-hidden'], i !== active);
+      }
+    }
+    const example = pages[active].props.children;
+    const html = renderToStaticMarkup(tree);
+    assert.equal(html.match(/id="features-title"/g)?.length, 1);
+    const description = findElement(details[active], 'p', props => !props['aria-hidden']).props.children;
+    return { tree, description, example: example.type(example.props),
+      html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };
   };
   const press = (tree, label) => findElement(tree, 'button',
     (props) => props.children === label || props['aria-label']?.startsWith(label)).props.onClick();
 
-  assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$868\.32/);
+  const budgetBefore = render();
+  assert.match(budgetBefore.html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$868\.32/);
+  assert.match(budgetBefore.description, /Put the Cove Market purchase in Groceries/);
   press(render().example, 'Add to Groceries');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$781\.90/);
+  assert.match(render().description, /Cove Market is in Groceries\. Undo/);
+  press(render().example, 'Undo category');
+  assert.equal(render().description, budgetBefore.description);
+  assert.match(render().html, /<strong[^>]*>\$868\.32/);
+  press(render().example, 'Add to Groceries');
 
   press(render().tree, 'Bills');
+  const billsBefore = render();
+  assert.match(billsBefore.description, /Mark a bill paid/);
   press(render().example, 'Mark Radio Wave paid');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$1,920\.99/);
+  assert.match(render().description, /1 of 4 marked paid\. Uncheck/);
+  press(render().example, 'Mark Beacon Internet paid');
+  assert.match(render().description, /2 of 4 marked paid/);
+  press(render().example, 'Mark Radio Wave paid');
+  assert.match(render().description, /1 of 4 marked paid/);
+  press(render().example, 'Mark Beacon Internet paid');
+  assert.equal(render().description, billsBefore.description);
+  press(render().example, 'Mark Radio Wave paid');
 
   press(render().tree, 'Goals');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>4 months.*dateTime="2026-10-31"/);
   press(render().example, '$800');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>2 months.*dateTime="2026-08-31"/);
   assert.match(render().html, /href="\/preview\?section=goal&amp;basket=1&amp;paid=music&amp;monthly=80000"/);
+
+  states.length = 0;
+  assert.match(render('/preview?section=bills&paid=music,wifi').description, /2 of 4 marked paid/);
 });
 
 let previewKey = 0;
 
-function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit, fromLanding = false } = {}) {
+function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit, fromLanding = false,
+  chart = false, height = 568 } = {}) {
   const params = section ? { section, ...(limit ? { limit } : {}) } : {};
   const entries = [{ name: 'preview', key: `preview-${++previewKey}`, params, slots: [], controls: new Map() }];
   if (fromLanding) entries.unshift({ name: 'index', key: 'landing', params: {}, slots: [], controls: new Map() });
@@ -3094,7 +3825,13 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   const summaries = new Map();
   const focused = [];
   const frames = [];
+  const layouts = [];
+  const scrolls = [];
   const document = { activeElement: null, visibilityState: 'visible', querySelectorAll: () => [] };
+  let scrollOffset = 0;
+  const viewport = { measureInWindow: (done) => done(0, 56, width, height - 56) };
+  const scrollContent = { measureInWindow: (done) => done(0, 56 - scrollOffset, width, 1200) };
+  const panelScroll = { getNativeScrollRef: () => viewport, scrollTo: (options) => { scrolls.push(options); scrollOffset = options.y; } };
   let index = entries.length - 1;
   let lastPanel;
   let onFocus;
@@ -3137,6 +3874,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     ownerDocument = document;
     closest() { return null; }
     getClientRects() { return [{}]; }
+    measureLayout(parent, done) { assert.equal(parent, scrollContent); done(0, 210, 144, 44); }
     scrollIntoView(options) { this.scrollOptions = options; }
     focus() { document.activeElement = this; focused.push(this.label); }
   }
@@ -3161,7 +3899,8 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       const index = slot++;
       return current().slots[index] ??= { current: initial };
     },
-    useEffect: empty, useCallback: (callback) => callback, useMemo: (callback) => callback(), useSyncExternalStore: (_subscribe, read) => read(),
+    useEffect: empty, useLayoutEffect: (effect) => layouts.push(effect), useCallback: (callback) => callback,
+    useMemo: (callback) => callback(), useSyncExternalStore: (_subscribe, read) => read(),
     useId,
   };
   const platform = { OS: 'web' };
@@ -3176,8 +3915,10 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   };
   const inline = loadRoute('lib/useInlineFocus.ts', { react, 'react-native': { Platform: platform } });
   const native = {
-    Platform: platform, Pressable: Button, ScrollView: pass, useWindowDimensions: () => ({ width, fontScale }),
-    View: ({ children, onKeyUp, role, accessibilityLabel, className, dataSet, 'aria-live': live, 'aria-labelledby': labelledBy }) => {
+    Platform: platform, Pressable: Button, useWindowDimensions: () => ({ width, height, fontScale }),
+    ScrollView: ({ ref, children }) => { if (ref) ref.current = panelScroll; return children; },
+    View: ({ children, ref, onKeyUp, role, accessibilityLabel, className, dataSet, 'aria-live': live, 'aria-labelledby': labelledBy }) => {
+      if (ref && role === 'main') ref.current = scrollContent;
       if (onKeyUp) keyboard = onKeyUp;
       return createElement(role === 'main' ? 'main' : 'div', {
         'aria-live': live, ...(accessibilityLabel === 'Try a change' ? { className, 'aria-label': accessibilityLabel } : {}),
@@ -3204,6 +3945,22 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   const { ComingUp } = loadRoute('components/overview/Activity.tsx', {
     ...shared, '../../lib/theme': theme, '../ActivityGlyph': { ActivityGlyph: empty },
   });
+  const icons = { __esModule: true, default: empty };
+  const chartModules = { ...shared, '@mintea/core': { ...core, ...financialCharts }, '@expo/vector-icons/Ionicons': icons,
+    '../../lib/theme': theme, '../../lib/choiceKeyboard': choiceKeyboard };
+  const trend = chart ? loadRoute('components/overview/TrendPanel.tsx', {
+    ...chartModules, '../../lib/overviewLayout': overviewLayout,
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+    './MonthlyCards': { LeafContours: empty }, '../accounts/FittedAccountBalance': { FittedAccountBalance: empty },
+    './TrendControls': loadRoute('components/overview/TrendControls.tsx', chartModules, { Node: Control, HTMLElement: Control }),
+    '../FinancialChart': { FinancialChart: ({ onOverviewAxisReady, chartType, height: plotHeight }) => {
+      onOverviewAxisReady?.({ measureLayout(parent, done) {
+        assert.equal(parent, scrollContent);
+        done(0, 460 + plotHeight, width - 32, 16);
+      } });
+      return `Financial plot ${chartType}`;
+    }, balancePointStatus: empty },
+  }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty }) : { TrendPanel: empty };
   const { default: Preview } = loadRoute('app/preview.tsx', {
     '../sample-preview.css': {},
     react, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
@@ -3218,34 +3975,52 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       },
       useFocusEffect: (effect) => onFocus.push(effect),
       useLocalSearchParams: () => current().params, useRouter: () => router, useRoute: current,
-      useNavigation: () => ({ getState: () => ({ routes: entries.slice(0, index + 1) }), setParams }),
+      useNavigation: () => {
+        const key = current().key;
+        return { getState: () => ({ routes: entries.slice(0, index + 1) }), setParams, isFocused: () => current().key === key };
+      },
     },
     '@mintea/core': core,
-    '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null, ...auth }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
+    '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null, ...auth }) },
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768, lg: 1024 }, useBreakpoint: native.useWindowDimensions },
     '../lib/supabase': { isSupabaseConfigured: configured }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
     '../lib/sampleBudget': sampleBudget,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
+    '../lib/overviewLayout': overviewLayout,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/theme': theme, '../components/BrandMark': { MinteaMark: ({ size }) => 'Mark ' + size, MinteaLockup: () => 'Mintea' },
     '../components/ActivityGlyph': { ActivityGlyph: empty },
     '../components/overview/Activity': { Activity: empty, ComingUp },
-    '../components/overview/TrendPanel': { TrendPanel: empty },
+    '../components/overview/TrendPanel': trend,
     '../components/overview/MonthlyCards': {
       BudgetSnapshot: (props) => { summaries.set('budget', props); return null; },
       CashSnapshot: (props) => { summaries.set('report', props); return null; },
     },
+    '../components/sample/LisbonSkyline.web': lisbonSkyline,
     '../components/sample/SampleBillCalendar': sampleBillCalendar,
     '../components/ui': { ...ui, Loading: () => 'Opening Mintea' },
   }, { document, HTMLElement: Control, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
   return {
-    actions, fields, focused, summaries, control,
+    actions, fields, focused, summaries, control, scrolls,
     active: () => document.activeElement,
     routeName: () => current().name,
     params: () => current().params,
     back: () => move(index - 1), forward: () => move(index + 1),
+    resize(nextWidth) { width = nextWidth; },
     pressLink(href, options = {}) {
       links.get(href).onPress({ button: 0, currentTarget: { target: '' }, ...options });
+    },
+    followAccount(href, label, remount = false) {
+      links.get(href).onPress({ button: 0, currentTarget: control(label) });
+      if (remount) {
+        current().slots = [];
+        current().controls.forEach((node) => { node.isConnected = false; });
+        current().controls.clear();
+      }
+      entries.splice(index + 1, Infinity, { name: '(auth)', key: 'auth', params: {}, slots: [], controls: new Map() });
+      move(index + 1);
+      lastPanel = null;
     },
     followExit() {
       const exit = links.get('/');
@@ -3280,11 +4055,32 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       const panel = JSON.stringify([current().key, current().params]);
       if (lastPanel !== panel) onFocus.forEach((effect) => effect());
       lastPanel = panel;
+      layouts.splice(0).forEach((effect) => effect());
       frames.splice(0).forEach((callback) => callback());
       return markup;
     },
   };
 }
+
+test('chart options in the demo reveal the changed plot at 320 × 568 and keep keyboard focus', () => {
+  const trigger = 'Chart options, Net worth';
+  for (const [width, height, expectedScrolls] of [[320, 568, [{ y: 80, animated: false }]], [1280, 900, []]]) {
+    const screen = webPreview('overview', width, { chart: true, height });
+    assert.match(screen.render(), /Financial plot line/);
+    screen.press(trigger);
+    screen.render();
+    screen.press('Bar chart');
+    assert.match(screen.render(), /Financial plot bar/);
+    assert.equal(screen.active(), screen.control(trigger));
+    assert.deepEqual(screen.scrolls, expectedScrolls);
+
+    screen.press(trigger);
+    screen.render();
+    screen.press('Bar chart');
+    screen.render();
+    assert.deepEqual(screen.scrolls, expectedScrolls);
+  }
+});
 
 test('sample overview cards navigate to detail summaries that leave navigation to the back controls', () => {
   for (const [page, hint, heading] of [
@@ -3332,6 +4128,9 @@ test('shared monthly cards expose navigation cues only when attached to a destin
     assert.ok(linked.includes(`role="button" data-hint="${hint}"`));
     assert.match(linked, /data-icon="arrow-forward"/);
     if (Component === BudgetSnapshot) {
+      assert.doesNotMatch(linked, /categor(?:y|ies) over/);
+      const multiple = renderToStaticMarkup(createElement(Component, { ...props, overLimitCount: 2 }));
+      assert.match(multiple, /2 categories over their limits/);
       assert.match(linked, /<h2>June budget<\/h2>.*\$868\.32.*<button [^>]*aria-label="Open June budget"><\/button>/);
     }
     actions.get(hint)();
@@ -3576,6 +4375,51 @@ test('configured web demos visibly offer Exit demo to return home on small and w
   }
 });
 
+test('compact web demos group account links near the heading and above sample tasks', () => {
+  for (const [width, fontScale] of [[320, 1], [390, 1], [430, 1], [390, 2]]) {
+    const narrow = webPreview('overview', width, { fontScale, chart: true });
+    const [header, content] = narrow.render().split('<main>');
+    assert.match(header, /Exit demo.*Reset/);
+    assert.doesNotMatch(header, /Sign in|Create account/);
+    assert.match(content, /<h1>Overview<\/h1>.*Create account.*Sign in.*aria-label="Try a change".*Choose a category.*Financial plot/);
+    for (const label of ['Create account', 'Sign in']) {
+      const action = narrow.actions.get(label);
+      assert.equal(action.accessibilityRole, 'link');
+      assert.match(action.className, /\bmin-h-11\b/);
+      assert.equal(content.split(label).length, 2);
+    }
+  }
+  const [, detail] = webPreview('goal', 320, { fontScale: 2 }).render().split('<main>');
+  assert.match(detail, /<h1>Savings goal<\/h1>.*Create account.*Sign in.*Projected completion/);
+
+  const [desktopHeader, desktopContent] = webPreview('overview', 1080).render().split('<main>');
+  assert.match(desktopHeader, /Exit demo.*Reset.*Sign in.*Create account/);
+  assert.doesNotMatch(desktopContent, /Create account/);
+});
+
+test('Back from either auth form restores its demo link even after a remount and layout change', () => {
+  for (const [href, label] of [['/(auth)/sign-in?mode=sign-up', 'Create account'], ['/(auth)/sign-in', 'Sign in']]) {
+    const screen = webPreview('goal', 1080);
+    screen.render();
+    screen.press('$800');
+    assert.match(screen.render(), /2 months/);
+    const originalLink = screen.control(label);
+    originalLink.focus();
+    screen.followAccount(href, label, true);
+    assert.equal(screen.routeName(), '(auth)');
+    screen.resize(320);
+    screen.back();
+    assert.match(screen.render(), /4 months/);
+    assert.equal(originalLink.isConnected, false);
+    assert.equal(screen.active(), screen.control(label));
+    assert.deepEqual(screen.control(label).scrollOptions, { block: 'nearest', inline: 'nearest', behavior: 'instant' });
+
+    screen.press('Back to sample overview');
+    assert.match(screen.render(), /<h1>Overview<\/h1>/);
+    assert.equal(screen.focused.at(-1), 'Overview');
+  }
+});
+
 test('Exit demo returns to the landing entry and Back does not reopen a prior sample panel', () => {
   const screen = webPreview('overview', 320, { fromLanding: true });
   screen.render();
@@ -3588,6 +4432,29 @@ test('Exit demo returns to the landing entry and Back does not reopen a prior sa
   assert.equal(screen.routeName(), 'index');
   screen.back();
   assert.equal(screen.routeName(), 'index');
+});
+
+test('sample goals compare every monthly pace against the same balance on compact and wide screens', () => {
+  for (const [width, fontScale] of [[320, 1], [390, 1], [667, 1], [1280, 1], [320, 2]]) {
+    const screen = webPreview('goal', width, { fontScale });
+    const initial = screen.render();
+    assert.match(initial, /\$1,600.*to go.*\$2,400 of \$4,000 saved · 60%/);
+    assert.match(initial, /October 31, 2026.*4 months at this pace\./);
+    assert.doesNotMatch(initial, /sooner than|later than/);
+    assert.equal(initial.includes('viewBox="0 0 400 100"'), width / fontScale >= 380);
+    for (const [label, expected] of [
+      ['$800', /August 31, 2026.*2 months at this pace\. 2 months sooner than at \$400 a month/],
+      ['$200', /February 28, 2027.*8 months at this pace\. 4 months later than at \$400 a month/],
+      ['$400', /October 31, 2026.*4 months at this pace\./],
+    ]) {
+      screen.press(label);
+      const markup = screen.render();
+      assert.match(markup, expected);
+      assert.match(markup, /\$1,600.*to go.*\$2,400 of \$4,000 saved · 60%/);
+      assert.equal(screen.actions.get(label)['aria-pressed'], true);
+      assert.equal(['$200', '$400', '$800'].filter(key => screen.actions.get(key)['aria-pressed']).length, 1);
+    }
+  }
 });
 
 test('the web demo stays interactive and offers Exit while a saved sign-in is restoring', () => {
@@ -3751,6 +4618,43 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
   }
 });
 
+test('sample budget keeps exact overages available after leaving the editor and returning', () => {
+  for (const [width, fontScale] of [[320, 2], [390, 1], [1440, 1]]) {
+    const screen = webPreview('overview', width, { fontScale });
+    screen.render();
+    screen.pressSummary('budget');
+    screen.render();
+    screen.press('Review unplanned purchase');
+    screen.render();
+    screen.actions.get('Groceries').onPress();
+    screen.render();
+    const edit = value => {
+      screen.press('Edit Groceries limit');
+      screen.render();
+      screen.fields.get('Groceries limit (USD)').onChangeText(value);
+      screen.render();
+      screen.press('Apply limit');
+      screen.render();
+    };
+    edit('400');
+    screen.back();
+    screen.render();
+    assert.equal(screen.summaries.get('budget').total.remainingCents, 63190);
+    assert.equal(screen.summaries.get('budget').overLimitCount, 1);
+    screen.pressSummary('budget');
+    const markup = screen.render();
+    const ids = screen.actions.get('Edit Groceries limit')['aria-describedby'].split(' ');
+    assert.ok(markup.includes('<span id="' + ids[0] + '">$429.58 of $400.00</span>'));
+    assert.ok(markup.includes('<span id="' + ids[1] + '">$29.58 over limit</span>'));
+    edit('0');
+    assert.match(screen.render(), /\$429\.58 over limit/);
+    edit('429.58');
+    assert.equal(screen.summaries.get('budget').overLimitCount, 0);
+    assert.doesNotMatch(screen.render(), /over limit/);
+    assert.equal(screen.actions.get('Edit Groceries limit')['aria-describedby'].split(' ').length, 1);
+  }
+});
+
 test('web sample category choices keep spending and over-limit status associated with their buttons', () => {
   const screen = webPreview('review', 390);
   const markup = screen.render();
@@ -3867,7 +4771,7 @@ test('web overview describes the scheduled sample bills and acknowledges when al
 test('signed-in web navigation keeps Overview reachable without clamping enlarged labels', () => {
   let width = 320;
   let fontScale = 1;
-  const { AppNavigation } = loadRoute('components/AppNavigation.tsx', {
+  const { AppNavigation, ProfileShortcut } = loadRoute('components/AppNavigation.tsx', {
     'react-native': {
       Keyboard: {}, Platform: { OS: 'web' }, View: pass, ScrollView: pass,
       Text: ({ children, numberOfLines, maxFontSizeMultiplier }) =>
@@ -3908,9 +4812,12 @@ test('signed-in web navigation keeps Overview reachable without clamping enlarge
       assert.match(markup, /<span[^>]*>Profile<\/span>/);
     }
   }
+  const compactProfile = renderToStaticMarkup(createElement(ProfileShortcut, { placement: 'more', current: 'more' }));
+  assert.match(compactProfile, /<span>Profile<\/span><span>&amp; sign out<\/span>/);
+  assert.doesNotMatch(compactProfile, /Switch account or sign out/);
 });
 
-test('More keeps Expo link focus tracking as Settings and Help reflow at large text sizes', () => {
+test('More keeps profile and alerts in its header and puts money routes before utilities', () => {
   const paths = [];
   const remembered = [];
   const states = [];
@@ -3951,7 +4858,7 @@ test('More keeps Expo link focus tracking as Settings and Help reflow at large t
     'react-native': { Platform: platform, Pressable: pass, Text: pass, useWindowDimensions: () => ({ width, fontScale }),
       View: ({ className, onLayout, children }) => {
         if (className === 'absolute h-px w-4 opacity-0') measureRem = onLayout;
-        if (className === 'mx-4 mb-[12px]' && onLayout) measureUtilities = onLayout;
+        if (className === 'mx-4 mt-4' && onLayout) measureUtilities = onLayout;
         return children;
       } },
     '../../components/AppNavigation': {
@@ -3962,41 +4869,44 @@ test('More keeps Expo link focus tracking as Settings and Help reflow at large t
         return 'profile shortcut';
       },
     },
-    '../../components/ui': { Card: pass, PageHeader: ({ action }) => action, DecorativeIcon: empty, Divider: empty, Screen: pass },
+    '../../components/ui': { Card: pass, PageHeader: ({ action, compact, title }) =>
+      createElement('header', { 'data-compact': compact }, title, action), DecorativeIcon: empty, Divider: empty, Screen: pass },
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: () => 'search shortcut' },
     '../../lib/appDestinations': appDestinations,
+    '../../lib/breakpoints': { BREAKPOINTS: { md: 768 } },
     '../../lib/routeModal': { useRememberRouteModal: () => (path, opener) => {
       assert.equal(path, opener);
       remembered.push(path);
     } },
     '../../lib/theme': theme,
   });
-  function render() {
+  function render(compact) {
     stateIndex = 0;
     paths.length = 0;
     remembered.length = 0;
     const markup = renderToStaticMarkup(createElement(More));
-    assert.match(markup, /profile shortcut.*search shortcut.*Settings.*Help.*Money.*Bills.*Plan.*Weekly review.*Reports/);
+    assert.match(markup, /<header[^>]*>Moreprofile shortcutAlerts(?:99\+|1)?<\/header>search shortcutMoney.*Bills.*Plan.*Weekly review.*Reports.*Settings.*Help/);
+    assert.match(markup, new RegExp(`<header data-compact="${compact}">`));
     assert.equal(markup.split('Weekly review').length, 2);
-    assert.deepEqual(remembered, ['/help', '/review', '/credit', '/holdings', '/family', '/import', '/export']);
+    assert.deepEqual(remembered, ['/review', '/credit', '/holdings', '/family', '/help', '/import', '/export']);
     assert.deepEqual(paths.filter((path) => !remembered.includes(path)), [
       '/(tabs)/notifications',
-      { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } },
       '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports',
+      { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } },
     ]);
   }
   inline = true;
-  render();
+  render(true);
   measureRem({ nativeEvent: { layout: { width: 32 } } });
   measureUtilities({ nativeEvent: { layout: { width: 256 } } });
   inline = false;
-  render();
+  render(true);
 
   states.length = 0;
   platform.OS = 'android';
   fontScale = 2;
   unread = 105;
-  render();
+  render(true);
 
   states.length = 0;
   platform.OS = 'web';
@@ -4004,7 +4914,10 @@ test('More keeps Expo link focus tracking as Settings and Help reflow at large t
   fontScale = 1;
   unread = 1;
   inline = true;
-  render();
+  render(false);
+
+  fontScale = 2;
+  render(true);
 });
 
 test('the sample overview puts edits and the new balance within reach on every screen', () => {

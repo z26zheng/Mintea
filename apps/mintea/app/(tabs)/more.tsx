@@ -5,6 +5,7 @@ import { AppearancePicker, ProfileShortcut, useUnreadCount } from '../../compone
 import { Card, DecorativeIcon, Divider, PageHeader, Screen } from '../../components/ui';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { destinationHref, help, inbox, moreGroups, settings, type Destination } from '../../lib/appDestinations';
+import { BREAKPOINTS } from '../../lib/breakpoints';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 
@@ -25,7 +26,7 @@ export default function More() {
   const readableWidth = width / textScale;
   const columns = readableWidth >= 840;
   const inlineUtilities = (utilitiesWidth || width - 32) / textScale >= 288;
-  const compactHeader = readableWidth < 320;
+  const compactHeader = readableWidth < BREAKPOINTS.md;
   const utilityDivider = inlineUtilities ? <View aria-hidden className="w-px bg-ink-100 dark:bg-ink-800" /> : <Divider />;
   const count = useUnreadCount();
   const heading = useRef<Text>(null);
@@ -60,26 +61,20 @@ export default function More() {
         <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
           onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
       ) : null}
-      <PageHeader title="More" titleRef={heading} compact={compactHeader}
-        className={compactHeader ? '!gap-[8px] !px-[16px] !pt-[12px] !pb-[8px]' : undefined} action={
-        <Link href={destinationHref(inbox)} asChild>
-          <Pressable accessibilityRole="link" accessibilityLabel={count ? `Alerts, ${count} unread` : 'Alerts'}
-            className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-[8px] rounded-full bg-white px-[14px] py-[6px] dark:bg-ink-900 ${hover} ${focus}`}>
-            <DecorativeIcon name={count ? 'notifications' : 'notifications-outline'} size={18} color={colors.accent} />
-            <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">Alerts</Text>
-            {count ? <Text className="text-xs font-semibold text-mint-800 dark:text-mint-300">{count > 99 ? '99+' : count}</Text> : null}
-          </Pressable>
-        </Link>
+      <PageHeader title="More" titleRef={heading} compact={compactHeader} action={
+        <View className="max-w-full flex-row flex-wrap items-center gap-2">
+          <ProfileShortcut placement="more" current="more" />
+          <Link href={destinationHref(inbox)} asChild>
+            <Pressable accessibilityRole="link" accessibilityLabel={count ? `Alerts, ${count} unread` : 'Alerts'}
+              className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center gap-1.5 rounded-full bg-white px-2.5 py-1.5 dark:bg-ink-900 ${hover} ${focus}`}>
+              <DecorativeIcon name={count ? 'notifications' : 'notifications-outline'} size={18} color={colors.accent} />
+              <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">Alerts</Text>
+              {count ? <Text className="text-xs font-semibold text-mint-800 dark:text-mint-300">{count > 99 ? '99+' : count}</Text> : null}
+            </Pressable>
+          </Link>
+        </View>
       } />
-      <ProfileShortcut placement="more" current="more" />
       <WorkspaceSearchButton placement="more" />
-      <View className="mx-4 mb-[12px]" onLayout={({ nativeEvent }) => setUtilitiesWidth(nativeEvent.layout.width)}>
-        <Card className={`overflow-hidden ${inlineUtilities ? 'flex-row' : ''}`}>
-          {destinationRow(settings, true)}
-          {utilityDivider}
-          {destinationRow(help, true)}
-        </Card>
-      </View>
       <View className={`mx-4 mt-1 gap-4 ${columns ? 'flex-row items-start' : ''}`}>
         {moreGroups.map(({ title, rows }) => (
           <View key={title} className={`min-w-0 gap-2 ${columns ? 'flex-1' : ''}`}>
@@ -94,6 +89,13 @@ export default function More() {
             </Card>
           </View>
         ))}
+      </View>
+      <View className="mx-4 mt-4" onLayout={({ nativeEvent }) => setUtilitiesWidth(nativeEvent.layout.width)}>
+        <Card className={`overflow-hidden ${inlineUtilities ? 'flex-row' : ''}`}>
+          {destinationRow(settings, true)}
+          {utilityDivider}
+          {destinationRow(help, true)}
+        </Card>
       </View>
       <View className={`mx-4 mt-4 gap-4 ${columns ? 'flex-row items-start' : ''}`}>
         <View className={`min-w-0 gap-2 ${columns ? 'flex-1' : ''}`}>

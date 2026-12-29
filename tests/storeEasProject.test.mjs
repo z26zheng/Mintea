@@ -24,6 +24,33 @@ function notifications(result) {
   return result.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === 'expo-notifications');
 }
 
+test('Wallet review requires an explicit iOS picker opt-in and never requests direct financial data access', () => {
+  const picker = 'com.apple.developer.financekit.transaction-picker';
+  const input = { ...expo, ios: { ...expo.ios, entitlements: { 'aps-environment': 'production' },
+    infoPlist: { NSFaceIDUsageDescription: 'Unlock Mintea' } } };
+  for (const setting of [undefined, '', '0']) assert.deepEqual(config({ MINTEA_WALLET_PICKER: setting }, input), input);
+  for (const setting of ['true', 'yes', ' 1', 1, true]) {
+    assert.throws(() => config({ MINTEA_WALLET_PICKER: setting }, input), /MINTEA_WALLET_PICKER/);
+  }
+  const on = { MINTEA_WALLET_PICKER: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PLATFORM: 'ios' };
+  const enabled = config(on, input);
+  assert.deepEqual(enabled.ios.entitlements, { 'aps-environment': 'production', [picker]: true });
+  assert.equal(enabled.ios.infoPlist.MinteaWalletPickerEnabled, true);
+  assert.equal(enabled.ios.infoPlist.NSFaceIDUsageDescription, 'Unlock Mintea');
+  assert.equal(enabled.ios.infoPlist.NSAppTransportSecurity.NSAllowsArbitraryLoads, false);
+  assert.deepEqual(config(on, enabled).ios, enabled.ios);
+  assert.throws(() => config({}, enabled), /MINTEA_WALLET_PICKER/);
+  for (const overrides of [
+    { infoPlist: { MinteaWalletPickerEnabled: 1 } }, { infoPlist: { NSFinancialDataUsageDescription: 'Direct access' } },
+    { entitlements: { [picker]: 'true' } }, { entitlements: { 'com.apple.developer.financekit': true } },
+  ]) {
+    for (const env of [on, {}]) {
+      assert.throws(() => config(env, { ...input, ios: { ...input.ios, ...overrides } }), /MINTEA_WALLET_PICKER/);
+    }
+  }
+  assert.equal(input.ios.entitlements[picker], undefined);
+});
+
 test('native SimpleFIN requires a reviewed literal opt-in and preserves unrelated build settings', () => {
   const input = { ...expo, extra: { eas: { projectId } } };
   for (const EAS_BUILD_PLATFORM of ['ios', 'android', undefined]) {
@@ -141,6 +168,33 @@ test('only store builds with Android push off block the SDK notification permiss
   assert.deepEqual(config({ ...store, ...push }).android.blockedPermissions, blocked);
   assert.deepEqual(config({ EAS_BUILD_PROFILE: 'preview' }).android.blockedPermissions, blocked);
   assert.equal(blocked.includes(permission), false);
+});
+
+test('Android manifest keeps camera hardware optional without changing permissions or unrelated features', async () => {
+  const withAndroidBundle = require('./plugins/withAndroidBundle.cjs');
+  const config = withAndroidBundle({});
+  const names = ['android.hardware.camera', 'android.hardware.camera.autofocus', 'android.hardware.camera.any'];
+  const declaration = (name, required) => ({ $: { 'android:name': name, 'android:required': required } });
+  const unrelated = declaration('android.hardware.usb.host', 'true');
+  const permissions = [{ $: { 'android:name': 'android.permission.CAMERA' } }];
+  const expectedPermissions = structuredClone(permissions);
+  const evaluate = (manifest) => config.mods.android.manifest({ ...config, modRequest: {}, modResults: { manifest } });
+  const expected = names.map((name) => ({ $: { 'android:name': name, 'android:required': 'false', 'tools:node': 'replace' } }));
+
+  const empty = (await evaluate({ $: {} })).modResults.manifest;
+  assert.deepEqual(empty['uses-feature'], expected);
+  assert.equal(empty['uses-permission'], undefined);
+
+  const existing = {
+    $: { 'xmlns:android': 'http://schemas.android.com/apk/res/android' },
+    'uses-feature': [declaration(names[0], 'true'), declaration(names[0], 'false'), declaration(names[1], 'true'), unrelated],
+    'uses-permission': permissions,
+  };
+  const result = (await evaluate(existing)).modResults.manifest;
+  assert.equal(result.$['xmlns:tools'], 'http://schemas.android.com/tools');
+  assert.deepEqual(result['uses-feature'], [unrelated, ...expected]);
+  assert.deepEqual(result['uses-permission'], expectedPermissions);
+  assert.deepEqual((await evaluate(result)).modResults.manifest['uses-feature'], [unrelated, ...expected]);
 });
 
 test('Android store push requires a readable Firebase file with the Mintea package and matching project', async (t) => {

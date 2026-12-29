@@ -5,6 +5,8 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useS
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
@@ -17,11 +19,11 @@ import {
   type GestureResponderEvent,
   type View as NativeView,
 } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useNavigation, useRoute } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { onlineManager, skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, onlineManager, skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountGroupKey,
   accountsQuery,
@@ -46,6 +48,7 @@ import {
   merchantsQuery,
   parseManualAccountAmount,
   profileQuery,
+  queryKeys,
   readActivitySearchSettings,
   resolveRange,
   reviewBulkMerchantSelection,
@@ -86,7 +89,9 @@ import { inlineEscape } from '../../lib/useInlineFocus';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
+import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
+import { searchControlFocus } from '../../lib/searchFieldStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
 import { compactPageRow, compactPageTitle, ErrorNotice, Loading, ModalHeader, Skeleton } from '../../components/ui';
 import { useWorkspaceActivitySearch } from '../../components/navigation/WorkspaceSearch';
@@ -136,8 +141,31 @@ type LinkedFilters = {
   resetFilters?: string;
   focusSearch?: string;
 };
-type AccountActivity = { id: string; close: () => void; back: () => void };
+type AccountActivity = { id: string; close: () => void; back: () => void; fromImport?: boolean };
 type Selection = { scope: ActivityScope; key: string; pages: TransactionPage[]; ids: Set<string> };
+type ResultFocusRequest = { key: string; scope: ActivityScope };
+type PagingControl = 'summary' | 'footer';
+type PagingJump = { id: string; attempts: number; retry?: ReturnType<typeof setTimeout>; release?: () => void };
+type ManualPaging = {
+  control: PagingControl;
+  scope: ActivityScope;
+  key: string;
+  pages: readonly TransactionPage[];
+  rows: number;
+  opener: HTMLElement | null;
+  jump?: PagingJump;
+};
+const pagingJumpAttempts = 10;
+const pagingJumpDelay = 100;
+
+function stopPagingFocus(request: ManualPaging | null) {
+  if (!request) return;
+  if (request.jump?.retry !== undefined) clearTimeout(request.jump.retry);
+  request.jump?.release?.();
+  request.jump = undefined;
+  request.opener = null;
+}
+
 type CategoryCheck = { kind: 'check'; action: 'categorize'; requestId: string; skipped: number; scope: ActivityScope };
 type Notice = { message: string; error?: boolean; refresh?: boolean; categoryCheck?: CategoryCheck; scope?: ActivityScope };
 type BulkRequest = CategoryCheck | { kind: 'apply'; operation: LedgerBulkOperation } | { kind: 'undo'; action: LedgerBulkOperation['action']; undoId: string };
@@ -319,6 +347,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const { key: routeKey } = useRoute();
   const consumeActivitySearch = useWorkspaceActivitySearch();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
+  const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const controls = useRef<ScrollView>(null);
@@ -327,10 +356,36 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const motionAllowed = useMotionAllowed();
   const { isWide, isCompact } = useBreakpoint();
   const { width, height, fontScale } = useWindowDimensions();
-  const [contentWidth, setContentWidth] = useState(0);
+  const workspaceView = useRef<NativeView>(null);
+  const ledgerView = useRef<NativeView>(null);
+  const ledgerList = useRef<Pick<SectionList, 'scrollToLocation' | 'getScrollResponder'>>(null);
+  const summaryPagingControl = useRef<NativeView>(null);
+  const footerPagingControl = useRef<NativeView>(null);
+  const firstAddedRow = useRef<NativeView>(null);
+  const manualPaging = useRef<ManualPaging | null>(null);
+  const [resultHeading, setResultHeading] = useState<Text | null>(null);
+  const [nativeResultFocus, setNativeResultFocus] = useState<ResultFocusRequest | null>(null);
+  const latestNativeResultFocus = useRef<ResultFocusRequest | null>(null);
+  const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
+  const [resultSize, setResultSize] = useState<{ key: string; date?: number; row?: number }>();
+  const webViewport = useWebVisualViewport(Platform.OS === 'web' && isCompact && focused);
+  // Mobile web can pan the layout viewport underneath the on-screen keyboard.
+  const webKeyboard = webViewport && webViewport.width >= width - 2 && webViewport.height < height - 24;
+  const [webKeyboardLayout, setWebKeyboardLayout] = useState<{ height: number; clippedTop: number }>();
+  useLayoutEffect(() => {
+    if (!webKeyboard) { setWebKeyboardLayout(undefined); return; }
+    const top = (workspaceView.current as unknown as HTMLElement | null)?.getBoundingClientRect().top ?? webViewport.top;
+    const offset = webViewport.top - top;
+    setWebKeyboardLayout({ height: Math.max(0, webViewport.height + offset), clippedTop: Math.max(0, offset) });
+  }, [webKeyboard, webViewport]);
+  const keyboardLayout = webKeyboard ? webKeyboardLayout : undefined;
+  const webHeight = keyboardLayout?.height;
+  const workspaceHeight = webHeight === undefined ? contentSize.height : Math.min(contentSize.height || webHeight, webHeight);
+  const clippedTop = Math.min(workspaceHeight, keyboardLayout?.clippedTop ?? 0);
+  const availableHeight = workspaceHeight - clippedTop;
   const [webTextScale, setWebTextScale] = useState(1);
   const textScale = Math.max(1, fontScale, webTextScale);
-  const activityWidth = contentWidth || (isWide ? 0 : width);
+  const activityWidth = contentSize.width || (isWide ? 0 : width);
   const layout = activityLayout(activityWidth, textScale);
   // Use horizontal room to keep the first transaction visible above the tab bar.
   const shortLandscape = !accountActivity && isCompact && width >= 600 && height <= 420 &&
@@ -376,6 +431,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const [offeredSearch, setOfferedSearch] = useState<{ text: string; scope: ActivityScope } | null>(null);
   const offeredSearchHeading = useRef<Text>(null);
   const searchField = useRef<TextInput>(null);
+  const [editingSearch, setEditingSearch] = useState(false);
+  const searchBox = useRef({ refinements: 0, toolbar: 0, inputEnd: 0 });
   const latestSearchInput = useRef('');
   const searchPending = searchInput.trim() !== search;
   const [savedSearchesVisible, setSavedSearchesVisible] = useState(false);
@@ -424,6 +481,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     sceneConnected.current = true;
     return () => {
       sceneConnected.current = false;
+      stopPagingFocus(manualPaging.current);
+      manualPaging.current = null;
       editUndoRead.current?.abort();
       cancelPickerHandoff(pendingPickerRevision.current);
     };
@@ -461,6 +520,34 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     latestSearchInput.current = text;
     setSearchInput(text);
     if (immediate) setSearch(text.trim());
+  }
+
+  function submitSearch(text: string) {
+    changeSearch(text, true);
+    if (isCompact && (webKeyboard || (Platform.OS !== 'web' && (cramped || Keyboard.isVisible())))) {
+      searchField.current?.blur();
+    }
+  }
+
+  function showResults() {
+    const input = latestSearchInput.current;
+    changeSearch(input, true);
+    revealFilters.current = false;
+    setShowFilters(false);
+    searchField.current?.blur();
+    if (Platform.OS === 'web') ledgerView.current?.focus();
+    else if (activityScope) {
+      const submittedSearch = input.trim();
+      // The text can still be debouncing. A changed search leaves the saved search.
+      const submittedFilters = {
+        ...filters,
+        search: submittedSearch || undefined,
+        savedActivitySearch: submittedSearch === search ? filters.savedActivitySearch : undefined,
+      };
+      const request = { key: hashKey([linkedKey, queryKeys.transactions(submittedFilters)]), scope: activityScope };
+      latestNativeResultFocus.current = request;
+      setNativeResultFocus(request);
+    }
   }
 
   function clearSearch() {
@@ -567,7 +654,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   // transactions. Removed accounts alone are not proof of an empty household.
   const canImport = !accountActivity && (Boolean(entryAccounts?.eligible.length) ||
     Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0)));
-  const addLabel = setup ? 'Add manual account' : 'Add transaction';
+  const addLabel = setup === 'hidden' ? 'Review accounts' : setup ? 'Add manual account' : 'Add transaction';
   const filteredAccount = accountActivity?.id ?? (state.accounts.length === 1 ? state.accounts[0] : undefined);
   const filteredAccountId = entryAccounts?.eligible.find(({ id }) => id === filteredAccount)?.id;
   const filteredAccountUnavailable = Boolean(filteredAccount && !filteredAccountId);
@@ -722,6 +809,10 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     if (entryBlocked || !entryAccessIsCurrent()) return;
     const fallback = () => heading.current;
     if (!activityScope || (accountActivity && !filteredAccountId)) return;
+    if (setup === 'hidden') {
+      router.navigate({ pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+      return;
+    }
     const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     if (setup) {
       const monitor = access?.monitor;
@@ -802,6 +893,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   };
 
   const query = transactionsQuery(client, filters);
+  const resultFocusKey = nativeResultFocus ? hashKey([linkedKey, query.queryKey]) : undefined;
   const activityQueryEnabled = accountActivityReady && !invalidLink && !linkPending && !waitsForCalendar;
   const page = useInfiniteQuery({
     ...query,
@@ -1599,10 +1691,127 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     void page.refetch({ cancelRefetch: false });
   }
 
-  function loadMoreTransactions() {
-    if (!offline && latestSearchInput.current.trim() === search && !overlappingSplits && page.hasNextPage && !page.isFetching) {
-      void page.fetchNextPage({ cancelRefetch: false });
+  const currentPaging = manualPaging.current && focused && activityScope && !offline && !overlappingSplits &&
+    manualPaging.current.key === selectionKey && sameActivityScope(manualPaging.current.scope, activityScope) &&
+    // An append must keep the loaded prefix. A replacement can change which row is new.
+    manualPaging.current.pages.every((loaded, index) => queryResult?.[index] === loaded) &&
+    activityAccessIsCurrent() && isCurrentSession()
+    ? manualPaging.current : null;
+  const finishedPaging = currentPaging && !page.isPlaceholderData && (page.isSuccess || page.isFetchNextPageError) &&
+    (queryResult?.length ?? 0) > currentPaging.pages.length ? currentPaging : null;
+  const pagingEnd = finishedPaging && !page.hasNextPage ? finishedPaging.control : null;
+  const firstAdded = finishedPaging?.opener ? transactions[finishedPaging.rows] : undefined;
+
+  function loadMoreTransactions(control?: PagingControl) {
+    if (offline || latestSearchInput.current.trim() !== search || overlappingSplits || !page.hasNextPage || page.isFetching) return;
+    if (control) {
+      if (!activityScope || !focused || !isCurrentSession() || !activityAccessIsCurrent()) return;
+      const target = control === 'summary' ? summaryPagingControl.current : footerPagingControl.current;
+      const node = target as unknown as HTMLElement | null;
+      const opener = Platform.OS === 'web' && typeof document !== 'undefined' && node === document.activeElement ? node : null;
+      stopPagingFocus(manualPaging.current);
+      manualPaging.current = {
+        control, scope: activityScope, key: selectionKey, pages: [...(queryResult ?? [])], rows: transactions.length, opener,
+      };
     }
+    void page.fetchNextPage({ cancelRefetch: false });
+  }
+
+  function pagingFocusOpener(request: ManualPaging) {
+    const opener = request.opener;
+    if (!opener || manualPaging.current !== request || !sceneConnected.current ||
+      !isCurrentSession() || !activityAccessIsCurrent() || latestSearchInput.current.trim() !== search ||
+      document.visibilityState !== 'visible') return null;
+    const active = document.activeElement;
+    return !active || active === opener || active === document.body || active === document.documentElement ? opener : null;
+  }
+
+  function approximatePagingLocation({ index, averageItemLength }: { index: number; averageItemLength: number }) {
+    if (!finishedPaging?.jump || !pagingFocusOpener(finishedPaging) || !Number.isFinite(averageItemLength) || averageItemLength <= 0) return;
+    ledgerList.current?.getScrollResponder()?.scrollTo({ y: index * averageItemLength, animated: false });
+  }
+
+  useLayoutEffect(() => {
+    if (!currentPaging || !sceneConnected.current || !activityAccessIsCurrent() || !isCurrentSession()) {
+      stopPagingFocus(manualPaging.current);
+      manualPaging.current = null;
+      return;
+    }
+    if (!finishedPaging) return;
+    const request = finishedPaging;
+    function finish() {
+      stopPagingFocus(request);
+      if (!pagingEnd && manualPaging.current === request) manualPaging.current = null;
+    }
+    if (!pagingFocusOpener(request)) { finish(); return; }
+    if (request.jump && request.jump.id !== firstAdded?.id) { finish(); return; }
+    if (request.jump?.retry !== undefined) return;
+
+    const sectionIndex = firstAdded ? sections.findIndex(({ key }) => key === firstAdded.date) : -1;
+    const itemIndex = sections[sectionIndex]?.data.findIndex(({ id }) => id === firstAdded?.id) ?? -1;
+    const jump: PagingJump | undefined = firstAdded && sectionIndex >= 0 && itemIndex >= 0
+      ? request.jump ?? { id: firstAdded.id, attempts: 0 } : undefined;
+    request.jump = jump;
+    function focusNewRow() {
+      const opener = pagingFocusOpener(request);
+      if (!opener) { finish(); return; }
+      const row = firstAddedRow.current as unknown as HTMLElement | null;
+      const action = row?.querySelector('button, [role="button"], [role="checkbox"]');
+      if (action && focusReturnedControl({ opener: action, fallback: () => null, replaceFocus: opener }, document) === 'focused') {
+        finish();
+        return;
+      }
+      const list = ledgerList.current;
+      // A section can be outside the mounted window. After an estimated jump,
+      // give the virtualized list time to measure and mount the target row.
+      if (list && jump && jump.attempts < pagingJumpAttempts) {
+        if (!jump.release) {
+          // A footer can unmount during the scroll. Watch for a later reader
+          // interaction even when focus is temporarily on the document body.
+          const cancel = () => stopPagingFocus(request);
+          const events = ['focusin', 'pointerdown', 'wheel', 'keydown', 'visibilitychange'] as const;
+          for (const event of events) document.addEventListener(event, cancel, true);
+          jump.release = () => { for (const event of events) document.removeEventListener(event, cancel, true); };
+        }
+        jump.attempts++;
+        jump.retry = setTimeout(() => {
+          jump.retry = undefined;
+          focusNewRow();
+        }, pagingJumpDelay);
+        list.scrollToLocation({ sectionIndex, itemIndex, viewPosition: 0.35, animated: false });
+        return;
+      }
+      finish();
+      if (!pagingEnd && document.activeElement === opener) return;
+      const continuation = request.control === 'summary' ? summaryPagingControl.current : footerPagingControl.current;
+      focusReturnedControl({ opener: continuation, fallback: () => ledgerView.current, replaceFocus: opener }, document);
+    }
+    focusNewRow();
+  });
+
+  function pagingControl(control: PagingControl) {
+    const atEnd = pagingEnd === control;
+    const loading = page.isFetchingNextPage;
+    const retry = page.isFetchNextPageError;
+    const label = atEnd ? 'All transactions loaded' : retry ? 'Retry loading more transactions'
+      : control === 'summary' ? 'Load more matching transactions' : 'Load more transactions';
+    return (
+      <Pressable ref={control === 'summary' ? summaryPagingControl : footerPagingControl}
+        accessibilityRole={atEnd ? 'text' : 'button'} accessibilityLabel={label}
+        accessibilityState={{ busy: loading }} aria-busy={loading}
+        tabIndex={Platform.OS === 'web' && atEnd ? -1 : undefined}
+        onBlur={Platform.OS === 'web' ? (event) => {
+          const next = (event as unknown as FocusEvent).relatedTarget;
+          const request = manualPaging.current;
+          if (request?.control === control && next && next !== document.body && next !== document.documentElement) stopPagingFocus(request);
+        } : undefined}
+        onPress={atEnd ? undefined : () => loadMoreTransactions(control)}
+        className={`min-h-11 justify-center rounded-lg px-2 ${atEnd ? '' : 'hover:bg-mint-100 dark:hover:bg-mint-900'} ${FOCUS}`}>
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-xs font-semibold text-mint-800 dark:text-mint-200">
+          {atEnd ? label : loading ? 'Loading more…' : retry ? 'Retry load' : control === 'summary' ? 'Load more' : label}
+        </Text>
+      </Pressable>
+    );
   }
 
   const ledgerColumns = layout.showColumns && !scopeHidden;
@@ -1678,9 +1887,77 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     onChange: (direction: Direction) => setState((value) => ({ ...value, direction })),
   };
 
+  // Account access can change in place. Keep all hooks above the loading and denial states.
+  // Keep a complete first entry below its date while the independent controls scroll.
+  const firstSection = sections[0];
+  const firstRow = firstSection?.data[0];
+  const resultSizeKey = JSON.stringify([workspace, firstSection?.key, firstRow?.id, activityWidth, textScale]);
+  const measuredResult = resultSize?.key === resultSizeKey ? resultSize : undefined;
+  const resultHeight = (measuredResult?.date ?? 20 + 20 * textScale) + (measuredResult?.row ?? 28 + 44 * textScale);
+  const controlHeight = Math.max(Platform.OS === 'android' ? 48 : 44, 24 + 22 * textScale);
+  const compactHeight = isCompact && availableHeight > 0;
+  const cramped = compactHeight && availableHeight < controlHeight + resultHeight;
+  const controlsFloor = Math.min(controlHeight, availableHeight / 2);
+  const controlsBudget = Math.max(controlsFloor, availableHeight - resultHeight);
+  const controlsHeight = compactHeight ? clippedTop + Math.min(availableHeight * 0.78, controlsBudget) : '78%';
+  const filterHeight = Math.max(64, Math.min(126, (compactHeight ? availableHeight : height) * 0.22));
+
+  function measureResult(part: 'date' | 'row', height: number) {
+    const size = Math.ceil(height);
+    if (size <= 0) return;
+    setResultSize((current) => {
+      if (current?.key !== resultSizeKey) return { key: resultSizeKey, [part]: size };
+      return current[part] === size ? current : { ...current, [part]: size };
+    });
+  }
+
+  useLayoutEffect(() => {
+    if (!accountActivityReady || !focused || !editingSearch || showFilters || typeof controlsHeight !== 'number') return;
+    const { refinements, toolbar, inputEnd } = searchBox.current;
+    const bottom = refinements + toolbar + inputEnd;
+    if (inputEnd && bottom > controlsHeight) controls.current?.scrollTo({ y: bottom - controlsHeight, animated: false });
+  }, [accountActivityReady, controlsHeight, editingSearch, focused, showFilters]);
+
+  useLayoutEffect(() => {
+    const request = nativeResultFocus;
+    if (!request || latestNativeResultFocus.current !== request) return;
+    const finish = () => {
+      if (latestNativeResultFocus.current !== request) return;
+      latestNativeResultFocus.current = null;
+      setNativeResultFocus(null);
+    };
+    const accessIsCurrent = () => {
+      const scope = currentActivityScope.current;
+      return sceneConnected.current && scope !== null && sameActivityScope(request.scope, scope) &&
+        isCurrentSession() && activityAccessIsCurrent();
+    };
+    if (!activityQueryEnabled || !focused || showFilters || request.key !== resultFocusKey ||
+        searchInput.trim() !== search || !accessIsCurrent()) {
+      finish();
+      return;
+    }
+    // The current section can unmount while a submitted search loads. Use
+    // the heading from the committed rows or the settled empty result.
+    if (updatingLedger || page.isPlaceholderData) return;
+    if (!queryResult || (!firstSection && (offline || page.isError))) {
+      finish();
+      return;
+    }
+    if (!resultHeading) return;
+    const frame = requestAnimationFrame(() => {
+      if (latestNativeResultFocus.current === request && latestSearchInput.current.trim() === search && accessIsCurrent()) {
+        AccessibilityInfo.sendAccessibilityEvent(resultHeading, 'focus');
+      }
+      finish();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [access?.revision, access?.status, activityQueryEnabled, firstSection, focused, isCurrentSession, nativeResultFocus,
+    offline, page.isError, page.isPlaceholderData, queryResult, resultFocusKey, resultHeading, search, searchInput,
+    sessionScope, showFilters, updatingLedger, workspace]);
+
   const accountHeader = accountActivity ? <ModalHeader title="Account activity" titleRef={heading}
-    subtitle={accountActivityLabel} backLabel={accountActivityReady ? 'Back to account' : undefined}
-    onClose={accountActivityReady ? accountActivity.back : accountActivity.close} /> : null;
+    subtitle={accountActivityLabel} backLabel={accountActivity.fromImport ? 'Back to import' : accountActivityReady ? 'Back to account' : undefined}
+    onClose={accountActivityReady || accountActivity.fromImport ? accountActivity.back : accountActivity.close} /> : null;
   if (accountActivity && !accountActivityReady) {
     const retry = () => { void Promise.all([accounts.refetch(), profile.refetch()]); };
     return (
@@ -1739,9 +2016,9 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
       className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${compactEntryActions || phoneToolbar
         ? 'flex-1 px-2 py-1' : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'} ${phoneMinimumTarget} ${compactTarget}`}>
       {!layout.compactRows || ((compactEntryActions || phoneToolbar) && !layout.shortPhoneActions) ? (
-        <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
+        <Ionicons name={setup === 'hidden' ? 'eye-outline' : 'add'} size={18} color="#fff" accessible={false} aria-hidden />
       ) : null}
-      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{compactEntryActions && (layout.shortPhoneActions || selectionMode)
+      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{setup === 'hidden' ? addLabel : compactEntryActions && (layout.shortPhoneActions || selectionMode)
         ? setup ? 'Add account' : 'Add' : isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
     </Pressable>
   ) : null;
@@ -1774,7 +2051,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
 
   const header = (
       <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
-        style={{ maxHeight: '78%', flexGrow: 0 }} alwaysBounceVertical={false}>
+        style={{ maxHeight: controlsHeight, flexGrow: 0 }} alwaysBounceVertical={false}>
         <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 ${shortLandscape ? 'py-2' : 'pt-4 pb-2'} ${compactEntryActions ? 'web:!px-[16px] web:!gap-[6px]' : ''}` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
           {!accountActivity ? (
             <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? compactHeading : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
@@ -1925,13 +2202,16 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             </View>
           </View>
         ) : null}
-        <View testID="transaction-refinements" className={`gap-2 px-4 pb-2 ${compactEntryActions ? 'web:!px-[16px] web:!gap-[6px]' : ''} ${shortLandscape
+        <View testID="transaction-refinements" onLayout={({ nativeEvent }) => { searchBox.current.refinements = nativeEvent.layout.y; }}
+          className={`gap-2 px-4 pb-2 ${compactEntryActions ? 'web:!px-[16px] web:!gap-[6px]' : ''} ${shortLandscape
           ? 'flex-row flex-wrap items-center' : layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
           {scopes}
           <View testID="transaction-search-toolbar"
+            onLayout={({ nativeEvent }) => { searchBox.current.toolbar = nativeEvent.layout.y; }}
             className={`min-w-0 gap-2 ${stackSearchControls ? '' : phoneToolbar ? 'flex-row items-stretch' : 'flex-row items-center'} ${shortLandscape
               ? 'max-w-full basis-[260px] grow shrink web:basis-[min(100%,16.25rem)]' : layout.inlineScopes ? 'flex-1' : ''}`}>
-            <View className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 focus-within:border-mint-500 dark:border-ink-800 dark:bg-ink-900 ${stackSearchControls ? '' : 'flex-1'} ${compactEntryActions ? 'web:!min-h-[44px] web:!px-[8px] web:!gap-[6px]' : ''}`}>
+            <View testID="transaction-search-field" onLayout={({ nativeEvent: { layout } }) => { searchBox.current.inputEnd = layout.y + layout.height; }}
+              className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-field-outline bg-white px-2.5 dark:bg-ink-900 ${stackSearchControls ? '' : 'flex-1'} ${compactEntryActions ? 'web:!min-h-[44px] web:!px-[8px] web:!gap-[6px]' : ''}`}>
               <Ionicons aria-hidden name="search-outline" size={18} color={colors.textMuted} accessible={false} />
               <TextInput
                 ref={searchField}
@@ -1940,7 +2220,9 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 {...(searchInput ? inlineEscape(clearSearch) : {})}
                 value={searchInput}
                 onChangeText={changeSearch}
-                onSubmitEditing={({ nativeEvent }) => changeSearch(nativeEvent.text, true)}
+                onFocus={() => { setEditingSearch(true); setNativeResultFocus(null); }}
+                onBlur={() => setEditingSearch(false)}
+                onSubmitEditing={({ nativeEvent }) => submitSearch(nativeEvent.text)}
                 returnKeyType="search"
                 submitBehavior="submit"
                 blurOnSubmit={false}
@@ -1949,7 +2231,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"
-                className={`min-h-11 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
+                className={`min-h-11 min-w-0 flex-1 rounded-lg px-1 py-1 text-base text-ink-900 dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${searchControlFocus} ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
               />
               {searchInput ? (
                 <Pressable
@@ -1957,7 +2239,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   accessibilityRole="button"
                   accessibilityLabel="Clear transaction search"
                   {...keepSearchFocus}
-                  className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${phoneMinimumTarget} ${compactEntryActions ? 'web:!h-[44px] web:!w-[44px]' : ''} ${FOCUS}`}
+                  className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${phoneMinimumTarget} ${compactEntryActions ? 'web:!h-[44px] web:!w-[44px]' : ''} ${searchControlFocus}`}
                 >
                   <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} aria-hidden />
                 </Pressable>
@@ -2017,8 +2299,16 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           </View>
         ) : null}
 
+        {/* Keep the button in the web tab order after the search field loses focus. */}
+        {cramped && !showFilters && (Platform.OS === 'web' || editingSearch || searchInput) ? (
+          <View className="mx-4 mb-2 self-start">
+            <BulkButton label="Show results" disabled={false} onPress={showResults} {...keepSearchFocus} />
+          </View>
+        ) : null}
+
         {state.scope === 'review' && !selectionMode && !invalidLink ? (
-          <Pressable accessibilityRole="link" onPress={(event) => openModal('/review', event.currentTarget, () => heading.current)}
+          <Pressable accessibilityRole="button" accessibilityLabel="Open Weekly review"
+            onPress={(event) => openModal('/review', event.currentTarget, () => heading.current)}
             className={`mx-4 mb-1 min-h-11 self-start justify-center rounded-lg px-2 ${FOCUS}`}>
             <Text className="text-sm font-medium text-mint-800 dark:text-mint-200">Open Weekly review</Text>
           </Pressable>
@@ -2028,11 +2318,15 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             onLayout={({ nativeEvent }) => {
               if (!revealFilters.current) return;
               revealFilters.current = false;
-              // Keep the toggle above the newly opened filter choices.
-              controls.current?.scrollTo({ y: Math.max(0, nativeEvent.layout.y - 56), animated: motionAllowed });
+              // Show results sits below the panel's border and padding.
+              const panelActionHeight = controlHeight + 9;
+              const roomAboveAction = typeof controlsHeight === 'number' ? controlsHeight - clippedTop - panelActionHeight : 56;
+              const inset = clippedTop + Math.min(56, Math.max(0, roomAboveAction));
+              controls.current?.scrollTo({ y: Math.max(0, nativeEvent.layout.y - inset), animated: motionAllowed });
             }}
-            style={{ maxHeight: Math.max(64, Math.min(126, height * 0.22)) }}
+            style={{ maxHeight: filterHeight }}
             contentContainerClassName="flex-row flex-wrap items-center gap-1.5 p-2" nestedScrollEnabled>
+            {isCompact ? <BulkButton label="Show results" disabled={false} onPress={showResults} {...keepSearchFocus} /> : null}
             {narrowed ? <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} /> : null}
             {filterChips}
           </ScrollView>
@@ -2178,16 +2472,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 </Text>
               </Text>
             ))}
-            {resultsIncomplete ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={page.isFetchNextPageError
-                ? 'Retry loading more transactions' : 'Load more matching transactions'}
-                accessibilityState={{ disabled: page.isFetching }} disabled={page.isFetching} onPress={loadMoreTransactions}
-                className={`min-h-11 justify-center rounded-lg px-2 hover:bg-mint-100 disabled:opacity-60 dark:hover:bg-mint-900 ${FOCUS}`}>
-                <Text className="text-xs font-semibold text-mint-800 dark:text-mint-200">
-                  {page.isFetchingNextPage ? 'Loading more…' : page.isFetchNextPageError ? 'Retry load' : 'Load more'}
-                </Text>
-              </Pressable>
-            ) : null}
+            {resultsIncomplete || pagingEnd === 'summary' ? pagingControl('summary') : null}
           </View>
         ) : keepSummarySpace ? (
           <View testID="transaction-summary-pending" style={{ minHeight: summaryHeight }} className="mx-4 mb-2 justify-center px-2.5">
@@ -2205,13 +2490,18 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   return (
     <SafeAreaView edges={accountActivity ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       {accountHeader}
-      <View className="w-full max-w-[1272px] flex-1 self-center"
-        onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' && isCompact ? 'padding' : undefined}
+        className="min-h-0 flex-1">
+      <View ref={workspaceView} testID="activity-workspace" className="w-full max-w-[1272px] min-h-0 flex-1 self-center"
+        style={webHeight === undefined ? undefined : { maxHeight: webHeight }}
+        onLayout={({ nativeEvent: { layout } }) => setContentSize({ width: layout.width, height: layout.height })}>
         {Platform.OS === 'web' ? <View testID="activity-text-scale" pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
           onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} /> : null}
         {/* Keep the ledger scrollable even with a long confirmation or enlarged text. */}
         {header}
-        <View testID="transaction-ledger" accessibilityState={{ busy: updatingLedger }} aria-busy={updatingLedger}
+        <View ref={ledgerView} testID="transaction-ledger" role={Platform.OS === 'web' ? 'region' : undefined}
+          aria-label="Transaction results" tabIndex={Platform.OS === 'web' ? -1 : undefined}
+          accessibilityState={{ busy: updatingLedger }} aria-busy={updatingLedger}
           className={`min-h-0 flex-1 overflow-hidden ${isWide && !filteredEmpty ? 'mx-4 mb-3' : ''}`}>
           {ledgerColumns && (transactions.length > 0 || loadingLedger) ? (
             <View className={`flex-row items-center gap-2.5 rounded-t-2xl border bg-white px-4 py-2.5 dark:bg-ink-900 ${wideLedgerBorder}`}>
@@ -2238,6 +2528,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             </View>
           ) : queryResult ? (
             <SectionList
+              ref={Platform.OS === 'web' ? (list) => { ledgerList.current = list; } : undefined}
               key={JSON.stringify([workspace, query.queryKey])}
               sections={searchPending ? [] : sections}
               extraData={activeSelection}
@@ -2247,19 +2538,23 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 <RefreshControl refreshing={page.isRefetching} onRefresh={refreshTransactions}
                   tintColor={colors.accent} colors={[colors.accent]} />
               ) : undefined}
-              stickySectionHeadersEnabled
+              // A pinned date must leave room for the complete focused purchase.
+              stickySectionHeadersEnabled={!cramped}
               style={{ flex: 1, minHeight: 0 }}
               contentContainerStyle={{ paddingHorizontal: isCompact ? 16 : 0, paddingBottom: 32 }}
               onEndReached={() => {
                 if (!page.isFetchNextPageError) loadMoreTransactions();
               }}
               onEndReachedThreshold={0.4}
+              onScrollToIndexFailed={Platform.OS === 'web' ? approximatePagingLocation : undefined}
               renderSectionHeader={({ section }) => (
-                <View className={`flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${isCompact
+                <View onLayout={isCompact && section.key === firstSection?.key ? ({ nativeEvent }) => measureResult('date', nativeEvent.layout.height) : undefined}
+                  className={`flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${isCompact
                   ? 'border-x border-transparent bg-ink-50 px-3 pb-2 pt-3 dark:bg-ink-950 sm:px-4'
                   : `border-x border-b bg-ink-100 px-4 py-2 dark:bg-ink-950 ${wideLedgerBorder} ${
                     !ledgerColumns && section.key === sections[0]?.key ? 'rounded-t-2xl border-t' : ''}`}`}>
-                  <Text accessibilityRole="header" aria-level={2} className={`min-w-0 max-w-full font-semibold text-ink-800 dark:text-ink-200 ${isCompact ? 'text-sm' : 'text-xs'}`}>
+                  <Text ref={Platform.OS !== 'web' && section.key === firstSection?.key ? setResultHeading : undefined}
+                    accessibilityRole="header" aria-level={2} className={`min-w-0 max-w-full font-semibold text-ink-800 dark:text-ink-200 ${isCompact ? 'text-sm' : 'text-xs'}`}>
                     {section.title}
                   </Text>
                   {section.totals.length ? (
@@ -2278,7 +2573,9 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 </View>
               )}
               renderItem={({ item, index, section }) => (
-                <View className={isCompact
+                <View ref={item.id === firstAdded?.id ? firstAddedRow : undefined}
+                  onLayout={isCompact && item.id === firstRow?.id ? ({ nativeEvent }) => measureResult('row', nativeEvent.layout.height) : undefined}
+                  className={isCompact
                   ? `overflow-hidden border-x border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${index === 0 ? 'rounded-t-2xl' : ''} ${section?.data.at(-1)?.id === item.id ? 'rounded-b-2xl border-b' : ''}`
                   : `border-x border-b bg-white dark:bg-ink-900 ${wideLedgerBorder} ${
                     section && section.key === sections.at(-1)?.key && section.data.at(-1)?.id === item.id ? 'overflow-hidden rounded-b-2xl' : ''}`}>
@@ -2312,7 +2609,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                     <Ionicons aria-hidden accessible={false} name={state.scope === 'assigned' ? 'person-circle-outline'
                       : state.scope === 'review' ? 'checkmark-done' : state.scope === 'hidden' ? 'eye-off-outline' : 'receipt-outline'} size={21} color={colors.accent} />
                   </View>}
-                  <Text accessibilityRole="header" aria-level={2} className="max-w-full text-center text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                  <Text ref={Platform.OS === 'web' ? undefined : setResultHeading} accessibilityRole="header" aria-level={2} className="max-w-full text-center text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                     {narrowed || search ? 'No matching transactions'
                       : state.scope === 'assigned' ? 'No reviews assigned to you'
                       : state.scope === 'review' ? 'Nothing to review'
@@ -2356,19 +2653,19 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   ) : null}
                 </View>
               ) : null}
-              ListFooterComponent={offline || overlappingSplits || searchPending ? null : page.isFetchNextPageError ? (
-                <ErrorNotice message="Could not load more transactions." onRetry={loadMoreTransactions} />
-              ) : page.isFetchingNextPage ? (
+              ListFooterComponent={offline || overlappingSplits || searchPending ? null : page.isFetchingNextPage && !currentPaging ? (
                 <View className="py-5"><ActivityIndicator color={colors.accent} /></View>
-              ) : page.hasNextPage ? (
+              ) : resultsIncomplete || pagingEnd === 'footer' ? (
                 <View className="items-center py-3">
-                  <BulkButton label="Load more transactions" disabled={page.isFetching} onPress={loadMoreTransactions} />
+                  {page.isFetchNextPageError ? <ErrorNotice message="Could not load more transactions." /> : null}
+                  {pagingControl('footer')}
                 </View>
               ) : null}
             />
           ) : null}
         </View>
       </View>
+      </KeyboardAvoidingView>
 
       {!accountActivity && householdId && session ? <ActivitySavedSearches
         key={`${session.user.id}:${householdId}`} client={client} userId={session.user.id} householdId={householdId}

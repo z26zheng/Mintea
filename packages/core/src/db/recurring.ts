@@ -199,7 +199,7 @@ async function fetchCandidateRows(
   for (;;) {
     let query = client
       .from('transactions')
-      .select('id,date,account_id,merchant_id,category_id,description,original_description,amount_cents,currency,is_hidden,is_pending,deleted_at,parent_id,has_splits,transfer_pair_id,updated_at')
+      .select('id,date,account_id,merchant_id,category_id,description,original_description,amount_cents,currency,is_hidden,is_pending,deleted_at,parent_id,has_splits,transfer_pair_id,updated_at,plaid_category')
       .eq('household_id', householdId)
       .gte('date', start)
       .lte('date', today)
@@ -515,6 +515,36 @@ export async function saveBillPlan(
   if (error) throw new Error('Could not save the bill. Refresh and try again.');
 }
 
+export async function checkReviewedFinalBillChargeRequest(
+  client: MinteaClient, scope: PlanScope, requestId: string, signal?: RequestSignal,
+): Promise<'saved' | 'missing' | 'deleted'> {
+  const unavailable = 'Could not verify the final charge. Check your Bills workspace.';
+  if (signal?.aborted) throw new Error(unavailable);
+  const request = client.rpc('check_reviewed_final_bill_charge_request', {
+    p_household_id: scope.householdId, p_request_id: requestId,
+  });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (signal?.aborted || error || (data !== 'saved' && data !== 'missing' && data !== 'deleted')) {
+    throw new Error(unavailable);
+  }
+  return data;
+}
+
+export async function readReviewedFinalBillCharge(
+  client: MinteaClient, scope: PlanScope, reviewed: FinalBillReview, signal?: RequestSignal,
+): Promise<string | null> {
+  const unavailable = 'Could not check the final charge. Refresh Bills and try again.';
+  if (signal?.aborted) throw new Error(unavailable);
+  const request = client.rpc('read_reviewed_final_bill_charge', {
+    p_household_id: scope.householdId, p_subscription_id: reviewed.billId,
+    p_plan_revision: reviewed.revision, p_cancellation_date: reviewed.cancellationDate,
+  });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (signal?.aborted) throw new Error(unavailable);
+  if (error) throw Object.assign(new Error(unavailable), { code: error.code });
+  return data;
+}
+
 export async function saveReviewedFinalBillCharge(
   client: MinteaClient, scope: PlanScope, reviewed: FinalBillReview, input: BillPlanInput, requestId: string, signal?: RequestSignal,
 ): Promise<void> {
@@ -531,7 +561,11 @@ export async function saveReviewedFinalBillCharge(
   });
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error?.code === '40001') throw new Error('The cancellation or final charge changed. Check the latest schedule.');
-  if (error?.code === '23505') throw new Error('A matching bill already exists. Check the saved schedules in Manage.');
+  if (error?.code === '23505') {
+    const code = error.message === 'A final charge already exists for this cancellation. Find it in Manage.'
+      ? 'final-charge-conflict' : error.code;
+    throw Object.assign(new Error('A matching bill already exists. Check the saved schedules in Manage.'), { code });
+  }
   if (error || data !== requestId) throw new Error('Could not confirm the final charge. Check the latest schedule before trying again.');
 }
 

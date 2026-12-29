@@ -726,7 +726,12 @@ test('weekly reminders start once per household-local ISO week and preserve priv
     });
     assert.equal(await refresh(alice), 0);
     assert.equal((await delivery(aliceNotice.id)).status, 'suppressed');
-    assert.equal(await refresh(alice, ", now() + interval '8 days'"), 1);
+    // Eight days from Sunday morning can still be before Monday's opening.
+    // Use the start of the next window in this household's reporting zone.
+    const nextOpening = `, (select (n.weekly_review_week + 7 + time '09:00') at time zone h.timezone
+      from public.notifications n join public.households h on h.id = n.household_id
+      where n.id = '${aliceNotice.id}')`;
+    assert.equal(await refresh(alice, nextOpening), 1);
     const next = await notice(alice);
     assert.notEqual(next.id, aliceNotice.id);
     assert.notEqual((await delivery(next.id)).idempotency_key, (await delivery(aliceNotice.id)).idempotency_key);

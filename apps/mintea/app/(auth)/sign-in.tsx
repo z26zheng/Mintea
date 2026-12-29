@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, Platform, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { AccessibilityInfo, BackHandler, Platform, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Redirect, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AuthActionError, useAuth } from '../../lib/auth';
 import { PendingVerification } from '../../components/auth/VerificationExit';
 import type { SocialProvider } from '../../lib/nativeAuth';
 import { homeShortcutInbox, homeShortcutSignInTitle } from '../../lib/homeShortcuts';
+import { readRegistrationAvailability } from '../../lib/registrationAvailability';
 import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
 import { clearWebSignInRecovery } from '../../lib/webSignInRecovery';
 import {
@@ -33,6 +34,9 @@ import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
 
 type Action = 'password' | SocialProvider | 'resend';
+const unknownRegistration = { available: null as boolean | null, checking: false, recheck: null as 'paused' | 'unknown' | null };
+const stillPaused = 'New signups are still paused.';
+const signupUnverified = 'Couldn’t confirm that signup has reopened. Try again.';
 
 export default function SignIn() {
   const {
@@ -41,6 +45,7 @@ export default function SignIn() {
     resumedInvite, resumeInvite, familySwitch, authTask, setPasswordResetDraft, cancelWebSignIn,
   } = useAuth();
   const router = useRouter();
+  const focused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const layoutHeight = useUnobscuredWindowHeight(width, height);
   const params = useLocalSearchParams<{
@@ -75,7 +80,9 @@ export default function SignIn() {
   const emailInput = useRef<TextInput>(null);
   const passwordInput = useRef<TextInput>(null);
   const focusAfterPasswordCancel = useRef(false);
-  const activeAction = useRef<{ kind: Action; cancellation?: AbortController | undefined } | null>(null);
+  const googleButton = useRef<View>(null);
+  const focusAfterGoogleCancel = useRef(false);
+  const activeAction = useRef<{ kind: Action; cancellation: AbortController } | null>(null);
   const previousScope = useRef(sessionScope);
   const webPasswordForm = useRef({});
   const cancelWebSignInRef = useRef(cancelWebSignIn);
@@ -90,6 +97,8 @@ export default function SignIn() {
   const [busy, setBusy] = useState<Action | null>(null);
   const [confirmation, setConfirmation] = useState<{ email: string; requested: boolean } | null>(null);
   const [requestingConfirmation, setRequestingConfirmation] = useState(false);
+  const [registration, setRegistration] = useState(unknownRegistration);
+  const registrationRequest = useRef<AbortController | null>(null);
   const cooldown = useEmailCooldown();
   const clearCooldown = cooldown.clear;
 
@@ -99,6 +108,41 @@ export default function SignIn() {
     setPasswordTouched(false);
   }, []);
 
+  const cancelRegistrationCheck = useCallback(() => {
+    registrationRequest.current?.abort();
+    registrationRequest.current = null;
+  }, []);
+
+  const checkRegistration = useCallback(async (rechecked = false) => {
+    cancelRegistrationCheck();
+    const controller = new AbortController();
+    registrationRequest.current = controller;
+    setRegistration((previous) => ({ ...previous, checking: true }));
+    const available = await readRegistrationAvailability(controller);
+    if (registrationRequest.current !== controller) return null;
+    registrationRequest.current = null;
+    const recheck = !rechecked || available === true ? null : available === false ? 'paused' : 'unknown';
+    setRegistration({ available, checking: false, recheck });
+    if (Platform.OS === 'ios' && recheck) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(recheck === 'paused' ? stillPaused : signupUnverified, { queue: true });
+    }
+    return available;
+  }, [cancelRegistrationCheck]);
+
+  const canCheckRegistration = focused && isSignUp && !signedIn && !isLoading && mfaStatus !== 'checking' &&
+    !isRecoveringPassword && !confirmation && !requestingConfirmation;
+  const showPausedRegistration = canCheckRegistration && !busy &&
+    (registration.available === false || registration.recheck === 'unknown');
+  useEffect(() => {
+    setRegistration(unknownRegistration);
+    if (!canCheckRegistration) return;
+    void checkRegistration();
+    return cancelRegistrationCheck;
+  }, [canCheckRegistration, cancelRegistrationCheck, checkRegistration, sessionScope]);
+  useEffect(() => {
+    if (showPausedRegistration) clearPassword();
+  }, [clearPassword, showPausedRegistration]);
+
   const finish = useCallback((action: NonNullable<typeof activeAction.current>) => {
     if (activeAction.current !== action) return;
     activeAction.current = null;
@@ -107,7 +151,7 @@ export default function SignIn() {
 
   const abortActiveAction = useCallback(() => {
     const action = activeAction.current;
-    if (!action?.cancellation) return;
+    if (!action) return;
     finish(action);
     action.cancellation.abort();
   }, [finish]);
@@ -127,15 +171,24 @@ export default function SignIn() {
 
   useClearOnLeave(() => {
     clearPassword();
-    abortActiveAction();
+    cancelRegistrationCheck();
+    setRegistration(unknownRegistration);
+    focusAfterGoogleCancel.current = false;
+    const action = activeAction.current;
+    if (Platform.OS === 'web' && action?.kind === 'google') {
+      // Page hide also occurs when Google opens. Stop pending work, but keep
+      // a published return until route blur or a restored sign-in page cancels it.
+      action.cancellation.abort();
+    } else {
+      abortActiveAction();
+    }
   });
 
   const cancelGoogle = useCallback(() => {
     if (activeAction.current?.kind !== 'google') return;
+    abortActiveAction();
     cancelWebSignInRef.current();
-    activeAction.current = null;
-    setBusy(null);
-  }, []);
+  }, [abortActiveAction]);
   useFocusEffect(useCallback(() => {
     if (Platform.OS === 'web') return cancelGoogle;
   }, [cancelGoogle]));
@@ -164,12 +217,13 @@ export default function SignIn() {
 
   useLayoutEffect(() => {
     webPasswordForm.current = {};
+    focusAfterGoogleCancel.current = false;
     if (previousScope.current !== sessionScope || signedIn || statusKey) setEmail('');
     previousScope.current = sessionScope;
     // A successful password sign-in can publish its session before it finishes
     // claiming a web destination. Keep that action until it settles.
     if (!signedIn) {
-      activeAction.current?.cancellation?.abort();
+      activeAction.current?.cancellation.abort();
       activeAction.current = null;
       setBusy(null);
       clearCooldown();
@@ -204,6 +258,12 @@ export default function SignIn() {
     };
   }, [busy]);
 
+  useLayoutEffect(() => {
+    if (busy || !focusAfterGoogleCancel.current) return;
+    focusAfterGoogleCancel.current = false;
+    googleButton.current?.focus();
+  }, [busy]);
+
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     clearWebSignInRecovery();
@@ -217,7 +277,7 @@ export default function SignIn() {
     ? activeAction.current : null;
 
   function cancelNativeProvider() {
-    if (!nativeProvider?.cancellation || activeAction.current !== nativeProvider) return false;
+    if (!nativeProvider || activeAction.current !== nativeProvider) return false;
     abortActiveAction();
     return true;
   }
@@ -253,13 +313,15 @@ export default function SignIn() {
 
   const emailError = emailTouched ? validateAuthEmail(email) : undefined;
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
-  const failedSwitch = Platform.OS !== 'web' && statusKey === 'switch-account' && authReturn?.flow === 'oauth' &&
-    authReturn.outcome === 'failed' && authReturn.retryAccountSwitch && !authReturn.invite && !resumedInvite &&
-    !familySwitch && params.resume !== 'family';
-  const nativeHome = !invite && !reviewFamily && (!linkError || shortcut || failedSwitch) ? {
+  const failedNativeOAuth = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.outcome === 'failed' &&
+    !authReturn.invite && !resumedInvite && !familySwitch && params.resume !== 'family';
+  const canLeaveFailedOAuth = failedNativeOAuth && (authReturn.retryAccountSwitch
+    ? statusKey === 'switch-account'
+    : (!statusKey || statusKey === 'signed-out') && !params.resume && !params.invite && !params['#']);
+  const nativeHome = !invite && !reviewFamily && (!linkError || shortcut || canLeaveFailedOAuth) ? {
     disabled: Boolean(busy),
     onPress: () => {
-      if (failedSwitch && linkError) clearLinkError();
+      if (canLeaveFailedOAuth && linkError) clearLinkError();
       // Welcome would reopen sign-in for a pending destination.
       authTask.abandon();
       if (shortcut) homeShortcutInbox.abandon(shortcut.id);
@@ -268,10 +330,14 @@ export default function SignIn() {
 
   function start(kind: Action) {
     if (activeAction.current) return null;
+    if (isSignUp && kind !== 'resend') {
+      // An earlier advisory result cannot tell how this auth attempt ended.
+      cancelRegistrationCheck();
+      setRegistration(unknownRegistration);
+    }
     focusAfterPasswordCancel.current = false;
-    const canCancel = kind === 'password' || kind === 'resend' ||
-      (Platform.OS !== 'web' && (kind === 'google' || kind === 'apple'));
-    const action = { kind, cancellation: canCancel ? new AbortController() : undefined };
+    focusAfterGoogleCancel.current = false;
+    const action = { kind, cancellation: new AbortController() };
     activeAction.current = action;
     setBusy(kind);
     setError(null);
@@ -283,10 +349,14 @@ export default function SignIn() {
 
   function cancelPasswordSignIn() {
     const action = activeAction.current;
-    if (action?.kind !== 'password' || !action.cancellation) return;
+    if (action?.kind !== 'password') return;
     abortActiveAction();
+    if (isSignUp) {
+      cancelRegistrationCheck();
+      setRegistration(unknownRegistration);
+    }
     clearPassword();
-    focusAfterPasswordCancel.current = !isSignUp && (Platform.OS === 'web' || Platform.OS === 'android');
+    focusAfterPasswordCancel.current = Platform.OS === 'web' || (!isSignUp && Platform.OS === 'android');
     setNotice(isSignUp ? 'Stopped waiting for account setup. If a confirmation email arrives, open it to continue.' : 'Sign-in canceled.');
   }
 
@@ -320,7 +390,7 @@ export default function SignIn() {
   }
 
   async function submit() {
-    if (activeAction.current) return;
+    if (activeAction.current || showPausedRegistration) return;
     setEmailTouched(true);
     setPasswordTouched(true);
     if (validateAuthEmail(email)) {
@@ -337,19 +407,26 @@ export default function SignIn() {
 
     try {
       if (isSignUp) {
-        const result = await signUp(email, password, externalInvite, reviewFamily, action.cancellation?.signal);
+        const result = await signUp(email, password, externalInvite, reviewFamily, action.cancellation.signal);
         if (activeAction.current !== action) return;
         if (result.status === 'confirmation-required') showConfirmation(true);
         else clearPassword();
       } else {
         await signIn(email, password, reviewFamily, Platform.OS === 'web' ? webPasswordForm.current : undefined,
-          action.cancellation?.signal);
+          action.cancellation.signal);
         if (activeAction.current === action) clearPassword();
       }
     } catch (caught) {
       if (activeAction.current !== action) return;
       if (caught instanceof AuthActionError && caught.needsConfirmation) showConfirmation(false);
-      else setError(caught instanceof Error ? caught.message : 'Could not continue. Try again.');
+      else if (isSignUp) {
+        // The Auth response can hide a capacity rejection. Recheck only on a
+        // generic rejection, without involving an email or other form data.
+        const available = caught instanceof AuthActionError && caught.checkRegistration ? await checkRegistration() : null;
+        if (activeAction.current === action && available !== false) {
+          setError(caught instanceof AuthActionError ? caught.message : 'Could not create your account. Try again.');
+        }
+      } else setError(caught instanceof Error ? caught.message : 'Could not continue. Try again.');
     } finally {
       finish(action);
     }
@@ -360,7 +437,7 @@ export default function SignIn() {
     const action = start('resend');
     if (!action) return;
     try {
-      await resendConfirmation(confirmation.email, externalInvite, action.cancellation?.signal);
+      await resendConfirmation(confirmation.email, externalInvite, action.cancellation.signal);
       if (activeAction.current !== action) return;
       setConfirmation({ ...confirmation, requested: true });
       cooldown.start();
@@ -381,11 +458,8 @@ export default function SignIn() {
     clearPassword();
     try {
       const switching = statusKey === 'switch-account';
-      const result = pastedWebInvite
-        ? await signInWithProvider(provider, null, switching, true)
-        : action.cancellation
-          ? await signInWithProvider(provider, invite, switching, undefined, action.cancellation.signal)
-          : await signInWithProvider(provider, invite, switching);
+      const result = await signInWithProvider(provider, pastedWebInvite ? null : invite, switching,
+        pastedWebInvite ? true : undefined, action.cancellation.signal);
       if (Platform.OS !== 'web' || result === false) finish(action);
     } catch (caught) {
       if (activeAction.current !== action) return;
@@ -404,10 +478,20 @@ export default function SignIn() {
     clearLinkError();
   }
 
+  function exploreSample() {
+    if (activeAction.current) return;
+    dismissNativeAuthKeyboard();
+    // Keep the protected destination in the auth task and pass only the form mode.
+    router.push({ pathname: '/preview', params: { from: mode } });
+  }
+
   if (requestingConfirmation) return (
     <RequestConfirmationLink initialEmail={email} nativeHome={nativeHome} familyPaste={pastedWebInvite}
       cooldown={cooldown} onSend={(address, signal) => resendConfirmation(address, externalInvite, signal)}
-      backLabel="Back to sign in" goToSignIn={() => setRequestingConfirmation(false)} />
+      backLabel="Back to sign in" goToSignIn={() => {
+        if (isSignUp) openForm('sign-in');
+        setRequestingConfirmation(false);
+      }} />
   );
 
   if (confirmation) {
@@ -464,6 +548,36 @@ export default function SignIn() {
     );
   }
 
+  if (showPausedRegistration) {
+    const narrow = Platform.OS === 'web' && width < 480;
+    const unknownRecheck = registration.recheck === 'unknown';
+    const availabilityNote = registration.checking ? 'Checking signup availability…' :
+      unknownRecheck ? signupUnverified : registration.recheck === 'paused' ? stillPaused : '';
+    return (
+      <AuthFrame title={unknownRecheck ? 'Check signup availability' : 'New accounts are paused'}
+        compact narrowWebForm={narrow} layoutHeight={layoutHeight}
+        nativeHome={nativeHome} glyph={narrow ? undefined : 'people-outline'} announceDescription
+        description={invite || reviewFamily
+          ? 'Mintea is free. If you already have an account, sign in to continue with your family invitation.'
+          : 'Mintea is free. Check back for space in the pilot.'}>
+        {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
+        <AuthButton label="Sign in" narrowWebForm={narrow} onPress={() => openForm('sign-in')} />
+        <AuthButton label="Check availability" secondary narrowWebForm={narrow} onPress={() => {
+          if (!registrationRequest.current) void checkRegistration(true);
+        }} />
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className={availabilityNote
+          ? 'text-center text-sm leading-5 text-ink-600 dark:text-ink-300' : 'absolute h-px w-px overflow-hidden'}>
+          {availabilityNote}
+        </Text>
+        <View className="flex-row flex-wrap justify-center gap-x-2">
+          <AuthTextButton label="Resend confirmation" onPress={openConfirmationRequest} />
+          {!invite && !reviewFamily ? <AuthTextButton label="Explore a sample household" onPress={exploreSample} /> : null}
+        </View>
+        <AuthResourceLinks />
+      </AuthFrame>
+    );
+  }
+
   // A new iOS route status mounts a fresh frame and focuses its heading.
   // Read the banner with that heading because iOS ignores live regions.
   const headingNotice = iosStatus && notice === status?.notice ? notice : null;
@@ -473,17 +587,26 @@ export default function SignIn() {
   const compactWebForm = Platform.OS === 'web' && width < 480 && !providersFirst;
   const compactWebSignIn = compactWebForm && !isSignUp;
   const fieldClassName = compactWebForm ? narrowAuthField : '';
-  const recoveryAction = compactWebSignIn ? 'min-w-0 max-w-full web:basis-[128px] web:grow web:shrink py-[4px]' : undefined;
+  // Let enlarged text move each recovery action onto its own row.
+  const recoveryAction = compactWebSignIn ? 'min-w-0 max-w-full web:basis-[8rem] web:grow web:shrink py-[4px]' : undefined;
+  const webGoogle = Platform.OS === 'web' && busy === 'google' ? activeAction.current : null;
   const providerButtons = providers.length ? (
     <View className="gap-2">
       {providerError ? <AuthNotice error>{providerError}</AuthNotice> : null}
       {providers.map((provider) => (
         <AuthButton key={provider}
+          ref={Platform.OS === 'web' && provider === 'google' ? googleButton : undefined}
           label={provider === 'google' ? busy === 'google' ? 'Opening Google…' : status?.googleLabel ?? 'Continue with Google' : 'Sign in with Apple'}
           icon={provider === 'google' ? 'logo-google' : 'logo-apple'} onPress={() => continueWithProvider(provider)}
           narrowWebForm={compactWebForm}
           secondary loading={busy === provider} disabled={Boolean(busy && busy !== provider)} />
       ))}
+      {webGoogle ? <AuthButton label="Cancel sign-in" narrowWebForm={compactWebForm} secondary onPress={() => {
+        if (activeAction.current !== webGoogle) return;
+        focusAfterGoogleCancel.current = true;
+        cancelGoogle();
+        setNotice('Sign-in canceled. Choose how to sign in.');
+      }} /> : null}
       {nativeProvider ? <AuthButton label="Cancel sign-in" secondary onPress={() => {
         if (cancelNativeProvider()) setNotice('Sign-in canceled. Choose how to sign in.');
       }} /> : null}
@@ -597,13 +720,7 @@ export default function SignIn() {
       <AuthResourceLinks disabled={Boolean(busy)} />
       {Platform.OS !== 'web' && !invite && !reviewFamily && !linkError ? (
         <View className="items-start gap-0.5 border-t border-ink-200 pt-2 dark:border-ink-800">
-          <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={() => {
-            if (activeAction.current) return;
-            dismissNativeAuthKeyboard();
-            // This is a detour from sign-in. Keep the existing protected destination
-            // in the auth task and pass only the form mode to the sample.
-            router.push({ pathname: '/preview', params: { from: mode } });
-          }} />
+          <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={exploreSample} />
           <Text className="px-2 text-sm leading-5 text-ink-600 dark:text-ink-300">Try Mintea with fictional data.</Text>
         </View>
       ) : null}

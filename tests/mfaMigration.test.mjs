@@ -66,7 +66,7 @@ test('verified factors enforce MFA across direct RLS, the PostgREST RPC hook, an
     // The restrictive policy should never grant data access on its own.
     for (const role of ['anon', 'authenticated', 'service_role']) {
       for (const resource of ['ecb_reference_rate_sets', 'ledger_bulk_undos', 'manual_transaction_removal_undos',
-        'family_exit_receipts']) {
+        'family_exit_receipts', 'subscription_rate_review_requests', 'subscription_rate_reviews']) {
         const { rows: [privileges] } = await db.query(
           "select has_table_privilege($1::name, $2::text, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') as direct",
           [role, 'public.' + resource],

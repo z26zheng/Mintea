@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useFocusEffect, type Href } from 'expo-router';
 import { sampleGraph, samplePlotWidth } from './sampleGraph';
 import { formatFullDate, formatMoney, formatShortDate, resolveRange } from '@mintea/core';
@@ -7,12 +7,14 @@ import '../../landing.css';
 import { MinteaMark } from '../BrandMark';
 import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
+import { nearestPlotMarker } from '../../lib/plot';
 import { getPublicSupportContact, publicSiteMode } from '../../lib/publicResources';
 import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
 import { FinalTeaScene } from './FinalTeaScene.web';
 import { LandingLink } from './LandingLink.web';
+import { PurchasePlanner } from './PurchasePlanner.web';
 import { PublicCompany } from './PublicCompany.web';
 
 function Brand() {
@@ -27,19 +29,23 @@ function Brand() {
 const landingSections = [
   { href: '#features', label: 'Features' },
   { href: '#how', label: 'How it works' },
+  { href: '#pricing', label: 'Pricing' },
   { href: '#questions', label: 'FAQ' },
 ] as const;
 
-function LandingSectionLinks({ showAbout, onChoose }: { showAbout: boolean; onChoose?: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+function LandingSectionLinks({ showAbout, showPricing, recovery = false, onChoose }: {
+  showAbout: boolean; showPricing: boolean; recovery?: boolean; onChoose?: (event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
   return (
     <>
-      {landingSections.map(({ href, label }) => <a key={href} href={href} onClick={onChoose}>{label}</a>)}
+      {landingSections.filter(({ href }) => recovery ? href === '#questions' : showPricing || href !== '#pricing')
+        .map(({ href, label }) => <a key={href} href={href} onClick={onChoose}>{label}</a>)}
       {showAbout ? <a className="mt-about-link" href="#about" aria-label="About Mintea" onClick={onChoose}>About</a> : null}
     </>
   );
 }
 
-function CompactNavigation({ showAbout }: { showAbout: boolean }) {
+function CompactNavigation({ showAbout, showPricing, recovery }: { showAbout: boolean; showPricing: boolean; recovery: boolean }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -75,7 +81,7 @@ function CompactNavigation({ showAbout }: { showAbout: boolean }) {
         <span aria-hidden="true" className="mt-nav-label">Menu</span>
       </button>
       <nav aria-label="Main navigation" className="mt-nav-panel" id={panelId} hidden={!open}>
-        <LandingSectionLinks showAbout={showAbout} onChoose={chooseSection} />
+        <LandingSectionLinks showAbout={showAbout} showPricing={showPricing} recovery={recovery} onChoose={chooseSection} />
       </nav>
     </div>
   );
@@ -145,7 +151,8 @@ function BalanceStory() {
     const { left, width } = event.currentTarget.getBoundingClientRect();
     if (!width) return;
     const x = (event.clientX - left) / width * viewBoxWidth - plotPadding;
-    const index = Math.max(0, Math.min(lastIndex, Math.round(x / samplePlotWidth * lastIndex)));
+    const index = nearestPlotMarker(x, graph.points);
+    if (index === null) return;
     setInspection((previous) => {
       if (source === 'mouse' && previous?.source === 'range') return previous;
       return previous?.source === source && previous.index === index ? previous : { index, source };
@@ -258,8 +265,9 @@ function BalanceStory() {
 }
 
 const questions = [
-  ['How much does Mintea cost?', 'Mintea is free to use today. You can create an account, budget, track bills, and export your records without entering a payment card.'],
-  ['Do I have to connect my bank?', 'No. You can add balances and transactions yourself or import a CSV. If you choose a bank connection, Plaid handles the connection process. Availability depends on your institution.'],
+  ['How much does Mintea cost?', 'Mintea is free to use today. When signups are open, you can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. SimpleFIN Bridge is a separate paid service. Check availability in Mintea on the web before subscribing.'],
+  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. You can bring a transaction CSV from Monarch Money or Rocket Money. Plaid availability depends on your institution and whether connections are open for your household.'],
+  ['How do I join a Family?', 'Accept the invitation before you set up accounts or import records. Mintea can’t merge two households with financial records. New members who need an account can join when signups are open.'],
   ['What will my household see?', 'Family accounts are visible to household members. Private accounts and their activity are visible only to their owner in Mintea. Category limits are shared, so review amounts before saving them.'],
   ['Can Mintea pay or cancel a bill?', 'Mintea helps you spot upcoming charges and keep track of them. Marking a bill paid only updates your list. Pay or cancel directly with the provider.'],
   ['Can I take my data with me?', 'Yes. Export accounts and transactions as CSV files. The export includes the records you have access to, with a separate ledger amount to keep transaction splits from counting twice.'],
@@ -268,12 +276,62 @@ const questions = [
 const demoQuestions = [
   ['What can I try?', 'Explore a fictional household. Categorize a purchase, adjust a budget, mark bills paid and compare dates for a savings goal.'],
   ['Will my changes be saved?', 'Your changes stay in the demo. Select Reset to start over or Exit demo to leave without saving them.'],
-  ['Can I use my own data?', 'This preview only uses sample data. Personal accounts, bank connections and imports are unavailable here.'],
+  ['Can I use my own data?', 'You can plan a purchase on this page with your own totals. The demo uses sample data. Personal accounts, bank connections and imports are unavailable here.'],
 ] as const;
 
 type AccountAction = 'open-app' | 'finish-sign-out';
 
-function ClosingScene({ primary, label, accountAction }: { primary: Href; label: string; accountAction?: AccountAction | undefined }) {
+function AccountActionSlot({ labels, className, arrow = false, children }: {
+  labels: readonly string[]; className: string; arrow?: boolean; children: ReactNode;
+}) {
+  return (
+    <span className="mt-account-slot">
+      {labels.map((label) => (
+        <span key={label} className={`${className} mt-account-placeholder`} aria-hidden="true">{label}{arrow ? <Arrow /> : null}</span>
+      ))}
+      {children}
+    </span>
+  );
+}
+
+function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }) {
+  return (
+    <section className="mt-shell mt-pricing" id="pricing" tabIndex={-1} aria-labelledby="pricing-title">
+      <div className="mt-plan">
+        <div className="mt-plan-summary">
+          <h2 id="pricing-title">Mintea Free</h2>
+          <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
+          <p>Free today. No trial or payment card.</p>
+          {!signedIn && !pending ? <p className="mt-plan-availability">If signups are paused, <LandingLink data-landing-pricing="" href="/preview">try the demo</LandingLink>.</p> : null}
+          <AccountActionSlot labels={['Create free account', 'Open app']} className="mt-pill mt-green" arrow>
+            {pending ? null : signedIn ? (
+              <LandingLink key="open" href="/dashboard" data-landing-pricing="" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
+            ) : (
+              <LandingLink key="signup" href="/sign-in?mode=sign-up" data-landing-pricing="" className="mt-pill mt-green">Create free account<Arrow /></LandingLink>
+            )}
+          </AccountActionSlot>
+        </div>
+        <div className="mt-plan-details">
+          <ul>
+            <li>
+              <b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules for private manual accounts.
+              <LandingLink href="/help?topic=import" className="mt-story-link" data-landing-pricing="">
+                Import a CSV from Monarch Money or Rocket Money<Arrow />
+              </LandingLink>
+            </li>
+            <li><b>Plan together.</b> Share a budget, track bills and set savings goals. Each person gets a separate login and can keep accounts private.</li>
+            <li><b>Take your records with you.</b> Review reports and export your accounts and transactions as CSV files.</li>
+          </ul>
+          <p>Bank connections are optional. SimpleFIN Bridge requires a separate paid subscription. Check availability in Mintea on the web before subscribing.</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ClosingScene({ primary, label, accountAction, configured, authPending }: {
+  primary: Href; label: string; accountAction?: AccountAction | undefined; configured: boolean; authPending: boolean;
+}) {
   const section = useRef<HTMLElement>(null);
   const getProgress = useCallback(() => {
     const target = section.current;
@@ -287,132 +345,267 @@ function ClosingScene({ primary, label, accountAction }: { primary: Href; label:
     <section className="landing-final-cta landing-leaf-journey mt-shell" ref={section}>
       <div className="mt-last-copy">
         <h2>Ready for your first check-in?</h2>
-        <LandingLink href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>
+        {configured ? (
+          <AccountActionSlot labels={['Create account', 'Open app']} className="mt-pill mt-bright" arrow>
+            {authPending ? null : <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
+          </AccountActionSlot>
+        ) : <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
       </div>
       <FinalTeaScene className="landing-final-tea-scene" getProgress={getProgress} />
     </section>
   );
 }
 
-const returnLinks = 'a[data-landing-preview], a[data-landing-auth], a[data-landing-account]';
-type ReturnLink = { href: string; action: string | null; position: number };
+const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
+const returnFragments = { '#features': 'data-landing-story', '#pricing': 'data-landing-pricing' } as const;
+type ReturnFragment = keyof typeof returnFragments;
+type ReturnLink = { href: string; action: string | null; position: number; fragment: ReturnFragment | null };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
 
-export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false }: {
-  configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean;
+function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<ReturnLink, 'position'>): node is HTMLAnchorElement {
+  return node !== undefined && node.getAttribute('href') === link.href &&
+    node.getAttribute('data-landing-account') === link.action &&
+    (!link.fragment || node.getAttribute(returnFragments[link.fragment]) !== null);
+}
+
+function landingFragment() {
+  const section = window.location.hash.slice(1);
+  return ['top', 'features', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
+    ? document.getElementById(section) : null;
+}
+
+function focusLandingFragment() {
+  const target = landingFragment();
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ behavior: 'instant', block: 'start' });
+}
+
+export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false, authPending = false, failedHomeLink }: {
+  configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
+  failedHomeLink?: 'sign-in' | 'recovery' | null;
 }) {
   const page = useRef<HTMLDivElement>(null);
-  const originEntry = useRef<string | null>(null);
+  const headline = useRef<HTMLHeadingElement>(null);
+  const focusedRouteLink = useRef<HTMLAnchorElement | null>(null);
+  const clickOrigin = useRef<{ entry: string | null; hash: string } | null>(null);
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
+  const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
+  const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
     const previous = pendingReturn;
     pendingReturn = undefined;
     if (!target && !previous) return;
+    let stopRetry: (() => void) | undefined;
     const frame = requestAnimationFrame(() => {
       const link = target?.link ?? (previous && window.history.state?.id === previous.entry ? previous.link : null);
       if (!link) return;
-      const links = Array.from(page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks) ?? []);
-      const matches = (node: HTMLAnchorElement | undefined): node is HTMLAnchorElement =>
-        node !== undefined && node.getAttribute('href') === link.href &&
-        node.getAttribute('data-landing-account') === link.action;
+      const links = Array.from(page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks) ?? [])
+        .filter((node) => matchesReturnLink(node, link));
       const exact = target?.node ?? links[link.position];
       // A narrower layout can hide the header link. Find a visible link for
       // the same action, including when two account actions share a URL.
-      const fallback = () => links.find((node) => matches(node) && node.getClientRects().length > 0) ?? null;
-      focusReturnedControl({ opener: matches(exact) ? exact : null, fallback }, document);
+      // The reset notice can clear after the reader opens password settings.
+      const fallback = () => links.find((node) => node.getClientRects().length > 0) ??
+        (link.href === '/reset-password' ? headline.current : null);
+      const fragment = link.fragment && window.location.hash === link.fragment
+        ? page.current?.querySelector<HTMLElement>(link.fragment) : null;
+      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: fragment ?? null };
+      const restored = focusReturnedControl(controls, document);
+      if (restored === 'wait' && (fragment || initialReturn.current?.link === link)) {
+        focusReturnedControl({ ...controls, opener: null, fallback: () => fragment ?? landingFragment(), scrollBlock: 'start' }, document);
+      }
+      if (!fragment || restored !== 'focused') return;
+
+      // Browser Back can focus the saved fragment after we've focused the CTA.
+      const retry = requestAnimationFrame(() => {
+        stop();
+        if (window.location.hash === link.fragment && document.activeElement === fragment) {
+          focusReturnedControl(controls, document);
+        }
+      });
+      function stop() {
+        cancelAnimationFrame(retry);
+        document.removeEventListener('focusin', onFocus, true);
+        document.removeEventListener('pointerdown', stop, true);
+        document.removeEventListener('keydown', stop, true);
+        stopRetry = undefined;
+      }
+      function onFocus(event: FocusEvent) {
+        if (event.target !== fragment) stop();
+      }
+      stopRetry = stop;
+      document.addEventListener('focusin', onFocus, true);
+      document.addEventListener('pointerdown', stop, true);
+      document.addEventListener('keydown', stop, true);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopRetry?.();
+    };
   }, []));
-  // On a direct visit the SPA resolves the session before mounting the
-  // landing sections. The browser's initial fragment jump may already have run.
+  // On direct visits the initial fragment jump can run before the sections mount.
+  // When returning from a route, give its opener priority over the fragment.
   useEffect(() => {
-    const section = window.location.hash.slice(1);
-    if (!['top', 'features', 'how', 'questions', 'main-content', 'about'].includes(section)) return;
-    const target = document.getElementById(section);
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    if (!initialReturn.current) focusLandingFragment();
   }, []);
-  const signedIn = configured && isAuthenticated;
+  const showAccountActions = configured && !authPending;
+  const signedIn = showAccountActions && isAuthenticated;
   const publicContact = getPublicSupportContact();
   const resumeExit = signedIn && interruptedSignOut;
   const accountAction = resumeExit ? 'finish-sign-out' : signedIn ? 'open-app' : undefined;
-  const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
-  const label = !configured ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
+  const primary = !showAccountActions ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
+  const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Create account';
+
+  useEffect(() => {
+    const removed = focusedRouteLink.current;
+    if (!removed || removed.isConnected) return;
+    const doc = removed.ownerDocument;
+    function restore() {
+      if (doc.visibilityState !== 'visible') return;
+      doc.removeEventListener('visibilitychange', restore);
+      if (focusedRouteLink.current !== removed) return;
+      focusedRouteLink.current = null;
+      focusReturnedControl({ opener: null, fallback: () => headline.current }, doc);
+    }
+    if (doc.visibilityState === 'visible') restore();
+    else doc.addEventListener('visibilitychange', restore);
+    return () => doc.removeEventListener('visibilitychange', restore);
+  }, [resumeExit, showAccountActions, signedIn]);
+
   return (
-    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} onClickCapture={() => {
+    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} onFocusCapture={(event) => {
+      focusedRouteLink.current = event.target.closest<HTMLAnchorElement>(returnLinks);
+    }} onBlurCapture={(event) => {
+      const anchor = event.target.closest<HTMLAnchorElement>(returnLinks);
+      if (!anchor || focusedRouteLink.current !== anchor) return;
+      const doc = anchor.ownerDocument;
+      if (event.relatedTarget && event.relatedTarget !== doc.body && event.relatedTarget !== doc.documentElement) {
+        focusedRouteLink.current = null;
+        return;
+      }
+      queueMicrotask(() => {
+        // A browser can blur an anchor before React finishes removing it.
+        if (anchor.isConnected && doc.hasFocus() && doc.activeElement !== anchor && focusedRouteLink.current === anchor) {
+          focusedRouteLink.current = null;
+        }
+      });
+    }} onClickCapture={() => {
       // Expo may push the next history entry before the click bubbles.
       const id: unknown = window.history.state?.id;
-      originEntry.current = typeof id === 'string' && id ? id : null;
+      clickOrigin.current = {
+        entry: typeof id === 'string' && id ? id : null,
+        hash: window.location.hash,
+      };
     }} onClick={(event) => {
-      const entry = originEntry.current;
-      originEntry.current = null;
+      const origin = clickOrigin.current;
+      clickOrigin.current = null;
       if (event.defaultPrevented && event.target instanceof Element) {
         const node = event.target.closest<HTMLAnchorElement>(returnLinks);
         routeOpener.current = null;
         pendingReturn = undefined;
         if (!node) return;
         const href = node.getAttribute('href');
-        const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks)).indexOf(node);
-        if (!href || position < 0) return;
-        const link = { href, action: node.getAttribute('data-landing-account'), position };
+        if (!href) return;
+        const hash = origin?.hash;
+        const fragment: ReturnFragment | null = (hash === '#features' || hash === '#pricing') &&
+          node.getAttribute(returnFragments[hash]) !== null ? hash : null;
+        const destination = { href, action: node.getAttribute('data-landing-account'), fragment };
+        // The same resource can appear in About and the footer. Count only
+        // matching links so sign-in controls appearing above them don't shift the opener.
+        const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks))
+          .filter((candidate) => matchesReturnLink(candidate, destination)).indexOf(node);
+        if (position < 0) return;
+        const link = { ...destination, position };
         routeOpener.current = { node, link };
-        if (entry) pendingReturn = { entry, link };
+        if (origin?.entry) pendingReturn = { entry: origin.entry, link };
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
       <header id="top" tabIndex={-1} className="mt-shell mt-topbar">
         <Brand />
         <nav aria-label="Main navigation">
-          <LandingSectionLinks showAbout={Boolean(publicContact)} />
+          <LandingSectionLinks showAbout={Boolean(publicContact)} showPricing={configured} recovery={resumeExit} />
         </nav>
         <div className="mt-account">
-          {resumeExit ? null : signedIn ? (
-            <LandingLink href={profileIdentityHref} data-landing-account="profile" aria-label="Profile. Switch account or sign out." className="mt-plain">
-              Profile
-            </LandingLink>
+          {resumeExit ? (
+            <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink>
+          ) : configured ? (
+            <>
+              <AccountActionSlot labels={['Sign in', 'Profile']} className="mt-plain">
+                {!showAccountActions ? null : signedIn ? (
+                  <LandingLink key="profile" href={profileIdentityHref} data-landing-account="profile" aria-label="Profile. Switch account or sign out." className="mt-plain">
+                    Profile
+                  </LandingLink>
+                ) : <LandingLink key="sign-in" href="/sign-in" className="mt-plain">Sign in</LandingLink>}
+              </AccountActionSlot>
+              <AccountActionSlot labels={['Create account', 'Open app']} className="mt-pill" arrow>
+                {showAccountActions ? <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink> : null}
+              </AccountActionSlot>
+            </>
           ) : (
-            <LandingLink href={configured ? '/sign-in' : '/help'} className="mt-plain">
-              {configured ? 'Sign in' : 'Help'}
-            </LandingLink>
+            <>
+              <LandingLink href="/help" className="mt-plain">Help</LandingLink>
+              <LandingLink href={primary} className="mt-pill">{label}<Arrow /></LandingLink>
+            </>
           )}
-          <LandingLink href={primary} data-landing-account={accountAction} className="mt-pill">
-            {label}<Arrow />
-          </LandingLink>
         </div>
-        <CompactNavigation showAbout={Boolean(publicContact)} />
+        <CompactNavigation showAbout={Boolean(publicContact)} showPricing={configured} recovery={resumeExit} />
       </header>
       <main id="main-content" tabIndex={-1}>
         {resumeExit ? (
           <p className="mt-shell mt-exit-notice" role="alert">
             <strong>You’re still signed in.</strong> Finish signing out before sharing this browser.
           </p>
-        ) : null}
-        <section className="mt-shell mt-hero" aria-labelledby="headline">
-          <div className="mt-intro">
-            <h1 id="headline">Your money,<br />{' '}<em>in focus.</em></h1>
-            <p>{configured
-              ? 'See what you own, owe and have left to spend. Track it all for free.'
-              : 'Explore spending, bills and savings with a fictional household.'}</p>
-            <div className="mt-actions">
-              <LandingLink href={signedIn ? primary : '/preview'} data-landing-account={accountAction} className="mt-pill mt-green"
-                aria-describedby={signedIn ? undefined : 'demo-note'}>
-                {signedIn ? label : 'Try the demo'}<Arrow />
-              </LandingLink>
-              {configured ? (
-                <LandingLink href={signedIn ? '/preview' : primary} className="mt-plain">
-                  {signedIn ? 'Try the demo' : 'Create account'}<Arrow />
-                </LandingLink>
-              ) : <a className="mt-plain" href="#how">Take a tour<Arrow /></a>}
-            </div>
-            {!signedIn && <small id="demo-note" className="mt-demo-note">No sign-up or bank login needed for the demo.</small>}
+        ) : showAccountActions && failedHomeLink ? (
+          <div className="mt-shell mt-link-notice" role="alert">
+            <p><strong>This link didn’t work.</strong>{signedIn ? ' You’re still signed in on this browser.' : ' It may have expired or already been used.'}</p>
+            {failedHomeLink === 'recovery' ? (
+              signedIn
+                ? <LandingLink href="/reset-password">Review reset options</LandingLink>
+                : <LandingLink href="/forgot-password">Request a new reset link</LandingLink>
+            ) : signedIn ? (
+              <LandingLink href="/help">Get sign-in help</LandingLink>
+            ) : (
+              <LandingLink href="/sign-in">Try signing in</LandingLink>
+            )}
           </div>
-          <BalanceStory />
+        ) : null}
+        <section className={resumeExit ? 'mt-shell mt-hero mt-hero-recovery' : 'mt-shell mt-hero'} aria-labelledby="headline">
+          <div className="mt-intro">
+            <h1 id="headline" ref={headline} tabIndex={-1}>{resumeExit ? 'Finish signing out' : <>Your money,<br />{' '}<em>in focus.</em></>}</h1>
+            {resumeExit ? null : <p>{configured
+              ? 'See what you own, owe and have left to spend. Bank linking is optional.'
+              : 'Explore spending, bills and savings with a fictional household.'}</p>}
+            <div className="mt-actions" data-entry-actions={configured && !signedIn ? '' : undefined}>
+              {signedIn ? (
+                <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-green">{label}<Arrow /></LandingLink>
+              ) : null}
+              {resumeExit ? null : (
+                <LandingLink key="demo" href="/preview" className={signedIn ? 'mt-plain' : 'mt-pill mt-green'}
+                  aria-describedby={signedIn ? undefined : 'demo-note'}>
+                  Try the demo<Arrow />
+                </LandingLink>
+              )}
+              {signedIn ? null : configured ? (
+                <AccountActionSlot labels={['Create free account']} className="mt-pill mt-hero-secondary">
+                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">Create free account</LandingLink> : null}
+                </AccountActionSlot>
+              ) : <a className="mt-plain" href="#purchase">Plan a purchase<Arrow /></a>}
+            </div>
+            {!signedIn ? (
+              <small id="demo-note" className="mt-demo-note">
+                {configured ? 'Explore a fictional household. No sign-in needed.' : 'No account needed to try the demo.'}
+              </small>
+            ) : null}
+          </div>
+          {resumeExit ? null : <BalanceStory />}
         </section>
-        <MoneyStories />
-        <HowItWorks />
+        {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
+        {resumeExit ? null : <><MoneyStories returnHref={initialReturn.current?.link.href} /><HowItWorks /></>}
+        {configured && !resumeExit ? <FreePlan signedIn={signedIn} pending={authPending} /> : null}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>
           <div>
@@ -424,21 +617,25 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             ))}
           </div>
         </section>
-        <ClosingScene primary={primary} label={label} accountAction={accountAction} />
+        {resumeExit ? null : <ClosingScene primary={primary} label={label} accountAction={accountAction} configured={configured} authPending={authPending} />}
         {publicContact ? <PublicCompany contact={publicContact} /> : null}
       </main>
       <footer className="mt-shell mt-foot">
         <Brand />
         <nav aria-label="Footer">
           {publicContact ? <a href="#about">About Mintea</a> : null}
-          <LandingLink href="/preview">Demo</LandingLink>
+          {resumeExit ? null : <LandingLink href="/preview">Demo</LandingLink>}
           <LandingLink href="/help">Help</LandingLink>
           <LandingLink href="/privacy">Privacy policy</LandingLink>
           <LandingLink href="/delete-account">Delete account</LandingLink>
           {configured ? (
-            <LandingLink href={signedIn ? primary : '/sign-in'} data-landing-account={accountAction}>
-              {resumeExit ? label : signedIn ? 'Overview' : 'Sign in'}
-            </LandingLink>
+            <AccountActionSlot labels={['Sign in', 'Overview']} className="mt-footer-account">
+              {showAccountActions ? (
+                <LandingLink key={signedIn ? label : 'sign-in'} href={signedIn ? primary : '/sign-in'} data-landing-account={accountAction}>
+                  {resumeExit ? label : signedIn ? 'Overview' : 'Sign in'}
+                </LandingLink>
+              ) : null}
+            </AccountActionSlot>
           ) : null}
         </nav>
       </footer>

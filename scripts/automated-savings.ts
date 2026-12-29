@@ -4,7 +4,7 @@ import { createDwollaSandboxProcessor } from '../supabase/functions/savings-tran
 type Requester = (url: string, init: RequestInit) => Promise<Response>;
 type Environment = (name: string) => string | undefined;
 type OperatorDependencies = { env: Environment; request: Requester };
-type OperatorResult = { output: string; exitCode: 0 | 2 };
+type OperatorResult = { output: string; exitCode: 0 | 2 | 3 };
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const reviewPageSize = 50;
@@ -19,7 +19,9 @@ const usage = [
   '  enroll --household UUID --owner UUID --customer UUID --attestation UUID',
   '         --checking UUID --savings UUID --checking-funding UUID --savings-funding UUID [--check]',
   '  revoke --household UUID --owner UUID --customer UUID --attestation UUID',
-  '  run --provider dwolla-sandbox|simulator',
+  '  check-worker [--project-origin ORIGIN]',
+  '  run --provider dwolla-sandbox|simulator [--project-origin ORIGIN]',
+  '  Hosted worker commands require --project-origin.',
   '  review',
   '  resolve --occurrence UUID --evidence UUID --resolution no-transfer|returned|recheck --confirm-provider-evidence',
 ].join('\n');
@@ -48,10 +50,15 @@ function supabaseEndpoint(env: Environment): URL {
 function parseOperatorArgs(args: string[]) {
   const [command, ...rest] = args;
   try {
+    const projectOrigin = { 'project-origin': { type: 'string' } } as const;
     if (command === 'run') {
-      const { values } = parseArgs({ args: rest, options: { provider: { type: 'string' } } });
+      const { values } = parseArgs({ args: rest, options: { ...projectOrigin, provider: { type: 'string' } } });
       if (values.provider !== 'dwolla-sandbox' && values.provider !== 'simulator') throw new Error();
-      return { command, provider: values.provider } as const;
+      return { command, provider: values.provider, projectOrigin: values['project-origin'] } as const;
+    }
+    if (command === 'check-worker') {
+      const { values } = parseArgs({ args: rest, options: projectOrigin });
+      return { command, projectOrigin: values['project-origin'] } as const;
     }
     if (command === 'review') {
       if (rest.length) throw new Error();
@@ -119,6 +126,14 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) return { output: usage, exitCode: 0 };
   const options = parseOperatorArgs(args);
   const project = supabaseEndpoint(env);
+  if (options.command === 'run' || options.command === 'check-worker') {
+    if (options.command === 'run' && options.provider === 'simulator' && !loopback.has(project.hostname)) {
+      throw new OperatorError('The simulator requires an isolated local Supabase URL.');
+    }
+    if ((options.projectOrigin !== undefined || !loopback.has(project.hostname)) && options.projectOrigin !== project.origin) {
+      throw new OperatorError('Set --project-origin to the independently verified project origin and confirm it matches SUPABASE_URL.');
+    }
+  }
   const serviceKey = requireEnv(env, 'SUPABASE_SERVICE_ROLE_KEY');
   const headers = {
     Authorization: `Bearer ${serviceKey}`,
@@ -143,23 +158,28 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
     }
   }
 
-  if (options.command === 'run') {
-    if (options.provider === 'simulator' && !loopback.has(project.hostname)) {
-      throw new OperatorError('The simulator requires an isolated local Supabase URL.');
-    }
+  if (options.command === 'run' || options.command === 'check-worker') {
     const workerSecret = requireEnv(env, 'MINTEA_SAVINGS_WORKER_SECRET');
     if (workerSecret === serviceKey) throw new OperatorError('Use separate service credentials.');
-    const result = await call('/functions/v1/savings-transfer-worker', { provider: options.provider },
-      'The worker did not confirm this invocation. Check its server gates and run it again to continue reconciliation.',
+    const checkOnly = options.command === 'check-worker';
+    const failure = checkOnly
+      ? 'The worker did not verify Dwolla Sandbox access. Check the deployed worker and its server configuration.'
+      : 'The worker did not confirm this invocation. Check its server configuration and review outstanding outcomes.';
+    const result = await call('/functions/v1/savings-transfer-worker', checkOnly ? { mode: 'check' } : { provider: options.provider },
+      failure,
       { 'x-mintea-savings-worker-secret': workerSecret });
-    const counters = ['staged', 'submitted', 'reconciled', 'skipped', 'uncertain'] as const;
+    if (checkOnly) {
+      if (result?.environment !== 'sandbox' || result?.status !== 'verified') throw new OperatorError(failure);
+      return { output: JSON.stringify({ environment: 'sandbox', status: 'verified' }), exitCode: 0 };
+    }
+    const counters = ['staged', 'submitted', 'reconciled', 'skipped', 'uncertain', 'unsuccessful'] as const;
     if (!result || typeof result !== 'object' ||
         counters.some((name) => !Number.isSafeInteger(result[name]) || result[name] < 0)) {
       throw new OperatorError('The worker did not return a valid invocation summary.');
     }
     return {
       output: JSON.stringify(Object.fromEntries(counters.map((name) => [name, result[name]]))),
-      exitCode: result.uncertain > 0 ? 2 : 0,
+      exitCode: result.uncertain > 0 ? 2 : result.unsuccessful > 0 ? 3 : 0,
     };
   }
 
@@ -228,12 +248,27 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
       'Record a current same-owner attestation for the existing Sandbox customer before enrollment.');
   }
 
-  const processor = createDwollaSandboxProcessor({
-    key: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_KEY'),
-    secret: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_SECRET'),
-    request,
-  });
+  async function verifiedSandboxProcessor() {
+    const processor = createDwollaSandboxProcessor({
+      key: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_KEY'),
+      secret: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_SECRET'),
+      request,
+    });
+    const access = await processor.verifyAccess(env('MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID'));
+    if (access.status !== 'verified') {
+      if (access.error === 'invalid_configuration') {
+        throw new OperatorError('Check the local Dwolla Sandbox configuration, including the optional application account UUID.');
+      }
+      if (access.error === 'sandbox_account_mismatch') {
+        throw new OperatorError('Dwolla Sandbox returned a different application account. Verify the expected account and credentials.');
+      }
+      throw new OperatorError('Could not verify the Dwolla Sandbox application account.');
+    }
+    return processor;
+  }
+
   if (options.command === 'attest') {
+    const processor = await verifiedSandboxProcessor();
     if (!await processor.verifyCustomer(options.customer.p_customer_reference)) {
       throw new OperatorError('Could not verify the existing personal customer in Dwolla Sandbox.');
     }
@@ -249,6 +284,7 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
   // Enforce local ownership and account compatibility before contacting the
   // Sandbox funding sources. Recheck atomically when recording the bindings.
   await verify(configure, { ...enrollment, p_record: false }, rejection);
+  const processor = await verifiedSandboxProcessor();
   if (!await processor.verifyEnrollment({
     customerReference: customer.p_customer_reference,
     source: { reference: pair.p_checking_funding_reference },

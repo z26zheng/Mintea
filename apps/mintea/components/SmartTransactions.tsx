@@ -8,6 +8,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type GestureResponderEvent,
 } from 'react-native';
 import { Switch } from './Switch';
 import type { MerchantRow, TransactionRuleRow } from '@mintea/core';
@@ -386,6 +387,7 @@ export function TransactionRuleCard({
   tagLabel,
   accountName,
   conditionLabel,
+  unavailableManualScope,
   panel,
   confirmingDelete,
   busy,
@@ -403,18 +405,21 @@ export function TransactionRuleCard({
   tagLabel?: string;
   accountName: string;
   conditionLabel: string;
+  unavailableManualScope?: boolean;
   panel?: ReactNode;
   confirmingDelete?: boolean;
   busy: boolean;
   onToggle: (enabled: boolean) => void;
-  onRequestDelete: () => void;
+  onRequestDelete: (event: GestureResponderEvent) => void;
   onCancelDelete?: () => void;
   onDelete?: () => void;
-  onPreviewHistory: () => void;
-  onEditConditions: () => void;
-  onEditTag?: () => void;
+  onPreviewHistory: (event: GestureResponderEvent) => void;
+  onEditConditions: (event: GestureResponderEvent) => void;
+  onEditTag?: (event: GestureResponderEvent) => void;
 }) {
   const { colors } = useTheme();
+  const needsAction = !rule.enabled && !rule.merchant_id && !rule.category_id && !rule.tag_id && !rule.flag_for_review;
+  const switchDisabled = busy || needsAction;
 
   return (
     <Card testID={`transaction-rule-${rule.id}`} className="mb-3 overflow-hidden">
@@ -428,11 +433,11 @@ export function TransactionRuleCard({
           <View className="min-w-0 flex-1">
             <View className="flex-row flex-wrap items-center gap-2">
               <Text className="text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                When the bank says
+                {rule.manual_account_only ? 'Manual entries and file imports' : 'When the bank says'}
               </Text>
               <Badge
-                label={rule.enabled ? 'Active' : 'Paused'}
-                tone={rule.enabled ? 'accent' : 'neutral'}
+                label={rule.enabled && unavailableManualScope ? 'On hold' : rule.enabled ? 'Active' : 'Paused'}
+                tone={rule.enabled && !unavailableManualScope ? 'accent' : 'neutral'}
               />
             </View>
             <Text className="mt-2 text-base font-semibold leading-5 text-ink-900 dark:text-ink-50">
@@ -445,11 +450,14 @@ export function TransactionRuleCard({
           <Switch
             value={rule.enabled}
             onValueChange={onToggle}
-            disabled={busy || Boolean(!rule.enabled && !rule.merchant_id && !rule.category_id && !rule.tag_id && !rule.flag_for_review)}
+            disabled={switchDisabled}
             trackColor={{ true: colors.accent }}
-            accessibilityLabel={`${rule.enabled ? 'Pause' : 'Enable'} rule for ${rule.match_description}`}
+            accessibilityLabel={`Rule for ${rule.match_description} on ${accountName}`}
+            {...(Platform.OS !== 'web' ? { accessibilityState: { checked: rule.enabled, disabled: switchDisabled } } : {})}
           />
         </View>
+        {needsAction ? <Text className="mt-2 text-sm text-ink-600 dark:text-ink-300">Add an action before enabling this rule.</Text> : null}
+        {unavailableManualScope ? <Text className="mt-2 text-sm text-ink-600 dark:text-ink-300">This rule runs while the account is private and manual.</Text> : null}
 
         <View className="mt-4 flex-row flex-wrap gap-2">
           {rule.flag_for_review ? (
@@ -532,7 +540,7 @@ export function TransactionRuleCard({
         <View className="gap-2 p-4">
           <Button label="Edit rule settings" variant="secondary" disabled={busy} onPress={onEditConditions} />
           {onEditTag ? <Button label="Edit tag action" variant="secondary" disabled={busy} onPress={onEditTag} /> : null}
-          {rule.enabled ? <Button label="Review past matches" variant="secondary" disabled={busy} onPress={onPreviewHistory} /> : null}
+          {rule.enabled && !rule.manual_account_only ? <Button label="Review past matches" variant="secondary" disabled={busy} onPress={onPreviewHistory} /> : null}
           <Pressable
             onPress={onRequestDelete}
             disabled={busy}

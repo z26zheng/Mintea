@@ -72,6 +72,9 @@ const write = async (db, started, realtime, payload, atItem = item) =>
 const writeCovered = async (db, started, payload, atItem = item) =>
   (await rows(db, 'select * from apply_plaid_realtime_balance_observation($1,$2,$3,$4::jsonb)',
     [atItem, household, started, JSON.stringify(payload)]))[0];
+const writeCached = async (db, started, payload) =>
+  (await rows(db, 'select * from apply_plaid_cached_balance_observation($1,$2,$3,$4::jsonb)',
+    [item, household, started, JSON.stringify(payload)]))[0];
 const amounts = (db) => rows(db, 'select id,current_balance_cents from accounts order by id');
 const quote = (plaid_account_id, current_cents, currency = 'USD', available_cents = null, limit_cents = null) =>
   ({ plaid_account_id, current_cents, currency, available_cents, limit_cents });
@@ -80,6 +83,69 @@ const beginDisconnect = async (db, mode, user = owner, atItem = item) =>
 const markProvider = (db, claim, atItem = item) => rows(db, 'select record_plaid_disconnect_provider($1,$2,$3,$4)', [atItem, household, owner, claim.attempt_id]);
 const finishDisconnect = async (db, claim, atItem = item) =>
   (await rows(db, 'select * from finish_plaid_disconnect($1,$2,$3,$4)', [atItem, household, owner, claim.attempt_id]))[0];
+
+test('production paid balance reservations enforce both UTC monthly limits without affecting cached or Sandbox reads', () => scenario(async (db) => {
+  const productionHomes = [id(101), id(102), id(103)];
+  const productionItems = [id(111), id(112), id(113), id(114)];
+  const homeForItem = [productionHomes[0], ...productionHomes];
+  for (const home of productionHomes) {
+    await db.query("insert into households (id,name,timezone,plaid_environment) values ($1,'Fixture','Pacific/Kiritimati','production')", [home]);
+  }
+  for (const [index, bank] of productionItems.entries()) {
+    const home = homeForItem[index];
+    await db.query(`insert into plaid_items (id,household_id,owner_user_id,plaid_item_id,plaid_environment)
+      values ($1,$2,$3,$4,'production')`, [bank, home, owner, `paid-fixture-${index}`]);
+    await db.query(`insert into accounts (id,household_id,owner_user_id,plaid_item_id,plaid_account_id,name,type,currency,is_asset)
+      values ($1,$2,$3,$4,$5,'Fixture','depository','USD',true)`, [id(121 + index), home, owner, bank, `fixture-${index}`]);
+  }
+  const reserve = async (index, home = homeForItem[index]) => (await rows(db,
+    'select started_at::text, expires_at::text, cached_only from claim_plaid_production_balance($1,$2)', [productionItems[index], home]))[0];
+  const cachedOnly = { started_at: null, expires_at: null, cached_only: true };
+  const skipped = { started_at: null, expires_at: null, cached_only: false };
+  const service = async (run) => {
+    await db.exec('set role service_role');
+    try { return await run(); } finally { await db.exec('reset role'); }
+  };
+
+  await service(async () => {
+    assert.deepEqual(await reserve(0), cachedOnly);
+    const [legacy] = await rows(db, 'select begin_plaid_balance_observation($1,$2,true) as paid', [productionItems[0], homeForItem[0]]);
+    assert.equal(legacy.paid, null);
+    const [cached] = await rows(db, 'select begin_plaid_balance_observation($1,$2,false) as observed', [productionItems[0], homeForItem[0]]);
+    assert.ok(cached.observed);
+    assert.ok(await observe(db, true));
+    await assert.rejects(rows(db, 'select * from mintea_plaid_balance.policy'), /permission denied/);
+  });
+  await asAccountReader(db, owner, () => assert.rejects(reserve(0), /permission denied/));
+  await db.exec('update mintea_plaid_balance.policy set enabled = true, service_monthly_limit = 2');
+  await service(async () => assert.deepEqual(await reserve(0), cachedOnly));
+  await db.exec('update mintea_plaid_balance.policy set household_monthly_limit = 1');
+  await db.exec(`set time zone 'Pacific/Kiritimati';
+    insert into mintea_plaid_balance.service_usage (month_start, requests)
+      values (date_trunc('month', clock_timestamp() at time zone 'UTC') - interval '1 month', 99);`);
+
+  const finalClaimedIndex = await service(async () => {
+    assert.deepEqual(await reserve(0, productionHomes[1]), skipped);
+    const sameHousehold = await Promise.all([reserve(0), reserve(1)]);
+    const claimedIndex = sameHousehold.findIndex((value) => value.started_at !== null);
+    assert.ok(claimedIndex >= 0);
+    assert.deepEqual(sameHousehold[1 - claimedIndex], cachedOnly);
+    const claim = sameHousehold[claimedIndex];
+    assert.ok(Date.parse(claim.expires_at) > Date.parse(claim.started_at));
+    await db.query('select release_plaid_balance_claim($1,$2,$3)', [productionItems[claimedIndex], productionHomes[0], claim.started_at]);
+    assert.deepEqual(await reserve(claimedIndex), cachedOnly);
+
+    const separateHouseholds = await Promise.all([reserve(2), reserve(3)]);
+    assert.equal(separateHouseholds.filter((value) => value.started_at !== null).length, 1);
+    assert.deepEqual(separateHouseholds.find((value) => value.started_at === null), cachedOnly);
+    return 2 + separateHouseholds.findIndex((value) => value.started_at !== null);
+  });
+  await db.exec('update mintea_plaid_balance.policy set household_monthly_limit = 2, service_monthly_limit = 3');
+  await service(async () => assert.deepEqual(await reserve(finalClaimedIndex), skipped));
+  assert.deepEqual(await rows(db, `select requests from mintea_plaid_balance.service_usage
+    where month_start = date_trunc('month', clock_timestamp() at time zone 'UTC')::date`), [{ requests: 2 }]);
+  assert.deepEqual(await rows(db, 'select requests from mintea_plaid_balance.household_usage order by household_id'), [{ requests: 1 }, { requests: 1 }]);
+}));
 
 test('late cached replies cannot overwrite fresh balances, and ineligible rows stay intact', () => scenario(async (db) => {
   const cached = await observe(db, false);
@@ -269,6 +335,82 @@ test('paid coverage includes an unsaved hidden account and retains the receipt a
   assert.deepEqual(await write(db, fresh, true, batch), { applied: true, accounts_updated: 1 });
   assert.equal((await amounts(db))[0].current_balance_cents, 0);
   assert.equal(await observe(db, true), null);
+}));
+
+test('Production coverage retains live evidence and only reports recovery from complete current cached observations', () => scenario(async (db) => {
+  const visible = (reader, rpc) => asAccountReader(db, reader, () => rows(db,
+    `select status, error_code from ${rpc}() where id=$1`, [item]));
+  const readers = ['get_visible_bank_connections', 'get_visible_bank_connections_with_environment'];
+  const complete = [quote('checking', 0), quote('card', 100, 'CAD')];
+  const full = { applied: true, accounts_updated: 2, accounts_expected: 2, cached_unsupported: false };
+  await db.query(`update plaid_items set plaid_environment='production', realtime_balance_error_code='ITEM_NOT_SUPPORTED' where id=$1`, [item]);
+  for (const rpc of readers) assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: null }]);
+
+  const noDenial = await observe(db, false);
+  // The webhook uses the established generic write, while a foreground
+  // refresh can read the same receipt and its account coverage.
+  assert.deepEqual(await write(db, noDenial, false, [quote('checking', 0), quote('card', 100, 'USD'), quote('archived', 500)]),
+    { applied: true, accounts_updated: 1 });
+  assert.deepEqual(await writeCached(db, noDenial, complete), { ...full, accounts_updated: 1 });
+  assert.equal((await amounts(db)).find(({ id }) => id === card).current_balance_cents, -4000);
+  for (const rpc of readers) {
+    assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: 'BALANCE_REFRESH_INCOMPLETE' }]);
+    assert.deepEqual(await visible(member, rpc), [{ status: 'good', error_code: 'BANK_UPDATES_INCOMPLETE' }]);
+  }
+  await asAccountReader(db, member, async () => {
+    assert.deepEqual(await rows(db, 'select cached_balance_incomplete from plaid_items'), []);
+  });
+  await asAccountReader(db, owner, () => assert.rejects(
+    rows(db, 'update plaid_items set cached_balance_incomplete=false where id=$1', [item]), /permission denied/));
+  const changeVisibility = (visibility) => asAccountReader(db, owner, async () => {
+    const [review] = await rows(db,
+      'select audience_key, visibility, updated_at::text from preview_family_account_visibility($1,$2::uuid[])',
+      [household, [cash]]);
+    await rows(db, 'select * from apply_family_account_visibility($1,$2,$3::jsonb)', [
+      household, review.audience_key, JSON.stringify([{
+        account_id: cash, expected_visibility: review.visibility, expected_updated_at: review.updated_at, visibility,
+      }]),
+    ]);
+  });
+  await changeVisibility('private');
+  for (const rpc of readers) assert.deepEqual(await visible(member, rpc), []);
+  await changeVisibility('family');
+
+  await db.query("update plaid_items set status='login_required', error_code='ITEM_LOGIN_REQUIRED' where id=$1", [item]);
+  assert.deepEqual(await visible(owner, readers[0]), [{ status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }]);
+  await db.query("update plaid_items set status='good', error_code=null where id=$1", [item]);
+  await db.query("update plaid_items set cached_balance_error_code='INSTITUTION_NO_LONGER_SUPPORTED' where id=$1", [item]);
+  for (const rpc of readers) {
+    assert.deepEqual(await visible(owner, rpc), [{ status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' }]);
+    assert.deepEqual(await visible(member, rpc), [{ status: 'error', error_code: null }]);
+  }
+  const older = await observe(db, false);
+  const latest = await observe(db, false);
+  assert.deepEqual(await writeCached(db, older, complete), { ...full, cached_unsupported: true });
+  assert.deepEqual(await writeCached(db, latest, [quote('checking', null)]),
+    { ...full, accounts_updated: 0, cached_unsupported: true });
+  const repaired = await observe(db, false);
+  await asAccountReader(db, owner, () => assert.rejects(writeCached(db, repaired, complete), /permission denied/));
+  await db.exec('set role service_role');
+  try { assert.deepEqual(await writeCached(db, repaired, complete), full); } finally { await db.exec('reset role'); }
+  for (const rpc of readers) assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: null }]);
+  assert.deepEqual(await rows(db, 'select realtime_balance_error_code, last_balance_refreshed_at from plaid_items where id=$1', [item]),
+    [{ realtime_balance_error_code: 'ITEM_NOT_SUPPORTED', last_balance_refreshed_at: null }]);
+
+  const oldComplete = await observe(db, false);
+  const empty = await observe(db, false);
+  assert.deepEqual(await write(db, empty, false, []), { applied: true, accounts_updated: 0 });
+  assert.deepEqual(await writeCached(db, oldComplete, complete),
+    { applied: false, accounts_updated: 0, accounts_expected: null, cached_unsupported: null });
+  assert.deepEqual(await visible(owner, readers[0]), [{ status: 'good', error_code: 'BALANCE_REFRESH_INCOMPLETE' }]);
+
+  // A separately granted live result uses different health evidence.
+  await db.exec('update mintea_plaid_balance.policy set enabled=true, household_monthly_limit=1, service_monthly_limit=1');
+  const [live] = await rows(db, 'select started_at::text from claim_plaid_production_balance($1,$2)', [item, household]);
+  assert.ok(live.started_at);
+  assert.deepEqual(await writeCovered(db, live.started_at, complete),
+    { applied: true, accounts_updated: 2, accounts_expected: 2 });
+  assert.deepEqual(await visible(owner, readers[0]), [{ status: 'good', error_code: 'BALANCE_REFRESH_INCOMPLETE' }]);
 }));
 
 test('a removal before the save is excluded from paid coverage', () => scenario(async (db) => {

@@ -1,8 +1,9 @@
 import { corsHeaders, handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { workerRelease } from '../_shared/release.ts';
-import { hasSeparateServiceAuthorization } from '../_shared/serviceAuthorization.ts';
 import { requireUser, serviceClient, type SupabaseClient } from '../_shared/supabase.ts';
+import { creditCleanupCounts, creditCleanupSecretHeader, handleCreditCleanup } from './cleanup.ts';
 import { identifier, type Mode, type Provider, spinwheelSandbox } from './spinwheel.ts';
+import { inspectSpinwheel, spinwheelConfiguration } from './configuration.ts';
 import { type Access, type CreditAction, executeCreditRequest, parseAction, simulatedReport } from './run.ts';
 
 function store(admin: SupabaseClient, owner: string, session: string | null): Access {
@@ -41,7 +42,7 @@ function store(admin: SupabaseClient, owner: string, session: string | null): Ac
       }),
   };
 }
-function load(owner: string, mode: Mode, action: CreditAction['action']): Provider | null {
+function load(owner: string, mode: Mode, action: CreditAction['action'], session: string | null): Provider | null {
   if (mode === 'simulator') {
     const url = new URL(Deno.env.get('SUPABASE_URL') ?? 'http://invalid');
     return workerRelease === 'local' && url.protocol === 'http:' &&
@@ -51,23 +52,14 @@ function load(owner: string, mode: Mode, action: CreditAction['action']): Provid
       : null;
   }
   if (mode !== 'spinwheel-sandbox') return null;
-  const apiKey = Deno.env.get('MINTEA_SPINWHEEL_SANDBOX_KEY');
-  if (!apiKey || /\s/.test(apiKey)) return null;
+  const { enabled, apiKey, phone, tester, reviewKey } = spinwheelConfiguration((name) => Deno.env.get(name));
+  if (!apiKey) return null;
   if (action === 'revoke') return spinwheelSandbox({ apiKey });
-  const phone = Deno.env.get('MINTEA_SPINWHEEL_TEST_PHONE');
-  if (
-    Deno.env.get('MINTEA_SPINWHEEL_SANDBOX_ENABLED') !== 'true' ||
-    Deno.env.get('MINTEA_SPINWHEEL_TESTER_ID') !== owner || !phone || !/^\+1[2-9]\d{9}$/.test(phone)
-  ) return null;
-  return spinwheelSandbox({ apiKey, phone });
+  if (!enabled || tester !== owner || !phone) return null;
+  return spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession: session });
 }
 
-async function cleanup(req: Request) {
-  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!hasSeparateServiceAuthorization(req.headers, key, 'x-mintea-credit-cleanup-secret',
-    Deno.env.get('MINTEA_CREDIT_CLEANUP_SECRET'))) {
-    throw new HttpError(401, 'Service authorization required.');
-  }
+async function cleanupPass() {
   const admin = serviceClient();
   const retention = await admin.rpc('prune_credit_report_retention');
   const { data, error } = await admin.rpc('pending_credit_cleanup');
@@ -80,7 +72,7 @@ async function cleanup(req: Request) {
       const response = await executeCreditRequest(store(admin, row.owner_id, null), {
         action: 'revoke',
         id: row.consent_id,
-      }, (mode, action) => load(row.owner_id, mode, action));
+      }, (mode, action) => load(row.owner_id, mode, action, null));
       if (response.done) completed++;
     } catch {
       // Failed cases remain eligible. Never include user or case details in logs.
@@ -90,13 +82,23 @@ async function cleanup(req: Request) {
   return json({
     completed,
     pendingInBatch: data.length - completed,
-    recovery: summary.error ? null : summary.data,
+    recovery: summary.error ? null : creditCleanupCounts(summary.data),
     retention: retention.error ? null : retention.data,
   });
 }
 const route = handler(async (req) => {
+  if (req.headers.has(creditCleanupSecretHeader)) {
+    return await handleCreditCleanup(req, {
+      serviceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
+      secret: Deno.env.get('MINTEA_CREDIT_CLEANUP_SECRET'),
+    }, {
+      readSummary: async () => await serviceClient().rpc('credit_report_cleanup_summary'),
+      readSpinwheel: () => inspectSpinwheel((name) => Deno.env.get(name),
+        async (tester) => await serviceClient().rpc('inspect_credit_sandbox', { p_tester: tester })),
+      runPass: cleanupPass,
+    });
+  }
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
-  if (req.headers.has('x-mintea-credit-cleanup-secret')) return await cleanup(req);
   const { userId, admin } = await requireUser(req);
   const { data, error } = await admin.auth.getClaims(req.headers.get('Authorization')!.slice(7));
   const claims = data?.claims;
@@ -106,7 +108,7 @@ const route = handler(async (req) => {
   const result = await executeCreditRequest(
     store(admin, userId, session),
     input,
-    (mode, action) => load(userId, mode, action),
+    (mode, action) => load(userId, mode, action, session),
   );
   if (result.pdf) {
     return new Response(new Uint8Array(result.pdf), {

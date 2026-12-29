@@ -1,12 +1,12 @@
 import type { IsoDate } from './dates';
-import type { AccountRow, BillOccurrenceRow, BillPlanRow, CardStatementPayment, CategoryGroupRow, CategoryRow, MerchantRow, ReviewedBillPaymentMatch, TransactionRow } from '../types/database';
+import type { AccountRow, BillOccurrenceRow, BillPlanRow, CardStatementPayment, CategoryGroupRow, CategoryRow, MerchantRow, ReviewedBillPaymentMatch, SubscriptionRateReview, TransactionRow } from '../types/database';
 
 export type RecurringHistoryRow = Pick<TransactionRow,
   | 'id' | 'date' | 'account_id' | 'merchant_id' | 'category_id'
   | 'description' | 'original_description' | 'amount_cents' | 'currency'
   | 'is_hidden' | 'is_pending' | 'deleted_at' | 'parent_id' | 'has_splits'
   | 'transfer_pair_id' | 'updated_at'
->;
+> & Partial<Pick<TransactionRow, 'plaid_category'>>;
 
 type BillAccount = Pick<AccountRow, 'id' | 'name'> & Partial<Pick<AccountRow,
   'is_hidden' | 'deleted_at' | 'merged_into_account_id' | 'visibility' | 'owner_user_id' | 'household_id' | 'currency'>>;
@@ -180,6 +180,12 @@ export function genericPayee(value: string): boolean {
   );
 }
 
+function isProviderTransfer(category: RecurringHistoryRow['plaid_category']) {
+  return typeof category === 'object' && category !== null && !Array.isArray(category) &&
+    (category.primary === 'TRANSFER_IN' || category.primary === 'TRANSFER_OUT' ||
+      category.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT');
+}
+
 export function detectRecurringBills(
   rows: RecurringHistoryRow[],
   reference: RecurringReferenceData,
@@ -201,7 +207,7 @@ export function detectRecurringBills(
     const currency = row.currency.trim().toUpperCase();
     if (
       !account || row.deleted_at || row.is_hidden ||
-      row.is_pending || row.parent_id || row.has_splits || row.transfer_pair_id ||
+      row.is_pending || row.parent_id || row.has_splits || row.transfer_pair_id || isProviderTransfer(row.plaid_category) ||
       row.amount_cents >= 0 || !Number.isSafeInteger(row.amount_cents) || row.date > today ||
       !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(calendarDay) ||
       (row.category_id && categoryType !== 'expense') || seen.has(row.id)
@@ -397,6 +403,14 @@ export function annualizedSubscriptionCents(bill: Pick<RecurringBill, 'cadence' 
   return bill.estimatedAmountCents * ANNUAL_PAYMENTS[bill.cadence];
 }
 
+export function estimatedAnnualSubscriptionCost({ plan, cadence, estimatedAmountCents }:
+  Pick<VisibleBill, 'plan' | 'cadence' | 'estimatedAmountCents'>) {
+  const charges = ANNUAL_PAYMENTS[cadence];
+  if (plan?.classification !== 'subscription' || plan.state !== 'tracked' || plan.cancellation_effective_date ||
+      !charges || !Number.isSafeInteger(estimatedAmountCents) || estimatedAmountCents <= 0) return null;
+  return { charges, amountCents: BigInt(estimatedAmountCents) * BigInt(charges) };
+}
+
 export function annualSubscriptionTotals(bills: VisibleBill[]) {
   const totals = new Map<string, number>();
   for (const bill of bills) {
@@ -422,6 +436,8 @@ export type BillEvent = RecurringOccurrence<VisibleBill> & {
   reviewableDetectedPayment?: BillPayment;
   hasAmbiguousDetectedPayments?: boolean;
   hasPossibleMatch?: boolean;
+  /** A nearby debit merits review without settling the occurrence. */
+  hasPossibleUnusualCharge?: boolean;
   hasPossibleScheduleOverlap?: boolean;
   possiblePayments?: BillPayment[];
 };
@@ -479,7 +495,8 @@ export function subscriptionAmountEvidence(bill: VisibleBill, amountCents: numbe
 }
 
 export const ANNUAL_RENEWAL_REVIEW_DAYS = 90;
-export type SubscriptionReviewReason = 'later-charge' | 'possible-overlap' | 'unusual-charge' | 'price-change' | 'possible-payment' | 'flagged' | 'annual-renewal';
+export type SubscriptionReviewReason = 'later-charge' | 'possible-overlap' | 'unusual-charge' | 'price-change' | 'possible-payment' |
+  'flagged' | 'annual-renewal' | 'check-rate' | 'rate-mismatch';
 
 export function annualSubscriptionReviewKey(bill: VisibleBill, event: BillEvent): string {
   return JSON.stringify([bill.id, event.nominalDate, event.date, bill.plan?.updated_at]);
@@ -503,6 +520,12 @@ function independentlyBilled(a: DuplicateSchedule, b: DuplicateSchedule) {
     Math.min(a.yearlyCents, b.yearlyCents) / Math.max(a.yearlyCents, b.yearlyCents) >= 0.75);
 }
 
+// A high debit can make one renewal uncertain without being eligible for
+// the ordinary payment matcher. Preserve that distinction in the ledger.
+function uncertainSubscriptionCharge(event: BillEvent) {
+  return Boolean(event.hasPossibleMatch || event.hasPossibleUnusualCharge);
+}
+
 function possibleDuplicateSubscriptions(
   rows: readonly { bill: VisibleBill; next?: BillEvent; overlap: boolean }[],
   today: IsoDate,
@@ -514,7 +537,7 @@ function possibleDuplicateSubscriptions(
     const name = normalizePayee(bill.name);
     if (!plan?.account_id || !plan.user_id || !plan.household_id || plan.card_account_id || plan.cancellation_effective_date ||
         plan.cadence === 'once' || !name || genericPayee(name) || overlap ||
-        !/^[A-Z]{3}$/.test(plan.currency) || !next || next.date > through || next.hasPossibleMatch ||
+        !/^[A-Z]{3}$/.test(plan.currency) || !next || next.date > through || uncertainSubscriptionCharge(next) ||
         next.nominalDate < addBillDays(today, -paymentTolerance(plan.cadence))) continue;
     const [latest, previous] = bill.postedSubscriptionCharges ?? [];
     const anchorDay = plan.month_anchor_day ?? Number(plan.anchor_date.slice(8));
@@ -538,10 +561,92 @@ function possibleDuplicateSubscriptions(
   });
 }
 
+type SubscriptionRateEvidence = {
+  rates: readonly SubscriptionRateReview[];
+  scope: { userId: string; householdId: string };
+  accounts: readonly BillAccount[];
+  ledger: readonly LedgerBillPayment[];
+  paymentRevisions?: ReadonlyMap<string, string> | undefined;
+  plans?: readonly BillPlanRow[] | undefined;
+  reviewedPaymentMatches?: readonly ReviewedBillPaymentMatch[] | undefined;
+};
+
+function matchesRateRevision(plan: BillPlanRow, rate: SubscriptionRateReview, payment: LedgerBillPayment | undefined,
+  ledgerRevision: string | undefined, today: IsoDate) {
+  if (!payment || !payment.id || payment.id !== rate.payment_id || payment.splitParent || payment.providerTransfer ||
+      !rate.current || rate.evidence_needs_review || plan.cancellation_effective_date || plan.cadence === 'once' ||
+      rate.bill_id !== plan.id || rate.plan_revision !== plan.updated_at || rate.baseline_cents !== plan.amount_cents ||
+      rate.currency !== plan.currency || rate.cadence !== plan.cadence || payment.accountId !== plan.account_id ||
+      !isInBillCurrency(payment, rate.currency) || payment.date !== rate.payment_date || payment.date > today ||
+      !Number.isSafeInteger(payment.amountCents) || payment.amountCents <= 0 || payment.amountCents !== rate.payment_cents ||
+      !rate.payment_revision || payment.updatedAt !== rate.payment_revision ||
+      (ledgerRevision !== undefined && ledgerRevision !== rate.payment_revision)) return;
+  const firstDay = dayNumber(rate.first_charge_on);
+  const posted = dayNumber(payment.date);
+  if (rate.first_charge_on < plan.anchor_date || !Number.isFinite(firstDay) || !Number.isFinite(posted) ||
+      addBillDays(rate.first_charge_on, 0) !== rate.first_charge_on || addBillDays(payment.date, 0) !== payment.date ||
+      Math.abs(posted - firstDay) > paymentTolerance(plan.cadence)) return;
+  return payment;
+}
+
+// A bank can use one description for several merchants. Compare the payee
+// used by the rate review before treating another debit as a second charge.
+function matchesRatePayee(plan: BillPlanRow, debit: LedgerBillPayment, payments: ReadonlyMap<string, LedgerBillPayment>) {
+  if (!plan.source_payment_id && !plan.cancellation_payee_key) {
+    return !debit.normalizedName || debit.normalizedName === normalizePayee(plan.name);
+  }
+  if (!debit.payee || plan.cancellation_payee_key === debit.payee) return true;
+  return plan.evidence_ids.some((id) => {
+    const prior = payments.get(id);
+    return prior && !prior.splitParent && !prior.providerTransfer && prior.accountId === debit.accountId && prior.date < debit.date &&
+      isInBillCurrency(prior, plan.currency) && prior.payee === debit.payee;
+  });
+}
+
+/** Index only claims whose account, reader and current revisions still agree.
+ * Another rate can own a debit even when the amount differed from its quote. */
+function rateDebitReader(plans: readonly BillPlanRow[], rates: readonly SubscriptionRateReview[],
+  matches: readonly ReviewedBillPaymentMatch[] | undefined, payments: ReadonlyMap<string, LedgerBillPayment>,
+  revisions: ReadonlyMap<string, string> | undefined, today: IsoDate) {
+  const byBill = new Map(plans.map((plan) => [plan.id, plan]));
+  const claimsByPayment = new Map(rates.map((rate) => [rate.payment_id, rate]));
+  function alreadyClaimed(plan: BillPlanRow, other: LedgerBillPayment) {
+    const sameScope = (candidate: BillPlanRow | undefined) => candidate &&
+      candidate.account_id === plan.account_id && candidate.household_id === plan.household_id && candidate.user_id === plan.user_id;
+    if (plans.some((candidate) => sameScope(candidate) && candidate.evidence_ids?.includes(other.id))) return true;
+    if (matches?.some((match) => {
+      const owner = byBill.get(match.bill_id);
+      return match.bill_id !== plan.id && match.payment_id === other.id && sameScope(owner) &&
+        match.plan_revision === owner?.updated_at && match.payment_revision === other.updatedAt &&
+        match.payment_date === other.date && match.amount_cents === other.amountCents &&
+        (revisions?.get(other.id) ?? other.updatedAt) === match.payment_revision;
+    })) return true;
+    const claim = claimsByPayment.get(other.id);
+    const owner = claim && byBill.get(claim.bill_id);
+    return claim && owner && owner.id !== plan.id && sameScope(owner) && owner.state === 'tracked' &&
+      owner.classification === 'subscription' && !owner.card_account_id &&
+      matchesRateRevision(owner, claim, other, revisions?.get(other.id), today) && matchesRatePayee(owner, other, payments);
+  }
+  return (plan: BillPlanRow, rate: SubscriptionRateReview) => {
+    if (!rate.payment_id) return;
+    const payment = matchesRateRevision(plan, rate, payments.get(rate.payment_id), revisions?.get(rate.payment_id), today);
+    if (!payment) return;
+    for (const other of payments.values()) {
+      if (other.id !== payment.id && !other.splitParent && !other.providerTransfer &&
+          other.accountId === payment.accountId && other.date === payment.date && other.amountCents === payment.amountCents &&
+          isInBillCurrency(other, rate.currency) &&
+          (other.description === undefined || payment.description === undefined || other.description === payment.description) &&
+          matchesRatePayee(plan, other, payments) && !alreadyClaimed(plan, other)) return;
+    }
+    return payment;
+  };
+}
+
 export function subscriptionReviewAgenda(
   bills: readonly VisibleBill[], events: readonly BillEvent[], today: IsoDate, completeHistory: boolean,
   reviewedAnnual: ReadonlySet<string> = new Set(),
   reviewedPrices: ReadonlySet<string> = new Set(),
+  evidence?: SubscriptionRateEvidence,
 ) {
   const subscriptions = bills.filter(({ plan }) => plan?.classification === 'subscription' && plan.state === 'tracked');
   const byId = new Map(subscriptions.map((bill) => [bill.id, bill]));
@@ -587,10 +692,17 @@ export function subscriptionReviewAgenda(
       }
     }
   }
+  const rates = new Map(completeHistory && evidence ? evidence.rates.map((rate) => [rate.bill_id, rate]) : []);
+  const rateAccounts = new Map(rates.size ? evidence?.accounts.map((account) => [account.id, account]) : []);
+  const debits = new Map(rates.size ? evidence?.ledger.map((payment) => [payment.id, payment]) : []);
+  const currentRateDebit = rateDebitReader(evidence?.plans ?? bills.flatMap(({ plan }) => plan ? [plan] : []),
+    evidence?.rates ?? [], evidence?.reviewedPaymentMatches, debits, evidence?.paymentRevisions, today);
   const priorities: SubscriptionReviewReason[] = [
-    'later-charge', 'possible-overlap', 'unusual-charge', 'price-change', 'possible-payment', 'flagged', 'annual-renewal',
+    'later-charge', 'possible-overlap', 'unusual-charge', 'rate-mismatch', 'check-rate', 'price-change', 'possible-payment', 'flagged', 'annual-renewal',
   ];
   const annualThrough = addBillDays(today, ANNUAL_RENEWAL_REVIEW_DAYS - 1);
+  const scheduledDateForSort = (bill: VisibleBill, next: BillEvent | undefined) =>
+    next?.date ?? (completeHistory ? bill.scheduledStartBeyondWindow : undefined) ?? '9999-12-31';
   const rows = subscriptions.map((bill) => {
     const cancellation = bill.plan?.cancellation_effective_date;
     const dates = upcomingByBill.get(bill.id) ?? [];
@@ -601,29 +713,44 @@ export function subscriptionReviewAgenda(
       ? bill.payments.find(({ id }) => (claims.get(id)?.size ?? 0) > 1) : undefined;
     const overlap = Boolean(sharedPayment || (completeHistory && inWindow && next &&
       (sameSchedules.get(scheduleKey(bill, next))?.length ?? 0) > 1));
-    const priceChange = completeHistory ? subscriptionPriceChange(bill) : undefined;
+    const plan = bill.plan!;
+    const rate = rates.get(plan.id);
+    const currentRate = rate?.current && rate.plan_revision === plan.updated_at && !cancellation &&
+      plan.user_id === evidence?.scope.userId && plan.household_id === evidence?.scope.householdId &&
+      plan.account_id && isReviewedBillPaymentAccount(plan, rateAccounts.get(plan.account_id)) ? rate : undefined;
+    const reviewedDebit = currentRate && currentRateDebit(plan, currentRate);
+    const sameDebit = (payment: BillPayment | undefined) => Boolean(payment && reviewedDebit &&
+      payment.id === reviewedDebit.id && payment.date === reviewedDebit.date && payment.amountCents === reviewedDebit.amountCents);
+    const candidate = completeHistory ? subscriptionPriceChange(bill) : undefined;
+    const priceChange = sameDebit(candidate?.payment) ? undefined : candidate;
     const priceReviewed = Boolean(priceChange && reviewedPrices.has(priceChange.key));
     if (completeHistory) {
       if (bill.possibleChargesAfterCancellation) reasons.push('later-charge');
       if (overlap) reasons.push('possible-overlap');
       if (bill.possibleUnusualCharge) reasons.push('unusual-charge');
+      if (currentRate && !currentRate.payment_id && currentRate.first_charge_on <= today) reasons.push('check-rate');
+      if (currentRate?.payment_id && !currentRate.evidence_needs_review && currentRate.payment_date &&
+          currentRate.payment_date <= today && currentRate.payment_cents !== null &&
+          currentRate.payment_cents !== currentRate.confirmed_cents) reasons.push('rate-mismatch');
       if (priceChange && !priceReviewed) reasons.push('price-change');
-      const samePriceCandidate = priceChange?.possible && next?.possiblePayments?.length === 1 &&
-        next.possiblePayments[0]?.id === priceChange.payment.id;
+      const samePriceCandidate = next?.possiblePayments?.length === 1 && (sameDebit(next.possiblePayments[0]) ||
+        (candidate?.possible && next.possiblePayments[0]?.id === candidate.payment.id));
       if (next?.hasPossibleMatch && !samePriceCandidate) reasons.push('possible-payment');
       if (next && renewalReviewDue(bill, today)) reasons.push('flagged');
       if (next && bill.cadence === 'annual' && next.date <= annualThrough &&
           next.date !== bill.plan?.reviewed_renewal_date &&
           !reviewedAnnual.has(annualSubscriptionReviewKey(bill, next))) reasons.push('annual-renewal');
     }
-    const unambiguousUpcoming = dates.filter(({ date, hasPossibleMatch }) => date < through && !hasPossibleMatch).length;
+    const unambiguousUpcoming = dates.filter((event) => event.date < through && !uncertainSubscriptionCharge(event)).length;
     return {
       bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed,
+      reviewedRatePayment: reviewedDebit && currentRate && reviewedDebit.amountCents === currentRate.confirmed_cents
+        ? { id: reviewedDebit.id, amountCents: reviewedDebit.amountCents, date: reviewedDebit.date } : undefined,
       ended: Boolean(cancellation && cancellation <= today),
     };
   }).sort((a, b) =>
     Number(a.ended) - Number(b.ended) ||
-    (a.next?.date ?? '9999-12-31').localeCompare(b.next?.date ?? '9999-12-31') ||
+    scheduledDateForSort(a.bill, a.next).localeCompare(scheduledDateForSort(b.bill, b.next)) ||
     a.bill.name.localeCompare(b.bill.name) || a.bill.id.localeCompare(b.bill.id));
   const review = rows.filter(({ reasons }) => reasons.length).sort((a, b) =>
     priorities.indexOf(a.reasons[0]!) - priorities.indexOf(b.reasons[0]!));
@@ -631,7 +758,7 @@ export function subscriptionReviewAgenda(
   let possiblePayments = 0;
   if (completeHistory) {
     for (const event of upcoming) {
-      if (event.hasPossibleMatch) possiblePayments++;
+      if (uncertainSubscriptionCharge(event)) possiblePayments++;
       const currency = event.bill.currency;
       const total = grouped.has(currency) ? grouped.get(currency)! : 0n;
       grouped.set(currency, total !== null && Number.isSafeInteger(event.amountCents) && event.amountCents >= 0
@@ -679,7 +806,7 @@ export function subscriptionCalendarMonths(
       if (!bucket || event.date < bucket.start || event.date > bucket.end || event.status !== 'expected' ||
           !Number.isSafeInteger(event.amountCents) || event.amountCents < 0) return [];
       bucket.charges.push(event);
-      if (event.hasPossibleMatch) bucket.possible++;
+      if (uncertainSubscriptionCharge(event)) bucket.possible++;
       bucket.cents += event.amountCents;
       total += event.amountCents;
     }
@@ -706,6 +833,9 @@ export type LedgerBillPayment = BillPayment & {
   payee: string;
   normalizedName: string;
   updatedAt?: string;
+  /** Same visible prefix used to tell payments apart in rate review. */
+  description?: string;
+  providerTransfer?: true;
   /** The posted original may settle an exact bill, never set a new price or pattern. */
   splitParent?: boolean;
 };
@@ -732,6 +862,7 @@ export function collectBillPayments(
     const merchant = row.merchant_id ? merchants.get(row.merchant_id) : undefined;
     const name = normalizePayee(merchant || row.original_description?.trim() || row.description);
     if (!name || genericPayee(name)) return [];
+    const providerTransfer = isProviderTransfer(row.plaid_category);
     return [{
       id: row.id,
       date: row.date,
@@ -740,6 +871,8 @@ export function collectBillPayments(
       currency: row.currency,
       payee: row.merchant_id || name,
       normalizedName: name,
+      ...(typeof row.description === 'string' ? { description: Array.from(row.description).slice(0, 240).join('') } : {}),
+      ...(providerTransfer ? { providerTransfer: true as const } : {}),
       ...(row.updated_at ? { updatedAt: row.updated_at } : {}),
       ...(row.has_splits ? { splitParent: true } : {}),
     }];
@@ -882,7 +1015,7 @@ export function reviewOverdueBills(
     const expectedAmount = bill.plan ? occurrenceMatchAmount(bill.plan, nominalDate) : bill.estimatedAmountCents;
     if (bill.accountId && (earliestMatch < historyStart || nearbyPayments.some((payment) =>
         payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
-        !reviewedPayments.has(payment.id) &&
+        !reviewedPayments.has(payment.id) && (bill.plan?.classification !== 'subscription' || !payment.providerTransfer) &&
         (!payment.splitParent || payment.amountCents === expectedAmount) &&
         !override?.ignored_payment_ids?.includes(payment.id) &&
         payment.date >= earliestMatch && payment.date <= latestMatch &&
@@ -932,20 +1065,24 @@ function reviewedPaymentMatchesAmount(plan: BillPlanRow, match: ReviewedBillPaym
     : match.amount_cents === occurrenceMatchAmount(plan, match.nominal_date);
 }
 
-type SubscriptionSpending = { id: string; name: string; ended: boolean; amountCents: bigint; payments: BillPayment[] };
+type SubscriptionSpendingPayment = BillPayment & { firstChargeAtConfirmedRate?: true };
+type SubscriptionSpending = { id: string; name: string; ended: boolean; amountCents: bigint; payments: SubscriptionSpendingPayment[] };
 type SubscriptionCurrencySpending = { currency: string; amountCents: bigint; subscriptions: SubscriptionSpending[] };
 export type SubscriptionSpendingHistory = {
   months: { month: string; currencies: SubscriptionCurrencySpending[] }[];
   incomplete: boolean;
   ambiguous: boolean;
+  rateReviewsToCheck?: { billId: string; name: string }[];
 };
 
 /** Deliberately separate recorded evidence from inferred calendar matches and scheduled amounts. */
-export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentMatches, ledger, accounts, scope, today, truncated }: {
+export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentMatches, rateReviews, ledger, paymentRevisions, accounts, scope, today, truncated }: {
   plans: readonly BillPlanRow[];
   overrides: readonly BillOccurrenceRow[];
   reviewedPaymentMatches?: readonly ReviewedBillPaymentMatch[] | undefined;
+  rateReviews?: readonly SubscriptionRateReview[] | undefined;
   ledger: readonly LedgerBillPayment[];
+  paymentRevisions?: ReadonlyMap<string, string> | undefined;
   accounts: readonly AccountRow[];
   scope: { userId: string; householdId: string };
   today: IsoDate;
@@ -964,17 +1101,20 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
     ignored.set(mark.bill_id, ids);
   }
   const payments = new Map(ledger.map((payment) => [payment.id, payment]));
-  type Claim = { plan: BillPlanRow; payment: BillPayment };
+  type Claim = { plan: BillPlanRow; payment: SubscriptionSpendingPayment };
   const reviewed = new Map<string, Claim | null>();
   const saved = new Map<string, Claim | null>();
   const subscriptionClaims = new Set<string>();
-  let incomplete = truncated || (!reviewedPaymentMatches && [...active.values()].some((plan) =>
-    plan.classification === 'subscription' && isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!))));
+  let incomplete = truncated || [...active.values()].some((plan) =>
+    plan.classification === 'subscription' && isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!)) &&
+    (!reviewedPaymentMatches || (!rateReviews && plan.cadence !== 'once' && !plan.cancellation_effective_date)));
 
-  function include(claims: Map<string, Claim | null>, plan: BillPlanRow, { id, date, amountCents }: BillPayment) {
+  function include(claims: Map<string, Claim | null>, plan: BillPlanRow, payment: SubscriptionSpendingPayment) {
+    const { id, date, amountCents, firstChargeAtConfirmedRate } = payment;
     if (plan.classification === 'subscription') subscriptionClaims.add(id);
     const previous = claims.get(id);
-    if (previous === undefined) claims.set(id, { plan, payment: { id, date, amountCents } });
+    if (previous === undefined) claims.set(id, { plan, payment: { id, date, amountCents,
+      ...(firstChargeAtConfirmedRate ? { firstChargeAtConfirmedRate } : {}) } });
     else if (previous && (previous.plan.id !== plan.id || previous.payment.date !== date || previous.payment.amountCents !== amountCents)) {
       claims.set(id, null);
     }
@@ -994,6 +1134,7 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
     const mark = marks.get(`${plan.id}/${nominal}`);
     const due = mark?.moved_date ?? nominal;
     const live = payments.get(id);
+    if (plan.classification === 'subscription' && live?.providerTransfer) continue;
     if (!isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!)) || match.plan_revision !== plan.updated_at ||
         (mark?.updated_at ?? null) !== match.occurrence_revision || (mark && mark.status !== 'expected') ||
         mark?.ignored_payment_ids.includes(id) || !isPosted(payment) ||
@@ -1014,6 +1155,7 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
     for (const id of ids) {
       if (ignored.get(plan.id)?.has(id) || reviewed.has(id)) continue;
       const payment = payments.get(id);
+      if (plan.classification === 'subscription' && payment?.providerTransfer) continue;
       if (!payment || payment.splitParent || payment.accountId !== plan.account_id || !isInBillCurrency(payment, plan.currency) ||
           !isPosted(payment) || (plan.cancellation_effective_date && payment.date >= plan.cancellation_effective_date)) {
         if (plan.classification === 'subscription') incomplete = true;
@@ -1023,9 +1165,44 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
     }
   }
 
+  const rates = new Map<string, Claim | null>();
+  const currentRateDebit = rateDebitReader(plans, rateReviews ?? [], reviewedPaymentMatches, payments, paymentRevisions, today);
+  const rateReviewsToCheck = new Map<string, { billId: string; name: string }>();
+  function checkRate(plan: BillPlanRow) {
+    rateReviewsToCheck.set(plan.id, { billId: plan.id, name: plan.name });
+  }
+  for (const rate of rateReviews ?? []) {
+    const plan = active.get(rate.bill_id);
+    if (!plan || plan.classification !== 'subscription' || plan.cadence === 'once' ||
+        !isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!)) || !rate.comparable ||
+        !Number.isSafeInteger(rate.baseline_cents) || !Number.isSafeInteger(rate.confirmed_cents) ||
+        rate.confirmed_cents <= 0 || rate.confirmed_cents >= rate.baseline_cents) continue;
+    const id = rate.payment_id;
+    if (!id) {
+      if (rate.evidence_needs_review) checkRate(plan);
+      continue;
+    }
+    const existing = reviewed.has(id) ? reviewed.get(id) : saved.get(id);
+    if (existing?.plan.id === plan.id) continue; // The debit is already counted for this subscription.
+    const payment = currentRateDebit(plan, rate);
+    if (incomplete || !reviewedPaymentMatches || !payment || payment.amountCents !== rate.confirmed_cents ||
+        existing !== undefined || ignored.get(plan.id)?.has(id) ||
+        plans.some((other) => other.id !== plan.id && other.user_id === scope.userId && other.household_id === scope.householdId &&
+          other.account_id === plan.account_id && (other.source_payment_id === id || other.evidence_ids.includes(id)))) {
+      checkRate(plan);
+      continue;
+    }
+    const previous = rates.get(id);
+    if (previous === null || (previous && previous.plan.id !== plan.id)) {
+      if (previous) checkRate(previous.plan);
+      checkRate(plan);
+    }
+    include(rates, plan, { ...payment, firstChargeAtConfirmedRate: true });
+  }
+
   const grouped = new Map<string, Map<string, Map<string, SubscriptionSpending>>>();
   let ambiguous = false;
-  for (const [id, claim] of [...reviewed, ...saved]) {
+  for (const [id, claim] of [...reviewed, ...saved, ...rates]) {
     if (!claim) {
       if (subscriptionClaims.has(id)) ambiguous = true;
       continue;
@@ -1054,7 +1231,7 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
       return { currency, subscriptions, amountCents: subscriptions.reduce((sum, entry) => sum + entry.amountCents, 0n) };
     }),
   }));
-  return { months, incomplete, ambiguous };
+  return { months, incomplete, ambiguous, ...(rateReviewsToCheck.size ? { rateReviewsToCheck: [...rateReviewsToCheck.values()] } : {}) };
 }
 
 function matchesPlanSchedule(plan: BillPlanRow, recording: RecurringBill): boolean {
@@ -1093,16 +1270,18 @@ function reconcileUnlinkedBillEstimates(
     groups.set(key, group);
   }
 
-  const claims = new Map<BillEvent, { key: string; tracked: boolean }[]>();
+  const claims = new Map<BillEvent, { key: string; tracked: boolean; matchesRecurringSchedule: boolean }[]>();
   const byOccurrence = new Map<string, BillEvent[]>();
   for (const estimate of estimates) {
     if (estimate.status !== 'expected') continue;
     for (const bill of groups.get(groupKey(estimate.bill)) ?? []) {
       if (bill.cadence !== 'once' && bill.cadence !== estimate.bill.cadence) continue;
       const plan = bill.plan!;
+      const tracked = plan.state === 'tracked';
       const tolerance = paymentTolerance(bill.cadence);
       const range = { start: addBillDays(estimate.date, -tolerance), end: addBillDays(estimate.date, tolerance) };
-      const dates = new Set(billScheduleDates(plan, range));
+      const nominalDates = billScheduleDates(plan, range);
+      const dates = new Set(nominalDates);
       for (const mark of overridesByPlan.get(bill.id) ?? []) {
         if (!mark.moved_date || mark.moved_date < range.start || mark.moved_date > range.end) continue;
         const nominal = mark.nominal_date;
@@ -1114,7 +1293,12 @@ function reconcileUnlinkedBillEstimates(
         matches.push(estimate);
         byOccurrence.set(key, matches);
         const candidates = claims.get(estimate) ?? [];
-        candidates.push({ key, tracked: plan.state === 'tracked' });
+        candidates.push({
+          key, tracked,
+          // A moved date can explain one estimate without matching its recurring schedule.
+          matchesRecurringSchedule: tracked && plan.cadence !== 'once' && !plan.cancellation_effective_date &&
+            nominalDates.includes(date),
+        });
         claims.set(estimate, candidates);
       }
     }
@@ -1122,12 +1306,18 @@ function reconcileUnlinkedBillEstimates(
 
   const replacements = new Map<BillEvent, boolean>();
   const ambiguous = new Set<BillEvent>();
+  const matchedSuggestions = new Set<VisibleBill>();
   for (const [estimate, candidates] of claims) {
     const [candidate, alternative] = candidates;
     if (candidate && (alternative || byOccurrence.get(candidate.key)!.length > 1)) ambiguous.add(estimate);
-    else if (candidate) replacements.set(estimate, candidate.tracked);
+    else if (candidate) {
+      replacements.set(estimate, candidate.tracked);
+      if (candidate.matchesRecurringSchedule && estimate.date === estimate.bill.nextDate) {
+        matchedSuggestions.add(estimate.bill);
+      }
+    }
   }
-  return { replacements, ambiguous };
+  return { replacements, ambiguous, matchedSuggestions };
 }
 
 export function buildRecurringWorkspace({
@@ -1202,6 +1392,7 @@ export function buildRecurringWorkspace({
             occurrence.nominalDate >= plan.cancellation_effective_date)) ||
           !(Math.abs(dayNumber(match.payment_date) - dayNumber(occurrence.date)) <= 7)) continue;
       const live = knownPayments.get(match.payment_id);
+      if (plan.classification === 'subscription' && live?.providerTransfer) continue;
       if (isDetectedSubscription(plan) && live?.splitParent) continue;
       if (live && (live.accountId !== plan.account_id || live.date !== match.payment_date || live.amountCents !== match.amount_cents ||
           !isInBillCurrency(live, plan.currency))) continue;
@@ -1217,11 +1408,14 @@ export function buildRecurringWorkspace({
     }
   }
   const activeLedger = availableLedger.filter(({ accountId }) => activeAccounts.has(accountId));
+  // Detected estimates carry payment IDs without their provider categories.
+  const providerTransferIds = new Set(activeLedger.filter(({ providerTransfer }) => providerTransfer).map(({ id }) => id));
   // A reviewed debit can identify its own schedule's payee. Only unassigned
   // debits may settle another date or be used for price review or estimates.
   const ledger = activeLedger.filter(({ id }) => !reviewedPlanByPayment.has(id));
   const historyById = new Map(activeLedger.filter((payment) => !payment.splitParent).map((payment) => [payment.id, payment]));
-  const detected = [...availableEstimates, ...expiredEstimates].filter(({ accountId }) => activeAccounts.has(accountId));
+  const detected = [...availableEstimates, ...expiredEstimates].filter(({ accountId, payments }) =>
+    activeAccounts.has(accountId) && !payments.some(({ id }) => providerTransferIds.has(id)));
   const postedStatements = new Map(statementPayments.map((payment) => [payment.bill_id, payment]));
   const detectedByPlan = new Map<string, RecurringBill>();
   const used = new Set<string>();
@@ -1251,6 +1445,7 @@ export function buildRecurringWorkspace({
     const evidence = [...ids].flatMap((id) => {
       const payment = historyById.get(id);
       return payment && (reviewedPlanByPayment.get(id) ?? plan.id) === plan.id &&
+        (plan.classification !== 'subscription' || !payment.providerTransfer) &&
         payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) ? [payment] : [];
     });
     return [plan.id, evidence] as const;
@@ -1313,7 +1508,6 @@ export function buildRecurringWorkspace({
     const owner = detectedPaymentOwners.get(id);
     return unmatchedEstimatePaymentIds.has(id) || (owner !== undefined && owner !== planId);
   }
-  const suggestions = unmatchedEstimates.filter(({ nextDate }) => nextDate >= today);
   const visibleTracked = tracked.filter(({ plan }) => plan?.state === 'tracked');
   const possibleMatches = new Map<BillEvent, LedgerBillPayment[]>();
   const detectedRenewalCandidates = new Map<BillEvent, LedgerBillPayment[]>();
@@ -1351,7 +1545,8 @@ export function buildRecurringWorkspace({
         ? closeAmount(payment.amountCents, plan.amount_cents)
         : payment.amountCents === plan.amount_cents;
     const accountPayments = plan.account_id && !plan.card_account_id ? ledger.filter((payment) =>
-      payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency),
+      payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) &&
+      (plan.classification !== 'subscription' || !payment.providerTransfer),
     ) : [];
     const relatedPayments = accountPayments.filter((payment) =>
       linkedIds.has(payment.id) || ((canReviewCharge || matchesAmount(payment)) && samePayee(payment)),
@@ -1565,8 +1760,9 @@ export function buildRecurringWorkspace({
     const recordedOwners = recordedPaymentOwners.get(id);
     if (recordedOwners && !(postedForBill && recordedOwners.size === 1 && recordedOwners.has(event.bill.id))) continue;
     if ((activeClaims.get(id) ?? 0) > Number(postedForBill) || cancellationClaims.has(id) || unusualClaims.get(id) !== 1 ||
-        event.bill.payments.some((payment) => payment.date >= date && !(postedForBill && payment.id === id)) ||
-        date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
+        event.bill.payments.some((payment) => payment.date >= date && !(postedForBill && payment.id === id))) continue;
+    if (event.status === 'expected') event.hasPossibleUnusualCharge = true;
+    if (date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
     const scheduledAmountCents = occurrenceMatchAmount(event.bill.plan!, event.nominalDate);
     event.bill.possibleUnusualCharge = { id, date, amountCents, scheduledAmountCents };
   }
@@ -1616,12 +1812,18 @@ export function buildRecurringWorkspace({
   const postedIds = new Set(estimateEvents.flatMap(({ paymentId }) => paymentId ? [paymentId] : []));
   const lateClaims = new Map<string, number>();
   const lateMatches = lateCandidates.map((bill) => {
-    const earliest = addBillDays(bill.nextDate, -paymentTolerance(bill.cadence));
+    const { cadence, nextDate, monthAnchorDay } = bill;
+    const tolerance = paymentTolerance(cadence);
+    const earliest = addBillDays(nextDate, -tolerance);
+    // A debit may belong to a later cycle once its ordinary payment window starts.
+    const nextWindowStart = cadence === 'once' ? undefined
+      : addBillDays(cycleDate(nextDate, cadence, 1, monthAnchorDay), -tolerance);
     const latestPayment = bill.payments[0]?.date;
     const payee = bill.payeeKey ?? normalizePayee(bill.name);
-    const matches = ledger.filter((payment) => !payment.splitParent &&
+    const matches = ledger.filter((payment) => !payment.splitParent && !payment.providerTransfer &&
       payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
       payment.date >= earliest && payment.date <= today && (!latestPayment || payment.date > latestPayment) &&
+      (!nextWindowStart || payment.date < nextWindowStart) &&
       payment.payee === payee && closeAmount(payment.amountCents, bill.estimatedAmountCents) &&
       !postedIds.has(payment.id) && !claimed.has(payment.id));
     for (const { id } of matches) lateClaims.set(id, (lateClaims.get(id) ?? 0) + 1);
@@ -1632,8 +1834,9 @@ export function buildRecurringWorkspace({
   }).map<BillEvent>(([bill]) => ({
     bill, date: bill.nextDate, nominalDate: bill.nextDate, amountCents: bill.estimatedAmountCents, status: 'expected',
   }));
-  const { replacements: replacedEstimates, ambiguous: ambiguousEstimates } =
+  const { replacements: replacedEstimates, ambiguous: ambiguousEstimates, matchedSuggestions } =
     reconcileUnlinkedBillEstimates([...estimateEvents, ...reviewEvents], tracked, byPlan);
+  const suggestions = unmatchedEstimates.filter((bill) => bill.nextDate >= today && !matchedSuggestions.has(bill));
   for (const event of estimateEvents) {
     if (replacedEstimates.has(event)) continue;
     if (ambiguousEstimates.has(event)) event.hasPossibleScheduleOverlap = true;

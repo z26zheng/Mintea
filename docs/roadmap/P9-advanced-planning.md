@@ -26,6 +26,11 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   build, **Start free** opens account setup. An offline release keeps the
   sample and help links and omits the unavailable account actions.
   [Native sample](../../apps/mintea/app/preview.native.tsx)
+- **Compare a savings goal.** In the demo, open **Savings goal** to see
+  the $1,600 left for Lisbon. At $400 per month the projection reaches
+  $4,000 on October 31, 2026. Choose $800 to finish two months sooner,
+  or $200 to finish four months later. The example keeps the $2,400
+  starting balance and assumes deposits at month end beginning in July.
 - **Homepage motion.** The closing illustration loads a 3D scene as it
   approaches the viewport. Small screens, reduced motion and Save Data
   use the still image. If the browser loses its graphics context, the
@@ -167,7 +172,13 @@ closing cash. A same-day bill can clear before the deposit arrives.
 
 - **Monthly cash flow.** Test a 3-, 6-, or 12-month USD scenario against a
   recent baseline or amounts you enter. The recent baseline needs three
-  completed months with usable posted activity. A one-time cost retains the
+  completed months with usable posted activity. For a quick plan, enter a
+  name, income and spending. **Next** from the name focuses income.
+  Choose **Add monthly changes or a one-time cost** for more detail.
+  **Hide adjustments** keeps the signed monthly changes, cost and cost
+  month visible in the summary. Fix invalid amounts and dates before
+  closing the editor. Reopening a saved plan with changes shows its inputs.
+  A one-time cost retains the
   calendar month you choose. Older relative costs keep their behavior until
   edited. Keep up to five named scenarios and compare two over shared dates.
   Open a month for income, spending, costs, and net cash flow. Local scenarios
@@ -228,7 +239,8 @@ closing cash. A same-day bill can clear before the deposit arrives.
   deposit. Income and spending share a chart scale, with signed credits
   and reversals labeled. Budget separates posted spending, reserves, and
   room left. Upcoming bills shows the next three charges and the full
-  30-day total by currency. **See all** opens that window in Bills.
+  30-day total by currency. **See all** opens that window in Bills. Choosing a
+  charge opens its date and brings the agenda into view.
   See [Bills & subscriptions](P4-recurring-bills.md#bills--subscriptions)
   and [Budget](P3-budgeting.md).
 - **Return to the opener.** Add transaction, Weekly review, and the

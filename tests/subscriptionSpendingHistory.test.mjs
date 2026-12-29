@@ -23,7 +23,7 @@ const charge = (id, date, amountCents, overrides = {}) => ({
   id, date, amountCents, currency: 'USD', accountId: 'private', payee: 'music', normalizedName: 'music', ...overrides,
 });
 const run = (overrides) => subscriptionSpendingHistory({
-  plans: [], overrides: [], reviewedPaymentMatches: [], ledger: [], accounts: [privateAccount, sharedAccount], scope, today, truncated: false, ...overrides,
+  plans: [], overrides: [], reviewedPaymentMatches: [], rateReviews: [], ledger: [], accounts: [privateAccount, sharedAccount], scope, today, truncated: false, ...overrides,
 });
 
 test('posted months and currencies use actual reviewed charges, including an ended plan and historical prices', () => {
@@ -69,6 +69,148 @@ test('confirmed transaction links take precedence, repeated IDs count once and c
   assert.equal(currency.amountCents, 5700n);
   assert.deepEqual(currency.subscriptions.flatMap(({ payments }) => payments.map(({ id }) => id)), ['paid', 'count-once']);
   assert.equal(result.months[1].currencies[0].amountCents, 3300n);
+});
+
+function rateFixture() {
+  const recorded = plan({ anchor_date: '2026-07-01', amount_cents: 1200 });
+  const first = charge('first-lower-charge', '2026-06-30', 901, { updatedAt: 'exact-debit', description: 'Music' });
+  const rate = { id: 'rate', bill_id: recorded.id, plan_revision: recorded.updated_at, current: true, evidence_needs_review: false,
+    baseline_cents: 1200, confirmed_cents: 901, cadence: 'monthly', currency: 'USD', first_charge_on: '2026-07-01', comparable: true,
+    payment_id: first.id, payment_date: first.date, payment_cents: first.amountCents, payment_revision: first.updatedAt };
+  return { recorded, first, rate, inputs: { plans: [recorded], ledger: [first], rateReviews: [rate] } };
+}
+
+test('the first charge at a lower rate counts in its posted month without settling or repricing the schedule', () => {
+  const { recorded, first, rate, inputs } = rateFixture();
+  const result = run({ ...inputs, rateReviews: [rate, rate], ledger: [first, { ...first, id: 'incoming-transfer', providerTransfer: true }] });
+  assert.deepEqual(result, { incomplete: false, ambiguous: false, months: [
+    { month: '2026-06', currencies: [{ currency: 'USD', amountCents: 901n, subscriptions: [{ id: recorded.id, name: recorded.name,
+      ended: false, amountCents: 901n, payments: [{ id: first.id, date: first.date, amountCents: 901, firstChargeAtConfirmedRate: true }] }] }] },
+  ] });
+  const calendar = buildRecurringWorkspace({ ...inputs, overrides: [], accounts: [privateAccount], detected: [], today });
+  const ordinaryOccurrence = calendar.events.find(({ nominalDate }) => nominalDate === '2026-12-01');
+  assert.equal(ordinaryOccurrence.amountCents, 1200);
+  assert.equal(ordinaryOccurrence.status, 'expected');
+  assert.equal(ordinaryOccurrence.reviewedPaymentMatch, undefined);
+});
+
+test('unavailable rate evidence marks eligible private totals incomplete without removing other payments', () => {
+  const input = { plans: [plan()], reviewedPaymentMatches: [proof()] };
+  const verified = run(input);
+  assert.equal(verified.incomplete, false);
+  const missing = run({ ...input, rateReviews: undefined });
+  assert.equal(missing.incomplete, true);
+  assert.deepEqual(missing.months, verified.months);
+  assert.equal(missing.months[0].currencies[0].amountCents, 2500n);
+  for (const patch of [{ account_id: 'family', currency: 'CAD' }, { classification: 'bill' },
+    { cadence: 'once' }, { cancellation_effective_date: '2026-06-01' }]) {
+    assert.equal(run({ plans: [plan(patch)], rateReviews: undefined }).incomplete, false);
+  }
+});
+
+test('a shared bank label alone cannot make a different merchant a duplicate rate charge', () => {
+  const { recorded, first, inputs } = rateFixture();
+  const other = { ...first, id: 'second', payee: 'other-merchant', normalizedName: 'other merchant' };
+  const fromLedger = (extra) => run({ ...inputs, ledger: [first, other], ...extra });
+  assert.deepEqual(fromLedger({}), run(inputs));
+  const detected = { ...recorded, source_payment_id: 'original', evidence_ids: ['original'] };
+  const earlier = charge('original', '2026-05-01', 1200);
+  const current = fromLedger({ plans: [detected], ledger: [earlier, first, { ...other, normalizedName: first.normalizedName }] });
+  assert.equal(current.months[0].currencies[0].amountCents, 901n);
+  assert.equal(current.rateReviewsToCheck, undefined);
+  const colliding = fromLedger({ plans: [detected], ledger: [earlier, first, { ...other, payee: first.payee }] });
+  assert.deepEqual(colliding.rateReviewsToCheck, [{ billId: detected.id, name: detected.name }]);
+  const alternate = { ...detected, cancellation_payee_key: other.payee };
+  assert.ok(fromLedger({ plans: [alternate], ledger: [earlier, first, other] }).rateReviewsToCheck);
+});
+
+test('a prior transfer cannot make an unrelated debit a duplicate rate charge or count as posted subscription spending', () => {
+  const { recorded, first, inputs } = rateFixture();
+  const transfer = charge('original', '2026-05-01', 1200, { payee: 'other-merchant', providerTransfer: true });
+  const detected = { ...recorded, source_payment_id: transfer.id, evidence_ids: [transfer.id], cancellation_payee_key: first.payee };
+  const duplicate = { ...first, id: 'second', payee: transfer.payee };
+  const result = run({ ...inputs, plans: [detected], ledger: [first, duplicate, transfer] });
+  assert.deepEqual(result.months.flatMap(({ currencies }) => currencies.map(({ amountCents }) => amountCents)), [901n]);
+  assert.equal(result.rateReviewsToCheck, undefined);
+  const reviewedTransfer = proof({ payment_id: transfer.id, payment_date: transfer.date, nominal_date: '2026-05-05', amount_cents: 1200 });
+  const reviewedPlan = { ...detected, anchor_date: reviewedTransfer.nominal_date };
+  assert.ok(run({ plans: [reviewedPlan], ledger: [{ ...transfer, providerTransfer: undefined }], reviewedPaymentMatches: [reviewedTransfer] }).months.length);
+  assert.deepEqual(run({ plans: [reviewedPlan], ledger: [transfer], reviewedPaymentMatches: [reviewedTransfer] }).months, []);
+});
+
+test('a matching debit with another current review is not a second unclaimed rate charge', () => {
+  const { first, recorded, rate, inputs } = rateFixture();
+  const other = { ...first, id: 'other-copy', updatedAt: 'other-payment' };
+  const second = { ...recorded, id: 'second' };
+  const claim = { ...rate, id: 'other-review', bill_id: second.id, payment_id: other.id, payment_revision: other.updatedAt };
+  const both = { ...inputs, plans: [recorded, second], ledger: [first, other], rateReviews: [rate, claim] };
+  assert.equal(run(both).months[0].currencies[0].amountCents, 1802n);
+  for (const stale of [{ current: false }, { payment_revision: 'stale' }, { plan_revision: 'old' }, { evidence_needs_review: true }]) {
+    const result = run({ ...both, rateReviews: [rate, { ...claim, ...stale }] });
+    assert.deepEqual(result.months, []);
+    assert.equal(result.rateReviewsToCheck[0].billId, recorded.id);
+  }
+  const saved = { ...second, evidence_ids: [other.id], source_payment_id: other.id };
+  assert.equal(run({ ...both, plans: [recorded, saved], rateReviews: [rate] }).months[0].currencies[0].amountCents, 1802n);
+  const matched = proof({ bill_id: second.id, payment_id: other.id, payment_revision: other.updatedAt,
+    payment_date: other.date, nominal_date: rate.first_charge_on, amount_cents: other.amountCents });
+  const scheduled = { ...second, amount_cents: other.amountCents };
+  assert.equal(run({ ...both, plans: [recorded, scheduled], rateReviews: [rate], reviewedPaymentMatches: [matched] })
+    .months[0].currencies[0].amountCents, 1802n);
+});
+
+test('a rate review requires complete history and independently agrees with the posted debit, schedule and private scope', () => {
+  const { recorded, first, rate, inputs } = rateFixture();
+  for (const patch of [
+    { truncated: true }, { reviewedPaymentMatches: undefined }, { ledger: [] },
+    { ledger: [{ ...first, updatedAt: 'edited' }] }, { paymentRevisions: new Map([[first.id, 'edited']]) },
+    { ledger: [{ ...first, currency: 'CAD' }] }, { ledger: [{ ...first, date: '2026-07-01' }] },
+    { ledger: [{ ...first, amountCents: 902 }] }, { ledger: [{ ...first, accountId: 'foreign' }] },
+    { ledger: [{ ...first, splitParent: true }] }, { ledger: [{ ...first, providerTransfer: true }] },
+    { ledger: [first, { ...first, id: 'late-duplicate' }] },
+    { rateReviews: [{ ...rate, payment_revision: undefined }] }, { rateReviews: [{ ...rate, current: false }] },
+    { rateReviews: [{ ...rate, first_charge_on: '2026-07-07' }] }, { rateReviews: [{ ...rate, cadence: 'weekly' }] },
+    { rateReviews: [{ ...rate, payment_id: null, evidence_needs_review: true }] },
+    { plans: [{ ...recorded, updated_at: 'rescheduled' }] },
+  ]) {
+    const result = run({ ...inputs, ...patch });
+    assert.deepEqual(result.months, []);
+    assert.deepEqual(result.rateReviewsToCheck, [{ billId: recorded.id, name: recorded.name }]);
+  }
+  for (const patch of [
+    { rateReviews: undefined }, { rateReviews: [{ ...rate, comparable: false }] },
+    { rateReviews: [{ ...rate, payment_id: null }] }, { accounts: [sharedAccount] },
+    { accounts: [{ ...privateAccount, visibility: 'family' }] },
+    { accounts: [{ ...privateAccount, owner_user_id: 'someone-else' }] },
+    { scope: { householdId: 'other-home', userId: scope.userId } },
+    { scope: { householdId: scope.householdId, userId: 'someone-else' } },
+  ]) {
+    const result = run({ ...inputs, ...patch });
+    assert.deepEqual(result.months, []);
+    assert.equal(result.rateReviewsToCheck, undefined);
+  }
+});
+
+test('ordinary proof keeps its precedence and competing rate reviews add nothing', () => {
+  const { recorded, first, rate, inputs } = rateFixture();
+  const existing = proof({ nominal_date: rate.first_charge_on, payment_date: first.date, payment_id: first.id,
+    payment_revision: first.updatedAt, amount_cents: first.amountCents });
+  const alsoLinked = run({ ...inputs, plans: [{ ...recorded, subscription_price_history: [{ before: '2026-07-02', amount_cents: 901 }] }],
+    reviewedPaymentMatches: [existing] });
+  assert.equal(alsoLinked.months[0].currencies[0].amountCents, 901n);
+  assert.equal(alsoLinked.months[0].currencies[0].subscriptions[0].payments[0].firstChargeAtConfirmedRate, undefined);
+  assert.equal(alsoLinked.rateReviewsToCheck, undefined);
+
+  const other = plan({ id: 'other', name: 'Other service', source_payment_id: first.id, evidence_ids: [first.id] });
+  const alreadyClaimed = run({ ...inputs, plans: [recorded, other] });
+  assert.deepEqual(alreadyClaimed.months[0].currencies[0].subscriptions.map(({ id }) => id), [other.id]);
+  assert.deepEqual(alreadyClaimed.rateReviewsToCheck, [{ billId: recorded.id, name: recorded.name }]);
+
+  const second = { ...recorded, id: 'second', name: 'Second service' };
+  const competing = run({ ...inputs, plans: [recorded, second], rateReviews: [rate, { ...rate, id: 'second-rate', bill_id: second.id }] });
+  assert.equal(competing.ambiguous, true);
+  assert.deepEqual(competing.months, []);
+  assert.deepEqual(competing.rateReviewsToCheck.map(({ billId }) => billId), [recorded.id, second.id]);
 });
 
 test('a detected subscription renewal enters its posting month after explicit confirmation only', () => {
@@ -139,6 +281,7 @@ test('a current confirmed payee enables exact renewal review beyond the automati
     due([prior, { ...late, currency: 'CAD' }]),
     due([prior, { ...late, payee: 'another-merchant' }]),
     due([{ ...prior, updatedAt: 'changed' }, late]),
+    due([{ ...prior, providerTransfer: true }, late]),
     due([late]),
     due([prior, late], { reviewedPaymentMatches: [] }),
     due([prior, late], { reviewedPaymentMatches: [{ ...confirmation, bill_id: 'other' }] }),

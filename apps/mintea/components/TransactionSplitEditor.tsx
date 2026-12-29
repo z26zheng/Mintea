@@ -51,17 +51,19 @@ function allocatePercentages(total: number, values: (number | null)[]) {
 }
 
 export function TransactionSplitEditor({ parent, categoryById, receiptVisibility, receiptScanScope, receiptSeed,
-  onReceiptSeedConsumed, disabled = false, onChanged, onActiveChange, headingRef, onHeadingLayout }: {
+  onReceiptSeedConsumed, onOpenReceipt, disabled = false, onChanged, onActiveChange, headingRef, receiptHeadingRef, onHeadingLayout }: {
   parent: TransactionRow;
   categoryById: ReadonlyMap<string, CategoryRow>;
   receiptVisibility?: AccountVisibility;
   receiptScanScope?: string;
   receiptSeed?: ReceiptSplitSeed;
   onReceiptSeedConsumed?: () => void;
+  onOpenReceipt?: () => void;
   disabled?: boolean;
   onChanged?: () => void;
   onActiveChange?: (active: boolean) => void;
   headingRef?: RefObject<Text | null>;
+  receiptHeadingRef?: RefObject<Text | null>;
   onHeadingLayout?: () => void;
 }) {
   const client = useClient();
@@ -194,7 +196,7 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
     return (
       <ReceiptItemCalculator postedCents={receipt.parent.amount_cents} currency={receipt.parent.currency}
         revision={receipt.parent.updated_at} categoryById={categoryById} initialCategoryId={receipt.parent.category_id}
-        initialItems={receipt.seed?.items}
+        initialItems={receipt.seed?.items} headingRef={receiptHeadingRef} onHeadingLayout={onHeadingLayout}
         categoryAllowed={(categoryId) => Boolean(tree.data?.some((group) => group.type !== 'transfer' &&
           group.categories.some((category) => category.id === categoryId)))}
         shared={receipt.visibility === 'family'} saving={save.isPending} stale={stale} error={error}
@@ -422,6 +424,7 @@ export function TransactionSplitEditor({ parent, categoryById, receiptVisibility
               ) : null}
               {canCalculate && receiptVisibility ? (
                 <Button label="Calculate from receipt" disabled={disabled} variant="ghost" onPress={() => {
+                  onOpenReceipt?.();
                   setReceipt({ parent, visibility: receiptVisibility });
                   setError(null);
                 }} />

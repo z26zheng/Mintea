@@ -1,8 +1,10 @@
 from io import StringIO
 from pathlib import Path
+import plistlib
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 
@@ -10,13 +12,20 @@ script = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "c
 check_release = script["check_android_release"]
 
 
-def manifest(extra="", flags="", camera=True, network=True, backup="false"):
+OPTIONAL_CAMERA = "".join(
+    f'<uses-feature android:name="android.hardware.camera{suffix}" android:required="false"/>'
+    for suffix in ("", ".autofocus", ".any")
+)
+
+
+def manifest(extra="", flags="", camera=True, network=True, backup="false", features=OPTIONAL_CAMERA):
     capture = '<uses-permission android:name="android.permission.CAMERA"/>' if camera else ""
     connectivity = '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>' if network else ""
     return StringIO(
-        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.mintea.app">'
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+        'xmlns:tools="http://schemas.android.com/tools" package="com.mintea.app">'
         f'<application android:allowBackup="{backup}" {flags}/>'
-        f'{capture}{connectivity}{extra}</manifest>'
+        f'{capture}{connectivity}{features}{extra}</manifest>'
     )
 
 
@@ -113,7 +122,118 @@ class TestNativeDisplayNames(unittest.TestCase):
                 check(source, application)
 
 
+class TestNativeWalletPicker(unittest.TestCase):
+    marker = "MinteaWalletPickerEnabled"
+    entitlement = "com.apple.developer.financekit.transaction-picker"
+
+    def test_opt_in_and_generated_plist_marker_require_exact_values(self):
+        switch = script["expected_wallet_picker"]
+        self.assertFalse(switch({}))
+        self.assertFalse(switch({"MINTEA_WALLET_PICKER": "0"}))
+        self.assertTrue(switch({"MINTEA_WALLET_PICKER": "1"}))
+        with self.assertRaisesRegex(SystemExit, "0 or 1"):
+            switch({"MINTEA_WALLET_PICKER": "true"})
+
+        check = script["check_ios_wallet_picker_marker"]
+        check({}, False)
+        check({self.marker: True}, True)
+        with self.assertRaisesRegex(SystemExit, "Boolean true"):
+            check({}, True)
+        for value in (True, False, 1, "true"):
+            with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "Remove the Wallet picker marker"):
+                check({self.marker: value}, False)
+        for value in (False, 1, "true"):
+            with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "Boolean true"):
+                check({self.marker: value}, True)
+        with self.assertRaisesRegex(SystemExit, "direct FinanceKit usage description"):
+            check({self.marker: True, "NSFinancialDataUsageDescription": "Fixture"}, True)
+
+    def test_picker_entitlements_are_main_only_in_every_generated_configuration(self):
+        check = script["check_ios_wallet_picker_entitlements"]
+        with TemporaryDirectory() as directory:
+            ios = Path(directory)
+            files = [ios / name for name in ("MainDebug.entitlements", "MainRelease.entitlements", "Widget.entitlements")]
+            debug, release, widget = files
+            targets = [
+                {"name": "Mintea", "product": "com.apple.product-type.application", "entitlements": [debug.name, release.name]},
+                {"name": "MinteaWidgets", "product": "com.apple.product-type.app-extension", "entitlements": [widget.name]},
+            ]
+
+            def write(path, entitlement=None):
+                existing = {"aps-environment": "development", "com.apple.developer.associated-domains": ["applinks:fixture.test"]}
+                path.write_bytes(plistlib.dumps({**existing, **(entitlement or {})}))
+
+            with patch.dict(check.__globals__, {"ios_entitlement_configurations": lambda _: targets}):
+                for file in files:
+                    write(file)
+                check(ios, False)
+                write(debug, {self.entitlement: True})
+                with self.assertRaisesRegex(SystemExit, "Remove the Wallet picker entitlement"):
+                    check(ios, False)
+                with self.assertRaisesRegex(SystemExit, "every configuration"):
+                    check(ios, True)
+                for value in (True, False, 1, "true"):
+                    write(release, {self.entitlement: value})
+                    if value is True:
+                        check(ios, True)
+                    else:
+                        with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "Boolean true"):
+                            check(ios, True)
+                write(release, {self.entitlement: True})
+                write(widget, {self.entitlement: True})
+                with self.assertRaisesRegex(SystemExit, "Remove the Wallet picker entitlement"):
+                    check(ios, True)
+                write(widget)
+                for key in ("com.apple.developer.financekit", "com.apple.developer.financekit.extra"):
+                    write(release, {self.entitlement: True, key: ["financial-data"]})
+                    with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "unexpected FinanceKit capabilities"):
+                        check(ios, True)
+                # A valid entitlement file elsewhere cannot satisfy the signing configuration.
+                write(release, {self.entitlement: True})
+                targets[0]["entitlements"] = [debug.name, None]
+                with self.assertRaisesRegex(SystemExit, "every configuration"):
+                    check(ios, True)
+                targets[0]["entitlements"] = [debug.name, "../Outside.entitlements"]
+                with self.assertRaisesRegex(SystemExit, "inside the generated iOS project"):
+                    check(ios, True)
+
+
 class TestAndroidRelease(unittest.TestCase):
+    def test_generated_manifest_requires_explicitly_optional_camera_features(self):
+        check = script["check_android_camera_features"]
+        names = ("android.hardware.camera", "android.hardware.camera.autofocus", "android.hardware.camera.any")
+        declarations = [f'<uses-feature android:name="{name}" android:required="false" tools:node="replace"/>' for name in names]
+
+        def check_features(features):
+            check(ElementTree.parse(manifest(features="".join(features))).getroot())
+
+        check_features(declarations + ['<uses-feature android:name="android.hardware.usb.host"/>'])
+        for index, name in enumerate(names):
+            entry = declarations[index]
+            others = declarations[:index] + declarations[index + 1:]
+            with self.subTest(name=name):
+                for broken in (
+                    others,
+                    [*declarations, entry],
+                    [*others, entry.replace('required="false"', 'required="true"')],
+                    [*others, entry.replace('tools:node="replace"', '')],
+                ):
+                    with self.assertRaisesRegex(SystemExit, name):
+                        check_features(broken)
+        with self.assertRaisesRegex(SystemExit, "android.hardware.camera.front"):
+            check_features(declarations + ['<uses-feature android:name="android.hardware.camera.front"/>'])
+
+    def test_packaged_camera_support_does_not_restrict_installation(self):
+        check_release(manifest())
+        for features in (
+            "",
+            OPTIONAL_CAMERA.replace('required="false"', 'required="true"', 1),
+            OPTIONAL_CAMERA + '<uses-feature android:name="android.hardware.camera.front"/>',
+            OPTIONAL_CAMERA + '<uses-feature android:name="android.hardware.camera.any" android:required="true"/>',
+        ):
+            with self.subTest(features=features), self.assertRaisesRegex(SystemExit, "android.hardware.camera"):
+                check_release(manifest(features=features))
+
     def test_camera_and_lock_can_work_without_gallery_access(self):
         check_release(manifest('<uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE"/>'))
         with self.assertRaisesRegex(SystemExit, "receipt capture"):

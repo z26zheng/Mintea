@@ -6,7 +6,7 @@ export type StatementBalances = {
 };
 
 export type StatementLedgerRow = Pick<TransactionRow,
-  'id' | 'date' | 'description' | 'currency' | 'is_pending' | 'is_hidden' | 'has_splits' | 'transfer_pair_id'
+  'id' | 'updated_at' | 'date' | 'description' | 'currency' | 'is_pending' | 'is_hidden' | 'has_splits' | 'transfer_pair_id'
 > & { amount_cents: string };
 
 export type StatementRowFilter = 'all' | 'posted' | 'pending' | 'hidden' | 'transfers' | 'otherCurrency';
@@ -17,23 +17,34 @@ export function statementMovementCents(amountCents: string, isAsset: boolean): b
   return isAsset ? amount : -amount;
 }
 
-export function statementComparison(rows: StatementLedgerRow[], balances: StatementBalances, currency: string, isAsset = true) {
+export function canExcludeStatementDuplicate(row: StatementLedgerRow) {
+  return row.is_hidden && !row.is_pending && Boolean(row.updated_at);
+}
+
+export function isStatementDuplicateExcluded(row: StatementLedgerRow, exclusions?: ReadonlyMap<string, string>) {
+  return canExcludeStatementDuplicate(row) && exclusions?.get(row.id) === row.updated_at;
+}
+
+export function statementComparison(rows: StatementLedgerRow[], balances: StatementBalances, currency: string,
+  isAsset = true, exclusions?: ReadonlyMap<string, string>) {
   let movementCents = 0n;
   let pendingCount = 0;
+  let postedCount = 0;
   const otherCurrencies = new Set<string>();
   for (const row of rows) {
+    if (isStatementDuplicateExcluded(row, exclusions)) continue;
     if (row.is_pending) {
       pendingCount++;
-    } else if (row.currency !== currency) {
-      otherCurrencies.add(row.currency);
     } else {
-      movementCents += statementMovementCents(row.amount_cents, isAsset);
+      postedCount++;
+      if (row.currency !== currency) otherCurrencies.add(row.currency);
+      else movementCents += statementMovementCents(row.amount_cents, isAsset);
     }
   }
   const expectedEndingCents = BigInt(balances.openingCents) + movementCents;
   return {
     pendingCount,
-    postedCount: rows.length - pendingCount,
+    postedCount,
     otherCurrencies: [...otherCurrencies].sort(),
     totals: otherCurrencies.size === 0
       ? { movementCents, expectedEndingCents, differenceCents: BigInt(balances.endingCents) - expectedEndingCents }

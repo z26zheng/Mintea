@@ -29,7 +29,7 @@ export type PublicResourceKind = keyof typeof publicResources;
 export const publicContactCopy = {
   help: { heading: 'Account support', description: 'Email for help with sign-in or other account questions.' },
   privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data. Mintea uses your address and message to respond.' },
-  'delete-account': { heading: 'Help with account deletion', description: 'Email for private help with your deletion request if you can’t sign in or finish.' },
+  'delete-account': { heading: 'Request account deletion by email', description: 'If you can’t sign in or finish the review, email this address to request deletion of your Mintea account.' },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
@@ -57,6 +57,7 @@ export const deletionSections = [
     paragraphs: [
       'For a solo household, deletion removes your sign-in and household records. If others remain, Mintea removes your sign-in, private accounts and personal records. It disconnects your bank connections and removes receipt files you attached. Your Family keeps its shared history and other members’ records.',
       'The review shows any ownership, credit test cleanup or pending test transfer steps you need to resolve first. Deletion removes any saved SimpleFIN credential from Mintea. Revoke SimpleFIN authorization separately in SimpleFIN.',
+      'If your household joins a bank connection pilot, limited records of connection attempts and removals remain after deletion to track provider charges. If a bank sign-in was interrupted, Mintea may need to verify that access has ended before deletion can finish. Check Bank connections or contact support for help.',
       'Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see the privacy policy.',
     ],
   },

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 
 import * as csv from '../packages/core/src/domain/csv.ts';
 import { parseCsv } from '../packages/core/src/domain/csvImport.ts';
@@ -123,6 +124,7 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (rows, viewerId, householdId) =>
       rows && viewerId && householdId ? disambiguation.distinguishAccounts(rows, new Map(), { viewerId, householdId }) : new Map() },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
+    '../../lib/choiceKeyboard': choiceKeyboard,
     '../../lib/fileHandoff': { watchBrowserFileHandoff: () => undefined },
     '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, content, mime, isCurrent, verifyBeforeHandoff, handoff) => {
       await verifyBeforeHandoff?.(handoff.signal);
@@ -132,6 +134,7 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
       return true;
     } },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ captureOrigin: () => null, request() {}, target() {}, cancel() {} }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => dates.toIsoDateInTimeZone(new Date(instant), zone) },
   };
   const exports = {};

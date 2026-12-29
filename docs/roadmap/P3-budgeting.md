@@ -22,12 +22,26 @@ the household and its reporting time zone when you return.
   Reloading or returning through Back restores the selection. Changes of
   month wait for an open editor. A conflicting limit or monthly cap retains
   the entered amount while Mintea refreshes the original month's plan.
-- **Start with one limit** appears for the current month after Mintea verifies
-  activity and confirms there is no cap, category limit, or active target.
+- **Choose a month.** The picker opens on the selected month. On the web,
+  Up or Down from Year enters the month choices. Arrow keys move focus
+  through the months, and Return or Space selects one. **Go to current month**
+  uses the household's reporting calendar.
+- **Start with one limit** appears for the current month after Mintea confirms
+  there is no cap, category limit, or active target.
   Set a monthly cap or start with an eligible expense category and a fixed
   or flexible limit. You can start without spending history. Overview shows
   the current plan even before account setup. Use cash in
   Accounts and recent expenses in Reports to guide the amount.
+- If posted spending fails to load but Mintea can verify this month’s plan,
+  Budget shows the saved monthly cap and eligible category limits. Open a
+  saved limit to edit it, or choose **Retry spending** to restore spending
+  totals and remaining amounts.
+- **Check the categories over their limits.** Overview counts them even
+  with money left under the monthly cap. A refund can bring a category
+  back within its limit. In the sample household, the category shows the
+  exact overage after you close the editor. For example, $429.58 spent
+  against a $400 limit leaves $29.58 over, regardless of the room in
+  other categories.
 - See planned, spent, and remaining amounts by category and group.
   **View transactions** opens the posted entries behind a total. Credits
   reduce spending. Transfers, hidden or pending entries, deleted entries, and
@@ -51,6 +65,11 @@ the household and its reporting time zone when you return.
   flexible limits apply, Budget uses the smaller allowance after remaining
   fixed and irregular commitments. When only fixed limits apply, the
   headline shows what remains in those categories.
+- **Which limit applies?** A $40 flexible plan with $100 in groceries
+  and $216.55 of net uncategorized spending is $276.55 short. With a
+  $1,950 monthly cap, the same purchases leave $1,633.45 under the cap.
+  The phone summary names the controlling limit and shows both amounts.
+  The Groceries row shows its own $60 overage.
 - **Refunds and reserves.** In **Calculation**, a credit above this month’s
   spending in a funded fixed or irregular category gets a separate line.
   For a $500 cap and a $100 unpaid fixed bill, a $20 refund brings cap

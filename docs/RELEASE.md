@@ -1,5 +1,12 @@
 # Releasing Mintea
 
+Before public rollout, confirm the [free service budget and spending limits](roadmap/P14-pricing.md#release-criteria).
+Before charging, also verify the household economics check against current
+private evidence, the store products and the free experience after lapse.
+Before expanding a paid pilot, reconcile [two closed months](PRICING_ACTUALS.md)
+and review actual operating margin and cash movement separately.
+An economic pass cannot activate billing or unlock provider access.
+
 Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. On a populated installation without a
@@ -8,9 +15,40 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226075000` and the exact build
-revision on the schema and Edge Functions. A clean database has 263 migration
-records. A project with the [Family preview](#family-preview-history) has 266.
+The current candidate requires contract `20261227230000` and the exact build
+revision on the schema and Edge Functions. A clean database has 304 migration
+records. A project with the [Family preview](#family-preview-history) has 307.
+
+Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
+separately from the release revision. A deployed worker can be disabled,
+restricted to test data or missing delivery credentials.
+
+### Inspect the deployed integrations
+
+From the intended release checkout, load only the two production public
+Supabase client settings described in [the web rehearsal](#rehearse-the-production-web-build-locally).
+Use the full Git revision for the release you want to compare.
+
+```sh
+GITHUB_SHA="$(git rev-parse HEAD)" node scripts/check-integration-deployment.mjs
+```
+
+The [read-only check](../scripts/check-integration-deployment.mjs) reports
+every Edge preflight, including when the version RPC is missing. It compares
+the database marker before and after the probes and reports a fixed set of
+public Auth flags. A missing flag appears as `null`. An inaccessible endpoint,
+an unknown flag or a revision mismatch gives a nonzero exit. A zero exit
+means the revision headers match and the flags were readable. Verify their
+values separately, especially email confirmation and anonymous access.
+This check cannot confirm SMTP, social sign-in, provider contracts, regional
+rollout, secret values or the served web client. It sends no customer request.
+
+Before a business launch, confirm the hosting plan permits the intended use.
+Section 4 of [Vercel's terms](https://vercel.com/legal/terms) limits Hobby to
+personal or noncommercial use. A free app and low traffic alone do not
+establish eligibility. Confirm coverage or choose an approved hosting plan
+before serving the business release. Preserve existing email, domain proofs
+and sign-in returns if the host changes.
 
 ## Backend deployment credentials
 
@@ -49,12 +87,19 @@ While recovery remains unverified, use this read-only preflight for the hosted
 project and continue upgrade and restore rehearsals on isolated fixtures.
 Leave `recovery_revision` empty until the recovery checklist is complete.
 
-The same preflight checks the linked SQL role's table privileges and effective
-RLS in `public`, `auth`, `storage`, `supabase_migrations`, `bill_concierge` and
-the `mintea_` schemas. It reports gaps in read access and missing roles.
-An incomplete or unreadable Storage inventory stops the preflight.
-Verify the actual export role, restored grants and RLS, and the Storage
-object files separately.
+The same preflight checks the linked SQL role's schema usage, sequence and
+table privileges, and effective RLS in `public`, `auth`, `storage`,
+`supabase_migrations`, `bill_concierge` and the `mintea_` schemas. It reports
+access gaps and missing roles. It distinguishes configured Storage buckets
+from stored objects without printing names or counts. An incomplete or
+unreadable Storage inventory stops the preflight. Verify the actual export
+role, restored grants and RLS, and any Storage object files separately. Recheck
+Storage coverage at the final recovery point.
+The [writer inventory](RECOVERY_INVENTORY.md) reports whether the probe
+can read both Auth identity tables without filtering and whether it saw
+write locks, maintenance or active local schedules. These are observations
+at the time of each probe. Verify the continuous pause or final delta
+independently.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
@@ -93,6 +138,26 @@ object files separately.
   notification delivery in log-only mode and native push off. Tell active
   testers to finish edits before the window and reopen Mintea after it.
 
+### Rehearse the production web build locally
+
+Before authorizing the initial upgrade, verify the exact approved commit in a
+clean worktree with dependencies already installed. Use the checked public
+settings from Vercel **Production**, including the pinned Supabase URL and
+publishable or anon key and the approved `EXPO_PUBLIC_MINTEA_SITE_URL`. Match
+any configured web return origin or web sign-in settings. For a personal
+site, omit the company contact fields and leave `MINTEA_STORE_BUILD` unset.
+Keep privileged credentials out of the build settings.
+
+```sh
+node scripts/rehearse-production-web.mjs "$APPROVED_REVISION" --max-workers 1
+```
+
+The rehearsal runs Expo in offline mode with dotenv loading disabled. It checks the
+compiled production client, its revision, public pages and linked assets in
+`apps/mintea/dist`. Compare Vercel's project, Production settings and deployment
+capacity separately. Vercel still checks the matching live backend before
+publication, and both public hosts need verification after release.
+
 ### Start the initial upgrade
 
 The **Initial upgrade deferred** and **Unpublished deployment deferred**
@@ -103,7 +168,9 @@ The deployment table can exist before worker verification. With a missing or
 Keep the scheduled backup, private export and restore evidence under
 operator control. Never put records, secrets or export links in a PR or workflow input.
 On a free project without a managed backup, use this recovery checklist before
-authorizing the upgrade.
+authorizing the upgrade. For PostgreSQL 17 with an empty Storage object
+catalog, the [private archive procedure](RECOVERY_ARCHIVE.md) includes
+an offline rehearsal and comparison against the source.
 
 - Capture an encrypted operator copy through existing authorized access with
   full read coverage. Include the full migration ledger, the application
@@ -191,14 +258,20 @@ catalog before and after the upgrade.
 
 For the encrypted restore rehearsal, also set
 `MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1` and install matching `pg_dump`
-and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
-fictional fixture and rejects a modified archive before restore. A separate
-temporary cluster on its own private Unix socket receives explicitly
-created fixture roles and memberships before restoring the original archive.
-The rehearsal verifies restored rows, the owner's Auth identity link, owner
-and Family access, and denial for an unrelated reader. It then upgrades the
-restored database to 266 records and discards both clusters, the archive and
-the encryption key. Verify the hosted recovery point separately.
+and `pg_restore` beside `psql`. The test captures the 22-version fictional
+database and a private file, then changes a transaction and adds a second
+file. A separate cluster with its own private Unix socket and fixture roles
+restores both captures. The first copy must fail verification against the
+final state. The checks also reject a modified archive, a missing or
+corrupt file and a revoked Storage grant.
+
+The final restore checks the owner's Auth identity link, owner and Family
+visibility, denial for an unrelated reader and the bytes behind the Storage
+metadata. The upgrade must preserve the original migration
+versions, names and SQL. Each fixture migration uses one statement array
+entry containing the full SQL file. Use the CLI rehearsal to check its own
+statement splitting. The test discards both clusters, files, archives and
+key. Verify hosted Auth, Storage and coverage of writes separately.
 
 ## What runs on main
 
@@ -206,7 +279,11 @@ the encryption key. Verify the hosted recovery point separately.
    both TypeScript workspaces, app tests, the web export and the Edge
    entry points and tests. PRs also check both native bundles and generated
    project settings.
-2. [Backend deployment](../scripts/deploy-backend.mjs) links the pinned
+2. The backend job first checks the current revision of `main` on origin.
+   If a first-attempt push was superseded, the job reports a skip and the
+   matching Vercel job stays gated. A stale manual dispatch or rerun fails,
+   as does a stale check after rollout starts.
+   [Backend deployment](../scripts/deploy-backend.mjs) then links the pinned
    project, runs a dry run and reads the schema state. For an original
    populated installation it stops here unless the initial upgrade was
    authorized for this revision. Errors include the stage and safe diagnostic
@@ -224,10 +301,13 @@ the encryption key. Verify the hosted recovery point separately.
    |---|---|
    | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
    | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
-   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
-   | Fresh empty installation or published installation with the authorization fence in place | Proceed to the remaining migration and verification steps without a drain. |
+   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. |
+   | Published installation before the property estimate budget migration `20261227100000` | Pause `property-value` so every provider request is subject to the new budget after cutover. |
+   | Fresh empty installation or published installation with both migrations already applied | Proceed to the remaining migration and verification steps without a drain. |
 
-   For either drain, wait until every paused endpoint reports maintenance
+   For a published installation that needs both cutovers, pause all five
+   endpoints together. Published installations skip the legacy write guard.
+   For every drain, wait until every paused endpoint reports maintenance
    in every region listed by the installed Supabase SDK. Wait 420 seconds,
    past the [400-second worker lifetime](https://supabase.com/docs/guides/functions/limits),
    and check the same endpoints again before changing the database. A response
@@ -482,15 +562,247 @@ the encryption key. Verify the hosted recovery point separately.
    most one identifier and timestamp and has its active-entry index.
    After `20261226064500`, apply the
    [planned contribution correction](../supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql).
-   Record two equal deposits, undo the second from two sessions and
-   retry the original Record after Undo. Check for one balance change,
-   one fewer recorded deposit, unchanged decision rows and the same next
-   due date. The activity must retain both entries and the duplicate
-   check must find the first. Verify that deposits made before this
-   migration stay ineligible for planned Undo. Restore a reader that
-   includes reversed amounts and check that the release guard rejects
-   it before publishing an incorrect budget total.
-   Require `20261226075000` and a cleared deployment revision before
+   Deposits made before this migration remain ineligible for planned Undo.
+   Verify the Undo flow after the versioned migration below. Run the reader drift check
+   **only in a disposable local database**. Inside a transaction, substitute
+   a reader that includes reversed amounts, verify the guard rejects it,
+   then roll back. Keep the verified reader on the release target.
+   After `20261226075000`, apply the
+   [final charge lookup](../supabase/migrations/20261226083000_read_final_bill_charge.sql).
+   Verify a missing result, a committed bill after a lost reply, a duplicate
+   attempt and removal. Change the subscription revision, reader and account
+   visibility separately. Each stale review must fail without exposing the
+   saved bill. Try to change the bill to a recurring charge or move it
+   before the cancellation date. Both edits must fail. Rename the bill
+   and move it to the cancellation date, then retry the original request.
+   The deployment check verifies the reader, writer, membership helper,
+   private receipts, single-charge index, date column and three triggers.
+   After `20261226083000`, apply the
+   [unresolved savings transfer read](../supabase/migrations/20261226101000_automated_savings_attention.sql).
+   Verify an unresolved transfer on a revoked schedule still appears on the
+   goal and in Transfer activity after more than 20 later skips. Confirm the
+   read requires the owner, current workspace and financial MFA, and the
+   summary exposes the date, amount, status, review flag and the original
+   account name only when that account remains visible to its owner.
+   After `20261226101000`, apply the
+   [staff publication check](../supabase/migrations/20261226102500_check_assisted_bill_publication.sql).
+   Drop the response to a staff offer and verify the submitting worker can
+   confirm the exact result after the assignment disappears. Another worker,
+   a changed offer, a closed request or expired permission must yield no
+   confirmation. An ended shift must deny the check.
+   After `20261226102500`, apply the
+   [SimpleFIN posting review](../supabase/migrations/20261226113000_review_simplefin_posting_receipts.sql).
+   This retires SimpleFIN imports through the older statement function.
+   Keep the connection feature gated until both the worker and the client
+   use source-specific review IDs. Clear any older open preview before
+   testing the new flow. Verify that approved file formats still work.
+   After `20261226113000`, apply the
+   [SimpleFIN receipt check](../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql).
+   Check the original count from a second request in the same session.
+   Earlier saves lack a destination visibility record and still require
+   the original review for exact replay.
+   After `20261226130500`, apply the
+   [session recheck](../supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql).
+   Hold the destination account lock in a test database. Expire the
+   original session while a replay or preview is waiting. Neither request
+   should return a result. A fresh login cannot claim the original receipt.
+   After `20261226145500`, apply the
+   [ledger lock](../supabase/migrations/20261226160000_serialize_simplefin_ledger_review.sql).
+   Hold an edit to an existing transaction in a second session. Confirm a
+   reviewed import waits and detects the newly matching amount or date.
+   An expired session must receive no match details or import receipt.
+   After `20261226160000`, apply the
+   [versioned planned Undo](../supabase/migrations/20261226170000_version_planned_contribution_undo.sql).
+   Verify that legacy activity still displays the deposit with Undo unavailable.
+   Check that the legacy write rejects a planned deposit before and after the
+   versioned Undo, and that the versioned write accepts only the reviewed due
+   date. Record two equal deposits and undo the second from two sessions.
+   Verify one balance change, one fewer active deposit, both entries in
+   activity and the same next due date. The duplicate check must find the
+   first deposit, and a retry of the second Record must report the reversal.
+   Verify that manual Undo still works.
+   Next apply the [assisted bill review](../supabase/migrations/20261226172100_bind_assisted_bill_schedule_review.sql).
+   Verify a confirmed cancellation and an accepted offer remain linked
+   to the original bill revision. Editing the schedule or changing
+   membership must leave history readable without an action to apply
+   the old outcome to the new schedule.
+   Then apply the [planned contribution check](../supabase/migrations/20261226173000_check_planned_contribution_outcome.sql).
+   Drop a successful Record or Skip reply, refresh the goal revision and
+   check the original date. Reverse a recorded deposit in another session.
+   The owner should see the reversal. Verify the check writes nothing,
+   rejects a stale revision and reveals no decision to another reader.
+   Apply [private rate review](../supabase/migrations/20261226182000_review_self_service_subscription_rate.sql).
+   Save a provider-confirmed amount on a private subscription and check
+   a delayed reply before trying again. Verify that only the reader can
+   select and confirm the first posted charge. Change the linked account's
+   visibility or edit the charge in another session. The old confirmation
+   must no longer support a savings comparison. Check the request IDs,
+   private tables, review functions and triggers with the release probe.
+   Both private tables require the restrictive financial MFA policy for
+   reads and writes. Neither grants direct access to API roles.
+   Apply [reviewed category suggestions](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql).
+   While a private suggestion is open, replace one correction with another
+   for the same category. The old choice must fail even when the count is
+   unchanged. With [category suggestion lock handling](../supabase/migrations/20261227001000_reject_busy_category_suggestions.sql),
+   hold a category rename or group removal open while a second session saves.
+   Verify that the save returns a refresh error while the lock is held and
+   leaves the purchase untouched. Confirm that a fresh review and Undo preserve
+   the original correction history. Check the read and write functions,
+   their permissions and the private evidence helper in the release probe.
+   Apply [checking and savings overlap review](../supabase/migrations/20261226212000_review_late_depository_credits.sql).
+   Import a fictional deposit and refund, then apply the matching bank
+   postings. Check that Hide leaves the bank entry, balance, notes, tags and
+   attachments intact and that Undo restores the extra entry. Add an equal
+   deposit with the same description just outside the review range and verify
+   the pair disappears. Confirm that an owner cannot hide or undo from an old
+   review after the audience changes. Check the private selector and the
+   combined overlap function with the release probe.
+   Apply [depository transfer checks](../supabase/migrations/20261226225000_review_depository_transfer_evidence.sql).
+   Check a transfer with underscores in its description and a generic
+   masked deposit. Neither should produce a suggestion. While an eligible
+   pair is open, add a matching pending bank credit. The stale confirmation
+   must fail. Check the deployed function body and its permissions.
+   Apply [interrupted native account deletion recovery](../supabase/migrations/20261226231500_fence_interrupted_native_account_deletion.sql)
+   before deploying `delete-account` or distributing a native build that uses
+   it. In the local account deletion check, delay a confirmation before it
+   records a request, then verify that device recovery makes that confirmation
+   stale. Verify that an existing request, including an Auth-only request,
+   keeps device saving paused. Updated native builds can recover a marker
+   saved by an earlier build. Earlier native builds still use a read-only
+   status check.
+   Apply [subscription transfer exclusions](../supabase/migrations/20261226233000_exclude_transfers_from_subscription_evidence.sql)
+   and then [category lock handling](../supabase/migrations/20261227001000_reject_busy_category_suggestions.sql).
+   Verify that an earlier transfer cannot identify a new subscription payment.
+   Keep ordinary bill matches intact and recheck the two concurrent category
+   edits above.
+   Apply [SimpleFIN linked account hold review](../supabase/migrations/20261227003000_review_simplefin_linked_account_holds.sql).
+   Verify a SimpleFIN preview defers a matching hold on the reader’s linked
+   account and a stale approval is rejected after the hold settles. Confirm
+   the unrelated rows can be imported without adding a second copy.
+   Apply [final savings return verification](../supabase/migrations/20261227004500_confirm_final_savings_return_check.sql).
+   Verify an inconclusive final Dwolla Sandbox check leaves a read-only
+   recheck scheduled and the goal protected until the outcome is confirmed.
+   Apply [SimpleFIN pending bank observations](../supabase/migrations/20261227010000_preserve_simplefin_pending_bank_facts.sql).
+   Change a linked hold’s amount and date in Activity and confirm the bank
+   values still defer its SimpleFIN match. Verify that a repeat provider add
+   preserves the original observation and settlement uses the posted evidence.
+   Apply the [legacy Sandbox recheck](../supabase/migrations/20261227020000_recheck_legacy_dwolla_returns.sql).
+   Previously closed, authorized Dwolla Sandbox settlements with no scheduled
+   check need one more observation. Confirm that the worker reconciles the
+   existing transfer and that an unclear outcome still prevents goal removal.
+   Apply the [SimpleFIN review update](../supabase/migrations/20261227021000_bind_simplefin_changed_preview_evidence.sql).
+   Settle a matching hold during review. Verify the updated choices can
+   be approved once. A different type of account must not block an import
+   because of a pending charge. Check posted matches across both types.
+   Apply the [credit Sandbox inspection](../supabase/migrations/20261227030500_inspect_credit_sandbox.sql).
+   Verify that ordinary clients cannot execute the inspection. After
+   worker deployment, run the [read-only check](CREDIT_CENTER.md#check-spinwheel-setup-without-sending-a-text)
+   before approved Sandbox testing. Keep the Sandbox disabled for the
+   public release.
+   Apply the [SimpleFIN activity control](../supabase/migrations/20261227054000_stop_simplefin_activity.sql).
+   Check the [database switch](SIMPLEFIN_ACTIVITY.md) is closed. Rehearse an
+   interrupted save, a pause during review, and a new preview after reopening.
+   Apply the [paid balance limit](../supabase/migrations/20261227070000_limit_paid_plaid_balances.sql)
+   and the [new connection budget](../supabase/migrations/20261227080000_limit_live_plaid_connections.sql).
+   Keep both policies and the Edge enrollment setting off. Verify the
+   [cached fallback](PLAID_BALANCE_COSTS.md), permissions and exact worker
+   revisions. Check [recurring exposure](BANK_COST_RECONCILIATION.md)
+   before approving a separate [pilot](PLAID_PILOT_BUDGET.md). A local
+   count cannot establish the provider’s remaining quota.
+   Apply [private manual rules](../supabase/migrations/20261227090000_manual_account_rules.sql).
+   Check a lost save reply, a matching manual entry and QFX import, and
+   an explicitly chosen CSV category. Recheck owner-only access from both
+   old and current rule editors after sharing. Verify the four file writers.
+   Apply the [property estimate limits](../supabase/migrations/20261227100000_limit_property_estimates.sql).
+   Keep both [RentCast controls](PROPERTY_ESTIMATE_COSTS.md) disabled. Check
+   simultaneous requests for the final household and service units, a lost
+   response, session expiry under lock, a retry after a provider error and
+   manual editing after exhaustion.
+   Apply the [cached balance coverage receipts](../supabase/migrations/20261227110000_record_cached_plaid_balance_coverage.sql).
+   Verify that earlier workers can still write cached observations and
+   installed clients can still read connection health.
+   Apply the [Link capacity check](../supabase/migrations/20261227120000_require_plaid_link_headroom.sql).
+   In the local fixture, race two Link requests for the last two units and
+   confirm a fresh exchange can use the final unit under both caps. Verify
+   that earlier workers using the budget RPCs see the same limits.
+   Apply the [manual entry rule exception](../supabase/migrations/20261227130000_skip_manual_rules_for_capture.sql).
+   Replay an earlier receipt, then skip rules on one private entry. Drop
+   the reply and confirm exactly one saved entry, with its original choices.
+   Verify a later match applies the saved rule and that older clients can
+   still record a normal entry. Reject an unsupported skip on older servers.
+   Apply the [registration allowance migration](../supabase/migrations/20261227140000_limit_new_registrations.sql).
+   Verify that the initial policy preserves account creation. In the local
+   fixture, contend for the last slot and verify that existing profiles,
+   Family changes, and deletion still work when the allowance is exhausted.
+   Activate only after reviewing the [funded allowance](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot).
+   Keep the policy inactive for an ordinary upgrade. Before a bounded
+   pilot, verify the anonymous status, enrollment cap and Family budget
+   in the same private review.
+   Apply the [receipt storage allowance](../supabase/migrations/20261227150000_limit_receipt_storage.sql).
+   Keep the policy inactive for an ordinary upgrade. For a bounded pilot,
+   set `activated = true` and the funded `lifetime_limit_bytes` in
+   `mintea_receipt_budget.policy`. Set the limit to zero to pause new
+   reservations. Usage starts at activation. Committed reservations count
+   even if the upload fails or the receipt is later removed. Check that an
+   exhausted allowance still permits an exact retry, download, or removal
+   of an existing receipt.
+   Apply the [adjacent-date CSV review](../supabase/migrations/20261227160000_review_adjacent_csv_postings.sql).
+   Preview a CSV for your manual account with the same amount and memo one
+   day apart. Verify that including the possible match adds one transaction
+   and that retrying the same approval adds nothing.
+   Apply the [private Connect seat guard](../supabase/migrations/20261227170000_guard_connect_pilot_seats.sql).
+   Keep Connect enrollment off. In a disposable fixture, verify that a
+   reviewed window with one carried login admits one Link reservation and
+   only its confirmed exchange. Verify an unmatched token cannot spend a
+   second unit and an exact retry cannot create another Item. Test late
+   claims against both deadlines, removals, mandatory rollover review
+   and disposal for a settled, deleted household. Deploy Link, exchange
+   and webhook together. Confirm provider enablement and delivery of the
+   [signed session result](PLAID_PILOT_BUDGET.md#complete-one-login)
+   on standard Link before any private opt-in. Exercise slow key lookups,
+   an expired key, a signature aging out during lookup and temporary service
+   overload. Verify the exact retry remains available for at most two minutes
+   from bank sign-in completion and never survives a login change.
+   [Resolve an interrupted Link](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
+   before closing its window. Verify only its owner sees the hold, that
+   deleting a household or leaving a Family cannot bypass it, and that an
+   exchange closed without a grant still requires independent Link evidence.
+   Apply the [CSV override evidence check](../supabase/migrations/20261227180000_bind_csv_override_evidence.sql).
+   Replace a possible match with a different posting that still matches the
+   same CSV row. Verify that both ordinary and category-reviewed saves return
+   a fresh review with no new transactions. Check exact retry after a successful save.
+   Apply the [read-only bank availability check](../supabase/migrations/20261227190000_preview_plaid_pilot_availability.sql).
+   Verify that checking [bank availability](PLAID_PILOT_BUDGET.md#check-availability-without-spending-a-slot)
+   before setup or disconnecting leaves the same remaining allowance, even
+   after repeated checks. Test the latest client against the earlier worker.
+   A rejected preview cannot create a bank login or block a disconnection.
+   Apply the [cached balance advisory](../supabase/migrations/20261227200000_warn_incomplete_cached_plaid_balances.sql).
+   The first accepted cached observation after the migration establishes
+   the advisory for an existing connection. Rehearse a Production webhook
+   with a cached amount missing for one account.
+   Reopen Bank connections and verify the owner sees the balance advisory
+   and a Family reader sees a generic warning. A complete cached reply clears
+   it. Replaying an earlier observation or committing a live one cannot clear
+   it. Verify that the webhook and ordinary refresh only use cached balances.
+   Apply the [CSV posting review lock](../supabase/migrations/20261227210000_stabilize_csv_override_postings.sql).
+   During a blocked CSV review, edit a different posting so it becomes a
+   possible match, then verify that both plain and categorized saves require
+   fresh approval even when the possible file lines stay the same. Move the
+   only matching posting outside the date range during a preview and a save
+   and verify the returned classification and evidence agree.
+   Apply the [Plaid Item read permissions](../supabase/migrations/20261227220000_revoke_anonymous_plaid_item_reads.sql).
+   Verify on a database with platform default table grants that an anonymous
+   session cannot read `plaid_items`. Verify that the authenticated owner
+   can still read their connection and that a Family reader gets only the
+   scoped connection summary.
+   Apply the [manual Plaid refresh limit](../supabase/migrations/20261227230000_limit_manual_plaid_refreshes.sql).
+   From two signed-in clients, refresh the same bank and verify that one request
+   proceeds. With several banks, confirm another eligible bank can still
+   refresh. Verify a brief retry delay after failure, immediate repair after
+   an ordinary failure, and recovery after an abandoned lease. Confirm signed
+   webhooks still use the existing automatic sync path and Production keeps
+   serving cached balances.
+   Require `20261227230000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -659,7 +971,10 @@ the encryption key. Verify the hosted recovery point separately.
    corrections and chronological Activity, including the split purchase
    time field.
    It checks the SimpleFIN storage permissions, household cleanup triggers
-   and service-only connection RPC. It verifies the private credit journal
+   and service-only connection RPC. The posting check verifies the private
+   tables, service-only preview, authenticated import and retirement of
+   the old SimpleFIN path. It also checks the authenticated receipt lookup
+   and destination permissions. It verifies the private credit journal
    and its authenticated review date functions. The statement gate checks
    the caller-rights import RPC and its reader-scoped receipt storage.
    The authorization gate checks receipt storage, worker permissions,
@@ -699,9 +1014,10 @@ the encryption key. Verify the hosted recovery point separately.
    delivery require separate checks. [Export verification](../scripts/check-client-export.mjs)
 
    The readiness probe checks the anonymous version RPC before and after
-   15 Edge preflights, including
-   `simplefin-connect`. Each result must equal
-   `20261226075000@<full commit SHA>` for the exact build.
+   all 17 Edge preflights. The push scheduler and email feedback handler
+   return the release header on an empty response without reading credentials,
+   processing an event or sending anything. Each result must equal
+   `20261227230000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -732,23 +1048,70 @@ node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION
 The check reads the pages anonymously on `mintea-ai.app` and
 `mintea-seven.vercel.app`. Each page must serve the selected revision directly.
 Sign-in, recovery, Family and bank return paths require `Cache-Control: no-store`
-and `Referrer-Policy: no-referrer`. The standalone command checks the scripts
-against their declared integrity values and confirms the stylesheets load.
+and `Referrer-Policy: no-referrer`. The probe requests Home with each of
+`code`, `error`, `error_code`, `error_description`, `access_token`, `refresh_token`,
+`provider_token` and `provider_refresh_token` separately. It uses fictional query values
+and checks the same privacy headers. Without a build manifest, each return
+must match the public metadata and fallback content at the bare Home URL
+on that host. The standalone command checks the
+scripts against their declared integrity values and confirms the stylesheets load.
 CI also compares the script and stylesheet paths, full file digests and
-public page content with the verified build. If
-either host fails the check, inspect both aliases and the live backend
-revision before retrying. User sessions, email delivery and bank connections
-require separate verification.
+public page content with the verified build. The production export and the
+responses on both published hosts must match the pinned SHA-256 of each
+fully decoded landing WebP. The standalone check enforces the same pins
+without a prebuilt manifest. If either host fails the check, inspect both
+aliases and the live backend revision before retrying. User sessions, email
+delivery and bank connections require separate verification.
+
+Verify the source images from a trusted checkout with libwebp's `dwebp` on
+`PATH` (the `webp` package on Ubuntu or Homebrew).
+
+```sh
+node scripts/landing-webp.mjs
+```
+
+When replacing an image, give it a new versioned filename so previously
+cached URLs keep serving the same bytes. Update the component and the path in
+[landing-webp.mjs](../scripts/landing-webp.mjs), then run the command below.
+It prints the new SHA-256 pins after fully decoding both source files. Update
+the pins and the release test fixture paths in the same reviewed change, then
+run verification again.
+
+```sh
+node scripts/landing-webp.mjs --print
+```
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 263 migrations on a clean database.
+The rehearsal at `7c6da51e` used a schema with 269 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-and upgraded it to 266 records. All 32 PostgreSQL and PostgREST ledger
-checks passed. The cases include provider approval expiring under lock,
-a stale duplicate check and concurrent attempts to undo one scheduled
+in a separate cluster and upgraded it to 272 records. All 35 PostgreSQL
+and PostgREST ledger checks passed. Two clients tried to save the same
+SimpleFIN posting to different destinations. One import committed and
+its original request recovered the result after a lost reply. A concurrent
+receipt check waited for the save and confirmed its original row count.
+A different session or changed destination visibility withheld the result.
+The destination-lock test expired the session while an account update
+was in flight. The blocked preview and exact replay both refused to return
+data. A retry with the valid test session left just one saved purchase.
+Other cases include provider approval expiring under lock,
+a final charge checked and renamed in another session, rejected recurring
+or pre-cancellation edits, a stale duplicate check and concurrent attempts to undo one scheduled
 deposit after a lost reply. The deletion suite verified six scenarios.
 These checks leave the hosted database unchanged.
+
+The December 26 [hosted preflight](https://github.com/z26zheng/Mintea/actions/runs/51977580727)
+found 22 migration records through `20260809000600`, including the three
+historical Family versions. No completed managed backup was reported.
+A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
+also completed read-only checks. [The next main check](https://github.com/z26zheng/Mintea/actions/runs/51962912982)
+confirmed that the upgrade remains deferred. Verify a hosted recovery point, a restore
+and coverage of writes made after that snapshot before starting the upgrade.
+The [main check at 746ff0d2](https://github.com/z26zheng/Mintea/actions/runs/51977552826)
+also deferred the rollout. Both production hosts served the previous
+home page to signed-out Chrome at the help, privacy and deletion paths.
+Require the [public route checks](STORE_SUBMISSION.md#public-urls)
+on both hosts after the deployment.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
 Family preview history passed the dry run and a full push using Supabase
@@ -844,6 +1207,12 @@ Verify a phone and desktop layout before promotion.
 
 ### Partial balance refreshes
 
+- With fictional provider responses and a test policy that would grant
+  a live Production claim, refresh one connection and then all connections.
+  Verify cached observations, the balance freshness notice and zero paid
+  claims. Repeat after reconnecting without the transaction-only flag.
+  Require consent verification and transaction sync alone. Exercise
+  live results with Sandbox or the isolated helper tests below.
 - In a disposable household, prepare four active linked accounts and one
   archived account. Return a zero balance in the right currency, a missing
   amount, a wrong currency and one omitted row. Require one observation
@@ -855,6 +1224,12 @@ Verify a phone and desktop layout before promotion.
   the restriction remains. A later complete cached response can clear
   it. Verify a simultaneous paid response can still settle, the cooldown
   remains intact and an upgrade preserves a valid in-flight claim.
+- Start with a Production connection that has only a saved real-time
+  denial. Check that both connection readers and the operator report use
+  cached coverage. Record a cached denial and retry with missing or
+  mismatched amounts. A complete cached retry for another connection
+  leaves the warning visible. A complete retry for the affected connection
+  clears its warning and keeps the cached freshness notice.
 - Change the account list and replay the same service request. Require
   the original counts. Verify an older receipt still returns an unknown
   expected count and a cached webhook keeps its previous response.
@@ -1094,6 +1469,11 @@ scheduled operations and enabled services separately.
   on a real account. Check the package and declarations against
   [store build verification](STORE_BUILDS.md) and the
   [submission checklist](STORE_SUBMISSION.md).
+  On a signed native build, also rehearse deletion with a cold profile cache
+  and a legacy device plan. A new deletion records the household in secure
+  device storage before confirmation so an Auth-only retry can clear that
+  legacy plan. An older interrupted request whose profile is already gone
+  may lack the identifier needed to locate its legacy plan on that device.
 
 ### Reviewed statements and SimpleFIN
 
@@ -1127,6 +1507,9 @@ scheduled operations and enabled services separately.
 
 SimpleFIN bills its existing subscribers separately. Mintea file imports are
 free. Keep provider credentials and the access policy in the Edge secret store.
+The [database activity switch](SIMPLEFIN_ACTIVITY.md) starts closed. Keep
+it closed while verifying the worker settings below. Enable it only after
+checking the deployed revision and approving the intended reader scope.
 
 Native setup and preview also require `MINTEA_NATIVE_SIMPLEFIN=true` in
 the target build after platform review. Leave it unset or `false` for the
@@ -1161,20 +1544,22 @@ connection. Plan provider revocation and reconnection before replacing the key.
    preserve it. Where broad access lacks approval, disable SimpleFIN with
    `MINTEA_SIMPLEFIN_ENABLED=false` or configure the approved tester UUID
    before upgrading. An existing pilot with a valid tester ID can keep its settings.
-2. To change access after the upgrade, pause with `MINTEA_SIMPLEFIN_ENABLED=false`
-   and verify the pause and updated worker revision before changing scope or
-   clearing a tester ID. Set the approved scope and tester, then re-enable
-   and run the access checks below. Coordinate store approval before broad
-   access on a distributed build.
-3. For rollback, turn `MINTEA_SIMPLEFIN_ENABLED` off before restoring an older
+2. To change access after the upgrade, close the database switch first.
+   Set `MINTEA_SIMPLEFIN_ENABLED=false` and verify the pause and updated worker
+   revision before changing scope or clearing a tester ID. Set the approved
+   scope and tester. Enable the worker, then reopen the database switch and
+   run the access checks below. Coordinate store approval before broad access.
+3. For rollback, close the database switch and turn
+   `MINTEA_SIMPLEFIN_ENABLED` off before restoring an older
    worker. Keep the encryption key and stored connections. If restoring a
    pilot, set the approved tester UUID and verify the active worker before
    enabling it. An older worker ignores `MINTEA_SIMPLEFIN_SCOPE`.
 
-A pause blocks new setup and preview requests once the updated setting is
-active. In-flight requests may finish. An open statement review can still be
-confirmed. Mintea keeps saved credentials for future use and retains imported
-transactions in their destination accounts.
+Pausing only the Edge worker leaves outstanding reviews usable. A committed
+database pause blocks a new import even with an issued review. A save that
+already holds the lock can finish before the pause commits. Its receipt and
+exact replay remain available. Owners can still check and forget connections.
+Require a fresh read and review after reopening. Keep prior imports intact.
 
 #### SimpleFIN operator checks
 
@@ -1223,11 +1608,36 @@ signed-in requests to check access and recovery.
   again at save and ensure only the approved rows reach Activity, with the
   recorded account balance and balance history intact. Family members with
   access to a shared destination can see the saved rows. If the save reply is
-  lost, check the same review for imported rows while it remains open. If the
-  preview cleared, check Activity before starting another review.
+  lost, check the same review for imported rows while it remains open.
+- Interrupt a save by hiding the tab or backgrounding the app. Return
+  to the open Import screen and choose **Check import receipt**. Verify
+  the preview disappeared and the request returns only the original count,
+  with no new import, balance change or provider call. Check while the save
+  holds its lock, then release it. Confirm that another session, revoked
+  membership, changed visibility or a hidden destination withholds the count.
+  A missing receipt leaves the save uncertain. Check Activity before retrying.
+  Closing Import, switching users or changing households must clear the
+  in-memory request ID. Late replies must stay out of the next screen.
+- Try another source’s review ID, a different session, a changed reporting
+  timezone, an expired preview and the previous statement function.
+  Each must reject a new SimpleFIN import. Refresh successfully and verify
+  that the earlier preview no longer authorizes new rows.
+- Save the same posting concurrently to two destinations. Verify a single
+  entry, then edit, split or delete it and refresh. Verify the same source
+  posting stays excluded. Change the provider posting time, amount, currency
+  or displayed description with the same provider IDs. Confirm that the
+  change is flagged and cannot be forced through as a new posting.
+  In a fresh preview, change only the reporting time zone so an unchanged
+  posting moves across midnight. Verify it remains an exact match and
+  that the reviewed date cannot be replaced with the previous local date.
+  For an earlier import without a receipt, check an adjacent-day payee
+  against an unrelated charge for the same amount on the original date.
+  The matching payee should be the possible duplicate.
 - Open **Forget SimpleFIN connection** and try **Keep connection** before
   confirming **Forget connection**. Verify that confirmation removes saved
-  access from Mintea and preserves imported rows. After a lost reply, use
+  access and preview references from Mintea and preserves imported rows
+  and private posting receipts. Verify that ending the importing reader’s
+  membership clears their receipts. After a lost reply, use
   **Check connection** to verify the result. Revoke provider access separately
   in SimpleFIN. [Privacy worksheet](store/privacy-worksheet.md)
 - Before enabling SimpleFIN for a distributed build, verify provider terms,
@@ -1329,14 +1739,14 @@ https://mintea.example.com/auth/callback[?]flow=oauth&attempt=????????-????-4???
 https://mintea.example.com/auth/email-change
 ```
 
-For signed Android and iOS builds, Expo Linking generates three slashes for
-signup and recovery. The native provider callback and verified email change
-use two slashes. Use the last two lines only for enabled features.
+For signed Android and iOS builds, paste the native rules with two slashes
+after `mintea:`. Supabase Dashboard rejects the three-slash forms for these
+signup and recovery globs. Use the last two lines only for enabled features.
 
 ```text
-mintea:///auth/callback[?]flow=signup&attempt=mail.????????-????-4???-[89ab]???-????????????
-mintea:///reset-password[?]flow=recovery&attempt=mail.????????-????-4???-[89ab]???-????????????
-mintea:///reset-password[?]flow=recovery&attempt=signed-in.????????-????-4???-[89ab]???-????????????
+mintea://auth/callback[?]flow=signup&attempt=mail.????????-????-4???-[89ab]???-????????????
+mintea://reset-password[?]flow=recovery&attempt=mail.????????-????-4???-[89ab]???-????????????
+mintea://reset-password[?]flow=recovery&attempt=signed-in.????????-????-4???-[89ab]???-????????????
 mintea://auth/native-callback[?]flow=oauth&attempt=????????-????-4???-[89ab]???-????????????
 mintea://auth/email-change
 ```
@@ -1344,6 +1754,18 @@ mintea://auth/email-change
 Save the entries and reload URL Configuration. Check that the literal
 brackets, the dots in the attempt prefixes and the exact origin survived.
 Verify a sample link from each enabled flow before retiring an older rule.
+Install a build that sends these two-slash redirects before requesting a test
+email. The app can still receive earlier three-slash links with a valid
+pending attempt and PKCE verifier.
+
+On December 26, the hosted project kept the first three native rules above
+after reload, alongside the six existing web entries. The optional native
+provider and email-change rules were left out. With a local GoTrue server and captured synthetic mail, an Android API 36
+emulator opened a signup link in a stopped Release app. The app exchanged
+the code, signed out through Profile and opened the password reset screen
+from a second link while running. The test stopped with both new-password
+fields empty. Repeat with the store-signed apps and hosted mail. For the
+scope and remaining checks see the [native test record](IOS_ANDROID_PLAN.md#current-state).
 
 Keep the applicable web rules on the former published origin while it serves
 supported clients or unexpired links. Earlier clients also used these forms.
@@ -1387,8 +1809,7 @@ The `store-site` check probes account callback, recovery and email-change
 URLs using fixed fictional parameters. With `--revision` it checks the
 active app scripts on every page, including legacy returns. The combined
 store submission command always supplies the approved revision. It also checks each legacy Home
-query marker (`code`, `error`, `error_code`, and `error_description`)
-independently. Ordinary Home requests keep their existing policy.
+query marker independently, including access, refresh and provider tokens. Ordinary Home requests keep their existing policy.
 For `https://mintea-ai.app`, the check probes account returns on both the
 configured site and `https://mintea-seven.vercel.app`. Both hosts must serve
 the return pages directly with the privacy headers and usable app assets
@@ -1406,6 +1827,12 @@ Register the precise paths in the Plaid Dashboard. Keep Supabase Auth
 callbacks separate. The Edge Function uses the household’s environment
 for new connections and the saved Item’s original environment for reconnects.
 Confirm Sandbox access for the test household and any existing Item first.
+
+The workspace reviewed December 27 had the correct Android package and
+no registered redirect URIs. Verify the approved site serves each intended
+return, including the iOS association, before registering its exact URI.
+Recheck the application profile and contract for business use. Keep live
+enrollment paused while the website or provider registration is incomplete.
 
 | Client | Configuration | Verification |
 |---|---|---|
@@ -1543,6 +1970,10 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
+- **After the property budget migration**, keep the RentCast worker setting
+  off until the matching worker and schema are verified. A legacy worker can
+  send requests outside the new budget. If the original drain is uncertain,
+  reconcile prior use with the provider before enabling estimates.
 - **After a web promotion attempt**, inspect the deployment assigned to each
   alias in Vercel. Check remote main and the live backend revision, including
   the [backend readiness probe](../scripts/verify-production-readiness.mjs),

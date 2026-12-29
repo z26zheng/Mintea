@@ -5,17 +5,24 @@ import { execute, inputBody, parseInput, rolloutKey, type Store } from './run.ts
 
 function store(caller: Caller, sessionId: string, assurance: string): Store {
   return async (operation) => {
-    const { data, error } = await caller.admin.rpc('simplefin_connection_action', {
-      p_action: operation.action,
+    const scope = {
       p_owner: caller.userId,
       p_household: caller.householdId,
       p_session: sessionId,
       p_aal: assurance,
-      p_connection: 'connectionId' in operation ? operation.connectionId : null,
-      p_envelope: operation.action === 'finish' ? operation.envelope : null,
-      p_calendar: operation.action === 'verify' ? operation.calendar : null,
-    });
+    };
+    const { data, error } = await (operation.action === 'stage'
+      ? caller.admin.rpc('stage_simplefin_posting_reviews', {
+        ...scope, p_connection: operation.connectionId, p_calendar: operation.calendar, p_accounts: operation.accounts,
+      })
+      : caller.admin.rpc('simplefin_connection_action', {
+        ...scope, p_action: operation.action,
+        p_connection: 'connectionId' in operation ? operation.connectionId : null,
+        p_envelope: operation.action === 'finish' ? operation.envelope : null,
+        p_calendar: null,
+      }));
     if (error?.code === '54000') throw new SimplefinBridgeError('rate_limited');
+    if (error?.code === 'PT503') throw new HttpError(503, 'SimpleFIN activity is paused. You can still import a statement.');
     if (error?.code === '42501') throw new HttpError(403, 'Verify the signed-in account.');
     if (error || !data || typeof data !== 'object' || Array.isArray(data)) {
       throw new HttpError(409, 'Recheck the connection before continuing.');

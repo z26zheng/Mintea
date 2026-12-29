@@ -67,8 +67,19 @@ reserve. Other bank activity can change availability before settlement.
 The owner can see scheduled dates, outcomes and recent rule changes in
 **Transfer activity**, including for revoked schedules and while setup is
 unavailable. A schedule may end while an authorized transfer is still being
-confirmed. Goal progress comes from its linked account, and
-transfer history is separate from recorded contribution history.
+confirmed. The goal card and **Transfer activity** show the date, amount and
+status of an unresolved transfer for that goal, even if more recent scheduled
+dates have filled the first page. A transfer with conflicting records takes
+priority. Mintea displays the original checking account when you still have
+access, even if you’ve set up a replacement schedule. While the goal is
+visible and online, Mintea checks active schedules and unresolved transfers
+every 30 seconds, including while the transfer worker is unavailable. A failed
+refresh hides the current status and next attempt until a fresh check succeeds.
+You can still open transfer activity or retry the schedule check from **Manage
+transfers**. Verified schedules can be paused or revoked while the worker is
+unavailable. If provider review is needed,
+contact support with the date and amount. Goal progress comes from its linked account, and transfer history is
+separate from recorded contribution history.
 
 Deleting a goal or the Mintea user is blocked while a transfer is submitting,
 processing or has an uncertain outcome. Pause, rule revocation and enrollment
@@ -84,6 +95,14 @@ conflict still requires operator review before removal. Simulator schedules
 have no settled return checks. Full Mintea account deletion retains its
 unresolved-transfer protection and removes settled records with the account.
 
+An older worker could close a return check without recording whether it
+got a conclusive reply. The [upgrade](../supabase/migrations/20261227020000_recheck_legacy_dwolla_returns.sql)
+schedules one read-only check for each previously closed, authorized Dwolla
+Sandbox settlement. Even a successful check from the older worker can run
+again because the stored outcomes look the same. The transfer stays settled
+and the schedule stays in its prior state. The worker never resends a
+transfer for this check.
+
 ## Execution and recovery
 
 - A scheduler calls the `savings-transfer-worker` Edge Function with an
@@ -91,7 +110,10 @@ unresolved-transfer protection and removes settled records with the account.
   `{"provider":"dwolla-sandbox"}`. It supplies both the service-role bearer
   credential and `x-mintea-savings-worker-secret`, matching the server-side
   `MINTEA_SAVINGS_WORKER_SECRET`. Use a five-minute cadence. Requests handle
-  bounded batches and return aggregate counts.
+  bounded batches and return aggregate counts. Dwolla Sandbox passes verify
+  application access before staging work or refreshing the heartbeat, even
+  when the work queue is empty. Failed access verification returns a non-2xx
+  response. An existing heartbeat expires on its normal schedule.
 - The scheduler stages one occurrence per rule and calendar date. Before
   authorizing a submission, Postgres rechecks ownership, current workspace,
   approved accounts and goal link, program status, schedule, pending
@@ -114,7 +136,9 @@ unresolved-transfer protection and removes settled records with the account.
   settlement. The worker checks the customer and funding-source links before
   accepting the debit reference or settling the transfer. It can recover an
   unverified reference using the original correlation key. The worker rechecks
-  settled Dwolla Sandbox transfers daily for 65 days.
+  settled Dwolla Sandbox transfers daily for 65 days. If the final check is
+  inconclusive, the worker keeps the settled status visible and schedules
+  another status check. Goal removal waits for a confirmed result.
   Confirmed contradictory leg outcomes require operator review, including when
   a provider later shows a failed debit after previously exposing a linked
   credit. A later ordinary status response cannot release that reservation
@@ -142,6 +166,93 @@ verified personal Sandbox customer, two verified test bank funding sources and
 an eligible Bank Balance Check result for the checking source.
 [Dwolla developer documentation](https://developers.dwolla.com/docs/)
 
+## Verify Dwolla Sandbox API access
+
+On December 27, Mintea obtained an application token and verified the
+authenticated Sandbox root. A [separate check](#verify-open-banking-access)
+confirmed a fictional customer and identified a missing permission before
+any bank was linked.
+
+An authorized operator can check a Dwolla Sandbox application key and secret
+before enrolling a workspace. Supply `MINTEA_DWOLLA_SANDBOX_KEY` and
+`MINTEA_DWOLLA_SANDBOX_SECRET` through the private process environment. To pin
+the application account, set `MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` to the UUID
+verified independently in the intended Sandbox account. Leave the variable
+unset to check access without a pin. A supplied empty or malformed value stops
+the check before requesting a token. Run from the repository root with Node 22.
+
+```sh
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-sandbox.mjs
+```
+
+The check requests a short-lived application token and makes one authenticated
+read of the Sandbox API root. It verifies the account using the root link.
+Each request has a 6.5-second deadline covering headers and body, and a 64 KiB
+response limit. Redirects end the check. The check prints a fixed result and
+keeps credentials, the root response and account IDs private.
+
+Exit 0 with `status: verified` confirms Dwolla Sandbox accepted the credentials
+and authorized the root read. Exit 1 reports a fixed error code for local
+configuration, rejected credentials, token exchange failure, root read
+failure or a pinned account mismatch. Customer eligibility, funding
+verification and transfer behavior require separate verification.
+[Dwolla application token](https://developers.dwolla.com/docs/api-reference/tokens/create-an-application-access-token) ·
+[Dwolla API root](https://developers.dwolla.com/docs/api-reference/root)
+
+## Verify Open Banking access
+
+On December 27 the pinned Sandbox application verified one
+[fictional personal customer](https://developers.dwolla.com/docs/testing).
+The partner directory listed Plaid and MX as active. A request for an
+exchange session with each returned HTTP 401 `InvalidScope`. The Sandbox
+dashboard showed Open Banking disabled. Access to the customer's Dwolla
+Balance does not establish the available balance of a checking account.
+No bank was linked, no bank balance was checked and no transfer was sent.
+
+Use the key and secret above, require the independently verified
+`MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` and supply the matching
+`MINTEA_DWOLLA_SANDBOX_CUSTOMER_ID` in the private process environment.
+Use a disposable personal customer created with the documented
+`verified` first name. Never use consumer details. Inspect either partner
+without creating a session.
+
+```sh
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-open-banking.mjs --inspect plaid
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-open-banking.mjs --inspect mx
+```
+
+`session: untested` confirms only customer and directory checks.
+Wait for Dwolla to enable the intended partner, Instant Account
+Verification and [Bank Balance Check](https://developers.dwolla.com/docs/open-banking/bank-balance-check)
+on the Sandbox application. Then request **one** disposable session
+for the approved partner. Substitute `mx` for `plaid` when testing MX.
+
+```sh
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-open-banking.mjs --request-session plaid
+```
+
+The script never retrieves a session token, follows a provider link,
+links a bank or starts a transfer. It prints fixed findings only.
+
+| Result | Next step |
+|---|---|
+| `sandbox_open_banking_scope_missing` | Confirm permissions with Dwolla before another request. Listing a partner in the directory is insufficient. |
+| `sandbox_session_denied` | Check the account, application and access privately. |
+| `sandbox_session_unconfirmed` | Check the provider's history first. A lost response may have created a session. Each invocation uses a new request key. |
+| `session: created` | Test the [bank verification flow](https://developers.dwolla.com/docs/open-banking/plaid) separately with two distinct same-owner synthetic funding sources. Verify checking availability through the processor before enrollment. Micro-deposit verification alone cannot establish available funds. |
+
+### Price automated savings separately
+
+Obtain an [itemized quote](https://support.dwolla.com/s/article/How-much-do-Dwolla-s-Open-Banking-Services-cost)
+before a live pilot. Include setup, minimums, identity and bank verification,
+enrollment checks, and at least two source availability observations per
+scheduled submission. Check pricing for each ACH leg, failed attempts,
+returns, repeated status reads and 65 days of settlement monitoring. Price
+support, reconciliation and losses as well. Check whether each item is
+included, metered or covered by a minimum. Keep these costs out of the
+[Connect offer](roadmap/P14-pricing.md#what-a-household-gets) while transfers
+are disabled. Budget any existing contractual commitments even with zero usage.
+
 ## Operator enrollment and one-time invocation
 
 Dwolla enrollment uses a sandbox workspace, its existing synthetic Mintea
@@ -158,7 +269,9 @@ and account records untouched.
 Run the operator command from the repository root. Set `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY` in the server environment. Set
 `MINTEA_DWOLLA_SANDBOX_KEY` and `MINTEA_DWOLLA_SANDBOX_SECRET` for the two
-enrollment checks. The worker invocation uses `MINTEA_SAVINGS_WORKER_SECRET`
+enrollment checks. Set `MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` in the operator's
+process environment to require the same application account pin when attesting
+or enrolling. The worker invocation uses `MINTEA_SAVINGS_WORKER_SECRET`
 and the same service credential the Edge Function expects. Configure distinct
 values for the worker secret and service credential. Restrict Deno
 network permissions to the Supabase host and the Dwolla Sandbox host.
@@ -166,7 +279,7 @@ network permissions to the Supabase host and the Dwolla Sandbox host.
 ```sh
 savings_operator() {
   deno run --no-lock --node-modules-dir=none \
-    --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_DWOLLA_SANDBOX_KEY,MINTEA_DWOLLA_SANDBOX_SECRET,MINTEA_SAVINGS_WORKER_SECRET \
+    --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_DWOLLA_SANDBOX_KEY,MINTEA_DWOLLA_SANDBOX_SECRET,MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID,MINTEA_SAVINGS_WORKER_SECRET \
     --allow-net="$MINTEA_SAVINGS_OPERATOR_HOSTS" scripts/automated-savings.ts "$@"
 }
 
@@ -181,12 +294,41 @@ savings_operator enroll --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
 
 Set `MINTEA_SAVINGS_OPERATOR_HOSTS` to the allowed host and optional local
 port, followed by `api-sandbox.dwolla.com` for enrollment. The first command
-checks that the test customer is still verified. The second checks that the
-local accounts belong to the same owner and that Dwolla verifies two distinct,
-matching funding sources, including fresh checking availability. Remove
+verifies the application account before checking that the test customer is
+still verified. The second verifies local ownership and account compatibility
+before checking the application account and the two distinct funding sources,
+including fresh checking availability. Remove
 `--check` to record those verified bindings. Attestations expire after 30
 days. Renewal requires new evidence and the enrollment check. Renewing an
 expired or revoked account binding also requires a new schedule authorization.
+
+### Check or invoke the deployed worker
+
+For a hosted worker command, obtain `EXPECTED_SUPABASE_ORIGIN` from the
+intended project's settings independently of the `SUPABASE_URL` you loaded
+with the service credential. Pass the exact origin with no trailing slash.
+The operator sends credentials only if the two origins match. Loopback worker
+commands can omit `--project-origin`.
+
+```sh
+savings_operator check-worker --project-origin "$EXPECTED_SUPABASE_ORIGIN"
+```
+
+The check authenticates to the deployed worker and checks its enabled flag,
+configured Dwolla application credentials and the Sandbox API root. If the
+expected Dwolla Sandbox application account UUID is known, set
+`MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` in the worker environment to require an
+exact account match. The worker checks the ID in the root's account link
+without opening it. The same gate applies to scheduled invocations. The check
+leaves the database and heartbeat untouched. It covers application access,
+while enrollment and transfer behavior require separate verification.
+
+Direct callers can send an authenticated POST with `{"mode":"check"}` and
+the same two credentials used by the scheduler. Omit `provider` so older
+deployments reject the request. A successful check returns
+`{"environment":"sandbox","status":"verified"}`. The operator check exits 1
+when verification fails. Run the check after deploying this worker version
+before using the updated `run` command, which expects its summary fields.
 
 Once an enrolled workspace has a healthy worker, the user can open a private
 synced goal, link the enrolled savings account and review a schedule. The
@@ -194,20 +336,30 @@ owner authorizes each schedule in the app. Attestation and enrollment alone
 give the worker no consent to debit the checking account.
 
 ```sh
-savings_operator run --provider dwolla-sandbox
+savings_operator run --provider dwolla-sandbox --project-origin "$EXPECTED_SUPABASE_ORIGIN"
 
 savings_operator revoke --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
   --customer "$CUSTOMER_ID" --attestation "$ATTESTATION_ID"
 ```
 
-The `run` command makes one worker request and exits with aggregate counts.
-Exit 1 means the invocation could not be verified. Exit 2 means the invocation
-reported uncertain outcomes. Inspect `review` and let normal recovery
-reconcile those occurrences. Exit 0 means the pass reported no new uncertainty.
-Use `--provider simulator` for the loopback simulator. The command can be
-invoked by an operator's existing scheduler. Enrollment revocation closes
-future authorization for that customer while previously authorized transfers
-continue through reconciliation. It requires the current attestation UUID.
+The `run` command makes one worker request and prints aggregate counts. The
+`submitted` field counts attempts to submit through the adapter, including
+attempts that stop before a transfer POST. The `reconciled` field counts
+lookup attempts. The `unsuccessful` field counts failed and returned
+observations. A pass can report both unsuccessful and uncertain results.
+An empty or skipped pass may exit successfully.
+
+- Exit 0 means the pass reported no failed, returned or uncertain observations.
+- Exit 1 means the invocation or its summary could not be verified.
+- Exit 2 means the pass reported uncertainty. Inspect `review` and let normal
+  recovery reconcile those occurrences.
+- Exit 3 means the pass reported a failed or returned observation and no
+  uncertainty.
+
+Use `--provider simulator` for the loopback simulator. An existing scheduler
+can invoke the command. Enrollment revocation closes future authorization for
+that customer while previously authorized transfers continue through
+reconciliation. It requires the current attestation UUID.
 
 ### Evidence-backed recovery
 
@@ -246,8 +398,18 @@ synthetic users, testing enrollment, reservation, the scheduled worker,
 timeout reconciliation and ledger isolation without connecting to a bank.
 
 ```sh
-node --experimental-strip-types --test tests/automatedSavingsMigration.test.mjs
+node --experimental-strip-types --test --test-concurrency=1 tests/automatedSavingsMigration.test.mjs
 ```
+
+To run just the Dwolla lifecycle case, add
+`--test-name-pattern='Sandbox operator and worker'` before the test file.
+It runs the operator, Edge handler, and database authorization against a
+fake Dwolla transport. The fake provider accepts one transfer and drops the
+reply. After enrollment is revoked, the worker recovers the transfer by
+correlation and waits for both linked legs to settle. The fixture checks that
+there is one transfer POST and no change to Mintea balances or transactions.
+This verifies Mintea's lifecycle offline. Live Sandbox proof requires an
+authorized test customer with two eligible synthetic funding sources.
 
 For a local UI exercise, start an isolated Supabase CLI project and connect the
 app to its loopback URL. Create a synthetic Mintea user and two owned, manual

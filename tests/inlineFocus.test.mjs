@@ -113,6 +113,22 @@ test('a native step focuses the input and announces the next heading without a k
   assert.deepEqual(editor.escape(() => assert.fail()), {});
 });
 
+test('a saved heading remains an accessibility target when it also serves as a return point', () => {
+  for (const os of ['ios', 'android', 'web']) {
+    const editor = createFocus(os);
+    const ref = { current: null };
+    const heading = editor.control('review');
+    const bind = editor.target('response', ref, 'heading');
+    editor.request('response');
+    bind(heading);
+    editor.commit();
+    assert.equal(ref.current, heading);
+    assert.deepEqual(editor.events, os === 'web' ? ['review'] : [['review', 'focus']]);
+    bind(null);
+    assert.equal(ref.current, null);
+  }
+});
+
 test('Escape respects the calendar and input composition, then closes exactly one step on keyup', () => {
   const scope = createFocus();
   const events = [];

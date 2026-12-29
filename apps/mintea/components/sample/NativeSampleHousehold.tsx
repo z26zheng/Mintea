@@ -11,7 +11,7 @@ import {
 } from '@mintea/core';
 
 import {
-  changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal,
+  changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContributions, sampleDate, sampleGoal, samplePace,
   sampleLimits, sampleRows, sampleSpending, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
 import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../../lib/sampleBudget';
@@ -83,7 +83,8 @@ function GoalProjection({ date, months, motion }: {
   const [offset] = useState(() => new Animated.Value(0));
   const lastDate = useRef(date);
   const dateLabel = date ? formatFullDate(date) : 'No completion date';
-  const paceLabel = months ? `${months} ${months === 1 ? 'month' : 'months'} at this pace.` : '';
+  const paceLabel = samplePace(months, estimateSavingsGoal(sampleGoal, sampleDate).months,
+    formatMoney(sampleGoal.monthlyCents, { hideCents: true }));
   const projection = `Projected completion. ${dateLabel}. ${paceLabel}`.trim();
   const lastProjection = useRef(projection);
   useEffect(() => {
@@ -117,7 +118,7 @@ function GoalProjection({ date, months, motion }: {
           {dateLabel}
         </Text>
       </Animated.View>
-      <Text className={detail}>{paceLabel ? `${paceLabel} ` : ''}Assumes regular contributions and no interest.</Text>
+      <Text className={detail}>{paceLabel ? `${paceLabel} ` : ''}Assumes monthly deposits starting next month, with no interest or withdrawals.</Text>
     </View>
   );
 }
@@ -261,6 +262,9 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   const report = sampleCashFlow(rows);
   const plans = sampleSpending(rows, limits);
   const budget = budgetTotal(plans);
+  const overLimitCount = plans.filter(plan => plan.spentCents > plan.plannedCents).length;
+  const categoryWarning = overLimitCount === 0 ? '' : overLimitCount === 1
+    ? '1 category over its limit' : `${overLimitCount} categories over their limits`;
   const unplannedPurchase = purchase ? (
     <Button label="Review unplanned purchase" variant="secondary" className="self-start"
       onPress={() => inspect(purchase.id)} />
@@ -438,7 +442,10 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                     <Text accessibilityRole="header" aria-level={2} className={`${title} px-2 pt-2`}>Try a change</Text>
                     {purchase ? <Task label="Categorize a purchase" description={`${purchase.name} · ${formatMoney(Math.abs(purchase.amountCents))}`}
                       icon="pricetag-outline" onPress={() => inspect(purchase.id)} /> : null}
-                    <Task label="Adjust a budget limit" description={`${formatMoney(Math.abs(budget.remainingCents))} ${budget.remainingCents < 0 ? 'over' : 'left in'} planned categories`}
+                    <Task label="Adjust a budget limit" description={[
+                      `${formatMoney(Math.abs(budget.remainingCents))} ${budget.remainingCents < 0 ? 'over' : 'left in'} planned categories`,
+                      categoryWarning,
+                    ].filter(Boolean).join(' · ')}
                       icon="pie-chart-outline" onPress={() => go('budget')} />
                     <Task label={activeBillTotal ? 'Mark a bill paid' : 'Review sample bills'}
                       description={activeBillTotal ? `${formatMoney(activeBillTotal)} still expected` : 'All sample bills are marked paid.'}
@@ -580,6 +587,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
             ) : page === 'budget' ? <>
               <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
                 <Figure compact={tight} label={budget.remainingCents < 0 ? 'Over planned limits' : 'Room in planned categories'} cents={Math.abs(budget.remainingCents)} />
+                {categoryWarning ? <Text className="text-sm font-semibold leading-5 text-orange-200">{categoryWarning}</Text> : null}
                 <Progress ratio={budget.spentShare ?? 0} dark tone={budget.status === 'over' ? 'amber' : 'pale'} />
                 <Text className="text-sm leading-5 text-mint-100">{sampleSpentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
               </View>
@@ -627,17 +635,17 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
 
             {page === 'goal' ? <>
               <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
-                <Figure compact={tight} label={sampleGoal.name} cents={sampleGoal.savedCents} />
+                <Figure compact={tight} label={`${sampleGoal.name} · To go`} cents={goal.remainingCents} />
                 <Progress ratio={goal.progress} dark tone="pale" />
                 <Text className="text-sm leading-5 text-mint-100">{formatMoney(sampleGoal.savedCents)} saved toward {formatMoney(sampleGoal.targetCents)}</Text>
               </View>
               <Card className="gap-3 rounded-[22px] p-4">
                 <Text accessibilityRole="header" aria-level={2} className={title}>Monthly contribution</Text>
-                <View className={tight ? 'gap-2' : 'flex-row gap-2'} accessibilityRole="radiogroup" accessibilityLabel="Monthly contribution">
-                  {[20_000, 40_000, 80_000].map((cents) => <Pressable key={cents} accessibilityRole="radio"
+                <View className={readableWidth < 310 ? 'gap-2' : 'flex-row gap-2'} accessibilityRole="radiogroup" accessibilityLabel="Monthly contribution">
+                  {sampleContributions.map((cents) => <Pressable key={cents} accessibilityRole="radio"
                     accessibilityState={{ checked: monthlyCents === cents }} aria-checked={monthlyCents === cents}
                     onPress={() => setEdits((current) => ({ ...current, monthlyCents: cents }))}
-                    className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 justify-center rounded-xl border px-2.5 py-2 ${tight ? '' : 'flex-1'} ${ring} ${monthlyCents === cents
+                    className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 justify-center rounded-xl border px-2 py-2 ${readableWidth < 310 ? '' : 'flex-1'} ${ring} ${monthlyCents === cents
                       ? 'border-mint-600 bg-mint-100 dark:border-mint-500 dark:bg-mint-900' : 'border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-800'}`}>
                     <Text className={`${title} text-center tabular-nums`}>{formatMoney(cents, { hideCents: true })}</Text>
                   </Pressable>)}

@@ -39,6 +39,37 @@ test('calendar serialization allows one all-day event with a generic title and o
   assert.throws(() => calendar.creditCheckInCalendar(chosen, today, uid, new Date(NaN)), /check-in date/);
 });
 
+test('next month’s date clamps to the last day in short months and at the calendar limit', () => {
+  for (const [today, next] of [
+    ['2027-01-31', '2027-02-28'], ['2028-01-31', '2028-02-29'], ['2027-12-31', '2028-01-31'],
+    ['2027-05-31', '2027-06-30'], ['2026-02-29', null], ['9999-12-30', '9999-12-31'], ['9999-12-31', null],
+  ]) {
+    assert.equal(calendar.nextMonthCheckInDay(today), next, today);
+  }
+});
+
+test('six monthly dates restore the chosen day after a short month and stay within calendar bounds', () => {
+  for (const [day, expected] of [
+    ['2027-01-31', ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30']],
+    ['2027-12-31', ['2027-12-31', '2028-01-31', '2028-02-29', '2028-03-31', '2028-04-30', '2028-05-31']],
+    ['9999-07-31', ['9999-07-31', '9999-08-31', '9999-09-30', '9999-10-31', '9999-11-30', '9999-12-31']],
+    ['9999-08-01', null], ['2027-02-29', null], ['0000-01-01', null],
+  ]) {
+    assert.deepEqual(calendar.monthlyImportCheckInDays(day), expected, day);
+  }
+});
+
+test('a calendar with several events rejects duplicate identities or any date that has rolled over', () => {
+  const events = [
+    { day: chosen, uid },
+    { day: '2027-02-03', uid: '9a06be30-e064-47ee-818e-03ba3b335363' },
+  ];
+  const file = calendar.personalCheckInCalendar(events, today, stamp);
+  assert.deepEqual(file.match(/^DTSTART;VALUE=DATE:\d{8}/gm), ['DTSTART;VALUE=DATE:20270103', 'DTSTART;VALUE=DATE:20270203']);
+  assert.throws(() => calendar.personalCheckInCalendar(events, chosen, stamp), /check-in date/);
+  assert.throws(() => calendar.personalCheckInCalendar([events[0], { ...events[1], uid: uid.toUpperCase() }], today, stamp), /check-in date/);
+});
+
 const path = new URL('../apps/mintea/components/credit/CreditCheckInCalendar.tsx', import.meta.url);
 const source = ts.transpileModule(readFileSync(path, 'utf8'), {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import ts from 'typescript';
 
-import {
-  isAlreadyDisconnected,
-  isDeletionRevision,
-  runAccountDeletion,
-} from '../supabase/functions/_shared/accountDeletion.ts';
+import * as accountDeletion from '../supabase/functions/_shared/accountDeletion.ts';
+import * as http from '../supabase/functions/_shared/http.ts';
+
+const { isAlreadyDisconnected, isDeletionRevision, runAccountDeletion } = accountDeletion;
 
 test('deletion confirmation needs the complete revision returned by the review', () => {
   const revision = '0123456789abcdef'.repeat(4);
@@ -65,4 +66,49 @@ test('only ITEM_NOT_FOUND verifies an already disconnected provider item', () =>
   ]) {
     assert.equal(isAlreadyDisconnected(code), false);
   }
+});
+
+test('device recovery uses the authenticated reader and cannot be combined with deletion consent', async () => {
+  const filename = new URL('../supabase/functions/delete-account/index.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  const calls = [];
+  const preview = { reviewRevision: 'a'.repeat(64), inProgress: false };
+  const recovery = { preview, canResumeDevicePlanSaving: true };
+  const modules = {
+    '../_shared/accountDeletion.ts': accountDeletion,
+    '../_shared/http.ts': http,
+    '../_shared/plaid.ts': {},
+    '../_shared/plaidEnvironment.ts': {},
+    '../_shared/receiptStorage.ts': {},
+    '../_shared/supabase.ts': {
+      requireUser: async (req) => {
+        const reader = req.headers.get('Authorization');
+        if (reader !== 'Bearer fixture-reader') throw new http.HttpError(401, 'Invalid session');
+        return { userId: 'reader', admin: {
+          rpc: async (name, args) => {
+            calls.push([name, args]);
+            return { data: recovery, error: null };
+          },
+        } };
+      },
+    },
+  };
+  let handle;
+  new Function('exports', 'require', 'Deno', outputText)({}, (name) => modules[name], {
+    serve: (handler) => { handle = handler; },
+  });
+  const send = (body, token) => handle(new Request('http://localhost/delete-account', {
+    method: 'POST', body: JSON.stringify(body), headers: token ? { Authorization: token } : {},
+  }));
+  assert.equal((await send({ recoverDevicePlanSaving: true })).status, 401);
+  for (const conflicting of [{ confirm: true }, { preview: true }]) {
+    assert.equal((await send({ recoverDevicePlanSaving: true, ...conflicting }, 'Bearer fixture-reader')).status, 400);
+  }
+  assert.deepEqual(calls, []);
+  const recovered = await send({ recoverDevicePlanSaving: true, userId: 'other-reader' }, 'Bearer fixture-reader');
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(await recovered.json(), recovery);
+  assert.deepEqual(calls, [['recover_native_account_deletion', { p_user_id: 'reader' }]]);
 });

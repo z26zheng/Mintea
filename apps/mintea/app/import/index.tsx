@@ -1,14 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
 import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter, type Href } from 'expo-router';
 import type { NavigationProp, ParamListBase } from 'expo-router/react-navigation';
 import { randomUUID } from 'expo-crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
-  fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
-  isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  canConfirmManualAccountBalance, checkSimplefinImportReceipt, fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
+  isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, reportCurrencyCode,
+  suggestedCsvAmountSign, sumImportAmounts, validateReportDateSelection,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -17,12 +18,15 @@ import {
 
 import { AccountPicker } from '../../components/AccountPicker';
 import { ManualAccountForm } from '../../components/accounts/ManualAccountForm';
+import { FamilyInvitationFirst } from '../../components/family/FamilyInvitationFirst';
 import { CsvColumnMapping } from '../../components/CsvColumnMapping';
 import { CsvImportCategories } from '../../components/CsvImportCategories';
 import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
+import { PersonalCheckInCalendar } from '../../components/PersonalCheckInCalendar';
 import { RequireAuth } from '../../components/RequireAuth';
+import { WalletActivityReview } from '../../components/WalletActivityReview';
 import {
   SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinationPreview, type SimplefinDestinations,
 } from '../../components/SimplefinConnection';
@@ -64,7 +68,10 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
   { value: 'decimal-point', label: 'Period (1.23)' },
   { value: 'decimal-comma', label: 'Comma (1,23)' },
 ];
+const formatGroupGap = 16;
+const noRocketConfirmations: ReadonlySet<number> = new Set();
 const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
+const csvTransferReview = 'For a single transfer entry, choose a transfer category in Activity. To link both entries, open either one and choose Match transfer in Actions when a match is available.';
 const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
 };
@@ -88,7 +95,8 @@ type DestinationSuggestion = Pick<StatementDestinationSuggestion, 'accountId' | 
 };
 type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
-type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number; appleSkipped?: number };
+type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string;
+  skipped: number; appleSkipped?: number; statementCheckIn: boolean; reviewManualBalance: boolean };
 type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; simplefinMatches?: string;
   attempt: string; controller: AbortController };
 type SimplefinMatches = Awaited<ReturnType<typeof fetchSimplefinDestinationMatches>>;
@@ -103,7 +111,11 @@ type StatementRequest = {
   submitted: boolean;
 };
 type AppleCardSelection = { key: string; excluded: ReadonlySet<number> };
-type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
+type PostedImport = {
+  count: number; categorized: number; transferHints: number; currency: string;
+  totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome;
+  reportPeriod: { start: string; end: string } | null;
+};
 type SourceChange = { group: CsvSourceAccount; attempt: string; phase: 'closing-picker' | 'request' | 'confirming' };
 type BridgePreview = {
   account: SimplefinPreviewAccount;
@@ -232,8 +244,14 @@ function Import() {
   const profileUnavailable = profile.isError || profile.isPaused;
   const dismiss = useDismiss('/(tabs)/settings');
   const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0, cleared: false }));
-  const { receipt, revision } = useStatementSetup();
+  const { receipt, revision, scope } = useStatementSetup();
   const route = useRoute();
+  const committedHousehold = profile.isPlaceholderData ? undefined : householdId;
+  useLayoutEffect(() => {
+    // This receipt outlives the workflow and can survive an access-revision remount.
+    // An unknown household during verification does not end same-reader recovery.
+    receipt.retireSimplefinPostingOutsideScope(readerId, committedHousehold, sessionScope, route.key, scope);
+  }, [receipt, readerId, committedHousehold, sessionScope, route.key, scope]);
   const checkingDestination = useSyncExternalStore(receipt.subscribe,
     () => receipt.checkingSimplefin(readerId, householdId, sessionScope, route.key, revision), () => false);
   if (scene.scope !== sessionScope) {
@@ -249,17 +267,19 @@ function Import() {
       </View>
     </Screen>
   );
-  return <ImportWorkflow key={JSON.stringify([readerId, householdId, scene.revision])} client={client} readerId={readerId}
+  return <ImportWorkflow key={JSON.stringify([readerId, householdId, route.key, scene.revision])} client={client} readerId={readerId}
     householdId={householdId} sessionScope={sessionScope}
+    walletZone={profile.isSuccess && !profileUnavailable && !profile.isPlaceholderData ? profile.data?.timezone : undefined}
     openSimplefinOnArrival={openSimplefinOnArrival}
     cleared={scene.cleared} retirePreview={(interrupted) => setScene((current) => current === scene
       ? { scope: sessionScope, revision: scene.revision + 1, cleared: interrupted } : current)}
     profileUnavailable={profileUnavailable} retryProfile={() => profile.refetch()} today={today} />;
 }
 
-function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile, cleared, retirePreview, openSimplefinOnArrival }: {
+function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, walletZone, retryProfile, cleared, retirePreview, openSimplefinOnArrival }: {
   client: MinteaClient; readerId: string; householdId: string; sessionScope: object;
   today: string; profileUnavailable: boolean; retryProfile: () => void;
+  walletZone: string | undefined;
   openSimplefinOnArrival: RefObject<boolean>;
   cleared: boolean; retirePreview: (interrupted: boolean) => void;
 }) {
@@ -292,7 +312,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [source, openSimplefinOnArrival]);
   const [bridge, setBridge] = useState<BridgePreview | null>(() => resumedBridge ? {
     account: resumedBridge.account, snapshot: resumedBridge.snapshot,
-    createdDestinationId: resumedBridge.accountId, submittedSourcePositions: new Map(),
+    createdDestinationId: resumedBridge.accountId, submittedSourcePositions: resumedBridge.submittedSourcePositions ?? new Map(),
   } : null);
   const liveBridge = useRef<SimplefinSnapshot | null>(bridge?.snapshot ?? null);
   const [bridgeEditor, setBridgeEditor] = useState<BridgeAccountEditor | null>(null);
@@ -321,6 +341,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [choosingFile, setChoosingFile] = useState(false);
   const [headerReview, setHeaderReview] = useState<HeaderReview | null>(null);
   const pendingHeader = useRef<HeaderReview | null>(null);
+  const headerDiscardReturn = useRef<HeaderReview | null>(null);
   const [formats, setFormats] = useState<ReadonlyMap<string | undefined, CsvStatementFormat>>(() => new Map(resumed?.formats));
   const [columns, setColumns] = useState<ColumnMapping>(() =>
     resumedBridge ? detectColumns(simplefinColumns) : resumed?.columns ?? {});
@@ -328,11 +349,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [review, setReview] = useState<ImportReview | null>(null);
   const [numberChoice, setNumberChoice] = useState<{ key: string; value: DescriptionChoice } | null>(null);
   const [appleSelection, setAppleSelection] = useState<AppleCardSelection | null>(null);
+  const [rocketReview, setRocketReview] = useState<{ key: string; confirmed: ReadonlySet<number> }>();
   const currentReview = useRef<string | null>(null);
   const [overrides, setOverrides] = useState<number[]>([]);
   const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
+  const pendingPosting = () => receipt.pendingSimplefinPosting(readerId, householdId, sessionScope, routeKey);
+  const postingId = !source && !profileUnavailable && focused ? pendingPosting() : null;
   const [error, setError] = useState<string | null>(cleared
-    ? 'Your SimpleFIN preview was cleared for privacy. If you submitted an import, check Activity before trying again.' : null);
+    ? pendingPosting() ? 'Your SimpleFIN preview was cleared for privacy.'
+      : 'Your SimpleFIN preview was cleared for privacy. If you submitted an import, check Activity before trying again.' : null);
   const [done, setDone] = useState<PostedImport | null>(null);
   const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => {
     const restored = new Map(resumed?.mappings);
@@ -397,7 +422,18 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const fileRevision = useRef(source?.revision ?? 0);
   const manualAccountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
-  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header'>();
+  const filePicker = useRef<View>(null);
+  const receiptHeading = useRef<Text>(null);
+  const balanceTrigger = useRef<View>(null);
+  const reviewHeading = useRef<Text>(null);
+  const activityTrigger = useRef<View>(null);
+  const accountVisit = useRef<{ action: 'balance' | 'activity'; away: boolean } | null>(null);
+  const verifiedAccess = useSyncExternalStore(monitor.subscribe, () => {
+    const snapshot = monitor.getSnapshot();
+    return snapshot.status === 'ready' && snapshot.revision === revision;
+  }, () => false);
+  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header' | 'rocket-review'>();
+  const pickerFocus = focus.target('picker', Platform.OS === 'web' ? filePicker : undefined);
   useEffect(() => {
     if (!focused) return;
     statementDestination.accountCreation.clear(routeKey);
@@ -410,8 +446,17 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         document.activeElement?.matches('main,[inert] *,[aria-hidden="true"] *')) focus.request('destination');
   }, [focused, receipt, monitor, resumeFocus, routeKey, statementDestination]);
   const { width, fontScale } = useWindowDimensions();
-  // Three equal desktop columns have less room than a wide phone.
-  const formatWidth = (width >= 1024 ? 290 : width - 74) / fontScale;
+  const [headingWidth, setHeadingWidth] = useState(0);
+  const [webTextScale, setWebTextScale] = useState(1);
+  const [formatGroupWidth, setFormatGroupWidth] = useState(0);
+  const [descriptionOptionsWidth, setDescriptionOptionsWidth] = useState(0);
+  const textScale = Math.max(1, fontScale, webTextScale);
+  const compact = width / textScale < 360;
+  const sidePadding = compact ? 'px-[12px]' : 'px-4 md:px-7';
+  const panelPadding = compact ? 'p-[12px]' : 'p-5';
+  // Both cards share a column size. Measure the whole row, so adding the
+  // decorative badge cannot shrink the measurement and toggle it back off.
+  const showHeadingIcons = headingWidth / textScale >= 260;
 
   const destinations = useMemo(() => {
     const result = manualActivityAccounts(accounts.data ?? [], householdId, readerId);
@@ -431,6 +476,52 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const access = monitor.getSnapshot();
     return !profileUnavailable && navigation.isFocused() && isCurrentSession() &&
       access.status === 'ready' && access.revision === revision;
+  }
+  const receiptRead = useRef<AbortController | null>(null);
+  const [postingResult, setPostingResult] = useState<{
+    id: string; value: 'checking' | 'unavailable' | number | null;
+  } | null>(null);
+  const postingStatus = postingId && postingResult?.id === postingId ? postingResult.value : undefined;
+  const currentPosting = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!postingId) return;
+    currentPosting.current = postingId;
+    const reset = () => {
+      const pending = receiptRead.current;
+      receiptRead.current = null;
+      pending?.abort();
+      setPostingResult(null);
+    };
+    const stop = watchSimplefinVisibility(navigation, reset);
+    const unsubscribe = monitor.subscribe(() => {
+      const access = monitor.getSnapshot();
+      if (access.status !== 'ready' || access.revision !== revision) reset();
+    });
+    return () => {
+      currentPosting.current = null;
+      stop();
+      unsubscribe();
+      reset();
+    };
+  }, [postingId, monitor, navigation, revision]);
+  async function checkPosting() {
+    if (!postingId || receiptRead.current || currentPosting.current !== postingId ||
+        pendingPosting() !== postingId || !bridgeAccessIsCurrent()) return;
+    const controller = new AbortController();
+    receiptRead.current = controller;
+    setPostingResult({ id: postingId, value: 'checking' });
+    const result = await withRequestDeadline(
+      (signal) => checkSimplefinImportReceipt(client, householdId, postingId, signal),
+      'Could not check this import.', 15_000, controller,
+    ).catch(() => 'unavailable' as const);
+    if (receiptRead.current !== controller) return;
+    receiptRead.current = null;
+    if (currentPosting.current !== postingId || pendingPosting() !== postingId || !bridgeAccessIsCurrent()) {
+      setPostingResult(null);
+      return;
+    }
+    setPostingResult({ id: postingId, value: result });
+    if (typeof result === 'number') void queryClient.invalidateQueries();
   }
   function bridgeIsCurrent(snapshot: SimplefinSnapshot) {
     return liveBridge.current === snapshot && bridgeAccessIsCurrent();
@@ -498,6 +589,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const bankStatement = source?.bankStatement;
   const fileStatement = bankStatement?.format === 'simplefin' ? undefined : bankStatement;
   const appleCard = bankStatement?.format === 'apple-card' ? bankStatement : undefined;
+  const transferProblems = useMemo(() => source?.transferLines?.map((line) => ({
+    line, reason: 'The bank marked this row as a transfer. It stays out of the import.',
+  })) ?? [], [source?.transferLines]);
+  const transfersOnly = transferProblems.length > 0 && source?.grid.length === 1;
   const statementAccountType = fileStatement?.accountType === 'credit-card' ? 'credit' : 'depository';
   const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
   const importable = bridge ? bridgeDestinations.filter(({ currency }) => currency === bridge.account.currency) : destinations.eligible;
@@ -509,6 +604,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const selected = bankStatement && currentDestination && accountChoice && !sameStatementDestination(currentDestination, accountChoice)
     ? undefined : currentDestination;
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
+  const offerBalanceReview = !!selected && bankStatement?.format !== 'simplefin' && canConfirmManualAccountBalance(selected, readerId);
   const currency = selected?.currency;
   const destinationSetupHelp = fileStatement && !destinationAccounts.length
     ? `Add a manual ${bankAccountLabel} in ${fileStatement.currency}, or choose another file.`
@@ -544,9 +640,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const { dateOrder, amountSign, amountFormat } = formats.get(resolvedSourceValue) ?? {};
   const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
   const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
-  const unassignedGuidance = sourceAccounts?.missingAccountDetails
-    ? 'Each row needs the account number as shown in Rocket Money, the account name, and the institution. Re-export or correct the CSV using verified details, then choose it again.'
-    : undefined;
+  const rocketMissingDetails = Boolean(sourceAccounts?.missingAccountDetails);
+  const rocketNoVerifiedSource = rocketMissingDetails && !sourceAccounts?.groups.some(({ ambiguous }) => !ambiguous);
+  const unassignedGuidance = rocketNoVerifiedSource
+    ? 'Choose an original bank statement for one account. You can also re-export from Rocket Money with the account details filled in.'
+    : rocketMissingDetails
+      ? 'Complete rows are still available. Choose a source and destination and check the statement format to review eligible rows. Use the original bank statement if the source is still unclear.'
+      : undefined;
   const sourceLabel = selectedSource ? csvSourceAccountLabel(selectedSource) : undefined;
   const sourceName = sourceLabel && selectedSource && sourceAccounts &&
     sourceAccounts.groups.some((group) => group !== selectedSource && csvSourceAccountLabel(group) === sourceLabel)
@@ -574,6 +674,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     return () => { liveSuggestedAccount.current = undefined; };
   }, [suggestedAccount]);
   const fromMintea = header ? isMinteaTransactionExport(header) : false;
+  const formatGroups = fromMintea ? 2 : 3;
+  const formatColumnWidth = (formatGroupWidth - formatGroupGap * (formatGroups - 1)) / formatGroups / textScale;
+  const inlineFormat = formatColumnWidth >= 215;
+  const formatWidth = inlineFormat ? formatColumnWidth : formatGroupWidth / textScale;
+  const formatGroupClass = inlineFormat ? 'min-w-0 flex-1 gap-2' : 'min-w-0 gap-2';
   const suggestedSign = header && !fromMintea ? suggestedCsvAmountSign(header, columns) : undefined;
   const selectedAmountSign = bankStatement ? 'positive-inflow' : amountSign ?? suggestedSign?.sign;
   const needsSign = columns.amount !== undefined && !fromMintea &&
@@ -598,10 +703,21 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (appleSelection && appleSelection.key !== appleSelectionKey) setAppleSelection(null);
   }, [appleSelection, appleSelectionKey]);
   const reportingYear = Number(today.slice(0, 4));
+  const rocketReviewKey = rocketMissingDetails && !bankStatement && selected && sourceConfirmed && canChooseDestination
+    ? JSON.stringify([source?.revision, readerId, householdId, revision, destinationIdentity, selected.name,
+      selected.is_manual, selected.plaid_item_id, selected.plaid_account_id, resolvedSourceValue, columns,
+      dateOrder, selectedAmountSign, amountFormat, reportingYear])
+    : undefined;
+  const activeRocketReview = rocketReview?.key === rocketReviewKey ? rocketReview : undefined;
+  const confirmedRocketLines = rocketReviewKey ? activeRocketReview?.confirmed ?? noRocketConfirmations : undefined;
+  useEffect(() => {
+    if (rocketReview && rocketReview.key !== rocketReviewKey) setRocketReview(undefined);
+  }, [rocketReview, rocketReviewKey]);
   const setupKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name,
     selected?.is_manual, selected?.plaid_item_id, selected?.plaid_account_id, resolvedSourceValue, confirmedSingleAccount,
     columns, dateOrder, selectedAmountSign, amountFormat, reportingYear, appleSelectionKey,
-    appleExcluded && [...appleExcluded].sort((a, b) => a - b)]);
+    appleExcluded && [...appleExcluded].sort((a, b) => a - b),
+    confirmedRocketLines?.size ? [...confirmedRocketLines].sort((a, b) => a - b) : undefined]);
   const descriptionChoice = numberChoice?.key === setupKey ? numberChoice.value : null;
   const reviewKey = JSON.stringify([setupKey, descriptionChoice]);
   const reviewAttempt = `${reviewRevision}:${reviewKey}`;
@@ -625,17 +741,19 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
     dateOrder: bankStatement ? 'iso' as const : dateOrder, amountSign: selectedAmountSign,
     amountFormat: bankStatement ? 'decimal-point' as const : amountFormat,
-    currency, reportingYear,
-  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, bankStatement, currency, reportingYear]);
+    currency, reportingYear, confirmedRocketLines,
+  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, bankStatement, currency, reportingYear, confirmedRocketLines]);
   const statement = useMemo(() => {
     if (!source || columnError || (!sourceConfirmed && !appleSelectionKey)) return null;
     const parsed = buildImportRows(source.grid, columns, parseOptions);
+    if (transferProblems.length) return { ...parsed,
+      problems: [...parsed.problems, ...transferProblems].sort((a, b) => a.line - b.line) };
     if (!appleCard) return parsed;
     return { ...parsed, rows: parsed.rows.map((row) => ({
       ...row, transactionDate: appleCard.transactionDates.get(row.line),
       ...(appleCard.paymentLines.has(row.line) ? { transferCandidate: true } : {}),
     })) };
-  }, [source, columnError, sourceConfirmed, columns, parseOptions, appleCard, appleSelectionKey]);
+  }, [source, columnError, sourceConfirmed, columns, parseOptions, appleCard, appleSelectionKey, transferProblems]);
   const limitExceeded = (statement?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
   const selectedStatement = useMemo(() => {
     if (!statement || !appleExcluded?.size) return statement;
@@ -671,6 +789,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     };
   }, [descriptionChoice, numberLines, selectedStatement, sourceConfirmed]);
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
+  const rocketCandidates = formatConfirmed ? parsed.recoverableUnassignedRows : undefined;
+  const unassignedCount = parsed?.sourceScope?.unassigned ?? sourceAccounts?.unassigned ?? 0;
   const categoryLabels = parsed?.sourceReview?.categoryByLine;
   const checkCategories = !!plan && !!categoryLabels && approvedRows.some(({ line }) => categoryLabels.has(line));
   const tree = useQuery({ ...categoryTreeQuery(client), enabled: checkCategories && !profileUnavailable,
@@ -694,16 +814,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     }
     const fields = (Object.keys(sourceFieldLabels) as CsvSourceField[]).filter((field) => counts[field] > 0);
     const allocations = parsed.sourceReview?.skippedAllocations ?? 0;
-    const transfers = rows.some((row) => row.transferCandidate);
+    const transfers = !!appleCard && rows.some((row) => row.transferCandidate);
     return fields.length || allocations || transfers ? { counts, fields, allocations, transfers } : null;
-  }, [approvedRows, formatConfirmed, kept, parsed, plan]);
+  }, [appleCard, approvedRows, formatConfirmed, kept, parsed, plan]);
   const overlappingSources = !selected ? [] : bridge
     ? [...(bridge.submittedSourcePositions.get(selected.id) ?? [])].filter((position) => position !== bridge.snapshot.accounts.indexOf(bridge.account))
     : [...mappings].flatMap(([sourceKey, progress]) =>
       sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []);
   const overlapKey = overlappingSources.length ? JSON.stringify([setupKey, overlappingSources.sort()]) : null;
   const appleReviewChanged = appleLocked && statementRequest.current?.key !== reviewKey;
-  const canPreview = !appleReviewChanged && !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
+  const canPreview = !appleReviewChanged && (!bridge || !!bridge.account.reviewId) && !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
     formatConfirmed && !limitExceeded && (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
   const previewHelp = !selected ? 'Choose a destination account to preview this file.'
     : overlapKey && overlapKey !== acknowledgedOverlap ? 'Confirm that the sources belong in the same destination account.'
@@ -713,6 +833,27 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     : numberLines.size && !descriptionChoice ? 'Choose how to handle numbers in descriptions before previewing.'
     : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
     : null;
+  let statementNextStep: string | undefined;
+  if (source && !bridge && !plan && !profileUnavailable && !transfersOnly && !rocketNoVerifiedSource) {
+    if (multiSource && !sourceConfirmed) {
+      statementNextStep = 'Choose a source account from this file to continue.';
+    } else if (!selected && canChooseDestination) {
+      statementNextStep = destinationSetupHelp ? 'Add an account under Destination account to continue.'
+        : 'Choose where these transactions belong under Destination account.';
+    } else if (columnError) {
+      statementNextStep = 'Match the required columns under Statement format.';
+    } else if (selected && !sourceConfirmed) {
+      statementNextStep = appleCard ? 'Review and confirm the Apple Card statement.' : sourceAccounts
+        ? 'Choose the source account for these transactions.'
+        : 'Confirm this file under Source account to continue.';
+    } else if (canPreview) {
+      statementNextStep = rocketCandidates?.length && !activeRocketReview
+        ? 'Review eligible unassigned rows, or preview the complete rows.'
+        : 'Select Preview import to check for existing matches.';
+    } else if (selected && (parsed?.dateOrderAssumed || needsSign || parsed?.amountFormatAssumed)) {
+      statementNextStep = 'Finish checking the date and amount settings under Statement format.';
+    }
+  }
   const currentMapping = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue);
   const previousDestination = currentMapping?.destination;
   const reusableDestination = previousDestination && !selected ? destinationAccounts.find((account) =>
@@ -834,6 +975,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           });
         }
       }
+      if (approval && input.bankStatement?.format === 'simplefin') {
+        receipt.rememberSimplefinPosting(readerId, householdId, sessionScope, routeKey, input.bankStatement.requestId);
+      }
       return withRequestDeadline((signal) => prepareCsvImport(client, input, approval, signal), approval
         ? 'Mintea couldn’t confirm the import. The rows may already be in Activity.'
         : 'The preview took too long. Your file and settings are still here.', 15_000, controller);
@@ -842,6 +986,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (importController.current !== controller) return;
       if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
       if (isAppleCardImport(input) && (!isCurrentSession() || currentReview.current !== attempt)) return;
+      if (input.bankStatement?.format === 'simplefin' && (approval || result.statementSaved) &&
+          pendingPosting() === input.bankStatement.requestId) {
+        receipt.clearSimplefinPosting(input.bankStatement.requestId);
+      }
       const checked = unconfirmed.current?.key === scope.key ? unconfirmed.current.lines : null;
       unconfirmed.current = null;
       setChoices(new Map());
@@ -859,9 +1007,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         const lines = new Set(approval.approved);
         const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
         recordMapping(scope.sourceKey, scope.destination, outcome);
-        const totals = result.imported === lines.size ? sumImportAmounts(input.rows.filter(({ line }) => lines.has(line))) : null;
+        const postedRows = result.imported === lines.size ? input.rows.filter(({ line }) => lines.has(line)) : null;
+        const totals = postedRows ? sumImportAmounts(postedRows) : null;
+        const transferHints = input.bankStatement ? 0 : postedRows?.filter((row) => row.transferCandidate && !row.hidden).length ?? 0;
+        const reportDates = postedRows?.filter(({ hidden }) => !hidden).map(({ date }) => date).sort();
+        const start = reportDates?.at(0);
+        const end = reportDates?.at(-1);
         setDone({ count: result.imported, categorized: totals ? approval.categoryReview?.assignments.length ?? 0 : 0,
-          currency: input.currency, scope, totals, outcome });
+          transferHints, currency: input.currency, scope, totals, outcome, reportPeriod: start && end ? { start, end } : null });
         setReview(null);
         void queryClient.invalidateQueries();
       } else {
@@ -871,9 +1024,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         let verification: string | undefined;
         if (checked?.size) {
           const matches = result.plan.duplicates.filter(({ line }) => checked.has(line)).length;
-          const count = checked.size === 1
-            ? matches ? 'Your selected row now has an exact match in this account.' : 'No exact match was found for your selected row.'
-            : `${matches.toLocaleString()} of ${checked.size.toLocaleString()} selected rows now have an exact match in this account.`;
+          const count = bridge
+            ? checked.size === 1
+              ? matches ? 'Your selected row was already imported.' : 'No matching import was confirmed for your selected row.'
+              : `${matches.toLocaleString()} of ${checked.size.toLocaleString()} selected rows were already imported.`
+            : checked.size === 1
+              ? matches ? 'Your selected row now has an exact match in this account.' : 'No exact match was found for your selected row.'
+              : `${matches.toLocaleString()} of ${checked.size.toLocaleString()} selected rows now have an exact match in this account.`;
           verification = count + ' This check added no transactions.' +
             (matches < checked.size ? ' Check Activity before importing again.' : '');
         }
@@ -910,7 +1067,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const columnsEdited = columnRoles.some((role) => columns[role] !== detected[role]);
   const mappingEdited = columnsEdited || confirmedSingleAccount ||
     ((!multiSource || !currentMapping) && (!!accountChoice || formats.has(resolvedSourceValue)));
-  const hasReviewChoices = !done && Boolean(appleExcluded?.size || descriptionChoice || (plan && (overrides.length || choices.size)));
+  const hasReviewChoices = !done && Boolean(appleExcluded?.size || confirmedRocketLines?.size || descriptionChoice || (plan && (overrides.length || choices.size)));
   const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0);
   // A receipt only completes the current source. Ignore untouched sources and
   // previews whose remaining rows were already matched or deferred by the bank.
@@ -920,8 +1077,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     return progress ? csvMappingUnfinished(progress) : formats.has(value);
   }).length : 0;
   const currentMappingUnfinished = multiSource && currentMapping && csvMappingUnfinished(currentMapping);
-  const appleUncertain = appleLocked && unconfirmed.current?.key === statementRequest.current?.key;
-  const ownDraft = !done && (appleUncertain || hasReviewChoices || (plan ? reviewEditable : mappingEdited || currentMappingUnfinished));
+  const importUncertain = !bridge && unconfirmed.current !== null;
+  const pendingImportCheck = unconfirmed.current?.key === reviewKey;
+  const ownDraft = !done && (importUncertain || hasReviewChoices || (plan ? reviewEditable : mappingEdited || currentMappingUnfinished));
   const otherDraftNotice = otherDraftCount === 1
     ? 'Another source in this file has unfinished mapping work.'
     : `${otherDraftCount.toLocaleString()} other sources in this file have unfinished mapping work.`;
@@ -935,12 +1093,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     busy: exitBusy,
     dismiss,
     message: sourceChange ? 'Switching sources clears your row, category, and description choices for this review.'
-      : appleUncertain ? 'Mintea couldn’t confirm the import. Check Activity before importing this statement again.'
+      : importUncertain ? 'Mintea couldn’t confirm the import. Check Activity before importing this file again.'
         : otherDraftCount ? `${otherDraftNotice} Discarding clears your unfinished CSV mapping and review choices. Imported transactions stay in Activity.`
           : bankStatement ? 'Your statement and review choices for this import will be cleared.'
             : 'Your CSV mapping and review choices for this import will be lost.',
   });
-  const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || !!bridge || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
+  const confirmingDiscard = Boolean(exit.confirmation);
+  useEffect(() => {
+    const returning = headerDiscardReturn.current;
+    if (!returning || confirmingDiscard) return;
+    const frame = requestAnimationFrame(() => {
+      if (headerDiscardReturn.current !== returning) return;
+      headerDiscardReturn.current = null;
+      if (currentReview.current === returning.attempt && isCurrentSession() && navigation.isFocused()) {
+        focusReturnedControl({ opener: filePicker.current, fallback: () => null });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [confirmingDiscard, isCurrentSession, navigation]);
+  const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
 
   function stageSourceChange(change: SourceChange | null) {
     pendingSourceChange.current = change;
@@ -971,23 +1142,35 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
   function addManualAccount(opener: unknown = manualAccountTrigger.current, preview?: SimplefinDestinationPreview) {
-    if (activeRequest.current || accountEditorBlocked || appleSelectionLocked() || bridge || !navigation.isFocused() || !isCurrentSession()) return false;
+    if (activeRequest.current || accountEditorBlocked || appleSelectionLocked() || !navigation.isFocused() || !isCurrentSession()) return false;
     const access = monitor.getSnapshot();
     if (!scope || access.status !== 'ready' || access.revision !== revision) return false;
     if (activeBridgeEditor.current) return false;
     if (preview) {
-      const { account, snapshot } = preview;
-      const latest = latestBridgeDestinations.current;
-      if (source || latest.state !== 'ready' ||
-          !snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) ||
+      const { account, snapshot, getOpener } = preview;
+      if (!snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) || !account.reviewId ||
           !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
-      const editor = { ...preview, suggestion: {
-        currency: account.currency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
-      } };
-      activeBridgeEditor.current = editor;
-      setBridgeEditor(editor);
+      function canOpenEditor() {
+        const latest = latestBridgeDestinations.current;
+        return !activeRequest.current && !activeBridgeEditor.current && !pendingSourceChange.current && bridgeAccessIsCurrent() &&
+          currentReview.current === reviewAttempt && latest.state === 'ready' && (bridge
+            ? liveBridge.current === snapshot && !latest.currencies.includes(account.currency)
+            : !source && !liveBridge.current);
+      }
+      if (!canOpenEditor()) return false;
+      function openEditor() {
+        if (!canOpenEditor()) return;
+        const editor = { account, snapshot, getOpener, suggestion: {
+          currency: account.currency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
+        } };
+        activeBridgeEditor.current = editor;
+        setBridgeEditor(editor);
+      }
+      if (bridge) exit.confirmReset(openEditor);
+      else openEditor();
       return true;
     }
+    if (bridge) return false;
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
@@ -1016,7 +1199,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (previousDestination) recordMapping(resolvedSourceValue, previousDestination);
   }
 
-  function selectDestination(choice: AccountRow) {
+  function selectDestination(choice: AccountRow, focusHeading = false) {
     if (activeRequest.current || appleSelectionLocked() || currentReview.current !== reviewAttempt || !isCurrentSession()) return;
     const account = liveDestinationAccounts.current.find((candidate) => candidate.id === choice.id);
     if (!account || !sameStatementDestination(account, choice)) return;
@@ -1029,6 +1212,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     setAccountChoice(account);
     if (bankStatement) setConfirmedSingleAccount(false);
     resetPreview();
+    if (focusHeading) focus.request('destination');
   }
 
   function resetPreview() {
@@ -1150,7 +1334,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         (bridge && liveBridge.current !== snapshot) ||
         currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account) ||
         latestBridgeDestinations.current.state !== 'ready') return false;
-    if (!latestBridgeDestinations.current.currencies.includes(account.currency) || !account.transactions.length ||
+    if (!account.reviewId || !latestBridgeDestinations.current.currencies.includes(account.currency) || !account.transactions.length ||
         account.transactions.length > CSV_IMPORT_ROW_LIMIT) {
       setError('Choose an account with posted transactions and a matching manual bank or card account. For longer histories, import statement files.');
       return false;
@@ -1200,7 +1384,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     readReceipt?: (signal: AbortSignal) => Promise<string | undefined>) {
     if (!bridgeEditorIsCurrent(editor)) return;
     const controller = new AbortController();
-    const continuation = { ...editor.suggestion, accountId, account: editor.account, snapshot: editor.snapshot, release };
+    const continuation = { ...editor.suggestion, accountId, account: editor.account, snapshot: editor.snapshot,
+      submittedSourcePositions: bridge?.submittedSourcePositions, release };
     const clear = () => receipt.clearSimplefin(continuation);
     let reading = false;
     let stopVisibilityWatch: (() => void) | undefined;
@@ -1263,6 +1448,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function applyFile(file: StatementFile, name: string, attempt: string, opener: Element | null) {
     exit.confirmReset(() => {
+      headerDiscardReturn.current = null;
       if (currentReview.current !== attempt || !isCurrentSession()) return;
       const matched = detectColumns(file.grid[0]!);
       receipt.clearStatement();
@@ -1300,6 +1486,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       focus.request('picker');
       return;
     }
+    // The header button unmounts before the discard dialog can capture it.
+    if (Platform.OS === 'web') headerDiscardReturn.current = candidate;
     applyFile(candidate.file, candidate.name, candidate.attempt, focus.captureOrigin());
   }
 
@@ -1322,9 +1510,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       let headerLine: number | undefined;
       if (picked.format) {
         const parseStatement = picked.format === 'camt' ? parseCamtStatement : parseOfxStatement;
-        const { grid, lines, currency, accountType } = parseStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
+        const statement = parseStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
+        const { grid, lines, currency, accountType } = statement;
         if (!isManualAccountCurrency(currency)) throw new Error('This statement uses an unsupported currency. Import requires two decimal places.');
-        file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType } };
+        const transferLines = 'transferLines' in statement ? statement.transferLines : undefined;
+        file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType },
+          ...(transferLines?.length ? { transferLines } : {}) };
       } else {
         const csv = parseTransactionCsvForReview(picked.text);
         headerLine = csv.headerLine;
@@ -1344,7 +1535,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           };
         } else file = csv;
       }
-      if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
+      if (file.grid.length < 2 && !file.transferLines?.length) throw new Error('The file needs a header and at least one transaction.');
       const name = file.bankStatement?.format === 'apple-card' ? 'Apple Card' : picked.name;
       if (headerLine) {
         // The candidate retains the normalized table only. Do not replace a
@@ -1358,8 +1549,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (currentReview.current !== attempt || !isCurrentSession()) return;
       const message = caught instanceof Error ? caught.message : 'Could not open the statement file.';
       if (source && !done) {
-        if (appleUncertain) {
-          setError(`${message} The previous file is still selected. Check for imported rows before trying again.`);
+        if (importUncertain) {
+          const nextStep = pendingImportCheck ? 'Check for imported rows' : 'Check Activity';
+          setError(`${message} The previous file is still selected. ${nextStep} before trying again.`);
         } else {
           // A failed replacement must never leave the old file one tap from posting.
           if (plan) invalidateCurrentOutcome();
@@ -1405,6 +1597,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               bankStatement: {
                 // QuickBooks Web Connect uses the existing OFX receipt format.
                 format: bankStatement.format === 'qbo' ? 'ofx' : bankStatement.format, readerId, requestId: randomUUID(),
+                ...(bankStatement.format === 'simplefin' && bridge ? { simplefinReviewId: bridge.account.reviewId } : {}),
                 ...(previous ? { previousRequestId: previous.bankStatement.requestId } : {}),
                 destination: previous?.bankStatement.destination ?? {
                   name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id,
@@ -1428,12 +1621,17 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     setError(null);
     const controller = new AbortController();
     importController.current = controller;
+    const chosenOverrides = new Set(overrides);
     run.mutate({
       controller, attempt: reviewAttempt,
       input,
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
         sourceName, skipped: parsed.problems.length - (appleExcluded?.size ?? 0),
+        reviewManualBalance: offerBalanceReview,
+        // An account column identifies rows, but cannot distinguish bank CSVs from aggregator exports.
+        statementCheckIn: input.bankStatement?.format !== 'simplefin' && !fromMintea && !sourceAccounts &&
+          (selected.type === 'depository' || selected.type === 'credit'),
         ...(appleExcluded?.size ? { appleSkipped: appleExcluded.size } : {}) },
       ...(commit && bridge && simplefinMatches ? { simplefinMatches: simplefinMatches.signature } : {}),
       ...(commit && plan && kept ? { approval: {
@@ -1441,6 +1639,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
         reviewedPending: plan.pendingMatches.map(({ line }) => line).sort((a, b) => a - b),
         overrides,
+        ...(plan.possibleMatchEvidence && overrides.length ? {
+          reviewedOverrideEvidence: Object.fromEntries(Object.entries(plan.possibleMatchEvidence)
+            .filter(([line]) => chosenOverrides.has(Number(line)))),
+        } : {}),
         ...csvCategoryApproval(selected, kept.assignments),
       } } : {}),
     });
@@ -1450,13 +1652,129 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const reviewSourceName = bridgeLabel ?? sourceName;
   const bridgeActions = bridge ? (
     <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
-      currencies={bridgeDestinationState.state === 'ready' ? bridgeDestinationState.currencies : []} disabled={busy || exitBusy || !!exit.confirmation}
+      destinations={bridgeDestinationState} disabled={busy || accountEditorBlocked}
       onChange={(next) => chooseBridgeAccount(next, bridge.snapshot)}
+      onAddDestination={(preview) => addManualAccount(undefined, preview)}
       onClear={() => {
         if (liveBridge.current !== bridge.snapshot) return;
         exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
       }} />
   ) : null;
+  function openImportReview(href: Href) {
+    function isCurrent() {
+      const access = monitor.getSnapshot();
+      return !profileUnavailable && currentReview.current === reviewAttempt && navigation.isFocused() && isCurrentSession() &&
+        access.status === 'ready' && access.revision === revision;
+    }
+    if (!exitBusy && isCurrent()) exit.confirmExit(() => {
+      if (isCurrent()) router.dismissTo(href);
+    });
+  }
+
+  const excludedTransfers = transferProblems.length;
+  const transferNotice = excludedTransfers ? (
+    <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950" accessibilityLiveRegion="polite" aria-live="polite">
+      <Text className={detailText}>
+        {`${excludedTransfers.toLocaleString()} ${excludedTransfers === 1 ? 'bank-marked transfer is' : 'bank-marked transfers are'} excluded.${transfersOnly ? ' This file has no other transactions to preview.' : ''}`}
+      </Text>
+      <Text className={detailText}>
+        Check both accounts in Activity. If neither entry is already recorded and both are manual accounts you own in the same currency,
+        use Add activity and choose Transfer.
+      </Text>
+      <Button label="Review activity" variant="secondary" className="self-start" disabled={exitBusy || profileUnavailable} onPress={() => {
+        if (!activeRequest.current) openImportReview({ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } });
+      }} />
+    </View>
+  ) : null;
+  const reportPeriod = done?.reportPeriod;
+  const reportCurrency = reportCurrencyCode(done?.currency);
+  const receiptReport = !bridge && reportCurrency && reportPeriod &&
+    !validateReportDateSelection({ preset: 'custom', ...reportPeriod }, today)
+    ? { currency: reportCurrency, reportStart: reportPeriod.start, reportEnd: reportPeriod.end } : null;
+  const otherSkipped = Math.max(0, (done?.outcome.skipped ?? 0) - excludedTransfers);
+  const canPlanNextImport = done?.scope.statementCheckIn && done.totals && done.count > 0 &&
+    !(done.outcome.possible || done.outcome.pendingBank || done.outcome.changedPostings || done.outcome.skipped || done.scope.appleSkipped);
+  const remainingSources = done && multiSource && sourceAccounts ? sourceAccounts.groups.filter(({ value, ambiguous }) => {
+    if (ambiguous || value === done.scope.sourceKey) return false;
+    const progress = mappings.get(value);
+    return !progress || csvMappingUnfinished(progress);
+  }).length : 0;
+  const prioritizeNextAccount = remainingSources > 0 && Boolean(done?.totals);
+  const chooseAnotherAccount = done && multiSource ? (
+    <Button label="Choose another account from this file" variant={prioritizeNextAccount ? 'primary' : 'secondary'}
+      onPress={anotherSource} disabled={busy} />
+  ) : null;
+
+  function receiptBalanceDestination(rows: AccountRow[] | undefined) {
+    if (!done?.count || !done.totals || !done.scope.reviewManualBalance) return;
+    const { destination } = done.scope;
+    return rows?.find((account) => account.id === destination.id &&
+      csvImportDestinationIdentity(account) === destination.identity && canConfirmManualAccountBalance(account, readerId));
+  }
+
+  const balanceDestination = canChooseDestination ? receiptBalanceDestination(accounts.data) : undefined;
+  // SimpleFIN retires its live preview when the route blurs. Only a file
+  // review can safely keep its mapping and row choices under Activity.
+  const activityDestination = !bridge && !done && canChooseDestination && selected && plan?.possibleMatches.length &&
+    activeReview?.input.accountId === selected.id ? selected : undefined;
+  const accountActionDisabled = !focused || !scope || !verifiedAccess || busy || exitBusy || confirmingDiscard || accounts.isFetching;
+  function openImportAccount(action: 'balance' | 'activity', opener: unknown) {
+    const destination = action === 'balance' ? balanceDestination : activityDestination;
+    if (!destination || accountActionDisabled || accountVisit.current || activeRequest.current ||
+        currentReview.current !== reviewAttempt || !navigation.isFocused() || !isCurrentSession()) return;
+    const access = monitor.getSnapshot();
+    if (access.status !== 'ready' || access.revision !== revision) return;
+    const current = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
+    if (current?.status !== 'success' || current.fetchStatus !== 'idle') return;
+    if (action === 'balance') {
+      const latest = receiptBalanceDestination(current.data);
+      if (!latest) return;
+      accountVisit.current = { action, away: false };
+      openModal({ pathname: '/account/[id]', params: { id: latest.id, focus: 'balance' } },
+        opener, () => receiptHeading.current);
+    } else {
+      const latest = manualActivityAccounts(current.data ?? [], householdId, readerId).eligible
+        .find((account) => sameStatementDestination(account, destination));
+      if (!latest) return;
+      accountVisit.current = { action, away: false };
+      openModal({ pathname: '/account/activity/[id]', params: { id: latest.id } },
+        opener, () => reviewHeading.current);
+    }
+  }
+
+  useLayoutEffect(() => {
+    // Account verification can hide this route until after the user goes
+    // back, so we might never render with focused=false.
+    const markAway = () => {
+      if (accountVisit.current) accountVisit.current.away = true;
+    };
+    const stop = navigation.addListener('blur', markAway);
+    return () => {
+      stop();
+      if (!navigation.isFocused()) markAway();
+    };
+  }, [navigation]);
+
+  useEffect(() => {
+    const visit = accountVisit.current;
+    if (!visit) return;
+    if (!focused) {
+      visit.away = true;
+      return;
+    }
+    if (!visit.away || accounts.isFetching || !scope || !verifiedAccess ||
+        !isCurrentSession() || !navigation.isFocused()) return;
+    // A check can start after render and before this effect. Keep the
+    // return pending until the live scope agrees with the rendered one.
+    const access = monitor.getSnapshot();
+    if (access.status !== 'ready' || access.revision !== revision) return;
+    accountVisit.current = null;
+    if (Platform.OS === 'web') return;
+    const target = visit.action === 'balance'
+      ? (balanceDestination && balanceTrigger.current) ?? receiptHeading.current
+      : (activityDestination && activityTrigger.current) ?? reviewHeading.current;
+    if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+  }, [accounts.isFetching, activityDestination, balanceDestination, focused, isCurrentSession, monitor, navigation, revision, scope, verifiedAccess]);
 
   if (headerReview) {
     const { line, file } = headerReview;
@@ -1464,8 +1782,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const cancel = () => finishHeaderReview(headerReview, false);
     return (
       <Screen scroll="form" maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={cancel} closeDisabled={!!exit.confirmation} />}>
-        <View className="px-4 pb-8 pt-5 md:px-7">
-          <Card className="gap-4 p-5">
+        <View className={`pb-8 pt-5 ${sidePadding}`}>
+          <Card className={`gap-4 ${panelPadding}`}>
             <IconBadge name="document-text-outline" size={38} />
             <SectionHeading title="Check the header row" headingRef={focus.target('header')}
               detail={`Mintea found column names on line ${line}. Check your file before skipping the earlier ${line === 2 ? 'line' : 'lines'}.`} />
@@ -1490,87 +1808,147 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const importScreen = (
     <Screen scroll="form" maxWidth="5xl" className={bridgeEditor ? 'hidden' : undefined}
       header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />}>
+      {Platform.OS === 'web' ? (
+        <View aria-hidden pointerEvents="none" className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+      ) : null}
       {profileUnavailable ? (
-        <View className="px-4 pt-5 md:px-7">
+        <View className={`pt-5 ${sidePadding}`}>
           <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} />
         </View>
       ) : null}
       {canPickCsvFiles ? (
-        <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
+        <View className={`gap-4 pb-8 pt-5 ${sidePadding}`}>
           {error ? <View ref={focus.target('response')} tabIndex={-1} className="gap-2">
             <ErrorNotice message={maskCsvAccountText(error, sourceNumber)} />
-            {run.isError && canPreview && !busy && !plan && !done && run.variables?.scope.key === reviewKey ? (
-              <Button label={unconfirmed.current?.key === reviewKey ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
+            {canPreview && !busy && !plan && !done && (pendingImportCheck || (run.isError && run.variables?.scope.key === reviewKey)) ? (
+              <Button label={pendingImportCheck ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
                 className="self-start" onPress={() => submit(false)} />
             ) : null}
           </View> : null}
+          {postingId ? (
+            <Card className="gap-3 p-4">
+              <View accessibilityLiveRegion="polite">
+                <SectionHeading title={typeof postingStatus === 'number'
+                  ? `SimpleFIN saved ${postingStatus.toLocaleString()} ${postingStatus === 1 ? 'transaction' : 'transactions'}`
+                  : 'Check your last SimpleFIN import'}
+                  detail={typeof postingStatus === 'number' ? 'The original import was saved. This check added no transactions.'
+                    : postingStatus === 'checking' ? 'Checking the saved receipt…'
+                    : postingStatus === null ? 'No receipt confirmed yet. The import may still finish. Check Activity before trying again.'
+                    : postingStatus === 'unavailable' ? 'Couldn’t check the receipt. Check Activity before importing again.'
+                    : 'See if Mintea saved your last submission. This check won’t import anything or contact your bank.'} />
+              </View>
+              <Button label={typeof postingStatus === 'number' ? 'Check receipt again' : 'Check import receipt'}
+                loading={postingStatus === 'checking'} disabled={postingStatus === 'checking' || busy}
+                variant="secondary" className="self-start" onPress={checkPosting} />
+            </Card>
+          ) : null}
           {multiSource && sourceAccounts ? (
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               qualifiers={accountQualifiers}
-              accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
+              accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={unassignedCount}
               unassignedGuidance={unassignedGuidance}
               selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
           ) : null}
           {done ? (
-            <Card className="gap-4 p-5">
+            <Card className={`gap-4 ${panelPadding}`}>
               <IconBadge name="checkmark-outline" size={42} />
               <View accessibilityLiveRegion="polite">
-                <SectionHeading headingRef={error ? undefined : focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
+                <SectionHeading headingRef={error ? receiptHeading : focus.target('response', receiptHeading, 'heading')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
                   detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${accountChoiceLabel(done.scope.destination, accountQualifiers)}. New transactions are marked for review.`} />
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
                 <ErrorNotice message="The import did not confirm all reviewed rows. Preview this source again to see what remains." />}
+              <Text className={detailText}>{balanceDestination
+                ? 'The import left your account balance unchanged. Check the current amount with your bank or card issuer before updating it.'
+                : 'The import left your account balance unchanged.'}</Text>
               {appleCard?.payments ? (
                 <Text className={detailText}>Imported card payments count as transfers. If the withdrawal appears in Activity, link it to the payment to keep both sides out of spending and income.</Text>
+              ) : null}
+              {done.transferHints > 0 ? (
+                <Text className={detailText}>
+                  {`Your file marked ${done.transferHints.toLocaleString()} ${done.transferHints === 1 ? 'imported entry as a transfer' : 'imported entries as transfers'}. Reports treat ${done.transferHints === 1 ? 'it' : 'them'} as income or spending. ${csvTransferReview}`}
+                </Text>
               ) : null}
               {done.categorized ? (
                 <Text className={detailText}>
                   Kept categories on {done.categorized.toLocaleString()} {done.categorized === 1 ? 'transaction' : 'transactions'}.
                 </Text>
               ) : null}
+              {bridge && done.outcome.exact ? <Text className={detailText}>
+                {`${done.outcome.exact.toLocaleString()} previously imported ${done.outcome.exact === 1 ? 'transaction was' : 'transactions were'} left alone.`}
+              </Text> : null}
+              {done.outcome.changedPostings ? <Text className={detailText}>
+                {`${done.outcome.changedPostings.toLocaleString()} changed ${done.outcome.changedPostings === 1 ? 'transaction was' : 'transactions were'} left out. Compare the bank’s details with Activity.`}
+              </Text> : null}
               {done.outcome.pendingBank ? (
                 <Text className={detailText}>
                   {done.outcome.pendingBank.toLocaleString()} {done.outcome.pendingBank === 1 ? 'row is' : 'rows are'} deferred
                   until the bank activity posts or the waiting period shown in the preview has passed.
                 </Text>
               ) : null}
-              {done.outcome.possible || done.outcome.skipped ? <Text className={detailText}>
+              {done.outcome.possible || otherSkipped ? <Text className={detailText}>
                 {done.outcome.possible ? `${done.outcome.possible.toLocaleString()} possible ${done.outcome.possible === 1 ? 'match' : 'matches'} still excluded. ` : ''}
-                {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible ${done.outcome.skipped === 1 ? 'row' : 'rows'} skipped.` : ''}
+                {otherSkipped ? `${otherSkipped.toLocaleString()} unreadable or ineligible ${otherSkipped === 1 ? 'row' : 'rows'} skipped.` : ''}
               </Text> : null}
+              {transferNotice}
               {done.scope.appleSkipped ? <Text className={detailText}>
                 {`${done.scope.appleSkipped.toLocaleString()} ${done.scope.appleSkipped === 1 ? 'row' : 'rows'} skipped before matching.`}
               </Text> : null}
-              {otherDraftCount > 0 ? <Text className={detailText}>{otherDraftNotice}</Text> : null}
+              {remainingSources > otherDraftCount ? <Text className={detailText}>
+                {`${remainingSources.toLocaleString()} more ${remainingSources === 1 ? 'account' : 'accounts'} in this file to review.`}
+              </Text> : otherDraftCount > 0 ? <Text className={detailText}>{otherDraftNotice}</Text> : null}
               <View className="flex-row flex-wrap gap-2">
-                <Button label="Done" onPress={exit.close} disabled={exitBusy} />
+                {prioritizeNextAccount ? chooseAnotherAccount : null}
+                <Button label="Done" variant={prioritizeNextAccount ? 'secondary' : 'primary'} onPress={exit.close} disabled={exitBusy} />
+                {balanceDestination ? (
+                  <Button ref={balanceTrigger} label="Update balance" variant="secondary" disabled={accountActionDisabled}
+                    accessibilityLabel={`Update balance for ${accountChoiceLabel(balanceDestination, accountQualifiers)}`}
+                    onPress={(event) => openImportAccount('balance', event.currentTarget)} />
+                ) : null}
                 {done.count > 0 ? (
                   <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => exit.confirmExit(() => router.dismissTo({
                     pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1', resetFilters: '1' },
                   }))} />
                 ) : null}
+                {receiptReport ? (
+                  <Button label="View period in Reports" variant="secondary" disabled={exitBusy || !verifiedAccess || confirmingDiscard}
+                    onPress={() => openImportReview({ pathname: '/(tabs)/reports', params: receiptReport })} />
+                ) : null}
                 {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"
                   onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
-                {multiSource ? (
-                  <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
-                ) : null}
-                {bridgeActions ?? <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
+                {!prioritizeNextAccount ? chooseAnotherAccount : null}
+                {bridgeActions ?? <Button ref={pickerFocus} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
               </View>
+              {canPlanNextImport ? (
+                <PersonalCheckInCalendar purpose="statement" viewer={readerId} sessionScope={sessionScope}
+                  disabled={exitBusy || profileUnavailable || confirmingDiscard}
+                  isCurrentSession={() => isCurrentSession() && !activeRequest.current && currentReview.current === reviewAttempt} />
+              ) : null}
             </Card>
           ) : (
             <>
               <View className="gap-4 lg:flex-row lg:items-start">
-                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
-                  <View className="flex-row items-start gap-3">
-                    <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} />
+                <Card className={`min-w-0 gap-4 lg:flex-1 ${panelPadding}`}>
+                  <View className="flex-row items-start gap-3"
+                    onLayout={({ nativeEvent }) => setHeadingWidth(nativeEvent.layout.width)}>
+                    {showHeadingIcons ? <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} /> : null}
                     <View className="min-w-0 flex-1">
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
                         detail={bridgeLabel ?? (appleCard ? 'Apple Card · USD credit card' : bankStatement ? `${bankStatement.format === 'camt' ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
-                            : 'Choose a CSV (including Apple Card), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053 statement.')} />
+                            : 'Look for Download or Export transactions in your bank’s app or website. Use CSV (including Apple Card, Monarch Money or Rocket Money), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053.')} />
                     </View>
                   </View>
-                  {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {statementNextStep ? (
+                    <Text role="status" accessibilityLiveRegion="polite" className={detailText}>{statementNextStep}</Text>
+                  ) : null}
+                  {transferNotice}
+                  {transfersOnly ? <ImportPreview key={source?.revision} rows={[]} skipped={transferProblems} plan={null}
+                    approvedRows={[]} overrides={[]} currency={fileStatement?.currency} bankStatement simplefin={false}
+                    busy={busy} /> : null}
+                  {bridgeActions ?? <Button ref={pickerFocus} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {!source ? <Text className={detailText}>If your bank only offers PDFs, record transactions by hand in Activity. Add a manual account if you need one.</Text> : null}
                   {!source ? <SimplefinConnection disabled={!!bridgeEditor || exitBusy || profileUnavailable || !!exit.confirmation}
                     headingRef={simplefinHeading} openOnArrival={openSimplefinOnArrival}
                     destinations={bridgeDestinationState}
@@ -1579,9 +1957,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       bridgeAccessIsCurrent() && addManualAccount(opener, preview)}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
-                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
+                {!transfersOnly ? <Card className={`min-w-0 gap-4 lg:flex-1 ${panelPadding}`}>
                   <View className="flex-row items-start gap-3">
-                    <IconBadge name="wallet-outline" size={38} />
+                    {showHeadingIcons ? <IconBadge name="wallet-outline" size={38} /> : null}
                     <View className="min-w-0 flex-1">
                       <SectionHeading title="Destination account" headingRef={focus.target('destination')}
                         detail={selected ? `${selectedLabel} · ${selected.currency}` : appleCard ? 'Choose a USD credit card you own.'
@@ -1591,6 +1969,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   </View>
                   {bridge && selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with account access will see the transactions you import.</Text>
+                  ) : null}
+                  {source && !bridge && !appleCard && selected && !selected.is_manual &&
+                    !accounts.isError && !accounts.isPaused && !destinations.scopeChanged ? (
+                    <Text className={detailText}>{selected.owner_user_id === readerId
+                      ? 'Refresh this linked account before importing. If the bank adds a second copy later, open Import transactions and choose Review overlaps.'
+                      : 'This account syncs with a bank. Ask the owner to refresh it before importing and check for duplicates after the next sync.'}</Text>
                   ) : null}
                   {accounts.isPaused ? (
                     <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
@@ -1603,6 +1987,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   ) : destinationSetupHelp ? (
                     <>
                       <Text className={detailText}>{destinationSetupHelp}</Text>
+                      {destinations.setup === 'empty' && !bridge ? (
+                        <FamilyInvitationFirst householdId={householdId} disabled={accountEditorBlocked}
+                          fallback={() => manualAccountTrigger.current ?? filePicker.current}
+                          canOpen={() => !activeRequest.current && currentReview.current === reviewAttempt} />
+                      ) : null}
                       <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
                         onPress={() => addManualAccount()} disabled={accountEditorBlocked} />
                     </>
@@ -1617,7 +2006,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     </View>
                   )}
                   {reusableDestination ? <Button label={`Use previous destination: ${accountChoiceLabel(reusableDestination, accountQualifiers)}`} variant="ghost"
-                    disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
+                    disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination, true)} /> : null}
                   {suggestedAccount ? (
                     <Button label={`Use ${accountChoiceLabel(suggestedAccount, accountQualifiers)}${accountSuggestion?.repeat ? ' again' : ''}`}
                       variant="secondary" disabled={busy}
@@ -1625,7 +2014,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         const current = monitor.getSnapshot();
                         if (!busy && navigation.isFocused() && isCurrentSession() && current.status === 'ready' &&
                             current.revision === revision && currentReview.current === reviewAttempt &&
-                            liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount);
+                            liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount, true);
                       }} />
                   ) : null}
                   {overlapKey ? (
@@ -1643,11 +2032,17 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       </Text>
                     </Pressable>
                   ) : null}
-                </Card>
+                </Card> : null}
               </View>
 
-              {source && !multiSource ? (
-                <Card className="gap-3 p-5">
+              {Platform.OS === 'ios' && walletZone && !source && !headerReview && !postingId && !bridgeEditor &&
+              focused && bridgeAccessIsCurrent() ? (
+                <WalletActivityReview scope={JSON.stringify([readerId, householdId, routeKey, revision])}
+                  timeZone={walletZone} isAccessCurrent={bridgeAccessIsCurrent}
+                  disabled={busy || exitBusy || !!exit.confirmation} />
+              ) : null}
+              {source && !multiSource && !transfersOnly ? (
+                <Card className={`gap-3 ${panelPadding}`}>
                   <SectionHeading title={appleCard ? 'Apple Card statement' : 'Source account'} detail={appleCard
                     ? 'Check the totals for the whole file. Mintea posts on the clearing date, checks both dates for matches, and leaves out the Purchased By column.'
                     : bankStatement?.format === 'camt' ? `This statement lists one ${bankStatement.currency} bank account. Choose the account where these transactions originally posted.`
@@ -1680,13 +2075,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       ) : null}
                     </>
                   ) : null}
-                  {sourceAccounts && sourceAccounts.unassigned > 0 ? (
+                  {unassignedCount > 0 ? (
                     <Text className={detailText}>
-                      {`${sourceAccounts.unassigned.toLocaleString()} ${sourceAccounts.unassigned === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.${unassignedGuidance ? ` ${unassignedGuidance}` : ''}`}
+                      {`${unassignedCount.toLocaleString()} ${unassignedCount === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.${unassignedGuidance ? ` ${unassignedGuidance}` : ''}`}
                     </Text>
                   ) : null}
+                  {rocketNoVerifiedSource ? <Button label="Choose original bank statement" variant="secondary"
+                    disabled={busy || exitBusy} onPress={chooseFile} /> : null}
                   {sourceAccounts ? sourceAccounts.groups.length === 0 ? (
-                    <ErrorNotice message={unassignedGuidance ? 'No rows can be assigned to an account.'
+                    <ErrorNotice message={unassignedGuidance ? 'No rows identify a verified source account.'
                       : 'This column has no readable account values. Check the column mapping.'} />
                   ) : sourceAccounts.groups.every(({ ambiguous }) => ambiguous) ? (
                     <ErrorNotice message="This source value combines different accounts. Edit the column mapping or split the CSV by account." />
@@ -1722,7 +2119,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               ) : null}
 
               {source && header && !bankStatement ? (
-                <Card className="gap-4 p-5">
+                <Card className={`gap-4 ${panelPadding}`}>
                   <View className="flex-row flex-wrap items-start justify-between gap-2">
                     <SectionHeading title="Statement format" detail={
                       columnError && header.length < 3
@@ -1743,8 +2140,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   </View>
                   {columnError ? <ErrorNotice message={columnError} /> : null}
                   {parsed && !parsed.fileProblem ? (
-                    <View className="gap-4 lg:flex-row">
-                      <View className="min-w-0 gap-2 lg:flex-1">
+                    <View onLayout={({ nativeEvent }) => setFormatGroupWidth(nativeEvent.layout.width)}
+                      className={inlineFormat ? 'flex-row' : 'gap-4'} style={inlineFormat ? { gap: formatGroupGap } : undefined}>
+                      <View className={formatGroupClass}>
                         <SectionHeading title="Date order" level={3} detail={parsed.dateOrderAssumed
                           ? 'Choose the order in your statement. 03/04 can mean March 4 or April 3.'
                           : undefined} />
@@ -1753,7 +2151,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                             if (value && (parsed.dateOrderAssumed || value !== parsed.dateOrder)) changeFormat({ dateOrder: value });
                           }} />
                       </View>
-                      <View className="min-w-0 gap-2 lg:flex-1">
+                      <View className={formatGroupClass}>
                         <SectionHeading title="Amount signs" level={3} detail={suggestedSign && !amountSign
                           ? `Using ${suggestedSign.source}’s format. Check the purchase and refund amounts before importing.`
                           : selectedAmountSign === 'direction-column'
@@ -1773,7 +2171,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         )}
                       </View>
                       {!fromMintea ? (
-                        <View className="min-w-0 gap-2 lg:flex-1">
+                        <View className={formatGroupClass}>
                           <SectionHeading title="Decimal separator" level={3} detail={parsed.amountFormatAssumed
                             ? 'Choose the format used in this account’s amounts.' : undefined} />
                           <SegmentedControl columns={formatWidth < 215 ? 1 : undefined} options={amountFormats} value={parsed.amountFormatAssumed ? '' : parsed.amountFormat ?? ''}
@@ -1792,8 +2190,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 <ErrorNotice message={`The amount header is labelled ${parsed.declaredCurrency}. Choose a ${parsed.declaredCurrency} destination account.`} />
               ) : null}
               {parsed && !parsed.fileProblem ? (
-                <Card className="gap-4 p-5">
-                  <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
+                <Card className={`gap-4 ${panelPadding}`}>
+                  <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response', reviewHeading, 'heading') : undefined}
                     detail={plan && selected
                     ? `${reviewSourceName ? `${reviewSourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
@@ -1802,6 +2200,19 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       className="rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-950 dark:bg-mint-950 dark:text-mint-100">
                       {activeReview.verification}
                     </Text>
+                  ) : null}
+                  {plan && selected?.is_manual ? (
+                    <Text className={detailText}>{offerBalanceReview
+                      ? 'Your balance stays unchanged. After importing, choose Update balance to record the current amount separately.'
+                      : 'Importing transactions won’t change your balance. Update it separately in Accounts.'}</Text>
+                  ) : null}
+                  {plan && bankStatement?.format !== 'simplefin' && selected?.is_manual &&
+                    selected.visibility === 'private' && selected.owner_user_id === readerId &&
+                    !selected.plaid_item_id && !selected.plaid_account_id &&
+                    (selected.type === 'depository' || selected.type === 'credit') ? (
+                    <Text className={detailText}>{bankStatement
+                      ? 'Saved rules can fill in missing details on new transactions.'
+                      : 'Saved rules can fill in missing details on new transactions. Categories you choose here take priority.'}</Text>
                   ) : null}
                   {selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
@@ -1812,6 +2223,30 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       {parsed.sourceScope.otherAccounts ? ` ${parsed.sourceScope.otherAccounts.toLocaleString()} from other accounts excluded.` : ''}
                       {parsed.sourceScope.unassigned ? ` ${parsed.sourceScope.unassigned.toLocaleString()} ${parsed.sourceScope.unassigned === 1 ? 'row' : 'rows'} with no identifiable account excluded.` : ''}
                     </Text>
+                  ) : null}
+                  {rocketReviewKey && rocketCandidates?.length && currency && sourceName ? (
+                    activeRocketReview ? <RocketUnassignedReview key={rocketReviewKey} rows={rocketCandidates}
+                      sourceName={sourceName} sourceNumber={sourceNumber} destination={selectedLabel} currency={currency}
+                      headingRef={focus.target('rocket-review')}
+                      confirmed={activeRocketReview.confirmed}
+                      disabled={busy || accounts.isFetching || unconfirmed.current?.key === reviewKey}
+                      onConfirm={(line) => {
+                        if (activeRequest.current || !canChooseDestination || accounts.isFetching ||
+                            !navigation.isFocused() || !isCurrentSession() || currentReview.current !== reviewAttempt ||
+                            unconfirmed.current?.key === reviewKey ||
+                            !rocketCandidates.some((row) => row.line === line)) return;
+                        const confirmed = new Set(activeRocketReview.confirmed);
+                        if (confirmed.has(line)) confirmed.delete(line);
+                        else confirmed.add(line);
+                        setRocketReview({ key: rocketReviewKey, confirmed });
+                        invalidateCurrentOutcome();
+                        resetPreview();
+                      }} />
+                    : <Button label="Review unassigned rows" variant="secondary" disabled={busy || accounts.isFetching}
+                      onPress={() => {
+                        focus.request('rocket-review');
+                        setRocketReview({ key: rocketReviewKey, confirmed: noRocketConfirmations });
+                      }} />
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
                   {selected && formatConfirmed && numberLines.size > 0 ? (
@@ -1825,19 +2260,21 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       <Text className={detailText}>
                         These rows may contain account or reference numbers, including in the bank’s original description. This screen hides most digits.
                       </Text>
-                      <SegmentedControl<DescriptionChoice | ''> columns={formatWidth < 275 ? 1 : undefined}
-                        options={[{ value: 'skip-rows', label: 'Skip flagged rows' }, { value: 'full-text', label: 'Keep full text' }]}
-                        value={descriptionChoice ?? ''} disabled={busy || appleLocked} onChange={(value) => {
-                          if (!value || value === descriptionChoice || appleSelectionLocked() || activeRequest.current ||
-                              currentReview.current !== reviewAttempt) return;
-                          if (appleSelectionKey && value === 'skip-rows') {
-                            updateAppleSelection(new Set([...(appleExcluded ?? []), ...numberLines]));
-                            return;
-                          }
-                          invalidateCurrentOutcome();
-                          resetPreview();
-                          setNumberChoice({ key: setupKey, value });
-                        }} />
+                      <View onLayout={({ nativeEvent }) => setDescriptionOptionsWidth(nativeEvent.layout.width)}>
+                        <SegmentedControl<DescriptionChoice | ''> columns={descriptionOptionsWidth / textScale < 275 ? 1 : undefined}
+                          options={[{ value: 'skip-rows', label: 'Skip flagged rows' }, { value: 'full-text', label: 'Keep full text' }]}
+                          value={descriptionChoice ?? ''} disabled={busy || appleLocked} onChange={(value) => {
+                            if (!value || value === descriptionChoice || appleSelectionLocked() || activeRequest.current ||
+                                currentReview.current !== reviewAttempt) return;
+                            if (appleSelectionKey && value === 'skip-rows') {
+                              updateAppleSelection(new Set([...(appleExcluded ?? []), ...numberLines]));
+                              return;
+                            }
+                            invalidateCurrentOutcome();
+                            resetPreview();
+                            setNumberChoice({ key: setupKey, value });
+                          }} />
+                      </View>
                       <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
                         {descriptionChoice === 'skip-rows'
                           ? bankStatement ? 'Preview and import will leave these rows out.'
@@ -1848,13 +2285,22 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   ) : null}
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
-                      unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber} bankStatement={!!bankStatement} appleCard={appleCard}
+                      unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber} bankStatement={!!bankStatement} simplefin={!!bridge} appleCard={appleCard}
+                      nearbyCsv={!!selected && !bankStatement && selected.is_manual && selected.owner_user_id === readerId &&
+                        !selected.plaid_item_id && !selected.plaid_account_id}
+                      activityAction={activityDestination ? (
+                        <Button ref={activityTrigger} label="Check account activity" variant="secondary"
+                          accessibilityLabel={`Check activity in ${selectedLabel}`}
+                          accessibilityHint="Go back to keep reviewing this file."
+                          disabled={accountActionDisabled} onPress={(event) => openImportAccount('activity', event.currentTarget)} />
+                      ) : null}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
                       onOverride={(line) => {
                         if (appleSelectionKey && (activeRequest.current || currentReview.current !== reviewAttempt ||
                             !isCurrentSession() || !plan?.possibleMatches.some((row) => row.line === line))) return;
                         if (bridge) {
-                          if (activeRequest.current || currentReview.current !== reviewAttempt || !bridgeIsCurrent(bridge.snapshot)) return;
+                          if (activeRequest.current || currentReview.current !== reviewAttempt || !bridgeIsCurrent(bridge.snapshot) ||
+                              !plan?.possibleMatches.some((row) => row.line === line)) return;
                           liveSimplefinReview.current = null;
                           setConfirmedSimplefinMatches(null);
                         }
@@ -1895,9 +2341,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                           {`${sourceReview.allocations.toLocaleString()} split ${sourceReview.allocations === 1 ? 'allocation stays' : 'allocations stay'} in the CSV. You can recreate splits from the original charges in Activity.`}
                         </Text>
                       ) : null}
-                      {sourceReview.transfers ? <Text className={detailText}>{appleCard
-                        ? 'Card payments count as transfers and stay out of income. You can link each payment to its bank withdrawal in Activity when both appear.'
-                        : 'Link transfers in Activity after both entries appear there.'}</Text> : null}
+                      {sourceReview.transfers ? (
+                        <Text className={detailText}>Card payments count as transfers and stay out of income. You can link each payment to its bank withdrawal in Activity when both appear.</Text>
+                      ) : null}
                     </View>
                   ) : null}
                   {simplefinMatchInput && simplefinScopeReady ? !simplefinMatches ? (
@@ -1945,7 +2391,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         {plan.possibleMatches.length > 0 || plan.pendingMatches.length === 0 ? (
                           <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-mint-800 dark:text-mint-300">
                             {plan.possibleMatches.length ? 'No transactions selected. Review possible matches to include a row.'
-                              : 'All readable transactions already have an exact match in this account.'}
+                              : plan.changedPostings?.length ? 'No new transactions to import. Review the bank’s changes below.'
+                                : bridge ? 'All readable transactions were already imported.'
+                                  : 'All readable transactions already have an exact match in this account.'}
                           </Text>
                         ) : null}
                         {multiSource ? <Button label="Choose another source" variant="secondary" disabled={busy} onPress={anotherSource} /> : null}
@@ -1971,7 +2419,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       ) : (
         <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app reads CSV, OFX, QFX, QuickBooks Web Connect (.qbo) and CAMT.053 statements." /></View>
       )}
-      <View className="px-4 pb-8 md:px-7">
+      <View className={`pb-8 ${sidePadding}`}>
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
         {importable.length > 0 ? <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
           qualifiers={accountQualifiers}
@@ -1985,6 +2433,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         qualifiers={accountQualifiers}
         selectedId={selected?.id ?? null}
         subtitle="Where this statement’s transactions should post"
+        returnFocusRef={destinationTrigger}
         onClose={() => setPickingAccount(false)}
         onSelect={selectDestination}
       /> : null}
@@ -2122,8 +2571,44 @@ function ImportTotals({ currency, amounts }: { currency: string; amounts: Return
   );
 }
 
-type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped' | 'unassigned';
+type ReviewTab = 'included' | 'duplicates' | 'changed' | 'possible' | 'pending' | 'skipped' | 'unassigned';
 const PAGE_SIZE = 8;
+
+function RocketUnassignedReview({ rows, sourceName, sourceNumber, destination, currency, headingRef, confirmed, disabled, onConfirm }: {
+  rows: readonly ParsedRow[]; sourceName: string; sourceNumber: string | undefined; destination: string; currency: string;
+  headingRef: Ref<Text>; confirmed: ReadonlySet<number>; disabled: boolean; onConfirm: (line: number) => void;
+}) {
+  const [page, setPage] = useState(0);
+  const start = page * PAGE_SIZE;
+  return (
+    <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800">
+      <SectionHeading title="Verify unassigned rows" level={3} headingRef={headingRef} detail={
+        `Find each transaction on the original statement for ${sourceName}. Confirm a row only if you verified it belongs there. Confirmed rows go through import preview for ${destination}.`
+      } />
+      {rows.slice(start, start + PAGE_SIZE).map((row) => {
+        const label = `Line ${row.line} · ${row.date} · ${currency} ${centsToCsvAmount(row.amountCents)}`;
+        const description = maskCsvAccountText(row.description, sourceNumber);
+        const checked = confirmed.has(row.line);
+        return (
+          <Pressable key={row.line} accessibilityRole="checkbox" aria-checked={checked}
+            accessibilityState={{ checked, disabled }} disabled={disabled}
+            accessibilityLabel={`Confirm line ${row.line}. ${description}. ${row.date}. ${currency} ${centsToCsvAmount(row.amountCents)}.`}
+            className="min-h-11 gap-1 rounded-lg px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+            onPress={() => onConfirm(row.line)}>
+            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{checked ? '☑' : '☐'} {description}</Text>
+            <Text className={detailText}>{label}</Text>
+          </Pressable>
+        );
+      })}
+      {rows.length > PAGE_SIZE ? (
+        <View className="flex-row flex-wrap gap-1">
+          <Button label="Previous unassigned rows" variant="ghost" disabled={page === 0} onPress={() => setPage(page - 1)} />
+          <Button label="Next unassigned rows" variant="ghost" disabled={start + PAGE_SIZE >= rows.length} onPress={() => setPage(page + 1)} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 function SimplefinMatchPages({ page, count, label, onPageChange }: {
   page: number; count: number; label: 'matching rows' | 'matching accounts'; onPageChange: (page: number) => void;
@@ -2207,17 +2692,22 @@ function SimplefinMatchDetails({ accounts, rows, currency, sourceNumber }: {
 }
 
 function ImportPreview({
-  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber, bankStatement, appleCard,
+  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber, bankStatement,
+  simplefin, appleCard, nearbyCsv, activityAction,
 }: {
   bankStatement: boolean;
+  simplefin: boolean;
+  nearbyCsv?: boolean;
+  activityAction?: ReactNode;
   appleCard?: AppleCardReview | undefined;
   rows: ParsedRow[]; skipped: RowProblem[]; unassigned?: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
-  overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
+  overrides: number[]; currency: string | undefined; busy: boolean; onOverride?: (line: number) => void;
   categories?: ReadonlyMap<number, string> | undefined;
   sourceNumber?: string;
 }) {
   const [current, setCurrent] = useState<ReviewTab>(() => {
     if (plan?.toImport.length) return 'included';
+    if (plan?.changedPostings?.length) return 'changed';
     if (plan?.pendingMatches.length) return 'pending';
     if (plan?.possibleMatches.length) return 'possible';
     if (plan) return 'duplicates';
@@ -2225,24 +2715,28 @@ function ImportPreview({
   });
   const [page, setPage] = useState(0);
   const included = plan ? approvedRows : rows;
+  const includedTransferHints = !!plan && !bankStatement && included.some((row) => row.transferCandidate && !row.hidden);
   const duplicates = plan?.duplicates ?? [];
+  const changed = plan?.changedPostings ?? [];
   const possible = plan?.possibleMatches ?? [];
   const pending = plan?.pendingMatches ?? [];
   const selected = new Set(overrides);
   const tabs = [
     { id: 'included', label: plan ? 'Will post' : 'Readable', count: included.length },
     ...(plan ? [
-      { id: 'duplicates', label: 'Exact matches', count: duplicates.length },
+      { id: 'duplicates', label: simplefin ? 'Already imported' : 'Exact matches', count: duplicates.length },
+      ...(changed.length ? [{ id: 'changed', label: 'Changed by bank', count: changed.length }] as const : []),
       { id: 'possible', label: 'Possible matches', count: possible.length },
       ...(pending.length ? [{ id: 'pending', label: 'Awaiting bank posting', count: pending.length }] as const : []),
     ] as const : []),
     { id: 'skipped', label: 'Skipped', count: skipped.length },
     ...(unassigned.length ? [{ id: 'unassigned', label: 'Unassigned', count: unassigned.length }] as const : []),
   ] as const;
-  const list = { included, duplicates, possible, pending, skipped, unassigned }[current];
+  const list = { included, duplicates, changed, possible, pending, skipped, unassigned }[current];
   const emptyMessage = {
     included: 'No transactions in this view.',
-    duplicates: 'No exact matches.',
+    duplicates: simplefin ? 'No previous imports.' : 'No exact matches.',
+    changed: 'No bank changes.',
     possible: 'No possible matches.',
     pending: 'No rows awaiting bank posting.',
     skipped: 'No skipped rows.',
@@ -2252,6 +2746,11 @@ function ImportPreview({
   return (
     <>
       {currency && included.length ? <ImportTotals currency={currency} amounts={sumImportAmounts(included)} /> : null}
+      {includedTransferHints ? (
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
+          Your file marked some included entries as transfers. Reports will treat them as income or spending. {csvTransferReview}
+        </Text>
+      ) : null}
       <View className="flex-row flex-wrap gap-2">
         {tabs.map(({ id, label, count }) => (
           <Pressable key={id} onPress={() => { setCurrent(id); setPage(0); }} accessibilityRole="button"
@@ -2266,13 +2765,26 @@ function ImportPreview({
           </Pressable>
         ))}
       </View>
+      {changed.length ? (
+        <Text className={detailText}>The bank changed details for a previous import. Check Activity before editing it. Mintea won’t add another copy or change your records.</Text>
+      ) : null}
+      {current === 'duplicates' && simplefin && duplicates.length ? (
+        <Text className={detailText}>These transactions were imported before. They can be in another account, edited or deleted. Mintea won’t import them again.</Text>
+      ) : null}
       {pending.length > 0 ? (
-        <Text className={detailText}>These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.</Text>
+        <Text className={detailText}>{simplefin
+          ? 'These rows may match a pending transaction in another account you own. Preview again after the bank posts the hold or after the retry date shown.'
+          : 'These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.'}</Text>
       ) : null}
       {current === 'possible' && possible.length ? (
-        <Text className={detailText}>{bankStatement
-          ? 'The same amount appears on this date, a nearby posting date or the bank’s purchase date. Even identical purchases can be separate. Include a row only after checking Activity.'
-          : 'A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.'}</Text>
+        <View className="gap-2">
+          <Text className={detailText}>{bankStatement
+            ? 'The same amount appears on this date, a nearby posting date or the bank’s purchase date. Even identical purchases can be separate. Include a row only after checking Activity.'
+            : nearbyCsv
+              ? 'The same amount appears on the posting date or the bank’s purchase date, or one day earlier or later with a matching memo or payee. Include a row only if it’s a separate transaction.'
+              : 'A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.'}</Text>
+          {activityAction}
+        </View>
       ) : null}
       {list.length ? (
         <View>
@@ -2314,7 +2826,7 @@ function ImportPreview({
                       accessibilityState={{ checked: selected.has(row.line), disabled: busy }} disabled={busy}
                       accessibilityLabel={`Include possible match on line ${row.line}`}
                       className="min-h-11 w-full justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
-                      onPress={() => onOverride(row.line)}>
+                      onPress={() => onOverride?.(row.line)}>
                       <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
                         {selected.has(row.line) ? '✓ Included · Undo' : 'Include as a separate transaction'}
                       </Text>

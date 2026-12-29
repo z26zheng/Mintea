@@ -1,17 +1,17 @@
 /** Explicit address lookup through Photon and the US Census Geocoder. */
-import { handler, json, readJson, HttpError } from '../_shared/http.ts';
+import { handler, json, HttpError } from '../_shared/http.ts';
 import { searchAddresses } from '../_shared/geocode.ts';
 import { requireCaller } from '../_shared/supabase.ts';
-
-type Body = { query?: unknown; providerConsent?: unknown };
+import { privatePropertyResponse, readPropertyRequest } from '../_shared/propertyProviderHttp.ts';
 
 Deno.serve(
-  handler(async (req) => {
+  privatePropertyResponse(handler(async (req) => {
+    if (req.method !== 'POST') throw new HttpError(405, 'Use POST to search for an address.');
     // Still gated on a session: this is an authenticated app, and an open
     // proxy is an invitation to use us as free geocoding infrastructure.
     await requireCaller(req);
 
-    const { query, providerConsent } = await readJson<Body | null>(req) ?? {};
+    const { query, providerConsent } = await readPropertyRequest(req);
     if (providerConsent !== true) {
       throw new HttpError(400, 'Confirm sharing this query with the address lookup providers.');
     }
@@ -21,10 +21,10 @@ Deno.serve(
     // is enough to find a house. Below four characters it's all noise.
     if (trimmed.length < 4) return json({ matches: [] });
 
-    if (trimmed.length > 200) {
-      throw new HttpError(400, 'That address is too long');
+    if (trimmed.length > 200 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+      throw new HttpError(400, 'Enter a street address, city, and state in up to 200 characters.');
     }
 
-    return json({ matches: await searchAddresses(trimmed) });
-  }),
+    return json({ matches: await searchAddresses(trimmed, { signal: req.signal }) });
+  })),
 );

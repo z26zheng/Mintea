@@ -13,6 +13,25 @@ Family bills or a new bill. If an offer needs attention, **Review bill
 requests** replaces **Bill requests** in the same place. At larger
 text sizes the controls wrap so each label remains visible.
 
+- **Go straight to subscriptions.** Choose **Subscriptions** in Search or
+  open `/bills?section=subscriptions`. Sign in if prompted. The selection
+  opens once and moves focus to the section heading. A link with conflicting
+  section choices opens Bills with its usual selection.
+- **Find a subscription.** In **Active** or **Ended**, search by name or
+  account. The same search follows you between those two lists. Clearing
+  the search returns focus to the field. The review queue and totals
+  stay independent of the search.
+- **Compare charges.** With multiple active schedules, **Highest charge**
+  ranks individual payments within each currency. **Annual cost** compares
+  prices at the current rate for a full year. For example, $12 a month ranks
+  above $120 a year because 12 monthly payments total $144. The annual
+  total appears above the number and amount of the payments. Check the due
+  date for the next charge. One-time and ending schedules stay
+  visible below the estimates in their currency. Use **Next 12 months** for
+  a forecast based on actual scheduled dates.
+- **Check the next renewal.** Choose **Next due** for date order, including
+  plans that start after the forecast ends. While payment history is
+  incomplete the date option reads **Scheduled date**.
 - **Find a bill.** Use **Search bills** in the management view. The counts
   filter with the search. When a different list has a match, choose
   **Show matches** to open that list with the same search. Clearing the
@@ -119,8 +138,11 @@ add it. [Guide calendar follow-up](../ASSISTED_BILLS.md#choose-a-calendar-follow
   of the window, even if that date can already be opened in the calendar.
 - **Find subscriptions.** Estimates open automatically while you have
   no subscriptions. After the first save, expand the estimate count to
-  see the remaining candidates in date order. Open recent charges before
-  choosing **Track as subscription**. Mintea rechecks the dates, account,
+  see the remaining candidates. A recently due estimate stays in this list for
+  up to 14 days as **Renewal unconfirmed** when Mintea has no confirmed matching payment.
+  Check the last posted charge and verify the renewal with your biller. The
+  subscription outlook uses saved schedules. Open recent charges before
+  choosing **Track as subscription**, which rechecks the dates, account,
   household, and supporting evidence before saving.
 - **Review the next 12 months.** The total uses scheduled dates, including
   moves and dates before a planned cancellation. It omits paid, skipped,
@@ -155,6 +177,12 @@ linked to saved subscriptions and keeps verified earlier payments for ended
 subscriptions. Pending charges, manual marks without a linked posting and
 payments claimed by conflicting subscriptions do not count. Missing
 evidence can leave the totals incomplete.
+
+The first charge at a lower confirmed rate can also appear in its posting
+month when the current review and complete ledger history verify that exact
+charge. It counts once when it also has an ordinary verified payment link.
+If the evidence changes, reopen the saved rate from posted spending to
+check the charge. The rate review leaves the calendar and schedule as saved.
 
 For a subscription saved from an estimate on your private account, open
 the payment review list and compare the due date with the posting date.
@@ -233,6 +261,46 @@ Migration `20261221046300` adds private price history to the plan and its
 personal archive. It starts recording from installation. Earlier price
 changes cannot be reconstructed from the current amount alone.
 
+### Track a confirmed rate
+
+After your provider confirms new terms, open **Subscriptions → Active**
+and choose **Track a confirmed rate** on a subscription linked to your
+private account. Enter the amount in the same currency and the date of
+the first charge. Keep your existing schedule until you decide to edit it.
+Saving a review does not contact the provider, cancel the subscription,
+change a payment or update the calendar.
+
+When the first charge posts, choose **Review confirmed rate → Check
+posted charges**. Compare the details with the bill, select the debit
+and confirm it. Pending charges, transfers, hidden payments, split
+purchases and indistinguishable debits are ineligible. If the result of
+a save is unclear, choose **Check saved rate** before trying again.
+
+For a regular $12 monthly subscription reduced to $9, the review shows
+$3 less for that charge only after you confirm the matching $9 debit.
+**Posted subscription spending** counts that debit once in the month it
+posted. Open its details to check the transaction. Returning brings you
+back to the payment, or to the spending section if it no longer qualifies.
+The saved schedule still shows $12. Confirming a price and marking a due
+date paid are separate decisions.
+
+In **Compare prices**, choose **Use confirmed rate** to compare a recent,
+reviewed price with another offer. The choice only changes the current
+price in the comparison. You can still enter a different amount.
+
+A reviewed charge with a different amount stays in **Subscriptions → Review**.
+Open **Review confirmed rate** to compare the amounts before checking with your
+provider. Confirming a matching replacement or removing the saved rate clears
+the follow-up. An edited charge or an indistinguishable duplicate can
+invalidate earlier evidence. Check the current debit before relying on it
+again. Bank-reported transfers and card payments cannot set a subscription
+price.
+
+A partial month, promotion, fee, amount mismatch or changed payment
+does not establish savings. Marking an ordinary bill occurrence paid
+preserves the review. If the terms change, remove the old review and
+check the new terms. Removing a review leaves all transactions in place.
+
 ### Review an unusually high charge
 
 With complete payment history, **Bills → Subscriptions → Review** can
@@ -256,6 +324,14 @@ Choose **Open cancellation guide** under Bills → Subscriptions for the
 provider directory and a private request template. You can also open it
 in Help while signed out. Use the biller or app store on your receipt and
 ask for written confirmation of when access ends and any final charge.
+If your search finds the biller outside the selected category, choose
+**Search all categories** to keep the search and reach the first match.
+**Show more guides** moves focus to the first newly visible biller.
+
+From a repeating payment estimate in **Subscriptions**, choose **Find
+cancellation steps** to see the last posted charge, choose the biller, and
+open its public guide or copy the request template. Tracking is optional
+when using these steps. The biller handles the cancellation.
 
 Expand an eligible tracked subscription in Upcoming, Calendar or Manage and
 open **Cancellation options**. Subscription Review offers the same flow.
@@ -276,10 +352,14 @@ provider’s confirmation. If the schedule has no date, choose **Review
 cancellation again** and confirm the provider’s date before saving. If the
 check fails, retry the status check.
 
-If the provider confirmed one more payment, check that there is no
-existing bill for it. Choose **Review final charge** after recording
-the cancellation. Enter the confirmed amount and due date, then choose
-**Save bill**. For example, if access ends on January 15 but one last
+If the provider confirmed one more payment, choose **Review final charge**
+after recording the cancellation. Mintea looks for the bill saved from
+this cancellation, including a bill you renamed. If found, **Edit saved
+final charge** opens that bill. If the check fails, retry or choose **Done**.
+
+A new draft opens only when the check finds no linked charge. Check for a
+bill you may have entered separately. Enter the confirmed amount and due
+date and choose **Save bill**. For example, if access ends on January 15 but one last
 payment is due January 20, the forecast can include that one payment
 without bringing back future renewals. The form starts with the
 subscription name and currency and leaves the amount and date blank.
@@ -287,15 +367,26 @@ The due date must be on or after cancellation. Mintea verifies the current
 subscription revision, cancellation date, and account access when saving
 the one-time bill. If the schedule or access changed, reopen the current
 cancellation to review the charge. Each subscription and cancellation date
-can have one saved final charge at a time. If it already exists, find it in
-Manage.
+can have one saved final charge at a time. If another session saved it
+while you were entering the charge, choose **Find saved final charge**.
+The [lookup](../../supabase/migrations/20261226083000_read_final_bill_charge.sql)
+checks the current reader, membership, cancellation and account access.
+It never infers a match from the amount or the provider’s name.
 
 **Back to cancellation** returns to the confirmation. **Done** closes
 it without adding a charge. You can add a one-time bill later. If Mintea
 has a previous unconfirmed save, open **Add bill** and check that attempt
-first. The check looks up the saved bill by its request ID before any retry.
-A saved final charge is a separate bill. Review it in Manage if
-the provider later changes the cancellation.
+first. **Check latest** uses the original request ID, even after a
+restart. If the account became private or the check fails, the save
+stays unconfirmed. Check access, refresh Bills and try the check again.
+If someone deleted the saved bill, review the cancellation again before
+adding a replacement. Mintea never reuses the deleted bill’s request.
+A saved final charge stays a one-time bill. Edit it from **Manage** or
+the original cancellation. You can change its name, amount, payment
+account or date. The due date and calendar moves must stay on or after
+the original cancellation date. If the provider changes the cancellation,
+check the separate bill in **Manage**. Mintea keeps the original cutoff
+and asks you to correct an invalid older schedule when you edit it.
 
 With complete payment history, Review can show eligible posted debits
 dated on or after the effective cancellation date and near a canceled
@@ -416,7 +507,8 @@ You can reject a match or mark payment yourself.
 Choose **Open negotiation guide** under Bills → Manage for the provider's
 official billing channel and a private lower-price request template. The
 guide is also in Help while signed out. Ask the biller for a written quote
-and confirm any change directly with them.
+and confirm any change directly with them. The same provider directory
+searches across categories and reveals more billers without opening a link.
 
 **Compare prices** models a tracked recurring bill against terms you
 enter. Check **Next charge on current plan** and **First charge under offer**
@@ -481,8 +573,10 @@ In Subscriptions, select tracked plans to estimate which charges would
 be avoided if they stopped before their next payment. Totals use the
 same adjusted dates and separate currencies as the agenda. The comparison
 leaves out paid or skipped dates, possible matches, overlaps, and plans
-already marked to end. Both previews leave schedules and provider
-accounts unchanged.
+already marked to end. If an unusually high charge could belong to one
+renewal, Mintea leaves that occurrence out of possible savings while
+you review it. Later eligible dates still count. The estimate leaves
+the payment unconfirmed and changes no schedules or provider accounts.
 
 ## Advisory concierge
 
@@ -509,6 +603,9 @@ An interrupted submission can be checked and retried under the same
 request ID. Changing an unavailable provider requires a fresh review and
 permission. Staff record provider contact on the current assignment before
 sharing a quote. An expired assignment or offer blocks publication.
+If a reply is lost and the assignment is gone, the desk can check an exact
+publication without resending the result. The check returns a confirmation
+only to the on-duty author while the owner’s permission is still valid.
 [Assisted bills](../ASSISTED_BILLS.md)
 
 ## Planned

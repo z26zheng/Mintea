@@ -16,6 +16,8 @@ import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
+import { eligibleManualRuleAccount } from '../packages/core/src/domain/manualAccountRule.ts';
+import * as tags from '../packages/core/src/domain/tags.ts';
 
 function load(name, modules, browser, extra = '', timers = { setTimeout, clearTimeout }) {
   const source = readFileSync(new URL(`../apps/mintea/${name}`, import.meta.url), 'utf8');
@@ -177,7 +179,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
         };
       },
     },
-    '@mintea/core': { ...manualAccounts, formatExactMoney, formatFullDate, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
+    '@mintea/core': { ...manualAccounts, eligibleManualRuleAccount, formatExactMoney, formatFullDate, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
       accountsQuery: () => ({ key: 'accounts' }), categoryTreeQuery: () => ({ key: 'category-tree' }), tagsQuery: () => [], isValidIsoDate,
       captureManualTransaction: async (_client, input, signal) => {
         captured.push(input);
@@ -238,12 +240,61 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     const get = (type, label) => nodes.find((node) => (node.type === type || node.type.name === type)
       && (label === undefined || (typeof label === 'function' ? label(node.props) : node.props.label === label)
         || (node.type === 'Pressable' && [].concat(node.props.children).some((child) => child?.props?.children === label))))?.props;
+    get.position = (props) => nodes.findIndex((node) => node.props === props);
     attachRefs?.(get);
     queue.forEach((effect) => effect());
     return get;
   }
+
+  let pickerComponent;
+  let tagRequest;
+  function renderTagPicker(writeTag) {
+    const tagPicker = render()('TagPicker');
+    pickerComponent ??= load('components/TagPicker.tsx', {
+      ...common,
+      react: { ...react, useMemo: (callback) => callback() },
+      'react-native': { ...rn, ActivityIndicator: 'ActivityIndicator', TextInput: 'TextInput' },
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
+      '@mintea/core': { ...tags, profileQuery: () => ({ key: 'profile' }), tagsQuery: () => ({ key: 'tags' }), createTag: writeTag },
+      '@tanstack/react-query': {
+        useQuery: ({ key }) => key === 'profile' ? profile : { isSuccess: true, data: [] },
+        useQueryClient: () => cache,
+        useMutation: (options) => ({
+          isPending: tagRequest !== undefined,
+          mutate(input) {
+            tagRequest = options.mutationFn(input).then((tag) => {
+              options.onSuccess(tag, input);
+              options.onSettled(tag, null, input);
+            }, (error) => {
+              options.onError(error, input);
+              options.onSettled(undefined, error, input);
+            }).finally(() => { tagRequest = undefined; });
+          },
+        }),
+      },
+      '../lib/auth': { useAuth: () => {
+        const reader = sessionScope;
+        return { client: {}, queryViewer: 'reader', sessionScope, isCurrentSession: () => reader === sessionScope };
+      } },
+      '../lib/requestDeadline': load('lib/requestDeadline.ts', {}, browser, '', timers),
+      '../lib/theme': { useTheme: () => ({ colors: {} }) },
+      './PickerModal': { PickerModal: 'PickerModal', usePickerReturnFocus: () => () => {} },
+    }, browser).TagPicker;
+    queue = [];
+    const tree = pickerComponent(tagPicker);
+    queue.forEach((effect) => effect());
+    const items = [];
+    function walk(element) {
+      if (Array.isArray(element)) return element.forEach(walk);
+      if (!element?.props) return;
+      items.push(element);
+      walk(element.props.children);
+    }
+    walk(tree);
+    return (type, predicate = () => true) => items.find((item) => item.type === type && predicate(item.props))?.props;
+  }
   return {
-    render, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
+    render, renderTagPicker, waitForTag: () => tagRequest, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
     expectAccountSetupOutcome() {
       const setup = { token: accountSetupReturn, accountId: link,
         scope: { viewerId: 'reader', householdId: profile.data.household_id, revision: accessRevision, sessionScope } };
@@ -1834,6 +1885,111 @@ test('web activity still accepts US grouping with a positive income preview', ()
   assert.equal(screen.requests[0].input.amountCents, 123456);
 });
 
+test('a manual rule exception remains opt-in and retries the exact recording', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const label = 'Skip saved rules for this entry';
+  let form = screen.render();
+  const checkbox = get => get('Pressable', label);
+  assert.equal(checkbox(form).accessibilityState.checked, false);
+  assert.equal(checkbox(form)['aria-checked'], false);
+  checkbox(form).onPress();
+  form = screen.render();
+  assert.equal(checkbox(form).accessibilityState.checked, true);
+  assert.equal(checkbox(form)['aria-checked'], true);
+  form('Field', 'Description').onChangeText('Tea');
+  form('Field', 'Amount (USD)').onChangeText('12.34');
+  screen.render()('Header').onSave();
+  const [first] = screen.requests;
+  assert.equal(first.input.skipSavedRules, true);
+  assert.equal(first.input.categoryId, undefined);
+  assert.equal(first.input.tagIds.length, 0);
+  screen.failed(new Error('Lost reply'));
+  form = screen.render();
+  assert.equal(checkbox(form).disabled, true);
+  assert.equal(checkbox(form)['aria-checked'], true);
+  form('Button', 'Retry recording').onPress();
+  assert.equal(screen.requests[1].input, first.input);
+  screen.failed(Object.assign(new Error('No matching RPC'), { code: 'PGRST202' }));
+  assert.ok(screen.render()('Button', 'Retry recording'));
+  assert.match(screen.render()('ErrorNotice').message, /can’t confirm the earlier recording.*Check Transactions/);
+});
+
+test('the rule exception is scoped to the selected eligible manual account and entry kind', () => {
+  const screen = draftScreen('android', { link: 'checking' });
+  const label = 'Skip saved rules for this entry';
+  let form = screen.render();
+  form('Pressable', label).onPress();
+  form = screen.render();
+  form('PickerField', 'Account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(screen.catalog.data[1]);
+  picker.onClose();
+  form = screen.render();
+  assert.equal(form('Pressable', label).accessibilityState.checked, false);
+  form('Pressable', label).onPress();
+  form = screen.render();
+  assert.equal(form('Pressable', label).accessibilityState.checked, true);
+  form('SegmentedControl').onChange('income');
+  form = screen.render();
+  assert.equal(form('Pressable', label).accessibilityState.checked, true);
+  form('SegmentedControl').onChange('transfer');
+  assert.equal(screen.render()('Pressable', label), undefined);
+
+  for (const account of [{ visibility: 'family' }, { visibility: 'family', owner_user_id: 'partner' },
+    { is_manual: false }, { plaid_item_id: 'linked-item' }, { plaid_account_id: 'linked-account' }, { merged_at: '2026-01-01' }]) {
+    const scoped = draftScreen('ios', { link: 'checking' });
+    scoped.catalog.data[0] = { ...scoped.catalog.data[0], ...account };
+    assert.equal(scoped.render()('Pressable', label), undefined);
+  }
+});
+
+test('choosing a transfer category on a purchase or deposit omits even a previously checked rule exception', () => {
+  const transfer = { id: 'payment', name: 'Card payment', system_key: null };
+  const label = 'Skip saved rules for this entry';
+  for (const os of ['web', 'ios', 'android']) {
+    for (const entryKind of ['expense', 'income']) {
+      const screen = draftScreen(os, { link: 'checking', entryKind,
+        categoryGroups: [{ type: 'transfer', categories: [transfer] }] });
+      fillRecording(screen)('Pressable', label).onPress();
+      assert.equal(screen.render()('Pressable', label).accessibilityState.checked, true);
+      screen.render()('PickerField', 'Category (optional)').onPress();
+      const picker = screen.render()('CategoryPicker');
+      picker.onSelect(transfer);
+      picker.onClose();
+      const form = screen.render();
+      assert.equal(form('Pressable', label), undefined);
+      form('Header').onSave();
+      assert.equal(screen.requests.length, 1);
+      const { input } = screen.requests[0];
+      assert.equal(input.kind, entryKind);
+      assert.equal(input.categoryId, transfer.id);
+      assert.equal(Object.hasOwn(input, 'skipSavedRules'), false);
+    }
+  }
+});
+
+test('an older server rejects the exception without discarding the draft or silently applying rules', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const label = 'Skip saved rules for this entry';
+  let form = screen.render();
+  form('Field', 'Description').onChangeText('Tea');
+  form('Field', 'Amount (USD)').onChangeText('12.34');
+  form('Pressable', label).onPress();
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests.length, 1);
+  screen.failed(Object.assign(new Error('No matching RPC'), { code: 'PGRST202' }));
+  form = screen.render();
+  assert.match(form('ErrorNotice').message, /Nothing was recorded.*cannot skip saved rules/);
+  assert.equal(form('Field', 'Description').value, 'Tea');
+  assert.equal(form('Pressable', label).accessibilityState.checked, true);
+  assert.equal(screen.requests.length, 1);
+  form('Pressable', label).onPress();
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests.length, 2);
+  assert.notEqual(screen.requests[1].input.requestId, screen.requests[0].input.requestId);
+  assert.equal(Object.hasOwn(screen.requests[1].input, 'skipSavedRules'), false);
+});
+
 test('a narrow Refund form previews the incoming credit and requires a verified expense category throughout account changes', () => {
   const dining = { id: 'dining', name: 'Dining', system_key: null };
   const salary = { id: 'salary', name: 'Paycheck', system_key: null };
@@ -1848,6 +2004,7 @@ test('a narrow Refund form previews the incoming credit and requires a verified 
   let form = screen.render();
   assert.equal(form('SegmentedControl').value, 'refund');
   assert.ok(form('Text', ({ children, accessibilityRole }) => children === 'Refund preview' && accessibilityRole === 'header'));
+  assert.ok(form('Text', ({ children }) => children === 'Matching rules can fill in missing details when you save.'));
   assert.ok(form('Text', ({ children }) => /original expense category/.test(children)));
   form('Field', 'Amount (USD)').onChangeText('5.78');
   form('Field', 'Description').onChangeText('Returned lunch');
@@ -2024,6 +2181,78 @@ function fillRecording(screen) {
   get('Field', 'Description').onChangeText('Coffee');
   return screen.render();
 }
+
+test('a slow new tag locks the picker and is attached before recording on web and Android', async () => {
+  for (const os of ['web', 'android']) {
+    const screen = draftScreen(os, { link: 'checking' });
+    let finishTag;
+    const writes = [];
+    const writeTag = (_client, input) => {
+      writes.push(input);
+      return new Promise((resolve) => { finishTag = resolve; });
+    };
+    fillRecording(screen)('Pressable', 'Add tags or memo').onPress();
+    screen.render()('PickerField', 'Tags (optional)').onPress();
+    screen.renderTagPicker(writeTag)('TextInput').onChangeText('Trip');
+    let picker = screen.renderTagPicker(writeTag);
+    const create = picker('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Create tag Trip');
+    create.onPress();
+    create.onPress();
+    assert.deepEqual(writes, [{ householdId: 'household', name: 'Trip' }]);
+
+    picker = screen.renderTagPicker(writeTag);
+    const done = picker('Pressable', ({ children }) => children?.props?.children === 'Done');
+    assert.equal(done.disabled, true);
+    assert.ok(picker('Text', ({ children, role }) => children === 'Saving tag…' && role === 'status'));
+    done.onPress();
+    picker('PickerModal').onRequestClose();
+    screen.render()('Header').onSave();
+    assert.deepEqual(screen.requests, []);
+
+    finishTag({ id: 'trip', household_id: 'household', name: 'Trip' });
+    await screen.waitForTag();
+    assert.deepEqual(screen.render()('TagPicker').selected, ['trip']);
+    picker = screen.renderTagPicker(writeTag);
+    picker('Pressable', ({ children }) => children?.props?.children === 'Done').onPress();
+    screen.render()('Header').onSave();
+    assert.equal(screen.requests.length, 1);
+    assert.deepEqual(screen.requests[0].input.tagIds, ['trip']);
+  }
+});
+
+test('a late tag response cannot update the draft after its picker visit ends', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  let finishTag;
+  const writeTag = () => new Promise((resolve) => { finishTag = resolve; });
+  fillRecording(screen)('Pressable', 'Add tags or memo').onPress();
+  screen.render()('PickerField', 'Tags (optional)').onPress();
+  screen.renderTagPicker(writeTag)('TextInput').onChangeText('Before leaving');
+  screen.renderTagPicker(writeTag)('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Create tag Before leaving').onPress();
+
+  screen.focus(false);
+  assert.equal(screen.renderTagPicker(writeTag)('PickerModal').visible, false);
+  screen.focus(true);
+  screen.renderTagPicker(writeTag);
+  finishTag({ id: 'old-tag', household_id: 'household', name: 'Before leaving' });
+  await screen.waitForTag();
+  assert.deepEqual(screen.render()('TagPicker').selected, []);
+});
+
+test('an unconfirmed tag releases the activity form and asks the user to check before retrying', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const writeTag = () => new Promise(() => {});
+  fillRecording(screen)('Pressable', 'Add tags or memo').onPress();
+  screen.render()('PickerField', 'Tags (optional)').onPress();
+  screen.renderTagPicker(writeTag)('TextInput').onChangeText('Trip');
+  screen.renderTagPicker(writeTag)('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Create tag Trip').onPress();
+  screen.expireTimers();
+  await screen.waitForTag();
+  const released = screen.renderTagPicker(writeTag);
+  assert.match(released('Text', ({ role }) => role === 'alert').children, /Search for it before trying again/);
+  assert.equal(released('Pressable', ({ children }) => children?.props?.children === 'Done').disabled, false);
+  assert.deepEqual(screen.render()('TagPicker').selected, []);
+  assert.deepEqual(screen.requests, []);
+});
 
 test('Android focus scrolling uses a viewport above system navigation for the inputs and receipt action', () => {
   for (const bottomInset of [48, 24, 0]) {
@@ -2292,7 +2521,12 @@ test('a fresh editor lets the reader check unfiltered Activity without saving or
   const form = fresh.render();
   assert.equal(form('Field', 'Description').value, '');
   assert.equal(form('Button', 'Retry recording'), undefined);
-  form('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Review recent Activity').onPress();
+  const earlierReview = form('ManualRecordingReview');
+  const modes = form('SegmentedControl');
+  const shortcut = form('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Review recent Activity');
+  assert.ok(form.position(earlierReview) < form.position(modes));
+  assert.ok(form.position(form('Field', 'Description')) < form.position(shortcut));
+  shortcut.onPress();
   assert.deepEqual(fresh.commands, [['dismissTo', { pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }]]);
   assert.deepEqual(fresh.requests, []);
   assert.deepEqual(fresh.persisted, []);

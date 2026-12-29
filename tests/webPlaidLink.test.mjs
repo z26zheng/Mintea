@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { EdgeFunctionResponseError, EdgeFunctionTransportError } from '../packages/core/src/db/client.ts';
+import { isPlaidSetupPending } from '../packages/core/src/domain/connectionHealth.ts';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
 
+import { createAccountAccessMonitor } from '../apps/mintea/lib/accountAccess.ts';
 import { createWebPlaidLauncher, loadPlaidWeb } from '../apps/mintea/lib/webPlaidLink.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import siteUrl from '../apps/mintea/lib/siteUrl.js';
@@ -180,22 +183,64 @@ test('only resuming a bank return sends the full received URI to the SDK', async
 const connectSource = await readFile(new URL('../apps/mintea/lib/usePlaidConnect.ts', import.meta.url), 'utf8');
 const { outputText: connectCode } = ts.transpileModule(connectSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
 
-function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready', plaidIosLink }) {
+function feedbackCache() {
+  const data = new Map();
+  const invalidations = [];
+  return {
+    invalidations,
+    invalidateQueries: async (options) => { invalidations.push(options); },
+    getQueryData: (key) => data.get(JSON.stringify(key)),
+    setQueryData(key, value) {
+      const serialized = JSON.stringify(key);
+      const next = typeof value === 'function' ? value(data.get(serialized)) : value;
+      data.set(serialized, next);
+      return next;
+    },
+    isMutating: () => 0,
+  };
+}
+
+function connectFixture({ createLinkToken, exchangePublicToken, monitor, platform = 'web', mfaStatus = 'ready', plaidIosLink,
+  rotateSessionScope = false, fetchPlaidItems = async () => [], readAccounts = async () => ({ data: [] }) }) {
   const updates = [];
   const headers = [];
+  const syncs = [];
+  const fallbackCache = feedbackCache();
+  const queryCache = () => monitor?.getSnapshot().cache?.invalidateQueries ? monitor.getSnapshot().cache : fallbackCache;
   let current = true;
-  const sessionScope = {};
+  let sessionScope = {};
+  const authListeners = new Set();
   let session = { user: { id: 'reader' }, access_token: 'first-bearer', session_id: 'original-login' };
+  let profileHousehold = 'household';
   let readHousehold = async () => ({ data: { household_id: 'household' }, error: null });
   const client = {
-    auth: { getSession: async () => ({ data: { session }, error: null }) },
-    from: () => ({ select: () => ({ eq: () => ({
-      setHeader: (...args) => {
-        headers.push(args);
-        const single = () => readHousehold();
-        return { single, abortSignal: () => ({ single }) };
+    auth: {
+      getSession: async () => ({ data: { session }, error: null }),
+      onAuthStateChange(listener) {
+        authListeners.add(listener);
+        return { data: { subscription: { unsubscribe: () => authListeners.delete(listener) } } };
       },
-    }) }) }),
+    },
+    from(table) {
+      if (table === 'accounts') {
+        const filters = {};
+        const query = {
+          select: () => query,
+          eq(name, value) { filters[name] = value; return query; },
+          is(name, value) { filters[name] = value; return query; },
+          limit: () => query,
+          abortSignal: (signal) => readAccounts(filters, signal),
+        };
+        return query;
+      }
+      return { select: () => ({ eq: () => ({
+        setHeader: (...args) => {
+          headers.push(args);
+          const single = () => readHousehold();
+          return { single, abortSignal: () => ({ single }) };
+        },
+      }) }) };
+    },
   };
   const modules = {
     react: {
@@ -207,24 +252,423 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
     'react-native': { Platform: { OS: platform } },
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: { plaidIosLink } } } },
     '@tanstack/react-query': {
-      useQueryClient: () => ({}),
-      useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
+      useQueryClient: queryCache,
+      useQuery: ({ queryKey }) => ({ data: queryKey?.[0] === 'plaid-connection-feedback'
+        ? queryCache().getQueryData(queryKey)
+        : { id: session?.user.id, household_id: profileHousehold } }),
+      useIsMutating: () => 0,
+      useMutation: ({ mutationFn, onSuccess }) => ({
+        mutate: (current) => { void mutationFn(current).then(onSuccess); },
+      }),
     },
-    '@mintea/core': { profileQuery: () => ({}), createLinkToken, fetchPlaidExchangeStatus: async () => 'none' },
-    './auth': { useAuth: () => ({ client, session, sessionScope, mfaStatus, isCurrentSession: () => current }) },
+    '@mintea/core': { EdgeFunctionResponseError, EdgeFunctionTransportError, profileQuery: () => ({}),
+      createLinkToken, exchangePublicToken, fetchPlaidItems, isPlaidSetupPending,
+      fetchPlaidExchangeStatus: async () => 'none', queryKeys: { plaidItems: ['plaid-items'] },
+      syncPlaidItem: async (_, itemId, options) => { syncs.push({ itemId, options }); return {}; },
+      plaidConnectionRefreshFeedback: () => ({ balancesUnresolved: false, notice: null }),
+    },
+    './auth': { useAuth: () => {
+      const expected = sessionScope;
+      return { client, session, sessionScope, mfaStatus, isCurrentSession: () => current && sessionScope === expected };
+    } },
     './authSession': { localSessionId: (candidate) => candidate.session_id },
     './requestDeadline': deadlines,
     './siteUrl.js': siteUrl,
   };
   const exports = {};
   new Function('require', 'exports', connectCode)((id) => modules[id], exports);
+  const read = () => exports.usePlaidConnect(monitor && { monitor, ...monitor.getSnapshot() });
   return {
-    hook: exports.usePlaidConnect(), updates, headers,
-    replaceSession(next) { session = next; },
+    hook: read(), read, review: exports.usePlaidExchangeReview, updates, headers, authListeners,
+    syncs, queryCache, feedback: exports.usePlaidConnectionFeedback,
+    replaceSession(next) {
+      if (rotateSessionScope && (session?.user.id !== next?.user.id || session?.session_id !== next?.session_id)) {
+        sessionScope = {};
+      }
+      session = next;
+      for (const listener of authListeners) listener(next ? 'SIGNED_IN' : 'SIGNED_OUT', next);
+    },
+    showHousehold(next) { profileHousehold = next; },
     retire() { current = false; },
     holdHousehold(promise) { readHousehold = () => promise; },
   };
 }
+
+async function nativeOAuthFixture(platform, onExchange, linkLifetime = 300_000, linkToken = 'link-production-fixture') {
+  const original = JSON.stringify(['household', [], []]);
+  let read = () => Promise.resolve(original);
+  const monitor = createAccountAccessMonitor({ initialCache: {}, read: () => read(), replaceCache: () => ({}) });
+  await monitor.activate();
+  const sends = [];
+  const starts = [];
+  const view = connectFixture({
+    platform, monitor, rotateSessionScope: true,
+    createLinkToken: async (_, options) => {
+      starts.push(options);
+      return {
+        linkToken,
+        expiration: new Date(Date.now() + linkLifetime).toISOString(),
+        ...(platform === 'ios' ? { iosRedirectUri: options.iosRedirectUri } : {}),
+      };
+    },
+    exchangePublicToken: async (_, request) => {
+      sends.push(request);
+      return onExchange(sends.length);
+    },
+  });
+  assert.equal(await view.hook.begin(), linkToken);
+  return {
+    ...view, monitor, sends, starts,
+    foreground() {
+      monitor.pause();
+      const access = Promise.withResolvers();
+      read = () => access.promise;
+      const checked = monitor.activate();
+      return async (fingerprint = original) => {
+        read = () => Promise.resolve(original);
+        if (fingerprint instanceof Error) access.reject(fingerprint);
+        else access.resolve(fingerprint);
+        await checked;
+      };
+    },
+  };
+}
+
+const confirmationPending = () => new EdgeFunctionResponseError('private 409 response', 409, 'PLAID_LINK_CONFIRMATION_PENDING');
+
+test('native OAuth success keeps the exact retry when original access clears during or after authorization', async () => {
+  for (const platform of ['ios', 'android']) {
+    const view = await nativeOAuthFixture(platform, async count => {
+      if (count === 1) throw confirmationPending();
+      return { itemId: 'fixture-item' };
+    });
+    const ready = view.foreground();
+    const authorization = Promise.withResolvers();
+    const options = { phoneNumber: '+15555550123' };
+    const completed = view.hook.complete('fictional-native-public-token', options, () => authorization.promise);
+    if (platform === 'ios') await ready();
+    authorization.resolve('first-bearer');
+    await flush();
+    if (platform === 'android') {
+      assert.deepEqual(view.sends, []);
+      assert.equal(view.authListeners.size, 1);
+      await ready();
+    }
+    assert.equal(await completed, null);
+    const { review, store } = view.review();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    assert.equal(view.authListeners.size, 0);
+    assert.equal((await view.read().retryConfirmation(review, () => true)).itemId, 'fixture-item');
+    const exact = { publicToken: 'fictional-native-public-token', ...options };
+    assert.deepEqual(view.sends, [{ initialSync: 'background', ...exact }, { action: 'continue-link', ...exact }]);
+    assert.equal(store.read(), null);
+    assert.doesNotMatch(JSON.stringify(view.updates), /fictional-native-public-token|private 409 response/);
+  }
+});
+
+test('native OAuth drops the original result if the foreground scope changes or the login is replaced', async () => {
+  for (const changed of ['household', 'reader', 'same-reader login', 'sign-out']) {
+    const view = await nativeOAuthFixture('ios', () => assert.fail('must not exchange a stale token'));
+    const original = view.review().store;
+    const ready = view.foreground();
+    const completed = view.hook.complete('retired-public-token', {}, () => view.hook.readActiveToken(true));
+    await flush();
+    assert.equal(view.authListeners.size, 1);
+    if (changed === 'household') {
+      await ready(JSON.stringify(['another-household', [], []]));
+      view.showHousehold('another-household');
+    } else {
+      view.replaceSession(changed === 'sign-out' ? null : { user: { id: changed === 'reader' ? 'another-reader' : 'reader' },
+        access_token: 'replacement', session_id: 'replacement-login' });
+      assert.equal(await completed, null, 'auth changes retire the candidate while the monitor is still checking');
+      await ready();
+    }
+    assert.equal(await completed, null);
+    assert.deepEqual(view.sends, []);
+    assert.equal(view.authListeners.size, 0);
+    assert.equal(original.read(), null);
+    assert.equal(view.review().review, null);
+  }
+});
+
+test('an issued native Production Link needs review after verification fails, even after access recovers', async () => {
+  for (const cause of [new Error('fixture access verification failed'), JSON.stringify(['household', [['reader', 'owner']], []])]) {
+    const view = await nativeOAuthFixture('ios', () => assert.fail('must discard the unverified public token'));
+    const checked = view.foreground();
+    const completing = view.hook.complete('discarded-native-token', {}, () => view.hook.readActiveToken(true));
+    await flush();
+    await checked(cause);
+    assert.equal(await completing, null);
+    await view.monitor.verify();
+    const { review, store } = view.review();
+    assert.deepEqual(review, { phase: 'link-issuance-review' });
+    assert.equal(view.read().canLinkNewBank(), false);
+    assert.equal(await view.hook.begin(), null);
+    assert.equal(await view.read().retryConfirmation(review, () => true), null);
+    assert.equal(store.observe(review, 'none'), review);
+    assert.equal(await view.read().begin(), null);
+    assert.equal(view.starts.length, 1);
+    assert.deepEqual(view.sends, []);
+    assert.doesNotMatch(JSON.stringify(view.updates), /discarded-native-token/);
+    store.acknowledge(review, 'none');
+    assert.equal(view.read().canLinkNewBank(), true);
+    assert.equal(await view.read().begin(), 'link-production-fixture');
+    assert.equal(view.starts.length, 2);
+  }
+});
+
+test('a failed Sandbox completion leaves setup available', async () => {
+  const view = await nativeOAuthFixture('android', () => assert.fail('must not exchange without authorization'),
+    300_000, 'link-sandbox-fixture');
+  assert.equal(await view.hook.complete('sandbox-public-token', {}, () => { throw new Error('fixture lost access'); }), null);
+  assert.equal(view.review().review, null);
+  assert.equal(view.read().canLinkNewBank(), true);
+  assert.equal(await view.read().begin(), 'link-sandbox-fixture');
+  assert.equal(view.starts.length, 2);
+});
+
+test('a native confirmation reply waits for the original scope to clear a subsequent foreground check', async () => {
+  const response = Promise.withResolvers();
+  const view = await nativeOAuthFixture('ios', count => count === 1 ? response.promise : { itemId: 'fixture-item' });
+  const completed = view.hook.complete('retryable-native-token', {}, () => view.hook.readActiveToken(true));
+  await flush();
+  assert.deepEqual(view.sends, [{ initialSync: 'background', publicToken: 'retryable-native-token' }]);
+  const ready = view.foreground();
+  response.reject(confirmationPending());
+  await flush();
+  assert.equal(view.review().review.phase, 'exchanging');
+  await ready();
+  assert.equal(await completed, null);
+  const { review } = view.review();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  assert.equal((await view.read().retryConfirmation(review, () => true)).itemId, 'fixture-item');
+  assert.deepEqual(view.sends[1], { action: 'continue-link', publicToken: 'retryable-native-token' });
+});
+
+test('native OAuth access verification spends the original two-minute window', async (t) => {
+  const initial = Date.now();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: initial });
+  const view = await nativeOAuthFixture('ios', async () => { throw confirmationPending(); }, 2_000);
+  view.monitor.pause();
+  const completed = view.hook.complete('expiring-public-token', {}, () => view.hook.readActiveToken(true));
+  await flush();
+  assert.deepEqual(view.sends, []);
+  t.mock.timers.tick(119_999);
+  await view.monitor.activate();
+  assert.equal(await completed, null);
+  const { review, store } = view.review();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  t.mock.timers.tick(1);
+  assert.equal(await view.read().retryConfirmation(review, () => true), null);
+  assert.equal(store.read().phase, 'unconfirmed');
+  assert.equal(view.sends.length, 1);
+
+  const stalled = await nativeOAuthFixture('android', () => assert.fail('must not exchange an expired token'));
+  stalled.monitor.pause();
+  const expired = stalled.hook.complete('expired-without-access', {}, () => stalled.hook.readActiveToken(true));
+  await flush();
+  t.mock.timers.tick(120_000);
+  assert.equal(await expired, null);
+  await stalled.monitor.activate();
+  assert.deepEqual(stalled.review().review, { phase: 'link-issuance-review' });
+  assert.equal(stalled.read().canLinkNewBank(), false);
+  assert.equal(await stalled.hook.begin(), null);
+  assert.equal(stalled.starts.length, 1);
+  assert.deepEqual(stalled.sends, []);
+  assert.equal(stalled.authListeners.size, 0);
+});
+
+const newItem = { id: 'saved-item', owner_user_id: 'reader', household_id: 'household',
+  status: 'good', error_code: null, last_synced_at: null };
+
+function importExchange(initialSync) {
+  return { itemId: newItem.id, institutionName: null, accountsLinked: 0, setupPending: true, initialSync };
+}
+
+test('scheduled Link saves immediately and refreshes the current cache as saved accounts and activity arrive', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let fingerprint = JSON.stringify(['household', [], []]);
+  const originalCache = feedbackCache();
+  const monitor = createAccountAccessMonitor({
+    initialCache: originalCache, read: async () => fingerprint, replaceCache: feedbackCache,
+  });
+  await monitor.activate();
+  const firstRead = Promise.withResolvers();
+  let item = newItem;
+  let reads = 0;
+  let accountReads = 0;
+  const exchange = importExchange('scheduled');
+  const view = connectFixture({
+    monitor,
+    exchangePublicToken: async (_, request) => {
+      assert.deepEqual(request, { publicToken: 'new-token', initialSync: 'background' });
+      return exchange;
+    },
+    fetchPlaidItems: async () => ++reads === 1 ? firstRead.promise : [item],
+    readAccounts: async (filters) => {
+      accountReads++;
+      assert.deepEqual(filters, { plaid_item_id: newItem.id, owner_user_id: 'reader', household_id: 'household', deleted_at: null });
+      return { data: [{ id: 'imported-account' }] };
+    },
+  });
+  assert.equal(await view.hook.complete('new-token'), exchange);
+  assert.equal(view.updates.at(-1), 'done');
+  assert.equal(reads, 0, 'saved confirmation does not wait for a data read');
+  assert.match(view.feedback().feedback.notice.message, /still importing/);
+  assert.deepEqual(view.syncs, []);
+
+  t.mock.timers.tick(1_000);
+  await flush();
+  firstRead.resolve([{ ...newItem, status: 'error', error_code: 'INITIAL_SETUP_PENDING' }]);
+  await flush();
+  assert.equal(accountReads, 0);
+  assert.equal(view.queryCache(), originalCache);
+  assert.deepEqual(originalCache.invalidations, [{ queryKey: ['plaid-items'] }]);
+
+  fingerprint = JSON.stringify(['household', [], [['imported-account']]]);
+  t.mock.timers.tick(2_000);
+  await flush();
+  const currentCache = view.queryCache();
+  assert.notEqual(currentCache, originalCache);
+  assert.equal(accountReads, 1);
+  assert.equal(currentCache.invalidations.length, 1);
+  assert.match(view.feedback().feedback.notice.message, /still importing/);
+
+  item = { ...newItem, last_synced_at: '2026-12-27T17:30:00Z' };
+  t.mock.timers.tick(4_000);
+  await flush();
+  assert.equal(view.feedback().feedback, null);
+  assert.equal(currentCache.invalidations.length, 2);
+  assert.deepEqual(view.syncs, []);
+  assert.equal(view.authListeners.size, 0);
+});
+
+test('an incomplete replay offers manual sync and ignores saved rows owned by another person', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const result = importExchange('needs-refresh');
+  const view = connectFixture({
+    exchangePublicToken: async () => result,
+    fetchPlaidItems: async () => [{ ...newItem, owner_user_id: 'another-reader', last_synced_at: '2026-12-27T17:30:00Z' }],
+    readAccounts: async () => assert.fail('the saved Item must match the original owner and household'),
+  });
+  assert.equal(await view.hook.complete('replayed-token'), result);
+  assert.equal(view.feedback().feedback.notice.action, 'refresh');
+  t.mock.timers.tick(1);
+  await flush();
+  assert.deepEqual(view.syncs, []);
+  assert.equal(view.feedback().feedback.notice.action, 'refresh');
+  view.feedback().retry();
+  await flush();
+  assert.deepEqual(view.syncs, [{ itemId: newItem.id, options: { transactionsOnly: false } }]);
+  assert.equal(view.feedback().feedback, null);
+});
+
+test('a pending import eventually offers explicit sync when account setup remains incomplete', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = connectFixture({
+    exchangePublicToken: async () => importExchange('scheduled'),
+    fetchPlaidItems: async () => [{ ...newItem, status: 'error', error_code: 'INSTITUTION_DOWN', last_synced_at: '2026-12-27T17:30:00Z' }],
+  });
+  assert.ok(await view.hook.complete('new-token'));
+  for (const delay of [1_000, 2_000, 4_000, 8_000, 12_000, 15_000]) {
+    t.mock.timers.tick(delay);
+    await flush();
+  }
+  assert.equal(view.feedback().feedback.notice.action, 'refresh');
+  assert.deepEqual(view.syncs, []);
+  assert.equal(view.authListeners.size, 0);
+});
+
+test('logout, a household change, and dismissal abort saved-data reads and drop late results', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const reason of ['logout', 'household', 'dismissed']) {
+    let fingerprint = JSON.stringify(['household', [], []]);
+    const originalCache = feedbackCache();
+    const monitor = createAccountAccessMonitor({
+      initialCache: originalCache, read: async () => fingerprint, replaceCache: feedbackCache,
+    });
+    await monitor.activate();
+    const read = Promise.withResolvers();
+    let signal;
+    const view = connectFixture({
+      monitor, rotateSessionScope: true,
+      exchangePublicToken: async () => importExchange('scheduled'),
+      fetchPlaidItems: (_, activeSignal) => { signal = activeSignal; return read.promise; },
+      readAccounts: async () => assert.fail('stale Items must not trigger account reads'),
+    });
+    assert.ok(await view.hook.complete('new-token'));
+    t.mock.timers.tick(1_000);
+    await flush();
+    assert.equal(signal.aborted, false);
+    if (reason === 'logout') view.replaceSession(null);
+    else if (reason === 'household') {
+      fingerprint = JSON.stringify(['different-household', [], []]);
+      view.showHousehold('different-household');
+      await monitor.verify();
+    } else view.feedback().dismiss();
+    assert.equal(signal.aborted, true);
+    read.resolve([{ ...newItem, last_synced_at: '2026-12-27T17:30:00Z' }]);
+    await flush();
+    assert.equal(view.feedback().feedback, null);
+    assert.deepEqual(originalCache.invalidations, []);
+    assert.deepEqual(view.queryCache().invalidations, []);
+    assert.deepEqual(view.syncs, []);
+    assert.equal(view.authListeners.size, 0);
+  }
+});
+
+test('a saved exchange reply cannot acknowledge a canceled attempt or a replaced login', async () => {
+  for (const reason of ['canceled', 'new login']) {
+    const reply = Promise.withResolvers();
+    const view = connectFixture({
+      rotateSessionScope: true,
+      exchangePublicToken: () => reply.promise,
+      fetchPlaidItems: async () => assert.fail('stale acknowledgments must not start observing'),
+    });
+    const completing = view.hook.complete('original-token');
+    await flush();
+    if (reason === 'canceled') view.hook.reset();
+    else view.replaceSession({ user: { id: 'reader' }, session_id: 'new-login', access_token: 'new-bearer' });
+    reply.resolve(importExchange('scheduled'));
+    assert.equal(await completing, null);
+    assert.equal(view.feedback().feedback, null);
+    assert.deepEqual(view.syncs, []);
+    assert.equal(view.authListeners.size, 0);
+  }
+});
+
+test('older workers still finish with foreground transaction sync, and reconnect never exchanges a token', async () => {
+  const result = { itemId: newItem.id, institutionName: 'Fixture Bank', accountsLinked: 1 };
+  const view = connectFixture({ exchangePublicToken: async () => result });
+  assert.equal(await view.hook.complete('legacy-token'), result);
+  assert.deepEqual(view.syncs, [{ itemId: newItem.id, options: { transactionsOnly: true } }]);
+  assert.equal(view.updates.at(-1), 'done');
+
+  const reconnect = connectFixture({ exchangePublicToken: async () => assert.fail('update mode uses the saved Item') });
+  assert.equal((await reconnect.hook.complete(null, { itemId: newItem.id })).itemId, newItem.id);
+  assert.deepEqual(reconnect.syncs, [{ itemId: newItem.id, options: { transactionsOnly: true, afterReconnect: true } }]);
+});
+
+test('the enrollment pause blocks new Link tokens on web, iOS and Android while reconnect still works', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const requests = [];
+    const view = connectFixture({ platform, createLinkToken: async (_, options) => {
+      requests.push(options);
+      if (!options.itemId) throw new EdgeFunctionResponseError('provider details', 503, 'PLAID_PRODUCTION_ENROLLMENT_PAUSED');
+      return { linkToken: 'fixture-reconnect',
+        ...(Object.hasOwn(options, 'iosRedirectUri') ? { iosRedirectUri: options.iosRedirectUri } : {}) };
+    } });
+    assert.equal(await view.hook.begin(), null);
+    assert.equal(view.read().error, 'New live bank connections are paused.');
+    assert.equal(view.review().review, null);
+    assert.equal(view.review().enrollmentPaused, true);
+    assert.equal(view.read().canLinkNewBank(), false);
+    assert.equal(await view.hook.begin({ phoneNumber: '+15550100001' }), null);
+    assert.equal(await view.hook.begin({ itemId: 'saved-bank' }), 'fixture-reconnect');
+    assert.deepEqual(requests.map(({ itemId }) => itemId), [undefined, 'saved-bank']);
+    assert.doesNotMatch(JSON.stringify(view.updates), /provider details/);
+  }
+});
 
 test('a late link token cannot restore canceled setup or replace the new request', async () => {
   const pending = [Promise.withResolvers(), Promise.withResolvers()];

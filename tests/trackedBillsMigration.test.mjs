@@ -32,7 +32,7 @@ async function asUser(db, id) {
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
   await db.exec('set role authenticated');
 }
-async function fixture(callback) {
+async function fixture(callback, beforeFinalChargeMigration) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -49,16 +49,7 @@ async function fixture(callback) {
         as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       grant usage on schema auth to authenticated;
     `);
-    for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
-      let sql = await readFile(new URL(file, directory), 'utf8');
-      if (file === '20260727000100_initial_schema.sql') {
-        sql = sql.replace(/create extension if not exists pgcrypto;\s*/g, '')
-          .replace(/create extension if not exists pg_trgm;\s*/g, '')
-          .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
-      }
-      await db.exec(sql);
-    }
-    await db.exec(`
+    const seed = () => db.exec(`
       alter table auth.users disable trigger on_auth_user_created;
       insert into auth.users (id, email) values
         ('${a}', 'bill-a@example.test'), ('${b}', 'bill-b@example.test'), ('${outside}', 'bill-c@example.test');
@@ -73,6 +64,21 @@ async function fixture(callback) {
         ('${posted}', '${household}', '${shared}', '2026-11-26', -1500, 'Sample payee'),
         ('${privatePayment}', '${household}', '${privateAccount}', '2026-11-26', -1500, 'Private sample');
     `);
+
+    for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
+      if (beforeFinalChargeMigration && file === '20261226083000_read_final_bill_charge.sql') {
+        await seed();
+        await beforeFinalChargeMigration(db);
+      }
+      let sql = await readFile(new URL(file, directory), 'utf8');
+      if (file === '20260727000100_initial_schema.sql') {
+        sql = sql.replace(/create extension if not exists pgcrypto;\s*/g, '')
+          .replace(/create extension if not exists pg_trgm;\s*/g, '')
+          .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
+      }
+      await db.exec(sql);
+    }
+    if (!beforeFinalChargeMigration) await seed();
 
     await callback(db);
   } finally {
@@ -116,6 +122,298 @@ const matchCandidates = async (db, bill, nominal, limit = 25) => (await db.query
 const saveMatch = async (db, proof, remove, request) => (await db.query(`select ${matchProjection} from save_reviewed_bill_payment_match($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
   [household, proof.bill_id, proof.nominal_date, proof.plan_revision, proof.occurrence_revision, proof.payment_id,
     proof.payment_revision, proof.review_token, remove, request])).rows[0];
+
+test('a self-service subscription rate is private, confirms a specific posted debit and can be removed after losing account access', () => fixture(async (db) => {
+  const { today } = await reviewedFixture(db);
+  const first = uuid(970);
+  const second = uuid(971);
+  const review = uuid(972);
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description)
+    values ($1,$3,$4,$5,-1000,'Private sample'),($2,$3,$4,$5,-1200,'Private sample')`,
+  [first, second, household, privateAccount, today]);
+  await asUser(db, a);
+  const bill = await matchingPlan(db, today, 'Private sample', privateAccount, 'monthly', 'subscription');
+  const sharedBill = await matchingPlan(db, today, 'Shared sample', shared, 'monthly', 'subscription');
+  const create = (plan, currency = 'USD', requestId = review) => db.query('select create_subscription_rate_review($1,$2,$3,$4,$5,$6,$7,$8)',
+    [household, plan.id, plan.updated_at, currency, requestId, 1000, today, true]);
+  const read = async () => (await db.query('select * from read_subscription_rate_reviews($1)', [household])).rows;
+  const list = async (revision = 1) => (await db.query('select * from list_subscription_rate_review_payments($1,$2,$3)', [household, review, revision])).rows;
+  const confirm = (revision, candidate) => db.query('select confirm_subscription_rate_review_payment($1,$2,$3,$4,$5)',
+    [household, review, revision, candidate.payment_id, candidate.payment_revision]);
+  const remove = (revision) => db.query('select remove_subscription_rate_review($1,$2,$3)', [household, review, revision]);
+  await assert.rejects(create(sharedBill), { code: '40001' });
+  await assert.rejects(create(bill, 'CAD'), { code: '40001' });
+  await create(bill);
+  await assert.rejects(create(bill), { code: '40001' });
+  assert.equal((await read())[0].payment_id, null);
+  assert.equal((await read())[0].baseline_cents, 1500);
+  const candidates = await list();
+  assert.deepEqual(candidates.map(({ payment_id }) => payment_id), [first, second]);
+  await asUser(db, b);
+  assert.deepEqual(await read(), []);
+  assert.deepEqual(await list(), []);
+  await assert.rejects(confirm(1, candidates[0]), { code: '40001' });
+  await assert.rejects(remove(1), { code: '40001' });
+  await asUser(db, a);
+  await assert.rejects(confirm(1, { ...candidates[0], payment_revision: '2026-01-01T00:00:00Z' }), { code: '40001' });
+  const duplicate = uuid(973);
+  await db.exec('reset role');
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description)
+    values ($1,$2,$3,$4,-1000,'Private sample')`, [duplicate, household, privateAccount, today]);
+  await asUser(db, a);
+  await assert.rejects(confirm(1, candidates[0]), /More than one eligible charge/);
+  await db.exec('reset role');
+  await db.query('delete from transactions where id = $1', [duplicate]);
+  await asUser(db, a);
+  await confirm(1, candidates[0]);
+  await assert.rejects(confirm(1, candidates[1]), { code: '40001' });
+  const [confirmed] = await read();
+  assert.equal(confirmed.payment_id, first);
+  assert.equal(confirmed.payment_cents, 1000);
+  assert.deepEqual(confirmed.payment_revision, candidates[0].payment_revision);
+  assert.equal(confirmed.payment_date.toISOString().slice(0, 10), today);
+  assert.equal((await db.query('select amount_cents, updated_at::text from recurring_bill_plans where id = $1', [bill.id])).rows[0].updated_at,
+    bill.updated_at);
+  await db.exec('reset role');
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description)
+    values ($1,$2,$3,$4,-1000,'Private sample')`, [duplicate, household, privateAccount, today]);
+  await asUser(db, a);
+  const [ambiguous] = await read();
+  assert.equal(ambiguous.current, true);
+  assert.equal(ambiguous.evidence_needs_review, true);
+  assert.equal(ambiguous.payment_id, null);
+  assert.equal(ambiguous.payment_date, null);
+  assert.equal(ambiguous.payment_cents, null);
+  assert.equal(ambiguous.payment_revision, null);
+  await asUser(db, b);
+  assert.deepEqual(await read(), []);
+  assert.deepEqual(await list(2), []);
+  await db.exec('reset role');
+  await db.query('update transactions set is_hidden = true where id = $1', [duplicate]);
+  await asUser(db, a);
+  assert.deepEqual((await read())[0], confirmed);
+  await db.exec('reset role');
+  await db.query('update transactions set amount_cents = -1100 where id = $1', [first]);
+  await db.query("insert into auth.mfa_factors (user_id,status) values ($1,'verified')", [a]);
+  await asUser(db, a);
+  assert.deepEqual(await read(), []);
+  await assert.rejects(remove(3), { code: '42501' });
+  await db.exec('reset role');
+  await db.query('delete from auth.mfa_factors where user_id = $1', [a]);
+  await asUser(db, a);
+  assert.equal((await read())[0].evidence_needs_review, true);
+  assert.equal((await read())[0].payment_id, null);
+  await assert.rejects(confirm(2, candidates[0]), { code: '40001' });
+  const updated = (await list(3)).find(({ payment_id }) => payment_id === first);
+  assert.equal(updated.payment_cents, 1100);
+  await confirm(3, updated);
+  await db.exec('reset role');
+  await db.query('update accounts set visibility = $1 where id = $2', ['family', privateAccount]);
+  await asUser(db, a);
+  assert.equal((await read())[0].current, false);
+  assert.equal((await read())[0].payment_id, null);
+  assert.deepEqual(await list(5), []);
+  await assert.rejects(remove(4), { code: '40001' });
+  await remove(5);
+  assert.deepEqual(await read(), []);
+  await db.exec('reset role');
+  await db.query('update accounts set visibility = $1 where id = $2', ['private', privateAccount]);
+  await asUser(db, a);
+  await assert.rejects(create(bill), { code: '23505' });
+  const lost = uuid(974);
+  await db.query('select finish_subscription_rate_review_create($1,$2)', [household, lost]);
+  await db.query('select finish_subscription_rate_review_create($1,$2)', [household, lost]);
+  await assert.rejects(create(bill, 'USD', lost), { code: '23505' });
+  assert.deepEqual(await read(), []);
+}));
+
+test('self-service rates exclude unpaired bank transfers and can verify a purchase after reclassification', () => fixture(async (db) => {
+  const { today } = await reviewedFixture(db);
+  const review = uuid(1050);
+  const transferTypes = [
+    { primary: 'TRANSFER_IN' },
+    { primary: 'TRANSFER_OUT' },
+    { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ];
+  const post = async (id, classification) => (await db.query(`insert into transactions
+    (id,household_id,account_id,date,amount_cents,description,plaid_transaction_id,plaid_category)
+    values ($1,$2,$3,$4,-1000,'Private sample',$1::uuid::text,$5)
+    returning id as payment_id, updated_at::text as payment_revision`,
+  [id, household, privateAccount, today, classification])).rows[0];
+  const transfers = [];
+  for (const [index, classification] of transferTypes.entries()) transfers.push(await post(uuid(1051 + index), classification));
+  const purchase = await post(uuid(1054), null);
+  await asUser(db, a);
+  const bill = await matchingPlan(db, today, 'Private sample', privateAccount, 'monthly', 'subscription');
+  await db.query('select create_subscription_rate_review($1,$2,$3,\'USD\',$4,1000,$5,true)',
+    [household, bill.id, bill.updated_at, review, today]);
+  const list = async (revision) => (await db.query(`select payment_id, payment_revision::text
+    from list_subscription_rate_review_payments($1,$2,$3)`, [household, review, revision])).rows;
+  const read = async () => (await db.query('select * from read_subscription_rate_reviews($1)', [household])).rows[0];
+  const confirm = (revision, candidate) => db.query('select confirm_subscription_rate_review_payment($1,$2,$3,$4,$5)',
+    [household, review, revision, candidate.payment_id, candidate.payment_revision]);
+  assert.deepEqual(await list(1), [purchase]);
+  for (const transfer of transfers) await assert.rejects(confirm(1, transfer), { code: '40001' });
+  await confirm(1, purchase);
+  assert.equal((await read()).payment_id, purchase.payment_id);
+
+  await db.exec('reset role');
+  await db.query('update transactions set plaid_category = $1 where id = $2', [transferTypes[1], purchase.payment_id]);
+  const replacement = await post(uuid(1055), { primary: 'ENTERTAINMENT' });
+  await asUser(db, a);
+  const stale = await read();
+  assert.equal(stale.evidence_needs_review, true);
+  assert.equal(stale.payment_id, null);
+  assert.deepEqual(await list(stale.revision), [replacement]);
+  await confirm(stale.revision, replacement);
+  const recovered = await read();
+  assert.equal(recovered.evidence_needs_review, false);
+  assert.equal(recovered.payment_id, replacement.payment_id);
+}));
+
+test('a provider transfer cannot establish the payee for a rate review or an exact renewal', () => fixture(async db => {
+  const { today } = await reviewedFixture(db);
+  await db.query('update transactions set date = $2::date - 30 where id = $1', [privatePayment, today]);
+  const renewal = uuid(1080);
+  const newRate = uuid(1081);
+  const review = uuid(1082);
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description) values
+    ($1,$3,$4,$5,-1500,'Private sample'),($2,$3,$4,$5,-1000,'Private sample')`,
+  [renewal, newRate, household, privateAccount, today]);
+  await asUser(db, a);
+  const { rows: [subscription] } = await db.query(`insert into recurring_bill_plans
+    (user_id,household_id,account_id,name,amount_cents,currency,cadence,anchor_date,classification,source_payment_id,evidence_ids)
+    values ($1,$2,$3,'Renamed subscription',1500,'USD','monthly',$4,'subscription',$5,array[$5]::uuid[]) returning id,updated_at::text`,
+  [a, household, privateAccount, today, privatePayment]);
+  await db.query("select create_subscription_rate_review($1,$2,$3,'USD',$4,1000,$5,true)",
+    [household, subscription.id, subscription.updated_at, review, today]);
+  const rateIds = async () => (await db.query('select payment_id from list_subscription_rate_review_payments($1,$2,1)',
+    [household, review])).rows.map(({ payment_id }) => payment_id);
+  const renewalIds = async () => (await matchCandidates(db, subscription.id, today)).map(({ payment_id }) => payment_id);
+  assert.deepEqual(await renewalIds(), [renewal]);
+  assert.ok((await rateIds()).includes(newRate));
+
+  await db.exec('reset role');
+  await db.query('update transactions set plaid_category = $1 where id = $2', [{ primary: 'TRANSFER_OUT' }, privatePayment]);
+  await asUser(db, a);
+  const ordinary = await matchingPlan(db, today, 'Private sample', privateAccount, 'monthly', 'bill');
+  assert.deepEqual({ rates: await rateIds(), renewals: await renewalIds(),
+    ordinary: (await matchCandidates(db, ordinary.id, today)).map(({ payment_id }) => payment_id) },
+  { rates: [], renewals: [], ordinary: [renewal] });
+}));
+
+test('self-service rate evidence survives due-date marks and releases its debit after a material schedule change', () => fixture(async (db) => {
+  const { today, next_due: movedDate } = await reviewedFixture(db);
+  const debit = uuid(975);
+  const firstReview = uuid(976);
+  const secondReview = uuid(977);
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description)
+    values ($1,$2,$3,$4,-1000,'Private sample')`, [debit, household, privateAccount, today]);
+  await asUser(db, a);
+  const firstPlan = await matchingPlan(db, today, 'Private sample', privateAccount, 'monthly', 'subscription');
+  const secondPlan = await matchingPlan(db, today, 'Private sample', privateAccount, 'quarterly', 'subscription');
+  const create = (plan, review) => db.query('select create_subscription_rate_review($1,$2,$3,\'USD\',$4,1000,$5,true)',
+    [household, plan.id, plan.updated_at, review, today]);
+  const read = async (review) => (await db.query('select *,plan_revision::text as current_revision from read_subscription_rate_reviews($1) where id = $2',
+    [household, review])).rows[0];
+  const list = async (review, revision) => (await db.query('select * from list_subscription_rate_review_payments($1,$2,$3)',
+    [household, review, revision])).rows;
+  const confirm = (review, revision, candidate) => db.query('select confirm_subscription_rate_review_payment($1,$2,$3,$4,$5)',
+    [household, review, revision, candidate.payment_id, candidate.payment_revision]);
+  await create(firstPlan, firstReview);
+  await create(secondPlan, secondReview);
+  const [payment] = await list(firstReview, 1);
+  await confirm(firstReview, 1, payment);
+  assert.deepEqual(await list(secondReview, 1), []);
+
+  let planRevision = firstPlan.updated_at;
+  let occurrenceRevision = null;
+  for (const [status, moved] of [['paid', null], ['skipped', null], ['expected', movedDate]]) {
+    const result = await db.query('select save_reviewed_bill_occurrence($1,$2,$3,$4,$5,$6,\'{}\') as saved',
+      [firstPlan.id, planRevision, today, occurrenceRevision, status, moved]);
+    assert.equal(result.rows[0].saved, true);
+    const { rows: [current] } = await db.query(`select bill.updated_at::text as plan_revision,
+      occurrence.updated_at::text as occurrence_revision from recurring_bill_plans bill
+      join recurring_bill_occurrences occurrence on occurrence.bill_id = bill.id and occurrence.nominal_date = $2
+      where bill.id = $1`, [firstPlan.id, today]);
+    assert.notEqual(current.plan_revision, planRevision);
+    planRevision = current.plan_revision;
+    occurrenceRevision = current.occurrence_revision;
+    const saved = await read(firstReview);
+    assert.equal(saved.current, true);
+    assert.equal(saved.current_revision, planRevision);
+    assert.equal(saved.revision, 2);
+    assert.equal(saved.payment_id, debit);
+  }
+
+  await db.query('update recurring_bill_plans set amount_cents = 1600 where id = $1', [firstPlan.id]);
+  await db.query('update recurring_bill_plans set amount_cents = 1500 where id = $1', [firstPlan.id]);
+  const stale = await read(firstReview);
+  assert.equal(stale.current, false);
+  assert.equal(stale.evidence_needs_review, true);
+  assert.equal(stale.payment_id, null);
+  await assert.rejects(confirm(firstReview, 2, payment), { code: '40001' });
+  await assert.rejects(confirm(firstReview, stale.revision, payment), { code: '40001' });
+  const [released] = await list(secondReview, 1);
+  assert.equal(released.payment_id, debit);
+  await confirm(secondReview, 1, released);
+  await db.exec('reset role');
+  await db.query('delete from transactions where id = $1', [debit]);
+  await asUser(db, a);
+  const afterDelete = await read(secondReview);
+  assert.equal(afterDelete.current, true);
+  assert.equal(afterDelete.payment_id, null);
+  assert.equal(afterDelete.evidence_needs_review, true);
+  await db.exec('reset role');
+  await db.query('delete from accounts where id = $1', [privateAccount]);
+  await asUser(db, a);
+  assert.equal(await read(firstReview), undefined);
+  assert.equal(await read(secondReview), undefined);
+}));
+
+test('self-service rates release a same-account claim after a payee change and leave with the original membership', () => fixture(async (db) => {
+  const { today } = await reviewedFixture(db);
+  const merchant = uuid(978);
+  const debit = uuid(979);
+  const firstReview = uuid(980);
+  const secondReview = uuid(981);
+  await db.query('insert into merchants (id,household_id,account_id,name) values ($1,$2,$3,\'Old Payee\')', [merchant, household, privateAccount]);
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description,merchant_id)
+    values ($1,$2,$3,$4,-1000,'Private sample',$5)`, [debit, household, privateAccount, today, merchant]);
+  await asUser(db, a);
+  const first = await matchingPlan(db, today, 'Old Payee', privateAccount, 'monthly', 'subscription');
+  const second = await matchingPlan(db, today, 'New Payee', privateAccount, 'monthly', 'subscription');
+  const create = (plan, id) => db.query('select create_subscription_rate_review($1,$2,$3,\'USD\',$4,1000,$5,true)',
+    [household, plan.id, plan.updated_at, id, today]);
+  const read = async (id) => (await db.query('select * from read_subscription_rate_reviews($1) where id = $2', [household, id])).rows[0];
+  const list = async (id) => (await db.query('select * from list_subscription_rate_review_payments($1,$2,1)', [household, id])).rows;
+  const confirm = (id, candidate) => db.query('select confirm_subscription_rate_review_payment($1,$2,1,$3,$4)',
+    [household, id, candidate.payment_id, candidate.payment_revision]);
+  await create(first, firstReview);
+  await create(second, secondReview);
+  const [original] = await list(firstReview);
+  await confirm(firstReview, original);
+  await db.exec('reset role');
+  await db.query('update merchants set name = \'New Payee\' where id = $1', [merchant]);
+  assert.equal((await db.query('select payment_id from subscription_rate_reviews where id = $1', [firstReview])).rows[0].payment_id, debit);
+  await asUser(db, a);
+  assert.equal((await read(firstReview)).evidence_needs_review, true);
+  const [renamed] = await list(secondReview);
+  assert.equal(renamed.payment_id, debit);
+  assert.equal(renamed.payment_revision.valueOf(), original.payment_revision.valueOf());
+  await confirm(secondReview, renamed);
+  assert.equal((await read(secondReview)).payment_id, debit);
+  assert.equal((await read(firstReview)).evidence_needs_review, true);
+  await asUser(db, b);
+  assert.deepEqual(await list(secondReview), []);
+  assert.equal(await read(secondReview), undefined);
+
+  await db.exec('reset role');
+  await db.query('update household_members set role = \'owner\' where household_id = $1 and user_id = $2', [household, b]);
+  await db.query('delete from household_members where household_id = $1 and user_id = $2', [household, a]);
+  assert.deepEqual((await db.query('select id from subscription_rate_reviews where reader_id = $1', [a])).rows, []);
+  assert.equal((await db.query('select id from accounts where id = $1', [privateAccount])).rows[0].id, privateAccount);
+}));
 
 async function internalMatchProof(db, billId, nominalDate, paymentId) {
   const { rows: [candidate] } = await db.query(`select ${matchProjection} from (
@@ -995,6 +1293,174 @@ test('one cancellation has one final bill at a time and removing it retires the 
   assert.deepEqual(grants, { reader: true, anon: false, worker: false });
 }));
 
+test('a legacy final charge keeps its details on upgrade and can be corrected or deleted', () => {
+  const chargeId = uuid(2224);
+  const cutoff = '2027-01-10';
+  return fixture(async (db) => {
+    await asUser(db, a);
+    const read = async () => (await db.query(`select name, cadence, classification, cancellation_effective_date::text,
+      anchor_date::text, final_charge_on_or_after::text
+      from recurring_bill_plans where id = $1`, [chargeId])).rows[0];
+    assert.deepEqual(await read(), { name: 'Legacy charge', cadence: 'monthly', classification: 'subscription',
+      cancellation_effective_date: '2027-01-12', anchor_date: '2027-01-09', final_charge_on_or_after: cutoff });
+    await db.query("update recurring_bill_plans set name = 'Renamed legacy charge' where id = $1", [chargeId]);
+    await assert.rejects(db.query("update recurring_bill_plans set cadence = 'once', classification = 'bill' where id = $1",
+      [chargeId]), { code: '23514' });
+    await db.query("update recurring_bill_plans set cadence = 'once', classification = 'bill', anchor_date = $2 where id = $1",
+      [chargeId, cutoff]);
+    assert.deepEqual(await read(), { name: 'Renamed legacy charge', cadence: 'once', classification: 'bill',
+      cancellation_effective_date: null, anchor_date: cutoff, final_charge_on_or_after: cutoff });
+    await db.query('delete from recurring_bill_plans where id = $1', [chargeId]);
+    const { rows: [receipt] } = await db.query('select public.check_reviewed_final_bill_charge_request($1, $2) as status',
+      [household, chargeId]);
+    assert.equal(receipt.status, 'deleted');
+  }, async (db) => {
+    await reviewedFixture(db);
+    const source = await matchingPlan(db, '2026-12-26', 'Legacy subscription', privateAccount, 'monthly', 'subscription');
+    await asUser(db, a);
+    const { rows: [plan] } = await db.query('update recurring_bill_plans set cancellation_effective_date = $2 where id = $1 returning updated_at::text',
+      [source.id, cutoff]);
+    await db.query('select public.save_reviewed_final_bill_charge($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [household, chargeId, source.id, plan.updated_at, cutoff, 'Legacy charge', 1200, 'USD', cutoff, null]);
+    await db.query(`update recurring_bill_plans set cadence = 'monthly', classification = 'subscription',
+      cancellation_effective_date = '2027-01-12', anchor_date = '2027-01-09' where id = $1`, [chargeId]);
+    await db.exec('reset role');
+  });
+});
+
+test('a final charge lookup returns only the surviving bill for the current reviewed cancellation', () => fixture(async (db) => {
+  await reviewedFixture(db);
+  const paymentAccount = uuid(2220);
+  await db.query("insert into accounts (id, household_id, owner_user_id, visibility, name) values ($1,$2,$3,'family','Final charge account')",
+    [paymentAccount, household, b]);
+  const source = await matchingPlan(db, '2026-12-26', 'Fictional service', privateAccount, 'monthly', 'subscription');
+  const date = '2027-01-10';
+  const chargeId = uuid(2221);
+  await asUser(db, a);
+
+  const revise = async (cancellationDate) => (await db.query(`update recurring_bill_plans set cancellation_effective_date = $2
+    where id = $1 returning updated_at::text`, [source.id, cancellationDate])).rows[0].updated_at;
+  let revision = await revise(date);
+  const lookup = async (currentRevision = revision, cancellationDate = date, home = household) => (await db.query(`
+    select public.read_reviewed_final_bill_charge($1,$2,$3,$4) as id`, [home, source.id, currentRevision, cancellationDate])).rows[0].id;
+  const recover = async (id = chargeId, home = household) => (await db.query(
+    'select public.check_reviewed_final_bill_charge_request($1,$2) as status', [home, id])).rows[0].status;
+  assert.equal(await lookup(), null);
+  assert.equal(await recover(), 'missing');
+  await assert.rejects(recover(null), { code: '22023' });
+  await assert.rejects(recover(chargeId, null), { code: '22023' });
+  await assert.rejects(lookup('infinity'), { code: '22023' });
+
+  const write = (id) => db.query(`select public.save_reviewed_final_bill_charge($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as id`,
+    [household, id, source.id, revision, date, 'Fixture final charge', 1200, 'USD', '2027-01-12', paymentAccount]);
+  assert.equal((await write(chargeId)).rows[0].id, chargeId);
+  assert.equal(await recover(), 'saved');
+  await assert.rejects(recover(chargeId, outsiderHouse), { code: '42501' });
+  assert.equal(await lookup(), chargeId);
+  const { rows: [editedBill] } = await db.query(`update recurring_bill_plans
+    set name = 'Renamed final charge', account_id = $2, anchor_date = $3, amount_cents = 1300
+    where id = $1 returning final_charge_on_or_after::text, anchor_date::text, name, account_id, amount_cents`,
+  [chargeId, privateAccount, date]);
+  assert.deepEqual(editedBill, { final_charge_on_or_after: date, anchor_date: date, name: 'Renamed final charge',
+    account_id: privateAccount, amount_cents: 1300 });
+  await assert.rejects(db.query(`insert into recurring_bill_plans
+    (user_id, household_id, name, amount_cents, currency, cadence, anchor_date, final_charge_on_or_after)
+    values ($1, $2, 'Forged cutoff', 1500, 'USD', 'once', $3, $3)`, [a, household, date]), { code: '23514' });
+  for (const edit of ["cadence = 'monthly'", "cadence = 'monthly', classification = 'subscription'",
+    "anchor_date = '2027-01-09'", 'final_charge_on_or_after = null', "final_charge_on_or_after = '2027-01-09'"]) {
+    await assert.rejects(db.query(`update recurring_bill_plans set ${edit} where id = $1`, [chargeId]), { code: '23514' });
+  }
+  const move = (movedDate) => db.query(`insert into recurring_bill_occurrences (bill_id, nominal_date, moved_date)
+    values ($1, $2, $3) on conflict (bill_id, nominal_date) do update set moved_date = excluded.moved_date`,
+  [chargeId, date, movedDate]);
+  await assert.rejects(move('2027-01-09'), { code: '23514' });
+  await move('2027-01-11');
+  await assert.rejects(move('2027-01-09'), { code: '23514' });
+  await db.query('delete from recurring_bill_occurrences where bill_id = $1', [chargeId]);
+  await db.query('update recurring_bill_plans set account_id = $2 where id = $1', [chargeId, paymentAccount]);
+  assert.equal(await lookup(), chargeId);
+  await assert.rejects(db.query('select bill_id from public.reviewed_final_bill_charge_requests'), { code: '42501' });
+
+  await assert.rejects(lookup(source.updated_at), { code: '40001' });
+  await assert.rejects(lookup(revision, '2027-01-11'), { code: '40001' });
+  await assert.rejects(lookup(revision, date, outsiderHouse), { code: '42501' });
+  const changedRevision = await revise('2027-01-11');
+  await assert.rejects(lookup(), { code: '40001' });
+  assert.equal(await lookup(changedRevision, '2027-01-11'), null);
+  assert.equal(await recover(), 'saved', 'The saved bill remains independent of later cancellation changes.');
+  revision = await revise(date);
+  assert.equal(await lookup(), chargeId);
+
+  await asUser(db, b);
+  await assert.rejects(lookup(), { code: '40001' });
+  assert.equal(await recover(), 'missing', 'Another member cannot discover a private receipt.');
+  await asUser(db, outside);
+  await assert.rejects(lookup(), { code: '42501' });
+  await assert.rejects(recover(), { code: '42501' });
+
+  const setHidden = async (account, hidden) => {
+    await db.exec('reset role');
+    await db.query('update accounts set is_hidden = $2 where id = $1', [account, hidden]);
+    await asUser(db, a);
+  };
+  for (const account of [privateAccount, paymentAccount]) {
+    await setHidden(account, true);
+    await assert.rejects(lookup(), { code: '40001' });
+    if (account === paymentAccount) await assert.rejects(recover(), { code: '40001' });
+    else assert.equal(await recover(), 'saved');
+    await setHidden(account, false);
+    assert.equal(await lookup(), chargeId);
+  }
+  await asUser(db, b);
+  await db.query("update accounts set visibility = 'private' where id = $1", [paymentAccount]);
+  await asUser(db, a);
+  await assert.rejects(lookup(), { code: '40001' });
+  assert.deepEqual((await db.query('select id from recurring_bill_plans where id = $1', [chargeId])).rows, []);
+  await assert.rejects(recover(), { code: '40001' });
+  await asUser(db, b);
+  await db.query("update accounts set visibility = 'family' where id = $1", [paymentAccount]);
+  await asUser(db, a);
+  assert.equal(await recover(), 'saved');
+  await db.exec('reset role');
+  const { rows: [membership] } = await db.query('select membership_token from household_members where household_id = $1 and user_id = $2', [household, a]);
+  const setToken = (token) => db.query('update household_members set membership_token = $3 where household_id = $1 and user_id = $2',
+    [household, a, token]);
+  await setToken(uuid(2223));
+  await asUser(db, a);
+  await assert.rejects(lookup(), { code: '40001' });
+  await assert.rejects(recover(), { code: '40001' });
+  await db.exec('reset role');
+  await setToken(membership.membership_token);
+  await asUser(db, a);
+  assert.equal(await lookup(), chargeId);
+
+  await db.query("update recurring_bill_plans set state = 'hidden' where id = $1", [chargeId]);
+  await assert.rejects(lookup(), { code: '40001' });
+  await assert.rejects(recover(), { code: '40001' });
+  await db.query('delete from recurring_bill_plans where id = $1', [chargeId]);
+  assert.equal(await lookup(), null);
+  assert.equal(await recover(), 'deleted');
+  const replacement = uuid(2222);
+  assert.equal((await write(replacement)).rows[0].id, replacement);
+  assert.equal(await lookup(), replacement);
+  assert.equal(await recover(), 'deleted');
+  assert.equal(await recover(replacement), 'saved');
+
+  await db.exec('reset role');
+  for (const rpc of ['public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)',
+    'public.check_reviewed_final_bill_charge_request(uuid,uuid)']) {
+    const [grants] = (await db.query(`select has_function_privilege('authenticated', $1, 'execute') as reader,
+      has_function_privilege('anon', $1, 'execute') as anon, has_function_privilege('service_role', $1, 'execute') as worker`,
+    [rpc])).rows;
+    assert.deepEqual(grants, { reader: true, anon: false, worker: false });
+  }
+  await db.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [a]);
+  await asUser(db, a);
+  await assert.rejects(lookup(), { code: '42501' });
+  await assert.rejects(recover(replacement), { code: '42501' });
+  await assert.rejects(recover(), { code: '42501' });
+}));
+
 test('month anchors remain explicit across corrections and the reminders server uses the saved date rule', () => fixture(async (db) => {
   await db.query('insert into profiles (id, household_id) values ($1, $2)', [a, household]);
   await db.query("insert into notification_preferences(user_id, notification_kind, in_app_enabled) values ($1, 'bill-due', true)", [a]);
@@ -1134,6 +1600,22 @@ test('reviewed manual prices keep private nominal boundaries and reject stale or
   assert.equal(await read(), undefined);
   assert.equal(await adopt(reviewed.revision), false);
   await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ session_id: session, aal: 'aal2' })]);
+
+  for (const plaidCategory of [
+    { primary: 'TRANSFER_IN' },
+    { primary: 'TRANSFER_OUT' },
+    { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ]) {
+    await db.exec('reset role');
+    await db.query('update transactions set plaid_category = $2 where id = $1', [first, JSON.stringify(plaidCategory)]);
+    await asUser(db, a);
+    assert.equal(await adopt(reviewed.revision), false, JSON.stringify(plaidCategory));
+    assert.deepEqual(await read(), reviewed);
+  }
+  await db.exec('reset role');
+  await db.query('update transactions set plaid_category = $2 where id = $1',
+    [first, JSON.stringify({ primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CAR_PAYMENT' })]);
+  await asUser(db, a);
 
   assert.equal(await adopt(reviewed.revision), true);
   const adopted = await read();

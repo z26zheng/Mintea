@@ -53,7 +53,7 @@ test('manual recording adapters forward abort signals and validate lookup result
   new Function('require', 'exports', outputText)((specifier) => {
     assert.equal(specifier, './client');
     return { unwrap: ({ data, error }) => {
-      if (error) throw new Error(error.message);
+      if (error) throw Object.assign(new Error(error.message), { code: error.code });
       if (data == null) throw new Error('Query returned no data');
       return data;
     } };
@@ -85,10 +85,12 @@ test('manual recording adapters forward abort signals and validate lookup result
   const captureInput = { householdId: 'home', accountId: 'account', accountVisibility: 'private', currency: 'USD',
     requestId: first, kind: 'expense', amountCents: 425, date: '2026-12-24', description: 'Tea' };
   let captureSignal;
+  const captured = [];
   const recorder = { rpc(name, parameters) {
     assert.equal(name, 'capture_manual_transaction');
     assert.equal(parameters.p_request_id, first);
     assert.equal(parameters.p_amount_cents, 425);
+    captured.push(parameters);
     return {
       abortSignal(received) { captureSignal = received; return this; },
       single: async () => ({ data: { transaction_id: id }, error: null }),
@@ -98,6 +100,20 @@ test('manual recording adapters forward abort signals and validate lookup result
   assert.equal(captureSignal, undefined);
   assert.deepEqual(await exports.captureManualTransaction(recorder, captureInput, signal), { transaction_id: id });
   assert.equal(captureSignal, signal);
+  assert.deepEqual(await exports.captureManualTransaction(recorder, { ...captureInput, skipSavedRules: false }), { transaction_id: id });
+  assert.ok(captured.every(parameters => !Object.hasOwn(parameters, 'p_skip_saved_rules')));
+  assert.deepEqual(await exports.captureManualTransaction(recorder, { ...captureInput, skipSavedRules: true }), { transaction_id: id });
+  assert.deepEqual(captured.at(-1), { ...captured[0], p_skip_saved_rules: true });
+
+  let requests = 0;
+  const olderServer = { rpc(name, parameters) {
+    requests++;
+    assert.equal(name, 'capture_manual_transaction');
+    assert.equal(parameters.p_skip_saved_rules, true);
+    return { single: async () => ({ data: null, error: { code: 'PGRST202', message: 'No matching RPC' } }) };
+  } };
+  await assert.rejects(exports.captureManualTransaction(olderServer, { ...captureInput, skipSavedRules: true }), { code: 'PGRST202' });
+  assert.equal(requests, 1);
 });
 
 const file = 'components/ManualRecordingCheck.tsx';

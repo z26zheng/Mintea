@@ -42,13 +42,10 @@ export function signInStatusCopy(
   if (!status) return null;
   const notice = `You’re signed out of Mintea ${scope === 'browser' ? 'in this browser' : 'on this device'}.`;
   if (status === 'switch-account') {
-    return {
-      googleLabel: 'Choose a Google account',
-      notice,
-      subtitle: appleAvailable ? 'Choose another Google or Apple account, or enter another email.' : googleAvailable
-        ? 'Use a different Google account or enter another email.'
-        : 'Enter the email and password for the other account.',
-    };
+    const subtitle = appleAvailable
+      ? (googleAvailable ? 'Choose a Google account, sign in with Apple, or use email.' : 'Sign in with Apple or use email.')
+      : (googleAvailable ? 'Use a different Google account or enter another email.' : 'Enter the email and password for the other account.');
+    return { googleLabel: 'Choose a Google account', notice, subtitle };
   }
 
   return {
@@ -78,7 +75,7 @@ export type AuthFlow = 'signup' | 'oauth' | 'recovery';
 
 export function authReturnFailureMessage(flow: AuthFlow | null): string {
   return flow === 'oauth' ? 'You can return to sign in and try Google again.'
-    : 'This link has expired, was already used, or was opened on a different device.';
+    : 'Mintea couldn’t finish opening this link. It may have expired, been used already, or been opened on another device.';
 }
 
 /** The reset screen can reuse a valid sign-in email without putting it in a URL. */
@@ -200,7 +197,8 @@ const publicActions = {
 
 type PublicAction = keyof typeof publicActions;
 type WebTask = { kind: PublicAction } | { kind: 'budget-month'; month: string } | { kind: 'transaction-review' };
-type AuthTaskDestination = AccountPath | WebTask;
+type SubscriptionsTask = { kind: 'bill-subscriptions' };
+type AuthTaskDestination = AccountPath | WebTask | SubscriptionsTask;
 
 function canPersistWebSignInTask(task: AuthTaskDestination) {
   // Among account destinations, only the public deletion request needs to
@@ -223,6 +221,13 @@ export function budgetMonthFromLink(value: unknown): string | null {
     ? value.slice(0, 7) + '-01' : null;
 }
 
+function subscriptionsFromLink(search: string): SubscriptionsTask | null {
+  const params = new URLSearchParams(search);
+  const [section, ...duplicates] = params.getAll('section');
+  return section === 'subscriptions' && duplicates.length === 0 && !params.has('fromOverview') && !params.has('fromStatement')
+    ? { kind: 'bill-subscriptions' } : null;
+}
+
 /** Convert the current browser location into an allowlisted task and discard all other URL data. */
 export function webAuthTask(pathname: string, search = ''): AuthTaskDestination | null {
   const path = pathname.replace(/\/$/, '');
@@ -235,13 +240,17 @@ export function webAuthTask(pathname: string, search = ''): AuthTaskDestination 
   } else if (path === '/transactions') {
     const [review, ...duplicates] = new URLSearchParams(search).getAll('review');
     if (duplicates.length === 0 && review === '1') return { kind: 'transaction-review' };
+  } else if (path === '/bills') {
+    return subscriptionsFromLink(search) ?? '/bills';
   }
   return accountReturnPath(pathname);
 }
 
 function readTaskDestination(value: unknown, web: boolean): AuthTaskDestination | null {
   if (typeof value === 'string') return accountReturnPath(value);
-  if (!web || !value || typeof value !== 'object' || !('kind' in value) || typeof value.kind !== 'string') return null;
+  if (!value || typeof value !== 'object' || !('kind' in value) || typeof value.kind !== 'string') return null;
+  if (value.kind === 'bill-subscriptions') return { kind: 'bill-subscriptions' };
+  if (!web) return null;
   if (isPublicAction(value.kind)) return { kind: value.kind };
   if (value.kind === 'transaction-review') return { kind: 'transaction-review' };
   if (value.kind === 'budget-month' && 'month' in value) {
@@ -255,11 +264,22 @@ function taskPath(task: AuthTaskDestination) {
   if (typeof task === 'string') return task;
   if (task.kind === 'budget-month') return '/budget';
   if (task.kind === 'transaction-review') return '/transactions';
+  if (task.kind === 'bill-subscriptions') return '/bills';
   return publicActions[task.kind].href;
 }
 
+function nativeAccountLink(url: string | null) {
+  return url?.match(/^mintea:\/\/\/?(security\/delete-account|[a-z-]+)\/?(\?[^#\r\n\u2028\u2029]*)?(?:#.*)?$/);
+}
+
 export function nativeAccountReturnPath(url: string | null): AccountPath | null {
-  const match = url?.match(/^mintea:\/\/\/?(security\/delete-account|[a-z-]+)\/?(?:[?#].*)?$/);
+  const match = nativeAccountLink(url);
+  return match ? accountReturnPath(`/${match[1]}`) : null;
+}
+
+function nativeAuthTask(url: string | null): AccountPath | SubscriptionsTask | null {
+  const match = nativeAccountLink(url);
+  if (match?.[1] === 'bills') return subscriptionsFromLink(match[2] ?? '') ?? '/bills';
   return match ? accountReturnPath(`/${match[1]}`) : null;
 }
 
@@ -271,6 +291,7 @@ export function signedInDestination(invite: Param, destination: AuthTaskDestinat
   if (typeof task === 'string') return accountDestinations[task].href;
   if (task.kind === 'budget-month') return { pathname: accountDestinations['/budget'].href, params: { month: task.month } } as const;
   if (task.kind === 'transaction-review') return { pathname: accountDestinations['/transactions'].href, params: { review: '1' } } as const;
+  if (task.kind === 'bill-subscriptions') return { pathname: accountDestinations['/bills'].href, params: { section: 'subscriptions' } } as const;
   return publicActions[task.kind].href;
 }
 
@@ -280,6 +301,7 @@ export function signInDestinationHint(destination: AuthTaskDestination | null) {
   if (typeof task === 'string') return `Sign in to open ${accountDestinations[task].label}.`;
   if (task.kind === 'budget-month') return 'Sign in to open Budget.';
   if (task.kind === 'transaction-review') return 'Sign in to review transactions.';
+  if (task.kind === 'bill-subscriptions') return 'Sign in to open Subscriptions.';
   return publicActions[task.kind].hint;
 }
 
@@ -397,9 +419,10 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       if (blocked || exit) return;
       const matchesLocation = pathname.replace(/\/$/, '') === webLocation?.pathname.replace(/\/$/, '');
       const task = webLocation && !userId ? webAuthTask(pathname, matchesLocation ? webLocation.search : '') : accountReturnPath(pathname);
-      // Expo can mount the route after replacing its original browser address.
+      // A guard that only knows the pathname should keep a matching task
+      // already read from the initial browser address or native link.
       const current = peek();
-      if (!matchesLocation && webLocation && current && typeof current !== 'string' && task === taskPath(current)) return;
+      if (!matchesLocation && current && typeof current !== 'string' && task === taskPath(current)) return;
       if (task) remember(task);
       else if (matchesLocation && pathname !== '/' && current) abandon();
     },
@@ -453,7 +476,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       blocked = false;
     },
     receiveNative(url: string | null, initial = false) {
-      const path = nativeAccountReturnPath(url);
+      const path = nativeAuthTask(url);
       if (!path || (initial && receivedNativeDestination)) return;
       receivedNativeDestination = true;
       if (initial || !userId) {
@@ -502,6 +525,17 @@ export function browserAuthReturnUrl(flow: AuthFlow, attempt: string, webOrigin:
   // PKCE and local continuation data belong to the browser that initiated
   // the request. Each approved hosted origin finishes its own attempts.
   return origin ? `${origin}${authReturnPath(flow, attempt)}` : null;
+}
+
+export function nativeAuthReturnUrl(
+  flow: AuthFlow, attempt: string, createURL: typeof import('expo-linking').createURL, usesDevelopmentHost: boolean,
+): string {
+  const [route = '', search] = authReturnPath(flow, attempt).split('?');
+  // Keep the separator for Expo's development host. For a standalone app,
+  // omitting it produces mintea://auth/callback or mintea://reset-password.
+  return createURL(usesDevelopmentHost ? route : route.slice(1), {
+    queryParams: Object.fromEntries(new URLSearchParams(search)),
+  });
 }
 
 const authResponseParameters = [
@@ -586,7 +620,7 @@ export type NativeOAuthAttempt = {
   switching: boolean;
   expiresAt: number;
   invite: string | null;
-  destination: AccountPath | null;
+  destination: AccountPath | SubscriptionsTask | null;
 };
 
 export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt | null {
@@ -601,7 +635,8 @@ export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt |
       switching: record.switching === true,
       expiresAt: record.expiresAt,
       invite: typeof record.invite === 'string' ? normalizeInviteToken(record.invite) : null,
-      destination: typeof record.destination === 'string' ? accountReturnPath(record.destination) : null,
+      destination: typeof record.destination === 'string' ? accountReturnPath(record.destination)
+        : record.destination?.kind === 'bill-subscriptions' ? { kind: 'bill-subscriptions' } : null,
     };
   } catch {
     return null;
@@ -633,7 +668,10 @@ export function readAuthTaskIntent(
   try {
     const stored: Partial<AuthTaskIntent> | null = JSON.parse(serialized);
     if (stored?.flow === flow && stored.attempt === attempt && typeof stored.expiresAt === 'number' &&
-        Number.isFinite(stored.expiresAt) && stored.expiresAt > now) return readTaskDestination(stored.path, web && flow !== 'recovery');
+        Number.isFinite(stored.expiresAt) && stored.expiresAt > now) {
+      if (flow === 'recovery' && typeof stored.path !== 'string') return null;
+      return readTaskDestination(stored.path, web);
+    }
   } catch {
     // An inaccessible or malformed record cannot prevent authentication.
   }

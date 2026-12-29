@@ -203,11 +203,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const layoutWidth = contentWidth / textScale;
   const actionWidth = contentWidth || width - 32;
   const headerWidth = actionWidth / textScale;
-  const prefs = useOverviewLayout(profile.id);
+  const optionsTrigger = useRef<View>(null);
+  const editorReturnFocus = useMemo(() => ({
+    get current() { return optionsTrigger.current ?? overviewHeading.current; },
+  }), []);
+  const prefs = useOverviewLayout(profile.id, editorReturnFocus);
   const privacy = useOverviewPrivacy(profile.id);
   const privacyFocus = useInlineFocus();
   const optionsFocus = useInlineFocus<'options'>();
-  const optionsTrigger = useRef<View>(null);
   const phoneQueue = useRef<View>(null);
   const phoneWeekly = useRef<View>(null);
   const detachedAction = useRef<{ action: 'queue' | 'weekly'; opener: HTMLElement } | null>(null);
@@ -280,8 +283,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     privacyFocus.request('privacy');
     void privacy.setHidden(false);
   };
-  const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id), profile.household_id);
-  const { refreshing, refresh } = sync;
+  const hasOwnedBanks = accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id);
+  const sync = useAccountRefresh(hasOwnedBanks, profile.household_id);
+  const { refreshing, syncingBanks, reloading, reload, refresh } = sync;
+  const refreshLabel = hasOwnedBanks
+    ? syncingBanks ? 'Refreshing banks…' : 'Refresh banks'
+    : reloading ? 'Refreshing overview…' : 'Refresh overview';
+  const refreshAction = hasOwnedBanks ? refresh : reload;
+  const refreshDisabled = hasOwnedBanks ? syncingBanks : reloading;
   const [chosen, choose] = useState<string | null>(null);
   const [{ choice: balanceChoice, purpose: pickerPurpose }, setBalancePicker] = useState<{
     choice: BalanceChoice | null; purpose: BalanceChoice['purpose'];
@@ -303,6 +312,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const activityVisible = details && visible.includes('activity');
   const monthlyVisible = details ? visible.some(usesMonthlyActivity) : budgetVisible || visible.includes('cash');
   const currencyAccounts = accounts.filter((account) => reportCurrencyCode(account.currency) === currency);
+  const includesBankBalances = currencyAccounts.some((account) => account.include_in_net_worth && (account.plaid_item_id || account.plaid_account_id));
   const summary = currencyAccounts.some((account) => account.include_in_net_worth) ? summarizeNetWorth(currencyAccounts) : null;
   const household = profile.household_id;
   const historyAccounts = verified && chartVisible ? currencyAccounts.filter((account) =>
@@ -446,7 +456,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       month, eligible, capCents: monthCap.data?.cap_cents ?? null,
       plans: plans.data ?? [], targets: targets.data ?? [], activity: activity.rows,
     }) : null;
-    return { budget, report, inflows: summarizeUncategorizedInflows(reportActivity.income), spending: activity.rows };
+    const overLimitCount = budget ? [...budget.rows.values()].filter(({ progress }) => progress.status === 'over').length : 0;
+    return { budget, overLimitCount, report, inflows: summarizeUncategorizedInflows(reportActivity.income), spending: activity.rows };
   }, [monthlyAccounts, household, currency, month, period.data, plans.data, monthCap.data, targets.data]);
 
   const reviewQueue = () => router.navigate({ pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
@@ -462,8 +473,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const openBills = () => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } });
   const entryAccounts = manualActivityAccounts(accounts, household, profile.id);
   const setup = verified ? entryAccounts.setup : null;
-  const add = () => open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
-    addAction.current, () => addAction.current);
+  const add = () => {
+    if (setup === 'hidden') {
+      router.navigate({ pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+      return;
+    }
+    open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
+      addAction.current, () => addAction.current);
+  };
   const openHistory = useCallback((id: string) => open({ pathname: '/account/history', params: { id, add: '1' } },
     historyTrigger.current, () => historyTrigger.current ?? addAction.current), [addAction, open]);
   const openBalance = useCallback((id: string, purpose: 'today' | 'update') => {
@@ -549,7 +566,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
     verified: verified && !entryAccounts.scopeChanged && activityVisible && !activityFailed &&
       recent.isSuccess && !recent.isFetching && !recent.isPlaceholderData && categories.isSuccess });
-  const importWhileSyncing = Boolean(emptyActivity?.canImportLinked && !emptyActivity.canImportManual && refreshing);
+  const importWhileSyncing = Boolean(emptyActivity?.canImportLinked && !emptyActivity.canImportManual && syncingBanks);
   const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
   const firstLinkedLedger = entryAccounts.eligible.length === 1 && Boolean(emptyActivity?.hasLinkedLedger);
   const [onlyLedger] = entryAccounts.eligible;
@@ -682,14 +699,23 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       className="max-w-full shrink-0 flex-row flex-wrap items-center gap-1 self-start rounded-xl bg-ink-100/75 dark:bg-ink-900">
       {privacyButton}
       <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
-      <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} className={controlTarget} name="refresh-outline" onPress={refresh} disabled={refreshing} />
+      {hasOwnedBanks ? <Button label={refreshLabel} variant="ghost" className="px-3" onPress={refreshAction} disabled={refreshDisabled} />
+        : <IconButton label={refreshLabel} className={controlTarget} name="refresh-outline" onPress={refreshAction} disabled={refreshDisabled} />}
     </View>
   );
   const directBillReview = billOnlyReview && !weeklyInTools;
+  const dateWithControls = phoneToolbar && verified && privacy.ready && !privacy.error && !hasAccounts &&
+    !shortLandscape && !directBillReview && phoneReadableWidth >= 230;
+  const overviewDate = !shortLandscape ? (
+    <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${dateWithControls ? 'min-w-0 shrink' : shortcuts ? '' : 'mt-1'}`}>
+      {condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}
+    </Text>
+  ) : null;
   const controls = (
-    <View className={`max-w-full flex-row flex-wrap items-center ${shortcuts && directBillReview ? 'justify-between gap-[4px]'
-      : phoneToolbar ? 'ml-auto shrink-0 justify-end'
+    <View className={`max-w-full flex-row flex-wrap items-center ${dateWithControls ? 'justify-between gap-2'
+      : shortcuts && directBillReview ? 'justify-between gap-[4px]' : phoneToolbar ? 'ml-auto shrink-0 justify-end'
       : shortcuts ? 'justify-end gap-[4px]' : 'gap-1 sm:gap-2'}`}>
+      {dateWithControls ? overviewDate : null}
       {directBillReview ? (
         <Button label={weeklyReviewLabel} variant="secondary" className="min-h-11 px-3 py-2"
           onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
@@ -699,6 +725,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actions = (
     <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={textScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+      reviewHiddenAccounts={setup === 'hidden'}
       controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInToolbar={weeklyInToolbar} billsShortcut={billsShortcut}
       weeklyRef={weeklyRef} queueRef={queueRef}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget,
@@ -709,13 +736,26 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actionRowClass = shortcuts ? (condensed || landscapeToolbar ? 'gap-[6px] pb-[8px]' : shortPhoneOverview ? 'gap-2 pb-2' : 'gap-2 pb-3 sm:pb-5')
     : `max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-2 ${showActions && !inlineActions ? 'w-full justify-between' : 'justify-end'}`;
+  const budgetSnapshot = monthlyBudgetAmounts?.room &&
+    (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
+      <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
+        overLimitCount={monthly?.overLimitCount ?? 0}
+        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
+        onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
+    ) : null;
+  const showAccountSetup = details && !hasAccounts;
+  const showSetupBudget = showAccountSetup && prefs.ready && budgetVisible;
+  // Keep the setup and Budget in the same reading order and mounted as the workspace reflows.
+  const pairSetupAndBudget = showSetupBudget && !skipSetup && !shortcuts && verified && layoutWidth >= 880 &&
+    !periodFallback && !budgetUnavailable && !!budgetSnapshot && period.isSuccess && !period.isPlaceholderData &&
+    budgetQueries.every((query) => query.isSuccess && !query.isPlaceholderData);
   const cards: Record<OverviewCard, ReactNode> = {
     trend: (
       <TrendPanel allowPreview={phoneOverview || landscapeChart} data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
-        revealChart={landscapeChart ? revealChart : undefined}
+        revealChart={width < BREAKPOINTS.md || landscapeChart ? revealChart : undefined}
         onCurrency={choose} preset={preset} onPreset={setPreset}
         error={historyError}
-        balancesStale={unavailable}
+        balancesStale={unavailable} includesBankBalances={includesBankBalances}
         retry={() => earliestFailed ? earliest.refetch() : chart.refetch()}
         noBalanceHistory={noBalanceHistory} todayBalance={todayBalance} updateBalance={updateBalance}
         earlierBalances={earlierBalances}
@@ -730,12 +770,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     ),
     budget: periodFallback ?? (budgetUnavailable ? (
       <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
-    ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
-      (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
-      <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
-        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
-        onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
-    ) : (
+    ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : budgetSnapshot ?? (
       <Card className="gap-3 p-5">
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">This month’s budget exceeds the supported range.</Text>
         <Button label="Review limits" variant="secondary" onPress={budget} />
@@ -858,13 +893,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         </Pressable>
       </Card>
     ),
-    spending: periodFallback ?? (monthly && <TopSpending key={currency} rows={monthly.spending} currency={currency} month={monthName} onReport={reports} />),
+    spending: periodFallback ?? (monthly && <TopSpending key={currency} rows={monthly.spending} currency={currency} month={monthName}
+      onReport={reports} overviewHeading={overviewHeading} />),
     balances: <AccountBalances accounts={accounts} labels={labels} currency={currency} openAccounts={openAccounts} stale={unavailable} />,
   };
   return <SpendingEvidenceAccounts accounts={verified ? accounts : undefined} viewerId={profile.id} householdId={household}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
+        refreshControl={<RefreshControl refreshing={reloading} onRefresh={reload} tintColor={colors.accent} />}>
         <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
           {textScaleProbe}
           <View className={shortcuts ? undefined : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
@@ -874,7 +910,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
                   accessibilityRole="header" aria-level={1} className={condensed ? 'min-w-0 max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
                     : shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
-                {!shortLandscape ? <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text> : null}
+                {dateWithControls ? null : overviewDate}
               </View>
               {shortcuts}
             </View>
@@ -894,8 +930,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                       optionsTrigger.current, () => optionsTrigger.current ?? overviewHeading.current);
                   }} /> : null}
                   <OverviewToolButton ref={prefs.trigger} label="Edit overview" disabled={!prefs.ready} onPress={prefs.edit} />
-                  <OverviewToolButton label={refreshing ? 'Refreshing overview…' : 'Refresh overview'}
-                    disabled={refreshing} onPress={refresh} />
+                  <OverviewToolButton label={refreshLabel} disabled={refreshDisabled} onPress={refreshAction} />
                 </View>
               ) : null}
             </View>
@@ -905,9 +940,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               : 'Couldn’t save this view on your device. It may change when you reopen Mintea.'}
               onRetry={() => { void privacy.setHidden(privacy.hidden); }} />
           ) : null}
-          {unavailable ? <ErrorNotice message={details && summary ? 'Showing last loaded balances. Refresh to verify balances and activity.'
-            : 'Refresh to verify accounts and activity.'} onRetry={retry} /> : null}
+          {unavailable ? <ErrorNotice message={details && summary ? 'Showing the last loaded balances. Try again to reload accounts from Mintea.'
+            : 'Couldn’t reload accounts from Mintea.'} onRetry={retry} /> : null}
           {details ? <><PlaidConnectionFeedback /><RefreshFeedback state={sync} /></>
+            : syncingBanks || sync.notice?.kind === 'deferred' ? <RefreshFeedback state={sync} />
             : sync.notice?.severity === 'warning' ? <ErrorNotice message="Bank activity may be out of date." onRetry={refresh} /> : null}
           {details && !chartVisible && (currencies.length > 1 || currency !== 'USD') ? (
             <View className="mb-4 flex-row flex-wrap items-center gap-2">
@@ -929,16 +965,31 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ) : null}
           <View ref={gridContent} className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
             {...(grid ? { dataSet: { overviewGrid: grid } } : {})}>
-            {details && !hasAccounts && !skipSetup ? (
-              <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
-                onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
-                firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
-                  <Button label={reviewRemovedAccountsCommand.label} variant="secondary" className="self-start"
-                    onPress={() => router.navigate(reviewRemovedAccountsCommand.href)} />
+            {showAccountSetup ? (
+              <View testID="overview-account-setup" className={`gap-3 sm:gap-5 ${pairSetupAndBudget ? 'flex-row items-start' : ''}`}>
+                <View className={pairSetupAndBudget ? 'min-w-0 flex-[1.4]' : 'min-w-0'}>
+                  {skipSetup ? (
+                    <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
+                      onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
+                  ) : (
+                    <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
+                      onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
+                      firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
+                        <Button label={reviewRemovedAccountsCommand.label} variant="secondary" className="self-start"
+                          onPress={() => router.navigate(reviewRemovedAccountsCommand.href)} />
+                      ) : null}
+                      secondaryAction={!budgetVisible || periodError || budgetUnavailable ? (
+                        <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
+                      ) : null} />
+                  )}
+                </View>
+                {showSetupBudget ? (
+                  <View className={pairSetupAndBudget ? 'min-w-0 flex-1' : 'min-w-0'}
+                    {...(Platform.OS === 'web' ? { dataSet: { overviewCard: 'budget' } } : {})}>
+                    {cards.budget}
+                  </View>
                 ) : null}
-                secondaryAction={!budgetVisible || periodError || budgetUnavailable ? (
-                  <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
-                ) : null} />
+              </View>
             ) : null}
             {!prefs.ready || !privacy.ready ? (
               <Card>
@@ -966,7 +1017,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
-            ) : overviewRows(displayedCards, true).map((group) => {
+            ) : showAccountSetup ? null : overviewRows(displayedCards, true).map((group) => {
               // Keep Activity, Bills and Goals in the same keyed groups so
               // restoring the summaries leaves their controls mounted.
               const row = compactFirstOverview ? {
@@ -1003,10 +1054,6 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </View>
               );
             })}
-            {details && !hasAccounts && skipSetup ? (
-              <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
-                onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
-            ) : null}
           </View>
         </View>
       </ScrollView>

@@ -103,7 +103,7 @@ export function ProfileShortcut({ placement, current, compact = false, horizonta
       <Text className="text-xs font-medium leading-4 text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">&amp; sign out</Text>
     </View>
   );
-  if (placement === 'overview' || placement === 'header') {
+  if (placement === 'overview' || placement === 'header' || placement === 'more') {
     return (
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
@@ -116,7 +116,6 @@ export function ProfileShortcut({ placement, current, compact = false, horizonta
   }
 
   const rail = placement === 'rail';
-  const more = placement === 'more';
   if (rail && (compact || horizontalRail)) {
     return (
       <View className={`shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${horizontalRail ? 'px-[6px] py-[6px]' : 'px-1.5 py-1'}`}>
@@ -140,18 +139,17 @@ export function ProfileShortcut({ placement, current, compact = false, horizonta
   }
   const compactSidebar = compact && placement === 'sidebar';
   return (
-    <View className={more ? 'mx-4 mb-[12px]' : `shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${compactSidebar ? 'px-4 py-1' : rail ? 'px-1.5 py-2' : 'px-4 py-2'}`}>
+    <View className={`shrink-0 border-t border-ink-200/70 dark:border-ink-800/70 ${compactSidebar ? 'px-4 py-1' : rail ? 'px-1.5 py-2' : 'px-4 py-2'}`}>
       <Link href={profileIdentityHref} asChild>
         <Pressable {...preparePage('settings')} accessibilityRole="link" accessibilityLabel={profileLabel}
-          className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] rounded-2xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 web:!min-h-[48px] web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus} ${more
-            ? 'flex-row items-center gap-[10px] px-[12px] py-[10px]' : rail ? 'items-center gap-1 px-1.5 py-2'
+          className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] rounded-2xl border border-ink-200 bg-ink-50 hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-800 dark:hover:bg-ink-700 dark:active:bg-ink-700 web:!min-h-[48px] web:motion-safe:transition-colors web:motion-safe:duration-150 ${focus} ${rail ? 'items-center gap-1 px-1.5 py-2'
               : compactSidebar ? 'flex-row items-center gap-2 px-2.5 py-1' : 'flex-row items-center gap-2.5 px-3 py-2.5'}`}>
-          <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${more ? 'h-[36px] w-[36px]' : rail || compactSidebar ? 'h-7 w-7' : 'h-9 w-9'}`}>
+          <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${rail || compactSidebar ? 'h-7 w-7' : 'h-9 w-9'}`}>
             <Ionicons name="person-outline" size={rail || compactSidebar ? 15 : 18} color={colors.accent} accessible={false} aria-hidden />
           </View>
           <View className={`min-w-0 gap-0.5 ${rail ? 'w-full items-center' : 'flex-1'}`}>
             <Text className={`font-semibold text-ink-900 dark:text-ink-50 ${rail ? 'text-center text-xs' : compactSidebar ? 'text-sm' : 'text-base'}`}>Profile</Text>
-            <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] ${more ? 'text-sm leading-5 web:!leading-[1.25]' : 'text-xs leading-4'} ${rail ? 'text-center' : ''}`}>
+            <Text className={`text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere] text-xs leading-4 ${rail ? 'text-center' : ''}`}>
               {rail ? '& sign out' : compactSidebar ? 'Switch or sign out' : 'Switch account or sign out'}
             </Text>
           </View>

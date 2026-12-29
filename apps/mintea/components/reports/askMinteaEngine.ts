@@ -2,7 +2,7 @@ import type { DateRange, ReportDateSelection, TransactionView } from '@mintea/co
 import { askComparisonSuffix, askDateSuffix, completedAskRange, coversAskDates, hasOtherAskDates, type AskDateSuffix } from './askMinteaDates';
 
 export const MAX_MINTEA_QUESTION_LENGTH = 180;
-const SPENDING_CHANGE_PROMPT = 'Explain my spending change';
+export const SPENDING_CHANGE_PROMPT = 'Explain my spending change';
 const INITIAL_SPENDING_DRIVERS = 3;
 const PATTERN_LIMIT = 5;
 const MIN_COMPARISON_PURCHASES = 3;

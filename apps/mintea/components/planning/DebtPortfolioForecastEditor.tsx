@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { randomUUID } from 'expo-crypto';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import {
   billPlansQuery, debtForecastFundingAccounts, describePortfolioDebtForecast, formatFullDate, formatMoney,
@@ -8,6 +8,7 @@ import {
   shiftForecastDate, type AccountRow, type DebtPayoffStrategy, type MinteaClient, type PortfolioDebt, type PortfolioDebtForecastPlan,
 } from '@mintea/core';
 
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { Button, ErrorNotice, Money } from '../ui';
@@ -54,6 +55,7 @@ export function DebtPortfolioForecastEditor({
   const schedules = useQuery({ ...billPlansQuery(client, { householdId, userId }), enabled: visible, refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
   const fundingAccounts = debtForecastFundingAccounts(accounts ?? [], owner, userId);
   const funding = fundingAccounts.find(({ id }) => id === fundingId);
+  const fundingTabStop = funding ?? fundingAccounts[0];
   const min = shiftForecastDate(today, 1);
   const max = shiftForecastDate(today, 89);
   const validDate = isCashFlowDate(firstDate) && min <= firstDate && firstDate <= max;
@@ -144,14 +146,20 @@ export function DebtPortfolioForecastEditor({
       ) : (
         <>
           <Text ref={choiceHeading} nativeID={choiceId} tabIndex={-1} className={detail}>Pick one owned USD cash account for the extra payments.</Text>
-          {fundingAccounts.map((account) => (
-            <Pressable key={account.id} accessibilityRole="radio" accessibilityState={{ checked: account.id === fundingId }}
-              aria-checked={account.id === fundingId} onPress={() => setFundingId(account.id)}
-              className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 focus-visible:ring-2 focus-visible:ring-mint-500 ${account.id === fundingId
-                ? 'border-mint-400 bg-mint-50 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
-              <Text className={heading}>{account.name}</Text><Money cents={account.current_balance_cents} currency="USD" size="sm" />
-            </Pressable>
-          ))}
+          {fundingAccounts.length ? (
+            <View accessibilityRole="radiogroup" accessibilityLabel="Cash account for extra payments" className="gap-4"
+              {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+              {fundingAccounts.map((account) => (
+                <Pressable key={account.id} accessibilityRole="radio" accessibilityState={{ checked: account.id === fundingId }}
+                  aria-checked={account.id === fundingId} tabIndex={Platform.OS === 'web' ? (account === fundingTabStop ? 0 : -1) : undefined}
+                  onPress={() => setFundingId(account.id)}
+                  className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 focus-visible:ring-2 focus-visible:ring-mint-500 ${account.id === fundingId
+                    ? 'border-mint-400 bg-mint-50 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
+                  <Text className={heading}>{account.name}</Text><Money cents={account.current_balance_cents} currency="USD" size="sm" />
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           {!fundingAccounts.length ? <Text className={detail}>An owned USD cash account is required.</Text> : null}
           <DateInput label="First payment date" value={firstDate} onChange={setFirstDate} min={min} max={max} today={today}
             error={checking && !validDate ? `Choose a date from tomorrow through ${formatFullDate(max)}.` : undefined} />

@@ -348,6 +348,12 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
     lastVerifiedHousehold: () => lastFingerprint === undefined ? undefined : (JSON.parse(lastFingerprint) as [string])[0],
+    isSoloOwnerWithNoAccounts(viewer: string, householdId: string) {
+      if (state.status !== 'ready' || !lastFingerprint) return false;
+      const [household, members, accounts] = JSON.parse(lastFingerprint) as [string, [string, string][], unknown[]];
+      return household === householdId && members.length === 1 && members[0]?.[0] === viewer &&
+        members[0]?.[1] === 'owner' && accounts.length === 0;
+    },
     possibleOwnAccountAddition({ revision, viewer, householdId }: Pick<AccountRecordingReceipt, 'viewer' | 'householdId' | 'revision'>) {
       return state.status === 'ready' && state.revision === revision + 1 && Boolean(previousFingerprint && lastFingerprint &&
         addedOwnAccount(previousFingerprint, lastFingerprint, viewer, householdId));
@@ -463,6 +469,7 @@ type StatementSetupScope = Omit<AccountAccessReceipt, 'accountId'> & { originati
 export type StatementDestinationSuggestion = StatementSetupScope & { accountId: string; destinationIdentity: string };
 type SimplefinAccountContinuation = StatementSetupScope & {
   account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot; accountId: string; release: () => void;
+  submittedSourcePositions?: ReadonlyMap<string, ReadonlySet<number>>;
 };
 export type StatementAccountSuggestion = StatementSetupScope & { type?: 'depository' | 'credit'; currency: string };
 
@@ -517,6 +524,9 @@ export function createAccountFormReceipt() {
     viewer: string; household: string; revision: number; scope: string; draft: CsvAccountSetup;
   } | null = null;
   let simplefin: SimplefinAccountContinuation | null = null;
+  // An interrupted posting can survive the loss of its preview within this
+  // route. Keep only an opaque request handle and its reader boundaries.
+  let posting: { viewer: string; householdId: string; sessionScope: object; route: string; requestId: string } | null = null;
   function clearSimplefin(continuation = simplefin) {
     if (!continuation || simplefin !== continuation) return;
     simplefin = null;
@@ -573,6 +583,29 @@ export function createAccountFormReceipt() {
       return simplefin;
     },
     clearSimplefin,
+    rememberSimplefinPosting(viewer: string, householdId: string, sessionScope: object, route: string, requestId: string) {
+      posting = { viewer, householdId, sessionScope, route, requestId };
+    },
+    pendingSimplefinPosting(viewer: string, householdId: string, sessionScope: object, route: string) {
+      return posting?.viewer === viewer && posting.householdId === householdId &&
+        posting.sessionScope === sessionScope && posting.route === route ? posting.requestId : null;
+    },
+    retireSimplefinPostingOutsideScope(viewer: string | undefined, householdId: string | undefined, sessionScope: object,
+      route: string, verifiedScope: string | undefined) {
+      if (!posting) return;
+      let verifiedHousehold: unknown;
+      if (verifiedScope) {
+        try { [verifiedHousehold] = JSON.parse(verifiedScope) as [unknown]; } catch { /* No verified household. */ }
+      }
+      if (posting.sessionScope !== sessionScope || posting.route !== route ||
+          (viewer !== undefined && posting.viewer !== viewer) || (householdId !== undefined && posting.householdId !== householdId) ||
+          (typeof verifiedHousehold === 'string' && posting.householdId !== verifiedHousehold)) {
+        posting = null;
+      }
+    },
+    clearSimplefinPosting(requestId: string) {
+      if (posting?.requestId === requestId) posting = null;
+    },
     getOutcome: () => outcome,
     report(next: AccountOutcome | null) {
       if (next === outcome) return;

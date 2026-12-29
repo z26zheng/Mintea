@@ -11,11 +11,14 @@ import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
+import { reportCurrencyCode, validateReportDateSelection } from '../packages/core/src/domain/reports.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import { focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createAccountFormReceipt, createStatementDestinationSetup } from '../apps/mintea/lib/accountAccess.ts';
 import { webConnectBank, webConnectBankRow } from './support/webConnect.mjs';
@@ -56,8 +59,8 @@ const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinCo
 function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web', importSource) {
   const slots = [];
   const receipt = createAccountFormReceipt();
-  const scope = () => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: 'home', role: 'owner' }],
-    accounts.filter((row) => row.household_id === 'home').map((row) => ({ plaid_item_id: null, ...row })));
+  const scope = (householdId = 'home') => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: householdId, role: 'owner' }],
+    accounts.filter((row) => row.household_id === householdId).map((row) => ({ plaid_item_id: null, ...row })));
   let accessStatus = 'ready';
   const accessListeners = new Set();
   let verifiedAddedAccount;
@@ -76,7 +79,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let effects;
   let removeGuard;
   let readerId = 'reader';
+  let routeFocused = true;
   let sessionScope = {};
+  let routeKey = 'import';
   let previousRoute = 'activity';
   let workflowKey;
   let matchDetailsKey;
@@ -112,6 +117,16 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const browser = new EventTarget();
   const body = {};
   browser.document = Object.assign(new EventTarget(), { visibilityState: 'visible', body, activeElement: body });
+  class FocusControl {
+    ownerDocument = browser.document;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { browser.document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  browser.document.defaultView = { HTMLElement: FocusControl, getComputedStyle: () => ({ visibility: 'visible' }) };
+  browser.document.querySelectorAll = () => [];
   const routeEvents = new EventTarget();
   browser.navigation = new EventTarget();
   browser.location = new URL('https://example.test/import');
@@ -164,12 +179,12 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   };
   const dismiss = () => depart(['dismiss']);
   const navigation = {
-    canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => true,
+    canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => routeFocused,
     addListener(type, handler) {
       routeEvents.addEventListener(type, handler);
       return () => routeEvents.removeEventListener(type, handler);
     },
-    getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: 'import' }] }),
+    getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: routeKey }] }),
   };
   const common = {
     react,
@@ -193,8 +208,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       useRouter: () => ({ dismissTo: (target) => { depart(['dismissTo', target]); destinations.push(target); } }),
       useNavigation: () => navigation,
       usePathname: () => '/import',
-      useRoute: () => ({ key: 'import' }),
-      useIsFocused: () => true,
+      useRoute: () => ({ key: routeKey }),
+      useIsFocused: () => routeFocused,
       useFocusEffect: (effect) => react.useEffect(effect, [effect]),
     },
   };
@@ -243,11 +258,13 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         };
       },
     },
-    '@mintea/core': { ...csv, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate, accountsQuery: () => ({ queryKey: ['accounts'] }),
+    '@mintea/core': { ...csv, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate,
+      reportCurrencyCode, validateReportDateSelection, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
       fetchAccounts: (...args) => backend.accountList(...args),
       fetchSimplefinDestinationMatches: (...args) => backend.simplefinMatches(...args),
+      checkSimplefinImportReceipt: (...args) => backend.checkReceipt(...args),
       prepareCsvImport: (...args) => backend.import(...args),
       profileQuery: () => ({ queryKey: ['profile'] }), categoryTreeQuery: () => ({ queryKey: ['categoryTree'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
@@ -256,9 +273,12 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/CsvImportCategories': { CsvImportCategories: 'CsvImportCategories' },
     '../../components/CsvImportChecklist': { CsvImportChecklist: 'CsvImportChecklist' },
     '../../components/CsvPurchaseOverlaps': { CsvPurchaseOverlaps: 'CsvPurchaseOverlaps' },
+    '../../components/PersonalCheckInCalendar': { PersonalCheckInCalendar: 'PersonalCheckInCalendar' },
     '../../components/SimplefinConnection': { SimplefinConnection: 'Bridge', SimplefinStatementActions: 'BridgeActions', simplefinAccountLabel },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/family/FamilyInvitationFirst': { FamilyInvitationFirst: 'FamilyInvitationFirst' },
+    '../../components/WalletActivityReview': { WalletActivityReview: 'WalletActivityReview' },
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
@@ -276,13 +296,14 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => modalOpeners.push({ href, opener, fallback }) },
     '../../lib/modalRouteFocus': { focusReturnedControl: ({ opener, fallback }) => {
+      if (opener instanceof FocusControl) return focusReturnedControl({ opener, fallback }, browser.document);
       restoredFocus.push({ target: opener ?? fallback(), event: 'focus' });
     } },
     '../../lib/useDismiss': { useDismiss: () => dismiss },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
       captureOrigin: () => opener,
       request: (key, origin) => { if (origin !== undefined) assert.equal(origin, opener); focus.push(key); },
-      target: (key) => key, cancel() {},
+      target: (key, ref, kind) => ref ? Object.assign((node) => { ref.current = node; }, { key, kind }) : key, cancel() {},
     }) },
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, recover) => {
       recoverSourcePicker = attempt === null ? null : () => recover(attempt);
@@ -297,6 +318,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   return {
     requests,
     backend,
+    receipt,
+    get sessionScope() { return sessionScope; },
+    setRouteKey(key) { routeKey = key; },
     trackSimplefinMatches() { trackSimplefinMatches = true; },
     async runSimplefinMatchCheck() {
       assert.ok(matchOptions);
@@ -334,17 +358,19 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         slot.deps = undefined;
       }
     },
-    rotateAccess(addedAccountId) {
+    rotateAccess(addedAccountId, householdId) {
       for (const slot of slots) slot?.cleanup?.();
       slots.length = 0;
       setup.revision++;
-      setup.scope = scope();
+      setup.scope = scope(householdId);
       verifiedAddedAccount = addedAccountId;
       for (const listener of accessListeners) listener();
     },
     verifyAfterAccountSave(verify) { verifyAfterReturn = verify; },
     destinations,
     focus,
+    document: browser.document,
+    FocusControl,
     restoredFocus,
     departures,
     modalOpeners,
@@ -361,6 +387,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     background() { for (const listener of appState) listener('background'); },
     blurWindow() { browser.dispatchEvent(new Event('blur')); },
     blurRoute() { routeEvents.dispatchEvent(new Event('blur')); },
+    setFocused(focused) { routeFocused = focused; },
     setAccessStatus(status) { accessStatus = status; for (const listener of accessListeners) listener(); },
     browserBack() {
       return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
@@ -380,9 +407,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         sessionScope, originatingRoute: origin, destinationIdentity: checklist.csvImportDestinationIdentity(account),
       });
     },
-    replaceReader(next) {
+    replaceReader(next, scope = {}) {
       readerId = next;
-      sessionScope = {};
+      sessionScope = scope;
       if (next) profile.data = { ...profile.data, id: next };
     },
     profile,
@@ -393,7 +420,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       handlers.onSettled(undefined, undefined, requests.at(-1));
       pending = false;
     },
-    show() {
+    show(attachRefs) {
       cursor = 0;
       effects = [];
       const route = Import();
@@ -403,6 +430,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         workflowKey = route?.key;
       }
       const nodes = elements(typeof route?.type === 'function' ? route.type(route.props) : route);
+      const button = (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props;
+      attachRefs?.(button);
       effects.forEach((effect) => effect());
       const details = nodes.find(({ type }) => type.name === 'SimplefinMatchDetails');
       if (details?.key !== matchDetailsKey) {
@@ -415,11 +444,15 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       }
       nodes.push(...matchNodes);
       const preview = nodes.find(({ type }) => type.name === 'ImportPreview');
+      const rocketReview = nodes.find(({ type }) => type.name === 'RocketUnassignedReview');
       const appleCard = nodes.find(({ type }) => type.name === 'AppleCardTotals');
       const appleRows = nodes.find(({ type }) => type.name === 'AppleCardRows');
       const routeSlots = slots.length;
       cursor = routeSlots;
       const appleRowNodes = appleRows ? elements(appleRows.type(appleRows.props)) : [];
+      slots.length = routeSlots;
+      cursor = routeSlots;
+      const rocketNodes = rocketReview ? elements(rocketReview.type(rocketReview.props)) : [];
       slots.length = routeSlots;
       const checkboxes = nodes.filter(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
         props['aria-checked'] !== undefined);
@@ -428,16 +461,24 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       const simplefinMatches = checkboxes.find(({ props }) =>
         props.accessibilityLabel === 'Continue with this destination despite possible matches');
       return {
-        button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
+        button,
+        buttonLabels: nodes.filter(({ type }) => type === 'Button').map(({ props }) => props.label),
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value))?.props,
+        headingRow: nodes.find(({ type, props }) => type === 'View' && props.onLayout &&
+          elements(props.children).some(({ type, props }) => type.name === 'SectionHeading' && props.title === 'Statement file'))?.props,
+        icons: nodes.filter(({ type }) => type === 'IconBadge').map(({ props }) => props.name),
+        importCards: nodes.filter(({ type }) => type === 'Card').map(({ props }) => props.className),
         section: (title) => nodes.find(({ type, props }) => type.name === 'SectionHeading' && props.title === title)?.props,
         close: nodes.find(({ type }) => type === 'ModalHeader')?.props,
         confirmation: nodes.find(({ type }) => type === 'LedgerActionDialog')?.props,
         accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
         bridge: nodes.find(({ type }) => type === 'Bridge')?.props,
+        wallet: nodes.find(({ type }) => type === 'WalletActivityReview')?.props,
         inlineAccount: nodes.find(({ type }) => type === 'ManualAccountForm')?.props.simplefin,
         bridgeActions: nodes.find(({ type }) => type === 'BridgeActions')?.props,
+        checkIn: nodes.find(({ type }) => type === 'PersonalCheckInCalendar')?.props,
+        familyInvitation: nodes.find(({ type }) => type === 'FamilyInvitationFirst')?.props,
         sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
         columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
         sameDestination: sameDestination?.props,
@@ -446,10 +487,15 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
           props.accessibilityLabel.includes(label))?.props,
         matchPageButton: (label) => matchNodes.find(({ type, props }) => type === 'Button' && props.accessibilityLabel === label)?.props,
         matchText: matchNodes.flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? [props.children] : []).join(' '),
+        formatLayout: nodes.find(({ type, props }) => type === 'View' && props.onLayout &&
+          elements(props.children).some(({ type, props }) => type.name === 'SectionHeading' && props.title === 'Date order'))?.props,
+        textScaleProbe: nodes.find(({ type, props }) => type === 'View' && props.onLayout && props.pointerEvents === 'none')?.props,
         singleAccount: checkboxes.find((node) => node !== sameDestination && node !== simplefinMatches)?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
         preview: preview?.props,
+        rocketRow: (line) => rocketNodes.find(({ type, props }) => type === 'Pressable' &&
+          props.accessibilityLabel.startsWith(`Confirm line ${line}.`))?.props,
         cardReview: appleCard?.props.statement,
         cardReviewText: appleCard ? elements(appleCard.type(appleCard.props)).flatMap(({ type, props }) =>
           type === 'Text' ? props.children : []).join('') : '',
@@ -474,6 +520,29 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   };
 }
 
+test('only a verified iOS import start offers a separate Wallet review without posting a statement', async () => {
+  for (const os of ['web', 'android']) assert.equal(workflow(undefined, undefined, undefined, os).show().wallet, undefined);
+  const view = workflow(undefined, undefined, undefined, 'ios');
+  const first = view.show().wallet;
+  assert.equal(first.timeZone, 'America/Los_Angeles');
+  assert.equal(first.disabled, false);
+  assert.equal(first.isAccessCurrent(), true);
+  view.setAccessStatus('checking');
+  assert.equal(first.isAccessCurrent(), false);
+  assert.equal(view.show().wallet, undefined);
+  view.setAccessStatus('ready');
+  view.profile.isPlaceholderData = true;
+  assert.equal(view.show().wallet, undefined);
+  view.profile.isPlaceholderData = false;
+  view.profile.isPaused = true;
+  assert.equal(view.show().wallet, undefined);
+  view.profile.isPaused = false;
+  assert.equal(view.show().wallet.scope, first.scope);
+  await view.show().button('Choose statement file').onPress();
+  assert.equal(view.show().wallet, undefined);
+  assert.deepEqual(view.requests, []);
+});
+
 test('the bank setup shortcut can open SimpleFIN and an ordinary file choice retires the shortcut', async () => {
   assert.equal(workflow().show().bridge.openOnArrival.current, false);
   assert.equal(workflow(undefined, undefined, undefined, 'web', ['simplefin']).show().bridge.openOnArrival.current, false);
@@ -496,7 +565,7 @@ test('the bank setup shortcut can open SimpleFIN and an ordinary file choice ret
 
 test('Import hands SimpleFIN only verified eligible destinations and fences a late account choice', () => {
   const view = workflow([account]);
-  const source = { name: 'Fictional bank', currency: 'USD', transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Coffee' }] };
+  const source = { reviewId: randomUUID(), name: 'Fictional bank', currency: 'USD', transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Coffee' }] };
   const snapshot = { accounts: [source] };
   assert.deepEqual(view.show().bridge.destinations, { state: 'ready', currencies: ['USD'] });
   const choose = view.show().bridge.onChoose;
@@ -547,7 +616,7 @@ test('SimpleFIN uses the existing manual account editor without requesting a pre
 
 test('SimpleFIN adds a mismatched destination with only a scoped currency hint', () => {
   const view = workflow([account]);
-  const accountPreview = { name: 'Private preview name', currency: 'CAD', balanceCents: 12345,
+  const accountPreview = { reviewId: randomUUID(), name: 'Private preview name', currency: 'CAD', balanceCents: 12345,
     transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Private preview purchase' }] };
   const snapshot = { accounts: [accountPreview] };
   const setup = view.show().bridge.onAddDestination;
@@ -578,7 +647,7 @@ test('SimpleFIN adds a mismatched destination with only a scoped currency hint',
 });
 
 test('canceling inline destination setup restores the live Add button or the SimpleFIN heading', () => {
-  const provider = { name: 'Fictional card', currency: 'CAD', transactions: [
+  const provider = { reviewId: randomUUID(), name: 'Fictional card', currency: 'CAD', transactions: [
     { date: '2026-12-20', amountCents: -120, description: 'Fictional purchase' },
   ] };
   const snapshot = { accounts: [provider] };
@@ -610,11 +679,11 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
   const other = { ...family, id: 'other', owner_user_id: 'partner' };
   const linked = { ...account, id: 'plaid', is_manual: false };
   const euro = { ...account, id: 'euro', type: 'credit', currency: 'EUR' };
-  const checking = { name: 'First bank', currency: 'USD', balanceCents: 2500, transactions: [
+  const checking = { reviewId: randomUUID(), name: 'First bank', currency: 'USD', balanceCents: 2500, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
     { date: '2026-12-21', amountCents: 2199, description: 'Return' },
   ] };
-  const card = { ...checking, name: 'Second bank', currency: 'EUR' };
+  const card = { ...checking, reviewId: randomUUID(), name: 'Second bank', currency: 'EUR' };
   const snapshot = { accounts: [checking, card], skippedPendingCount: 1, warnings: [] };
   for (const os of ['web', 'ios', 'android']) {
     const view = workflow([account, family, other, linked, euro], statement, undefined, os);
@@ -640,6 +709,8 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
     assert.equal(request.input.accountId, 'family');
     assert.match(request.input.bankStatement.requestId, /^[a-f0-9-]{36}$/);
     assert.equal(request.input.bankStatement.format, 'simplefin');
+    assert.equal(request.input.bankStatement.simplefinReviewId, checking.reviewId);
+    assert.doesNotMatch(view.show().text, new RegExp(checking.reviewId));
     assert.equal(request.input.bankStatement.readerId, 'reader');
     assert.deepEqual(request.input.bankStatement.destination, {
       household_id: 'home', owner_user_id: 'reader', visibility: 'family',
@@ -669,10 +740,10 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
 });
 
 test('switching indistinguishable SimpleFIN accounts preserves the selected position and exact import rows', async () => {
-  const first = { name: 'Checking', currency: 'USD', balanceCents: 2500, transactions: [
+  const first = { reviewId: randomUUID(), name: 'Checking', currency: 'USD', balanceCents: 2500, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
   ] };
-  const second = { ...first, transactions: [
+  const second = { ...first, reviewId: randomUUID(), transactions: [
     { date: '2026-12-12', amountCents: -305, description: 'Books' },
   ] };
   const snapshot = { accounts: [first, second], skippedPendingCount: 0, warnings: [] };
@@ -688,6 +759,8 @@ test('switching indistinguishable SimpleFIN accounts preserves the selected posi
   view.show().singleAccount.onPress();
   view.show().button('Preview import').onPress();
   const { input } = view.requests[0];
+  assert.equal(input.bankStatement.simplefinReviewId, second.reviewId);
+  assert.notEqual(input.bankStatement.simplefinReviewId, first.reviewId);
   assert.deepEqual(input.rows.map(({ amountCents, description }) => [amountCents, description]), [[-305, 'Books']]);
   await view.complete({ plan: { toImport: input.rows, duplicates: [], possibleMatches: [],
     pendingMatches: [], rows: input.rows }, imported: 0, changed: false });
@@ -702,8 +775,69 @@ function simplefinApprovalResult(input, approval) {
     imported: approval?.approved.length ?? 0, changed: false };
 }
 
-const bridgeAccount = (description) => ({ name: 'Checking', currency: 'USD', balanceCents: 2500,
+const bridgeAccount = (description) => ({ reviewId: randomUUID(), name: 'Checking', currency: 'USD', balanceCents: 2500,
   transactions: [{ date: '2026-12-12', amountCents: -149, description }] });
+
+test('a SimpleFIN source needs its own active review before setup or preview', () => {
+  for (const reviewId of [null, undefined, '']) {
+    const source = { ...bridgeAccount('Coffee'), reviewId };
+    const snapshot = { accounts: [source] };
+    const view = workflow();
+    assert.equal(view.show().bridge.onChoose(source, snapshot), false);
+    assert.equal(view.show().preview, undefined);
+    assert.deepEqual(view.requests, []);
+    const setup = workflow([]);
+    assert.equal(setup.show().bridge.onAddDestination({}, { account: source, snapshot }), false);
+    assert.equal(setup.show().inlineAccount, undefined);
+  }
+});
+
+test('previously imported and changed SimpleFIN postings stay out of approval across destinations', async () => {
+  for (const kind of ['imported', 'changed', 'mixed']) {
+    const source = bridgeAccount('Card purchase');
+    if (kind === 'mixed') source.transactions.push(
+      { ...source.transactions[0], description: 'Prior payment' },
+      { ...source.transactions[0], description: 'Corrected charge' },
+    );
+    const view = workflow();
+    view.show().bridge.onChoose(source, { accounts: [source] });
+    view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().button('Preview import').onPress();
+    const { input } = view.requests[0];
+    const rows = input.rows;
+    const plan = { rows, possibleMatches: [], pendingMatches: [],
+      toImport: kind === 'mixed' ? [rows[0]] : [],
+      duplicates: kind === 'changed' ? [] : [rows[kind === 'mixed' ? 1 : 0]],
+      changedPostings: kind === 'imported' ? [] : [rows[kind === 'mixed' ? 2 : 0]],
+    };
+    await view.complete({ plan, imported: 0, changed: false });
+    const screen = view.show();
+    assert.doesNotMatch(screen.text + screen.previewText(), /exact match in this account|Include as a separate transaction/);
+    if (plan.duplicates.length) assert.match(screen.previewText(), /Already imported/);
+    if (plan.changedPostings.length) {
+      assert.match(screen.previewText(), /Changed by bank/);
+      assert.match(screen.previewText(), /Check Activity/);
+    }
+    if (kind !== 'mixed') {
+      assert.equal(screen.button('Import 1 transaction'), undefined);
+      assert.match(screen.text, kind === 'changed' ? /No new transactions to import/ : /already imported/);
+      assert.match(screen.previewText(), /Card purchase/);
+      assert.deepEqual(screen.preview.approvedRows, []);
+      continue;
+    }
+    screen.preview.onOverride(4);
+    assert.deepEqual(view.show().preview.overrides, []);
+    view.show().button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests[1].approval.approved, [2]);
+    assert.deepEqual(view.requests[1].approval.overrides, []);
+    await view.complete({ plan, imported: 1, changed: false, statementSaved: true });
+    const done = view.show();
+    assert.match(done.text, /1 previously imported transaction/);
+    assert.match(done.text, /1 changed transaction/);
+    assert.doesNotMatch(done.text, new RegExp(source.reviewId));
+  }
+});
 
 test('adding a same-currency SimpleFIN destination stays in Import and requires separate transaction and possible-match reviews', async () => {
   const accounts = [account];
@@ -802,6 +936,52 @@ test('first SimpleFIN destination still requires source and transaction review',
   assert.equal(view.requests[0].approval, undefined);
 });
 
+test('a second SimpleFIN source can add a missing destination after reviewing the first source', async () => {
+  const accounts = [account];
+  const view = workflow(accounts);
+  const first = bridgeAccount('Coffee');
+  const second = { ...bridgeAccount('Books'), currency: 'CAD' };
+  const snapshot = { accounts: [first, second], warnings: [], skippedPendingCount: 0 };
+  const destination = { ...account, id: 'cad-card', name: 'Canadian card', currency: 'CAD', type: 'credit' };
+  const opener = {};
+  const setup = { account: second, snapshot, getOpener: () => opener };
+  assert.equal(view.show().bridge.onChoose(first, snapshot), true);
+  const firstReview = selectBridgeDestination(view, account);
+  assert.equal(firstReview.bridgeActions.onAddDestination({ ...setup, snapshot: { accounts: [second] } }), false);
+  assert.equal(firstReview.bridgeActions.onAddDestination(setup), true);
+  assert.equal(view.show().confirmation.title, 'Discard changes?');
+  view.show().button('Keep editing').onPress();
+  assert.equal(view.show().accountPicker.selectedId, account.id);
+
+  assert.equal(view.show().bridgeActions.onAddDestination(setup), true);
+  view.show().button('Discard changes').onPress();
+  view.show();
+  const editor = view.show().inlineAccount;
+  assert.equal(editor.suggestion.currency, 'CAD');
+  editor.onClose();
+  assert.equal(view.show().bridgeActions.account, first);
+  assert.deepEqual(view.restoredFocus.at(-1), { target: opener, event: 'focus' });
+
+  assert.equal(view.show().bridgeActions.onAddDestination(setup), true);
+  view.show().button('Discard changes').onPress();
+  view.show();
+  view.verifyAfterAccountSave(async () => {
+    accounts.push(destination);
+    view.rotateAccess(destination.id);
+  });
+  await view.show().inlineAccount.onSaved(destination.id);
+  const resumed = view.show();
+  assert.equal(resumed.bridgeActions.snapshot, snapshot);
+  assert.equal(resumed.bridgeActions.account, second);
+  assert.equal(resumed.accountPicker.selectedId, destination.id);
+  assert.deepEqual(view.requests, []);
+  resumed.singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  assert.equal(view.requests[0].input.bankStatement.simplefinReviewId, second.reviewId);
+  assert.equal(view.requests[0].input.accountId, destination.id);
+  assert.deepEqual(view.requests[0].input.rows.map(({ description }) => description), ['Books']);
+});
+
 test('a rotated Import waits for the original first-account receipt before restoring the preview', async () => {
   for (const outcome of ['matching', 'different', 'missing', 'hidden', 'membership', 'replacement', 'second change']) {
     const accounts = [];
@@ -887,6 +1067,7 @@ test('SimpleFIN checks only selected lines and asks again when the selection cha
 
   const checking = view.show();
   assert.match(checking.text, /Checking for matches in your other accounts/);
+  assert.equal(checking.preview?.activityAction ?? null, null, 'leaving a live SimpleFIN preview would clear it');
   assert.equal(checking.button('Import 1 transaction').disabled, true);
   await view.runSimplefinMatchCheck();
   const first = view.show();
@@ -962,6 +1143,7 @@ test('SimpleFIN pages matching accounts and masked selected rows without changin
   await view.runSimplefinMatchCheck();
 
   const collapsed = view.show();
+  assert.doesNotMatch(collapsed.text, /Saved rules can fill/);
   assert.match(collapsed.matchText, /1–8 of 9 matching accounts/);
   assert.doesNotMatch(collapsed.matchText, /Fixture charge|Fixture receipt|Fixture match account 9/);
   assert.doesNotMatch(collapsed.matchText, /1111 2222 3333|9999 8888 7777/);
@@ -1195,7 +1377,8 @@ test('SimpleFIN shows both nearby dates and requires a new confirmation when onl
 });
 
 test('SimpleFIN imports the selected lines into the chosen destination when the warning stays the same', async () => {
-  const view = workflow([account, linkedSimplefinMatch]);
+  const destination = { ...account, is_asset: true, current_balance_cents: 74000 };
+  const view = workflow([destination, linkedSimplefinMatch]);
   view.trackSimplefinMatches();
   const source = bridgeAccount('Coffee');
   const writes = [];
@@ -1205,7 +1388,7 @@ test('SimpleFIN imports the selected lines into the chosen destination when the 
   };
   view.backend.simplefinMatches = async (_client, input) => [{ accountId: linkedSimplefinMatch.id, lines: [input.rows[0].line] }];
   view.show().bridge.onChoose(source, { accounts: [source] });
-  selectBridgeDestination(view, account).button('Preview import').onPress();
+  selectBridgeDestination(view, destination).button('Preview import').onPress();
   await view.runRequest();
   const { input } = view.requests[0];
   view.show();
@@ -1217,7 +1400,9 @@ test('SimpleFIN imports the selected lines into the chosen destination when the 
   assert.equal(writes[0].input, input);
   assert.equal(writes[0].input.accountId, account.id);
   assert.deepEqual(writes[0].approval.approved, [input.rows[0].line]);
-  assert.ok(view.show().button('Review account in Activity'));
+  const receipt = view.show();
+  assert.ok(receipt.button('Review account in Activity'));
+  assert.equal(receipt.button('Update balance'), undefined);
 });
 
 test('SimpleFIN can recover a saved receipt when the cross-account check is unavailable', async () => {
@@ -1241,7 +1426,7 @@ test('SimpleFIN can recover a saved receipt when the cross-account check is unav
   view.show().button('Check for imported rows').onPress();
   await view.runRequest();
   const checked = view.show();
-  assert.match(checked.text, /Your selected row now has an exact match.*This check added no transactions/);
+  assert.match(checked.text, /Your selected row was already imported.*This check added no transactions/);
   assert.equal(checked.simplefinMatches, undefined);
   assert.equal(checked.error, undefined);
   assert.equal(view.requests.at(-1).approval, undefined);
@@ -1280,7 +1465,8 @@ test('a second SimpleFIN source needs separate confirmation for a destination us
   const unused = { ...bridgeAccount('Foreign purchase'), currency: 'EUR' };
   const snapshot = { accounts: [first, unused, second], skippedPendingCount: 0, warnings: [] };
   const alternate = { ...account, id: 'different-checking' };
-  const view = workflow([account, alternate]);
+  const accounts = [account, alternate];
+  const view = workflow(accounts);
   view.backend.accounts = async (_client, id) => [id === alternate.id ? alternate : account];
   view.backend.import = async (_client, input, approval) => simplefinApprovalResult(input, approval);
   view.show().bridge.onChoose(first, snapshot);
@@ -1301,7 +1487,18 @@ test('a second SimpleFIN source needs separate confirmation for a destination us
   view.show().button('Import 1 transaction').onPress();
   await view.runRequest();
 
+  assert.equal(view.show().bridgeActions.onAddDestination({ account: unused, snapshot }), true);
+  const foreign = { ...account, id: 'euro-account', currency: 'EUR' };
+  view.verifyAfterAccountSave(async () => {
+    accounts.push(foreign);
+    view.rotateAccess(foreign.id);
+  });
+  await view.show().inlineAccount.onSaved(foreign.id);
+  assert.equal(view.show().bridgeActions.account, unused);
+
   view.show().bridgeActions.onChange(second);
+  view.show().button('Discard changes').onPress();
+  view.show();
   const blocked = selectBridgeDestination(view, account);
   assert.match(blocked.section('SimpleFIN preview').detail, /Account 3$/);
   assert.equal(blocked.sameDestination['aria-checked'], false);
@@ -1410,6 +1607,169 @@ test('a SimpleFIN import reply arriving before the access cover cannot restore r
   assert.equal(restored.bridgeActions, undefined);
   assert.equal(restored.button('Review account in Activity'), undefined);
   assert.ok(restored.bridge);
+  const original = view.requests.at(-1).input.bankStatement;
+  const reads = [];
+  view.backend.checkReceipt = async (_client, ...input) => { reads.push(input); return 1; };
+  await restored.button('Check import receipt').onPress();
+  assert.equal(reads.length, 1);
+  assert.deepEqual(reads[0].slice(0, 2), ['home', original.requestId]);
+  assert.equal(reads[0].length, 3);
+  assert.equal(reads[0][2] instanceof AbortSignal, true);
+  const checked = view.show();
+  assert.match(checked.section('SimpleFIN saved 1 transaction').detail, /added no transactions/);
+  assert.equal(checked.bridgeActions, undefined);
+  assert.equal(checked.preview, undefined);
+  assert.doesNotMatch(checked.text, /Private posted transaction/);
+  assert.equal(view.requests.length, 2);
+});
+
+async function interruptedSimplefinImport(interruption) {
+  const view = workflow([account], statement, undefined, interruption === 'background' ? 'android' : 'web');
+  const source = bridgeAccount('Private posted transaction');
+  view.backend.import = (_client, input, approval) => {
+    if (approval) throw new Error('No reply');
+    return simplefinApprovalResult(input, approval);
+  };
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  assert.equal(view.show().button('Check import receipt'), undefined);
+  view[interruption]();
+  view.show();
+  return view;
+}
+
+test('an interrupted SimpleFIN posting can be checked without its preview or another import', async () => {
+  for (const interruption of ['blurRoute', 'blurWindow', 'background', 'cover', 'rotateAccess']) {
+    const view = await interruptedSimplefinImport(interruption);
+    const reads = [];
+    view.backend.checkReceipt = async (_client, householdId, requestId) => {
+      reads.push([householdId, requestId]);
+      if (reads.length === 1) return null;
+      if (reads.length === 2) throw new Error('Private diagnostic');
+      return 2;
+    };
+    const check = () => view.show().button('Check import receipt').onPress();
+    await check();
+    assert.match(view.show().section('Check your last SimpleFIN import').detail, /may still finish.*Activity/i);
+    await check();
+    assert.match(view.show().section('Check your last SimpleFIN import').detail, /couldn’t check.*Activity/i);
+    await check();
+    const result = view.show();
+    assert.ok(result.section('SimpleFIN saved 2 transactions'), interruption);
+    assert.equal(result.bridgeActions, undefined);
+    assert.equal(result.preview, undefined);
+    assert.equal(view.requests.length, 2);
+    assert.deepEqual(reads, Array(3).fill(['home', view.requests.at(-1).input.bankStatement.requestId]));
+    view[interruption]();
+    view.show();
+    assert.equal(view.show().section('SimpleFIN saved 2 transactions'), undefined);
+  }
+});
+
+test('committed SimpleFIN posting scope changes permanently retire the old receipt handle', async () => {
+  for (const boundary of ['household', 'household with revised access', 'verified household before profile load', 'reader', 'session', 'route']) {
+    const view = await interruptedSimplefinImport('blurWindow');
+    const originalScope = view.sessionScope;
+    const check = view.show().button('Check import receipt').onPress;
+    const requestId = view.requests.at(-1).input.bankStatement.requestId;
+    assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', originalScope, 'import'), requestId);
+
+    if (boundary === 'verified household before profile load') {
+      view.profile.data = undefined;
+      view.rotateAccess(undefined, 'other-home');
+    } else if (boundary.startsWith('household')) {
+      view.profile.data = { ...view.profile.data, household_id: 'other-home' };
+      if (boundary === 'household with revised access') view.rotateAccess(undefined, 'other-home');
+    } else if (boundary === 'reader') view.replaceReader('other-reader', originalScope);
+    else if (boundary === 'session') view.replaceReader('reader');
+    else view.setRouteKey('other-import');
+    view.show();
+    assert.equal(view.show().button('Check import receipt'), undefined, boundary);
+    assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', originalScope, 'import'), null, boundary);
+
+    // Return to exactly the original identity, even when the access revision increased.
+    view.profile.data = { ...view.profile.data, id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' };
+    view.replaceReader('reader', originalScope);
+    view.setRouteKey('import');
+    if (boundary === 'household with revised access' || boundary === 'verified household before profile load') view.rotateAccess();
+    view.show();
+    assert.equal(view.show().button('Check import receipt'), undefined, boundary);
+    let reads = 0;
+    view.backend.checkReceipt = async () => { reads++; return 1; };
+    await check();
+    assert.equal(reads, 0, boundary);
+
+    view.receipt.rememberSimplefinPosting('reader', 'home', originalScope, 'import', 'new-request');
+    view.receipt.clearSimplefinPosting(requestId);
+    assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', originalScope, 'import'), 'new-request', boundary);
+  }
+});
+
+test('speculative receipt reads and a temporary unknown household keep the same SimpleFIN handle', async () => {
+  const view = await interruptedSimplefinImport('blurWindow');
+  const requestId = view.requests.at(-1).input.bankStatement.requestId;
+  const scope = view.sessionScope;
+  assert.equal(view.receipt.pendingSimplefinPosting('reader', 'speculative-home', scope, 'import'), null);
+  assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', scope, 'import'), requestId);
+  const profile = view.profile.data;
+  view.profile.data = undefined;
+  assert.equal(view.show().button('Check import receipt'), undefined);
+  view.profile.data = profile;
+  assert.ok(view.show().button('Check import receipt'));
+  assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', scope, 'import'), requestId);
+});
+
+test('late receipt results stay hidden across interruptions, a household change and a new login', async () => {
+  for (const interruption of ['blurWindow', 'cover', 'reader', 'household', 'session', 'access']) {
+    const view = await interruptedSimplefinImport('blurWindow');
+    const delayed = Promise.withResolvers();
+    const reads = [];
+    view.backend.checkReceipt = (_client, _home, _id, signal) => { reads.push(signal); return delayed.promise; };
+    const check = view.show().button('Check import receipt').onPress;
+    const waiting = check();
+    await check();
+    assert.equal(reads.length, 1);
+    assert.equal(view.show().button('Check import receipt').disabled, true);
+    if (interruption === 'reader' || interruption === 'session') view.replaceReader(interruption === 'reader' ? 'other' : 'reader');
+    else if (interruption === 'household') view.profile.data.household_id = 'another';
+    else if (interruption === 'access') view.setAccessStatus('checking');
+    else view[interruption]();
+    view.show();
+    view.show();
+    assert.equal(reads[0].aborted, true, interruption);
+    delayed.resolve(1);
+    await waiting;
+    const result = view.show();
+    assert.equal(result.section('SimpleFIN saved 1 transaction'), undefined);
+    if (['reader', 'household', 'session'].includes(interruption)) {
+      assert.equal(result.button('Check import receipt'), undefined);
+      await check();
+      assert.equal(reads.length, 1);
+    }
+  }
+});
+
+test('no posting check appears before an approval can reach the server or after a confirmed save', async () => {
+  for (const outcome of ['preflight', 'saved', 'preview']) {
+    const view = workflow([account]);
+    const source = bridgeAccount('Fictional transaction');
+    view.backend.import = (_client, input, approval) => simplefinApprovalResult(input, approval);
+    view.show().bridge.onChoose(source, { accounts: [source] });
+    selectBridgeDestination(view, account).button('Preview import').onPress();
+    await view.runRequest();
+    if (outcome !== 'preview') {
+      if (outcome === 'preflight') view.backend.accounts = () => [];
+      view.show().button('Import 1 transaction').onPress();
+      await view.runRequest();
+      if (outcome === 'saved') assert.equal(view.show().checkIn, undefined);
+    }
+    view.blurWindow();
+    const result = view.show();
+    assert.equal(result.button('Check import receipt'), undefined, outcome);
+  }
 });
 
 test('browser blur during the ordinary statement picker preserves the chosen file', async () => {
@@ -1489,6 +1849,9 @@ test('Apple Card reviews the signed totals, visibility and original line numbers
     view.show().button('Import 2 transactions').onPress();
     assert.deepEqual(view.requests.at(-1).approval.approved, [4, 5]);
     assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+    await view.complete({ plan: { toImport: [refund, payment], duplicates: [purchase], possibleMatches: [], pendingMatches: [], rows: input.rows },
+      imported: 2, changed: false, statementSaved: true });
+    assert.equal(view.show().checkIn?.purpose, 'statement', platform);
   }
 });
 
@@ -1770,6 +2133,10 @@ test('OFX, QFX and XML QBO card statements require confirmation and preserve rev
     view.show().button('Import 1 transaction').onPress();
     assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
     assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+    assert.equal(view.show().checkIn, undefined);
+    await view.complete({ plan: { toImport: [refund], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: input.rows },
+      imported: 1, changed: false, statementSaved: true });
+    assert.equal(view.show().checkIn?.purpose, 'statement', `${platform} ${format}`);
   }
 });
 
@@ -1799,13 +2166,31 @@ test('the first typed statement suggests a matching manual account and still req
   assert.equal(returned.accountPicker.selectedId, null);
   assert.equal(returned.singleAccount.disabled, true);
   returned.button('Choose account').onPress();
-  view.show().accountPicker.onSelect(created);
+  const picker = view.show().accountPicker;
+  picker.onSelect(created);
+  picker.onClose();
   const chosen = view.show();
   assert.equal(chosen.singleAccount['aria-checked'], false);
   assert.equal(chosen.button('Preview import'), undefined);
   chosen.singleAccount.onPress();
   assert.equal(view.show().button('Preview import').disabled, false);
   assert.deepEqual(view.requests, []);
+
+  view.show().button('Preview import').onPress();
+  const { input, approval } = view.requests[0];
+  assert.equal(input.accountId, created.id);
+  assert.equal(approval, undefined);
+  const plan = { rows: input.rows, toImport: input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  const save = view.show().button('Import 1 transaction');
+  save.onPress();
+  save.onPress();
+  assert.equal(view.requests.length, 2);
+  assert.equal(view.requests[1].input, input);
+  assert.deepEqual(view.requests[1].approval.approved, [input.rows[0].line]);
+  await view.complete({ plan, imported: 1, changed: false, statementSaved: true });
+  assert.ok(view.show().button('Done'));
+  assert.equal(view.show().button('Import 1 transaction'), undefined);
 });
 
 test('legacy Web Connect bank statements use the OFX receipt and keep account references local', async () => {
@@ -1876,6 +2261,89 @@ test('typed bank statements guide account setup when no destination matches', as
     assert.equal(available.accountPicker.selectedId, null);
     assert.deepEqual(view.requests, []);
   }
+});
+
+test('the destination flags a possible second bank posting only for a linked statement account', async () => {
+  const linked = { ...account, id: 'bank', is_manual: false, plaid_item_id: 'fixture', plaid_account_id: 'bank' };
+  const shared = { ...linked, id: 'shared', owner_user_id: 'partner', visibility: 'family' };
+  const warning = /Refresh this linked account.*Review overlaps/;
+  for (const file of [
+    { name: 'bank.qbo', format: 'qbo', text: webConnectBank().replace('<CURDEF>CAD', '<CURDEF>USD') },
+    { name: 'history.csv', text: statement },
+  ]) {
+    const view = workflow([account, linked, shared]);
+    view.show().accountPicker.onSelect(linked);
+    assert.doesNotMatch(view.show().text, warning);
+    view.choose(file);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(linked);
+    assert.match(view.show().text, warning);
+    view.show().accountPicker.onSelect(shared);
+    const otherOwner = view.show();
+    assert.doesNotMatch(otherOwner.text, warning);
+    assert.match(otherOwner.text, /Ask the owner to refresh it/);
+    otherOwner.accountPicker.onSelect(account);
+    assert.doesNotMatch(view.show().text, /Refresh this linked account|Ask the owner to refresh it/);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('OFX, QFX and QBO exclude explicit transfers before matching and count them as skipped', async () => {
+  const cad = { ...account, currency: 'CAD' };
+  const transfer = webConnectBankRow.replace('>DEBIT<', '>XFER<')
+    .replace('-12.34', '-500.00').replace('web-connect-synthetic-charge', 'transfer-reference')
+    .replace('Maple market', 'Transfer instructions');
+  const credit = webConnectBankRow.replace('>DEBIT<', '>CREDIT<')
+    .replace('-12.34', '10.00').replace('web-connect-synthetic-charge', 'credit-reference')
+    .replace('Maple market', 'Merchant refund');
+  for (const [platform, format] of [['web', 'ofx'], ['ios', 'qfx'], ['android', 'qbo']]) {
+    const view = workflow([cad], statement, { width: 320, fontScale: 1 }, platform);
+    view.choose({ format, name: `statement.${format}`, text: webConnectBank([webConnectBankRow, transfer, credit].join('\n')) });
+    await view.show().button('Choose statement file').onPress();
+    assert.match(view.show().text, /1 bank-marked transfer is excluded/);
+    view.show().accountPicker.onSelect(cad);
+    view.show().singleAccount.onPress();
+    const opening = view.show();
+    const [skipped] = opening.preview.skipped;
+    assert.match(skipped.reason, /bank marked this row as a transfer/i);
+    assert.ok(!opening.preview.rows.some(({ line }) => skipped.line === line));
+    opening.button('Preview import').onPress();
+    const [{ input }] = view.requests;
+    assert.deepEqual(input.rows.map(({ amountCents }) => amountCents), [-1234, 1000]);
+    assert.doesNotMatch(JSON.stringify(input), /Transfer instructions|transfer-reference|50000/);
+    const [duplicate, refund] = input.rows;
+    const plan = { toImport: [refund], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: input.rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    view.show().button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
+    assert.deepEqual(view.requests.at(-1).input.rows, input.rows);
+    await view.complete({ plan, imported: 1, changed: false, statementSaved: true });
+    assert.ok(view.show().section('Imported 1 transaction'));
+    assert.equal(view.show().checkIn, undefined);
+    assert.match(view.show().text, /1 bank-marked transfer is excluded/);
+    assert.doesNotMatch(view.show().text, /unreadable or ineligible/);
+  }
+});
+
+test('a transfer-only statement offers Activity without a destination or import request', async () => {
+  const transfer = webConnectBankRow.replace('>DEBIT<', '>XFER<').replace('-12.34', '500.00');
+  const view = workflow([{ ...account, currency: 'CAD' }]);
+  view.choose({ format: 'qbo', name: 'transfer-only.qbo', text: webConnectBank(transfer) });
+  await view.show().button('Choose statement file').onPress();
+  const skipped = view.show();
+  assert.match(skipped.text, /1 bank-marked transfer is excluded.*no other transactions to preview/);
+  assert.match(skipped.text, /use Add activity and choose Transfer/);
+  assert.equal(skipped.preview.skipped.length, 1);
+  assert.equal(skipped.section('Destination account'), undefined);
+  assert.equal(skipped.button('Preview import'), undefined);
+  assert.ok(skipped.button('Choose another file'));
+  view.setAccessStatus('checking');
+  skipped.button('Review activity').onPress();
+  assert.deepEqual(view.destinations, []);
+  view.setAccessStatus('ready');
+  view.show().button('Review activity').onPress();
+  assert.deepEqual(view.destinations, [{ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }]);
+  assert.deepEqual(view.requests, []);
 });
 
 test('a compatible preselected statement destination persists until its verified details change', async () => {
@@ -2006,7 +2474,7 @@ test('CAMT.053 keeps statement signs and requires the original bank account in t
 test('a lost statement reply keeps its receipt for Check and rotates it after a confirmed partial import', async () => {
   const destination = { ...account, plaid_item_id: null, plaid_account_id: null, current_balance_cents: 34100 };
   const view = workflow([destination]);
-  const source = { name: 'Sample', currency: 'USD', balanceCents: -104, transactions: [
+  const source = { reviewId: randomUUID(), name: 'Sample', currency: 'USD', balanceCents: -104, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
     { date: '2026-12-20', amountCents: -149, description: 'Coffee' },
   ] };
@@ -2049,7 +2517,7 @@ test('a lost statement reply keeps its receipt for Check and rotates it after a 
 test('a confirmed statement check supports a direct continuation and a second lost reply keeps both IDs', async () => {
   const destination = { ...account, plaid_item_id: null, plaid_account_id: null };
   const view = workflow([destination]);
-  const source = { name: 'Sample', currency: 'USD', balanceCents: 5200, transactions: [
+  const source = { reviewId: randomUUID(), name: 'Sample', currency: 'USD', balanceCents: 5200, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Tea' },
     { date: '2026-12-13', amountCents: -241, description: 'Coffee' },
     { date: '2026-12-14', amountCents: -334, description: 'Milk' },
@@ -2077,7 +2545,7 @@ test('a confirmed statement check supports a direct continuation and a second lo
   assert.equal(view.requests.at(-1).approval, undefined);
   const confirmed = { ...plan, toImport: [], duplicates: [ready, alternate], possibleMatches: [remaining] };
   await view.complete({ plan: confirmed, imported: 0, changed: false, statementSaved: true });
-  assert.match(view.show().text, /2 of 2 selected rows now have an exact match/);
+  assert.match(view.show().text, /2 of 2 selected rows were already imported/);
   assert.equal(view.show().button('Import 1 transaction'), undefined);
 
   view.show().preview.onOverride(remaining.line);
@@ -2150,7 +2618,13 @@ test('an authentication cover interrupts a statement save and resumes with a rea
   assert.equal(resumed.button('Import 1 transaction'), undefined);
   save.onPress();
   assert.equal(view.requests.length, 2);
-  resumed.button('Check for imported rows').onPress();
+  view.choose({ name: 'no-rows.csv', text: 'Date,Description,Amount' });
+  await resumed.button('Choose another file').onPress();
+  const recovery = view.show();
+  assert.equal(recovery.section('Statement file').detail, 'OFX · USD bank account');
+  assert.match(recovery.error.message, /previous file is still selected.*Check for imported rows/);
+  assert.equal(recovery.button('Import 1 transaction'), undefined);
+  recovery.button('Check for imported rows').onPress();
   const check = view.requests.at(-1);
   assert.equal(check.approval, undefined);
   assert.equal(check.input, input);
@@ -2230,6 +2704,7 @@ test('a statement continuation stays with the reviewed file and destination', as
   const selected = view.show();
   assert.equal(selected.accountPicker.selectedId, other.id);
   assert.equal(selected.button(offeredLabel), undefined);
+  assert.equal(view.focus.at(-1), 'destination');
   assert.equal(selected.singleAccount['aria-checked'], false);
   assert.equal(selected.button('Import 1 transaction'), undefined);
   assert.equal(view.requests.at(-1), oldApproval);
@@ -2336,6 +2811,45 @@ test('CSV offers only available two-decimal ledgers, including linked accounts',
   assert.deepEqual(workflow([...unusable, bank, account]).show().accountPicker.accounts, [account, bank]);
   assert.ok(workflow(unusable).show().button('Add manual account'));
   assert.equal(workflow([{ ...account, household_id: 'previous' }]).show().button('Add manual account'), undefined);
+});
+
+test('statement import explains where to get a transaction export and what to do if only PDFs are available', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([], undefined, undefined, os);
+    const before = view.show();
+    assert.match(before.section('Statement file').detail, /Download or Export transactions.*app or website.*CSV.*CAMT\.053/);
+    assert.match(before.text, /only offers PDFs.*record transactions by hand in Activity/);
+    assert.ok(before.button('Add manual account'));
+    await before.button('Choose statement file').onPress();
+    assert.doesNotMatch(view.show().text, /only offers PDFs/);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('direct statement import offers the invitation route before creating the first account', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([], statement, undefined, os);
+    const initial = view.show();
+    assert.equal(initial.familyInvitation.householdId, 'home');
+    assert.equal(initial.familyInvitation.canOpen(), true);
+    assert.ok(initial.button('Add manual account'));
+
+    await initial.button('Choose statement file').onPress();
+    const selected = view.show();
+    assert.ok(selected.familyInvitation);
+    assert.equal(selected.section('Statement file').detail, 'travel.csv');
+    const captured = selected.familyInvitation.canOpen;
+    view.setFocused(false);
+    view.cover();
+    assert.equal(captured(), false);
+    view.setFocused(true);
+    const returned = view.show();
+    assert.equal(returned.familyInvitation.canOpen(), true);
+    assert.equal(returned.section('Statement file').detail, 'travel.csv');
+    assert.ok(returned.button('Add manual account'));
+    assert.deepEqual(view.requests, []);
+    assert.equal(workflow([account], statement, undefined, os).show().familyInvitation, undefined);
+  }
 });
 
 test('Import shows the originating account only as an explicit choice after a fresh account read', async () => {
@@ -2491,6 +3005,73 @@ test('a hidden, changed or signed-out destination cannot be used by a stale sugg
   }
 });
 
+test('a first single-account statement shows the next step without skipping consent', async () => {
+  const view = workflow([account], 'Date,Description,Amount\n2026-12-16,Market,-12.00');
+  await view.show().button('Choose statement file').onPress();
+  const chosen = view.show();
+  assert.match(chosen.text, /Choose where these transactions belong under Destination account/);
+  chosen.accountPicker.onSelect(account);
+  const destination = view.show();
+  assert.match(destination.text, /Confirm this file under Source account/);
+  assert.equal(destination.button('Preview import'), undefined);
+  assert.equal(destination.singleAccount['aria-checked'], false);
+  assert.deepEqual(view.requests, []);
+  destination.singleAccount.onPress();
+  assert.match(view.show().text, /Finish checking the date and amount settings under Statement format/);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const ready = view.show();
+  assert.match(ready.text, /Select Preview import to check for existing matches/);
+  assert.equal(ready.button('Preview import').disabled, false);
+  assert.deepEqual(view.requests, []);
+});
+
+test('statement and destination headings give large text the card width without changing the import', () => {
+  for (const os of ['web', 'android', 'ios']) {
+    const dimensions = { width: 320, fontScale: os === 'web' ? 1 : 2 };
+    const view = workflow([], statement, dimensions, os);
+    const measure = (width) => view.show().headingRow.onLayout({ nativeEvent: { layout: { width } } });
+    if (os === 'web') view.show().textScaleProbe.onLayout({ nativeEvent: { layout: { width: 32 } } });
+    measure(270);
+    const narrow = view.show();
+    assert.deepEqual(narrow.icons, []);
+    assert.equal(narrow.importCards.length, 2);
+    for (const card of narrow.importCards) assert.match(card, /p-\[12px\]/);
+    assert.ok(narrow.section('Statement file'));
+    assert.ok(narrow.section('Destination account'));
+    assert.ok(narrow.button('Choose statement file'));
+    assert.ok(narrow.button('Add manual account'));
+    dimensions.width = 760;
+    measure(660);
+    assert.deepEqual(view.show().icons, ['document-text-outline', 'wallet-outline']);
+    measure(340);
+    assert.deepEqual(view.show().icons, []);
+    if (os === 'web') view.show().textScaleProbe.onLayout({ nativeEvent: { layout: { width: 16 } } });
+    else dimensions.fontScale = 1;
+    assert.deepEqual(view.show().icons, ['document-text-outline', 'wallet-outline']);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('statement format controls use the measured card width and browser text scale', async () => {
+  const view = workflow([account], statement, { width: 1200, fontScale: 1 });
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  const layout = (width) => view.show().formatLayout.onLayout({ nativeEvent: { layout: { width } } });
+  const scale = (width) => view.show().textScaleProbe.onLayout({ nativeEvent: { layout: { width } } });
+  layout(900);
+  scale(16);
+  assert.equal(view.show().formatLayout.className, 'flex-row');
+  assert.equal(view.show().control('mdy').columns, undefined);
+  scale(32);
+  assert.equal(view.show().formatLayout.className, 'gap-4');
+  assert.equal(view.show().control('mdy').columns, undefined);
+  layout(360);
+  assert.equal(view.show().control('mdy').columns, 1);
+  assert.equal(view.show().control('positive-inflow').columns, 1);
+  assert.equal(view.show().control('decimal-point').columns, 1);
+  assert.deepEqual(view.requests, []);
+});
+
 test('a first CSV stays open through account setup and requires an explicit destination before preview', async () => {
   for (const os of ['web', 'ios', 'android']) {
     const accounts = [];
@@ -2500,6 +3081,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
     view.show().control('positive-inflow').onChange('positive-inflow');
     const empty = view.show();
     assert.equal(empty.overlaps, undefined);
+    assert.match(empty.text, /Add an account under Destination account/);
     assert.equal(empty.button('Preview import').disabled, true);
     empty.button('Add manual account').onPress();
     assert.equal(view.modalOpeners[0].href, '/account/new');
@@ -2509,6 +3091,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
     const back = view.show();
     assert.equal(view.focus.at(-1), 'destination');
     assert.equal(back.section('Statement file').detail, 'travel.csv');
+    assert.match(back.text, /Choose where these transactions belong under Destination account/);
     assert.equal(back.button('Preview import').disabled, true);
     assert.equal(back.control('mdy').value, 'mdy');
     assert.equal(back.control('positive-inflow').value, 'positive-inflow');
@@ -2630,10 +3213,96 @@ test('review asks for an ambiguous date and can revisit possible matches after i
   assert.equal(view.requests.length, 2);
   assert.deepEqual(view.requests[1].approval, { approved: [2], reviewedPossible: [3], reviewedPending: [], overrides: [] });
   await view.complete({ plan, imported: 1, changed: false });
+  assert.equal(view.show().checkIn, undefined);
   view.show().button('Preview again').onPress();
   assert.equal(view.requests.length, 3);
   assert.equal(view.requests[2].approval, undefined);
   assert.deepEqual(view.requests[2].input.rows, preview.input.rows);
+});
+
+async function previewCheckInStatement(platform, { skipped = false, labelledSource = false } = {}) {
+  const header = 'Date,Description,Amount,Currency';
+  const transactions = [
+    '2026-12-14,Private store,-12.65,USD',
+    '2026-12-15,Private refund,4.00,USD',
+    ...(skipped ? ['2026-12-16,Skipped charge,-3.00,EUR'] : []),
+  ];
+  const csv = (labelledSource ? [header + ',Account', ...transactions.map((row) => row + ',Checking')]
+    : [header, ...transactions]).join('\n');
+  const view = workflow([account], csv, { width: 320, fontScale: 2 }, platform);
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  if (!labelledSource) view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().button('Preview import').onPress();
+  assert.equal(view.show().checkIn, undefined);
+  const { rows } = view.requests.at(-1).input;
+  return { view, rows, plan: { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] } };
+}
+
+test('only a confirmed complete single-account bank CSV exposes an optional check-in in the receipt', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const { view, plan } = await previewCheckInStatement(platform);
+    await view.complete({ plan, imported: 0, changed: false });
+    assert.equal(view.show().checkIn, undefined);
+    view.show().button('Import 2 transactions').onPress();
+    assert.equal(view.show().checkIn, undefined);
+    await view.complete({ plan, imported: 2, changed: false });
+    const receipt = view.show();
+    assert.ok(receipt.section('Imported 2 transactions'));
+    const { isCurrentSession, sessionScope, ...props } = receipt.checkIn;
+    assert.equal(sessionScope, view.sessionScope);
+    assert.deepEqual(props, { purpose: 'statement', viewer: 'reader', disabled: false });
+    assert.equal(isCurrentSession(), true);
+    const nextFile = Promise.withResolvers();
+    view.choose(nextFile.promise);
+    const selection = receipt.button('Import another file').onPress();
+    assert.equal(isCurrentSession(), false);
+    assert.equal(view.show().checkIn.disabled, true);
+    nextFile.resolve(null);
+    await selection;
+    assert.equal(view.show().checkIn.disabled, false);
+    view.replaceReader(null);
+    assert.equal(isCurrentSession(), false);
+    assert.equal(view.show().checkIn, undefined);
+  }
+});
+
+test('a complete CSV with an account column can be imported without offering a check-in', async () => {
+  const { view, plan } = await previewCheckInStatement('web', { labelledSource: true });
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 2 transactions').onPress();
+  await view.complete({ plan, imported: 2, changed: false });
+  assert.ok(view.show().section('Imported 2 transactions'));
+  assert.equal(view.show().checkIn, undefined);
+});
+
+test('skipped rows, pending review, and uncertain or incomplete saves never offer a check-in', async () => {
+  for (const outcome of ['skipped', 'possible', 'pending', 'partial', 'changed', 'uncertain', 'duplicate only']) {
+    const { view, rows, plan } = await previewCheckInStatement('web', { skipped: outcome === 'skipped' });
+    const [first, second] = rows;
+    if (outcome === 'possible' || outcome === 'pending') {
+      plan.toImport = [first];
+      if (outcome === 'possible') plan.possibleMatches = [second];
+      else plan.pendingMatches = [second];
+    }
+    if (outcome === 'duplicate only') {
+      plan.toImport = [];
+      plan.duplicates = rows;
+    }
+    await view.complete({ plan, imported: 0, changed: false });
+    if (plan.toImport.length > 0) {
+      const button = plan.toImport.length === 1 ? 'Import 1 transaction' : 'Import 2 transactions';
+      view.show().button(button).onPress();
+      if (outcome === 'uncertain') {
+        view.backend.import = () => { throw new Error('Mintea couldn’t confirm the import.'); };
+        await view.runRequest();
+      } else {
+        await view.complete({ plan, imported: outcome === 'partial' ? 1 : plan.toImport.length, changed: outcome === 'changed' });
+      }
+    }
+    assert.equal(view.show().checkIn, undefined, outcome);
+  }
 });
 
 test('standard Monarch and Mint exports preview both signs and keep exact matches out of the write approval', async () => {
@@ -2646,6 +3315,7 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
       '12/17/2026,Market return,POS REFUND,4.70,credit,Groceries,Checking,,', 'direction-column'],
   ]) {
     const view = workflow([account], [header, purchase, refund].join('\r\n'));
+    assert.match(view.show().section('Statement file').detail, /CSV \(including Apple Card, Monarch Money or Rocket Money\)/);
     await view.show().button('Choose statement file').onPress();
     view.show().accountPicker.onSelect(account);
     const current = view.show();
@@ -2671,6 +3341,7 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
     assert.deepEqual(view.requests[1].approval.approved, [3]);
     await view.complete({ plan: { toImport: [fresh], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: preview.input.rows },
       imported: 1, changed: false });
+    assert.equal(view.show().checkIn, undefined);
     view.show().button('Review account in Activity').onPress();
     assert.deepEqual(view.destinations, [{ pathname: '/(tabs)/transactions', params: { accountId: account.id, review: '1', resetFilters: '1' } }]);
   }
@@ -2720,6 +3391,49 @@ test('category choices apply only to the reviewed rows and reveal what still sta
   await view.complete({ plan, changed: false, imported: 2 });
   assert.equal(view.show().categories, undefined);
   assert.ok(view.show().button('Review account in Activity'));
+});
+
+test('CSV transfer guidance follows newly included visible rows through preview and a confirmed receipt', async () => {
+  for (const imported of [3, 2]) {
+    const view = workflow([account], [
+      'Date,Description,Category,Amount,Hidden',
+      '2026-12-11,Card payment,Credit Card Payment,-100,no',
+      '2026-12-12,Previously imported,Transfer,100,no',
+      '2026-12-13,Already excluded,Transfer,25,yes',
+      '2026-12-14,Market,Groceries,-40,no',
+    ].join('\n'));
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    const preview = view.show().button('Preview import');
+    assert.equal(preview.disabled, false);
+    preview.onPress();
+    const { rows } = view.requests[0].input;
+    assert.deepEqual(rows.map(({ transferCandidate, hidden }) => [Boolean(transferCandidate), Boolean(hidden)]),
+      [[true, false], [true, false], [true, true], [false, false]]);
+    const plan = { rows, toImport: rows.slice(2), duplicates: [rows[1]], possibleMatches: [rows[0]], pendingMatches: [] };
+    await view.complete({ plan, changed: false, imported: 0 });
+    assert.doesNotMatch(view.show().previewText(), /Reports will treat them as income or spending/);
+
+    view.show().preview.onOverride(2);
+    const reviewed = view.show();
+    assert.match(reviewed.previewText(), /Reports will treat them as income or spending.*choose a transfer category.*Match transfer/);
+    reviewed.button('Import 3 transactions').onPress();
+    const { approval } = view.requests.at(-1);
+    assert.deepEqual(approval.approved, [2, 4, 5]);
+    assert.deepEqual(approval.overrides, [2]);
+    assert.equal(approval.categoryReview, undefined);
+
+    await view.complete({ plan, changed: false, imported });
+    const receipt = view.show();
+    if (imported === 3) {
+      assert.match(receipt.text, /marked 1 imported entry as a transfer.*income or spending.*choose a transfer category.*Match transfer/);
+      assert.ok(receipt.button('Review account in Activity'));
+    } else {
+      assert.doesNotMatch(receipt.text, /Your file marked/);
+    }
+  }
 });
 
 test('a category revision, failed refresh or changed ledger cannot replace a reviewed assignment', async () => {
@@ -2772,7 +3486,7 @@ const bankLetterhead = [
   'Account;"Private account; 123456789"',
   '',
   'Date;Description;Amount',
-  '2026-12-19;"Train; ticket";-12,80',
+  '2026-12-19T23:45:00-08:00;"Train; ticket";-12,80',
   '2026-12-20;"Book\nshop";-24,50',
   '2026-12-21;Lunch;-8,70',
 ].join('\n');
@@ -2804,7 +3518,9 @@ test('confirming a later CSV header keeps the original line numbers and privatel
     const { input, approval } = view.requests[0];
     assert.equal(approval, undefined);
     assert.doesNotMatch(JSON.stringify(input), /123456789|Private account|Statement for December/);
-    assert.deepEqual(input.rows.map(({ line, amountCents }) => [line, amountCents]), [[5, -1280], [6, -2450], [8, -870]]);
+    assert.deepEqual(input.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [
+      [5, '2026-12-19', -1280], [6, '2026-12-20', -2450], [8, '2026-12-21', -870],
+    ]);
   }
 });
 
@@ -2835,6 +3551,39 @@ test('canceling a replacement header keeps the prior review and a retired confir
   view.show().button('Keep editing').onPress();
   assert.equal(view.show().section('Statement file').detail, 'travel.csv');
   assert.deepEqual(view.requests, []);
+});
+
+test('keeping edits after accepting a replacement header restores the remounted file picker', async () => {
+  for (const outcome of ['keep', 'moved focus', 'discard']) {
+    const view = workflow();
+    const { document, FocusControl } = view;
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().control('mdy').onChange('mdy');
+    view.choose({ name: 'letterhead.csv', text: bankLetterhead });
+    await view.show().button('Choose another file').onPress();
+    const header = new FocusControl();
+    header.focus();
+    view.show().button('Use line 4 as the header').onPress();
+    header.isConnected = false;
+    document.activeElement = document.body;
+
+    const keep = new FocusControl();
+    const dialog = view.show((button) => { button('Keep editing').ref.current = keep; });
+    assert.equal(document.activeElement, keep);
+    const elsewhere = new FocusControl();
+    if (outcome === 'moved focus') elsewhere.focus();
+    dialog.button(outcome === 'discard' ? 'Discard changes' : 'Keep editing').onPress();
+    keep.isConnected = false;
+    if (document.activeElement === keep) document.activeElement = document.body;
+
+    const picker = new FocusControl();
+    view.show((button) => button('Choose another file').ref(picker));
+    assert.equal(document.activeElement, outcome === 'keep' ? picker : outcome === 'moved focus' ? elsewhere : document.body, outcome);
+    assert.equal(view.show().section('Statement file').detail, outcome === 'discard' ? 'letterhead.csv' : 'travel.csv');
+    if (outcome === 'discard') assert.equal(view.focus.at(-1), 'file');
+    assert.deepEqual(view.requests, []);
+  }
 });
 
 test('back from a replacement header can keep editing or discard the dirty previous file', async () => {
@@ -2911,6 +3660,24 @@ test('a dated section notice after a custom purchase stops before column mapping
     await view.show().button('Choose statement file').onPress();
     const file = view.show();
     assert.match(file.error?.message ?? '', /details on line 3.*Keep currency and pending status/);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('ambiguous currency and pending notices never reach preview or initiate an import', async () => {
+  for (const text of [
+    'Date,Description,Amount,Currency\n2026-12-21,Account currency,1234,EUR\n2026-12-22,Tea,-2.50,',
+    'Date,Description,Amount,Reference,Notes\n2026-12-21,Posting status,1234,REF-123,Pending\n2026-12-22,Tea,-2.50,REF-124,',
+    'Date,Description,Amount (USD)\nDate,Description,Amount (EUR),2026-12-21\n2026-12-22,Tea,-2.50',
+    'Processing transactions,December,Checking\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80',
+    'Date,Description,Amount\n2026-12-21,Transaction status: Pending,1234\n2026-12-22,Tea,-2.50',
+  ]) {
+    const view = workflow([account], text);
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.match(file.error?.message ?? '', /Keep currency and pending status/, text);
     assert.equal(file.columnMapping, undefined);
     assert.equal(file.button('Preview import'), undefined);
     assert.deepEqual(view.requests, []);
@@ -3027,7 +3794,7 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.equal(view.show().section('Statement file').headingRef, undefined);
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
   assert.equal(checklist.unassigned, 2);
-  assert.match(checklist.unassignedGuidance, /Re-export or correct the CSV using verified details/);
+  assert.match(checklist.unassignedGuidance, /original bank statement/);
   checklist.onSelect(checklist.groups[0]);
   assert.equal(view.focus.at(-1), 'destination');
   assert.equal(view.show().section('Destination account').headingRef, 'destination');
@@ -3060,7 +3827,7 @@ test('detailed Rocket Money import requires explicit selection when rows lack ac
   await view.show().button('Choose statement file').onPress();
   const picked = view.show();
   assert.match(picked.text, /1 line is excluded because the source account is unclear/);
-  assert.match(picked.text, /Re-export or correct the CSV using verified details/);
+  assert.match(picked.text, /Complete rows are still available/);
   assert.equal(picked.preview, undefined);
   picked.button('Choose source account').onPress();
   const { sourcePicker } = view.show();
@@ -3076,13 +3843,74 @@ test('detailed Rocket Money import requires explicit selection when rows lack ac
 
   const blocked = workflow([account], [header, incomplete].join('\n'));
   await blocked.show().button('Choose statement file').onPress();
+  blocked.show().accountPicker.onSelect(account);
   const noSources = blocked.show();
   assert.match(noSources.text, /1 line is excluded because the source account is unclear/);
-  assert.match(noSources.text, /Re-export or correct the CSV using verified details/);
-  assert.equal(noSources.error.message, 'No rows can be assigned to an account.');
+  assert.match(noSources.text, /Choose an original bank statement for one account/);
+  assert.doesNotMatch(noSources.text, /Choose the source account for these transactions/);
+  assert.equal(noSources.error.message, 'No rows identify a verified source account.');
+  assert.ok(noSources.button('Choose original bank statement'));
   assert.equal(noSources.button('Choose source account'), undefined);
   assert.equal(noSources.button('Preview import'), undefined);
   assert.equal(blocked.requests.length, 0);
+});
+
+test('a mixed Rocket account type leaves no review or import action for the ambiguous source', async () => {
+  const view = workflow([account], [
+    'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description',
+    '12/16/2026,12/14/2026,checking,Daily,9981,Harbor Bank,Market,19.27,POS MARKET',
+    '12/17/2026,12/15/2026,savings,Daily,9981,Harbor Bank,Tea,4.25,POS TEA',
+    '12/18/2026,12/16/2026,checking,Daily,9981,,Refund,-4.70,POS REFUND',
+  ].join('\n'));
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  const blocked = view.show();
+  assert.ok(blocked.button('Choose original bank statement'));
+  assert.equal(blocked.button('Review unassigned rows'), undefined);
+  assert.equal(blocked.button('Choose source account'), undefined);
+  assert.equal(blocked.button('Preview import'), undefined);
+  assert.equal(view.requests.length, 0);
+});
+
+test('Rocket recovery requires per-row verification and previews the same original file values', async () => {
+  const header = 'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description';
+  const complete = '12/16/2026,12/14/2026,checking,Checking,912345679981,Harbor Bank,Market,19.27,POS MARKET';
+  const incomplete = '12/17/2026,12/15/2026,checking,Checking,912345679981,,Market 912345679981,-4.70,POS REFUND 912345679981';
+  const alternative = { ...account, id: 'alternate-checking', name: 'Other account' };
+  const view = workflow([account, alternative], [header, complete, incomplete].join('\n'), undefined, 'ios');
+  await view.show().button('Choose statement file').onPress();
+  assert.equal(view.show().button('Review unassigned rows'), undefined);
+  view.show().button('Choose source account').onPress();
+  const picker = view.show().sourcePicker;
+  picker.onSelect(picker.groups[0]);
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-outflow').onChange('positive-outflow');
+  view.show().button('Review unassigned rows').onPress();
+  assert.equal(view.focus.at(-1), 'rocket-review');
+  const candidate = view.show().rocketRow(3);
+  assert.equal(candidate['aria-checked'], false);
+  assert.doesNotMatch(candidate.accessibilityLabel, /912345679981/);
+  candidate.onPress();
+  assert.equal(view.show().rocketRow(3)['aria-checked'], true);
+  assert.equal(view.show().button('Preview import').disabled, true, 'description-number review still applies');
+  view.show().accountPicker.onSelect(alternative);
+  assert.equal(view.show().rocketRow(3), undefined, 'changing the destination retires the confirmations');
+  view.show().accountPicker.onSelect(account);
+  view.show().button('Review unassigned rows').onPress();
+  assert.equal(view.show().rocketRow(3)['aria-checked'], false);
+  view.show().rocketRow(3).onPress();
+  view.show().control('full-text').onChange('full-text');
+  view.show().button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows, [
+    { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Market', originalDescription: 'POS MARKET' },
+    { line: 3, date: '2026-12-17', amountCents: 470, description: 'Market 912345679981', originalDescription: 'POS REFUND 912345679981' },
+  ]);
+  const rows = view.requests[0].input.rows;
+  await view.complete({ plan: { rows, toImport: [rows[0]], duplicates: [], possibleMatches: [rows[1]],
+    pendingMatches: [] }, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.approved, [2], 'source confirmation cannot override a possible duplicate');
+  assert.deepEqual(view.requests.at(-1).approval.reviewedPossible, [3]);
 });
 
 test('the transaction preview and receipt mask repeated card numbers and identify the selected source', async () => {
@@ -3112,10 +3940,13 @@ test('the transaction preview and receipt mask repeated card numbers and identif
   await view.complete({ plan, imported: 0, changed: false });
   const approved = view.show();
   assert.equal(approved.section('Review the import').detail, 'Daily Card •••• 9981 · Example Bank · Source 2 → Travel checking · USD.');
+  assert.match(approved.text, /Importing transactions won’t change your balance.*Accounts/);
+  assert.match(approved.text, /Saved rules can fill in missing details.*Categories you choose here take priority/);
   approved.button('Import 1 transaction').onPress();
   await view.complete({ plan, imported: 1, changed: false });
   assert.equal(view.show().section('Imported 1 transaction').detail,
     'Daily Card •••• 9981 · Example Bank · Source 2 imported into Travel checking. New transactions are marked for review.');
+  assert.match(view.show().text, /import left your account balance unchanged/);
 });
 
 test('a statement needs a separate choice before sending numbers in either description to the matcher', async () => {
@@ -3191,7 +4022,7 @@ test('skipping every flagged row cannot submit an empty request or report a dupl
   assert.equal(view.requests.length, 0);
 });
 
-test('mapping examples mask account values even in a different column picker', () => {
+test('column mapping masks account values and browses enabled choices without remapping', () => {
   const slots = [];
   let cursor;
   const node = (type, props) => ({ type, props });
@@ -3201,8 +4032,9 @@ test('mapping examples mask account values even in a different column picker', (
     './ui': { SegmentedControl: 'SegmentedControl' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     'react/jsx-runtime': { jsx: node, jsxs: node },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    react: { useState(initial) {
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    '../lib/choiceKeyboard': { movePickerRadioFocus },
+    react: { useRef: (current) => slots[cursor++] ??= { current }, useState(initial) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = initial;
       return [slots[index], (value) => { slots[index] = value; }];
@@ -3212,10 +4044,11 @@ test('mapping examples mask account values even in a different column picker', (
   const sample = ['2026-12-19', 'Shop from 1234\u00a05678 9981', '1234-5678-9981', '-38.19'];
   const nodes = (element) => Array.isArray(element) ? element.flatMap(nodes)
     : element?.props ? [element, ...nodes(element.props.children)] : [];
+  const mappings = [];
   function render() {
     cursor = 0;
     return nodes(CsvColumnMapping({ header, sample, columns: csv.detectColumns(header), detectedSourceAccount: 2,
-      lockedCurrency: false, directionAvailable: true, disabled: false, onChange() {} }));
+      lockedCurrency: false, directionAvailable: true, disabled: false, onChange: (mapping) => mappings.push(mapping) }));
   }
   render().find(({ props }) => props.accessibilityLabel === 'Description column, Description').props.onPress();
   const visible = render().flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? props.children : []);
@@ -3224,6 +4057,26 @@ test('mapping examples mask account values even in a different column picker', (
   assert.ok(visible.includes('2026-12-19'));
   assert.ok(visible.includes('-38.19'));
   assert.doesNotMatch(visible.join(' '), /1234|5678/);
+  const screen = render();
+  let openerFocused = false;
+  const openerRef = screen.find(({ props }) => props.accessibilityLabel === 'Description column, Description').props.ref;
+  openerRef.current = { focus: () => { openerFocused = true; } };
+  const group = screen.find(({ props }) => props.accessibilityRole === 'radiogroup').props;
+  const choices = screen.filter(({ props }) => props.accessibilityRole === 'radio').map(({ props }) => props);
+  assert.equal(group.onKeyDown, movePickerRadioFocus);
+  assert.equal(choices.filter(({ tabIndex }) => tabIndex === 0).length, 1);
+  assert.equal(choices.find(({ tabIndex }) => tabIndex === 0)['aria-checked'], true);
+  assert.equal(choices[0].disabled, true);
+  choices.at(-1).onFocus();
+  const browsed = render().filter(({ props }) => props.accessibilityRole === 'radio').map(({ props }) => props);
+  assert.equal(browsed.at(-1).tabIndex, 0);
+  assert.equal(browsed.at(-1)['aria-checked'], false);
+  assert.deepEqual(mappings, []);
+  browsed.at(-1).onPress();
+  assert.equal(openerFocused, true);
+  assert.equal(mappings.length, 1);
+  assert.equal(mappings[0].description, undefined);
+  assert.equal(render().some(({ props }) => props.accessibilityRole === 'radiogroup'), false);
 });
 
 test('a narrow Mint preview stacks signs and focuses review after the account check', async () => {
@@ -3234,11 +4087,16 @@ test('a narrow Mint preview stacks signs and focuses review after the account ch
   ].join('\n'), dimensions);
   await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
+  const resize = (width) => view.show().formatLayout.onLayout({ nativeEvent: { layout: { width } } });
+  resize(256);
   const phone = view.show();
   assert.equal(phone.control('direction-column').columns, 1);
   assert.equal(phone.section('Amount signs').level, 3);
   assert.equal(phone.section('Review the import').headingRef, undefined);
   dimensions.width = 720;
+  // A wide viewport can still have a narrow card until layout reports its width.
+  assert.equal(view.show().control('direction-column').columns, 1);
+  resize(640);
   assert.equal(view.show().control('direction-column').columns, undefined);
   dimensions.fontScale = 2;
   assert.equal(view.show().control('direction-column').columns, 1);
@@ -3246,7 +4104,10 @@ test('a narrow Mint preview stacks signs and focuses review after the account ch
   const [preview] = view.requests;
   await view.complete({ plan: { toImport: preview.input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] },
     imported: 0, changed: false });
-  assert.equal(view.show().section('Review the import').headingRef, 'response');
+  const target = view.show().section('Review the import').headingRef;
+  assert.equal(target.key, 'response');
+  assert.equal(target.kind, 'heading');
+  assert.equal(view.focus.at(-1), 'response');
   assert.equal(view.requests.length, 1);
 });
 
@@ -3417,10 +4278,10 @@ test('explicit destination, statement format and single-account confirmation are
   assert.equal(view.guarded, true);
 });
 
-async function previewExitFile(os, outcome) {
-  const view = workflow([account], statement, undefined, os);
+async function previewExitFile(os, outcome, destination = account, accounts = [destination]) {
+  const view = workflow(accounts, statement, undefined, os);
   await view.show().button('Choose statement file').onPress();
-  view.show().accountPicker.onSelect(account);
+  view.show().accountPicker.onSelect(destination);
   view.show().control('positive-inflow').onChange('positive-inflow');
   view.show().control('mdy').onChange('mdy');
   view.show().button('Preview import').onPress();
@@ -3429,6 +4290,351 @@ async function previewExitFile(os, outcome) {
   await view.complete({ plan, imported: 0, changed: false });
   return { view, plan };
 }
+
+const balanceAccount = { ...account, current_balance_cents: 74000, is_asset: true };
+
+test('a file receipt opens Reports for the saved dates and currency across accounts', async () => {
+  const destination = { ...account, currency: 'CAD' };
+  const file = ['Date,Description,Amount,Currency',
+    '2026-10-22,Later expense,-13.00,CAD',
+    '2026-08-19,Previously recorded,-9.00,CAD',
+    '2026-10-03,Earlier expense,-15.00,CAD',
+    '2026-11-01,Unposted charge,-6.00,CAD',
+  ].join('\n');
+  const label = 'View period in Reports';
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([destination], file, undefined, os);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(destination);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    view.show().button('Preview import').onPress();
+    const rows = view.requests.at(-1).input.rows;
+    const [later, duplicate, earlier, pending] = rows;
+    const plan = { rows, toImport: [later, earlier], duplicates: [duplicate], possibleMatches: [], pendingMatches: [pending] };
+    await view.complete({ plan, imported: 0, changed: false });
+    assert.equal(view.show().button(label), undefined);
+    view.show().button('Import 2 transactions').onPress();
+    assert.equal(view.show().button(label), undefined);
+    await view.complete({ plan, imported: 2, changed: false });
+
+    const button = view.show().button(label);
+    view.setAccessStatus('checking');
+    button.onPress();
+    assert.deepEqual(view.departures, []);
+    view.setAccessStatus('ready');
+    view.show().button(label).onPress();
+    assert.deepEqual(view.departures, [
+      ['dismissTo', { pathname: '/(tabs)/reports', params: {
+        currency: 'CAD', reportStart: '2026-10-03', reportEnd: '2026-10-22',
+      } }],
+    ]);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('Reports stays unavailable without confirmed saved dates', async () => {
+  const label = 'View period in Reports';
+  const duplicate = await previewExitFile('web', (rows) => ({ duplicates: rows }));
+  assert.equal(duplicate.view.show().button(label), undefined);
+
+  for (const imported of [0, 1]) {
+    const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }));
+    view.show().button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported, changed: false });
+    assert.equal(view.show().button(label), undefined);
+  }
+
+  const view = workflow([account], 'Date,Description,Amount\n2027-01-02,Future entry,-12.00');
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().button('Preview import').onPress();
+  const rows = view.requests.at(-1).input.rows;
+  const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  await view.complete({ plan, imported: 1, changed: false });
+  assert.equal(view.show().button(label), undefined);
+});
+
+test('a completed statement opens a separate balance review for the imported account on web, iOS and Android', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const destination = { ...balanceAccount, id: 'credit', name: 'Card', type: 'credit', is_asset: false, current_balance_cents: -5200 };
+    const { view, plan } = await previewExitFile(os, (rows) => ({ toImport: rows }), destination, [balanceAccount, destination]);
+    const label = 'Update balance';
+    assert.equal(view.show().button(label), undefined);
+    assert.match(view.show().text, /After importing, choose Update balance/);
+    view.show().button('Import 2 transactions').onPress();
+    assert.equal(view.show().button(label), undefined);
+    await view.complete({ plan, imported: 2, changed: false });
+
+    const opener = new view.FocusControl();
+    const heading = new view.FocusControl();
+    const receipt = view.show((button) => { button(label).ref.current = opener; });
+    assert.equal(receipt.section('Imported 2 transactions').headingRef.kind, 'heading');
+    receipt.section('Imported 2 transactions').headingRef(heading);
+    assert.match(receipt.text, /The import left your account balance unchanged.*Check the current amount/);
+    assert.equal(receipt.button(label).accessibilityLabel, 'Update balance for Card');
+    receipt.button(label).onPress({ currentTarget: opener });
+    receipt.button(label).onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 1);
+    const [modal] = view.modalOpeners;
+    assert.deepEqual(modal.href, { pathname: '/account/[id]', params: { id: destination.id, focus: 'balance' } });
+    assert.equal(modal.opener, opener);
+    assert.equal(modal.fallback(), heading);
+    assert.deepEqual(view.departures, []);
+    assert.equal(view.requests.length, 2);
+
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    const returning = view.show();
+    assert.ok(returning.section('Imported 2 transactions'));
+    if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+    returning.button(label).onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 2);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('a completed statement can reopen balance review after a covered round trip without an unfocused render', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    for (const observed of ['event', 'cleanup']) {
+      const { view, plan } = await previewExitFile(os, (rows) => ({ toImport: rows }), balanceAccount);
+      view.show().button('Import 2 transactions').onPress();
+      await view.complete({ plan, imported: 2, changed: false });
+      const opener = new view.FocusControl();
+      const button = () => view.show((find) => { find('Update balance').ref.current = opener; }).button('Update balance');
+      button().onPress({ currentTarget: opener });
+      assert.equal(view.modalOpeners.length, 1);
+      view.setAccessStatus('checking');
+      if (observed === 'event') view.blurRoute();
+      else view.setFocused(false);
+      view.cover();
+      view.setFocused(true);
+      view.setAccessStatus('ready');
+      view.accountRead.isFetching = true;
+      assert.equal(button().disabled, true);
+      assert.deepEqual(view.restoredFocus, []);
+      view.accountRead.isFetching = false;
+      button().onPress({ currentTarget: opener });
+      assert.equal(view.modalOpeners.length, 2, os + ' ' + observed);
+      assert.equal(view.requests.length, 2);
+      if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+    }
+  }
+});
+
+test('a new access check between the return render and its effects defers native balance focus exactly once', async () => {
+  for (const os of ['ios', 'android']) {
+    const { view, plan } = await previewExitFile(os, (rows) => ({ toImport: rows }), balanceAccount);
+    view.show().button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported: 2, changed: false });
+    const opener = new view.FocusControl();
+    const receipt = view.show((find) => { find('Update balance').ref.current = opener; });
+    receipt.button('Update balance').onPress({ currentTarget: opener });
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    view.show(() => view.setAccessStatus('checking'));
+    assert.equal(view.show().button('Update balance').disabled, true);
+    assert.deepEqual(view.restoredFocus, []);
+    view.setAccessStatus('ready');
+    assert.equal(Boolean(view.show().button('Update balance').disabled), false);
+    view.show();
+    assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+  }
+});
+
+test('balance review stays unavailable for receipts without a confirmed total or without an eligible manual destination', async () => {
+  const cases = [
+    { destination: balanceAccount, imported: 1 },
+    { destination: { ...balanceAccount, is_manual: false, plaid_item_id: 'bank' }, imported: 2 },
+    { destination: { ...balanceAccount, visibility: 'family', owner_user_id: 'partner' }, imported: 2 },
+    { destination: { ...balanceAccount, type: 'investment' }, imported: 2 },
+  ];
+  for (const { destination, imported } of cases) {
+    const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }), destination);
+    view.show().button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported, changed: false });
+    assert.equal(view.show().button('Update balance'), undefined);
+  }
+});
+
+test('a captured receipt action cannot open balance review after the destination or reader changes', async () => {
+  const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }), balanceAccount);
+  view.show().button('Import 2 transactions').onPress();
+  await view.complete({ plan, imported: 2, changed: false });
+  const action = view.show().button('Update balance');
+  assert.ok(action);
+  const open = () => action.onPress({ currentTarget: {} });
+
+  view.accountRead.isFetching = true;
+  assert.equal(view.show().button('Update balance').disabled, true);
+  open();
+  view.accountRead.isFetching = false;
+  view.setAccessStatus('checking');
+  open();
+  view.setAccessStatus('ready');
+  for (const changed of [
+    { is_hidden: true }, { currency: 'CAD' }, { visibility: 'family' }, { is_manual: false, plaid_item_id: 'bank' },
+  ]) {
+    view.accountRead.data = [{ ...balanceAccount, ...changed }];
+    open();
+  }
+  view.accountRead.data = [balanceAccount];
+  view.replaceReader('other');
+  open();
+  assert.deepEqual(view.modalOpeners, []);
+  assert.equal(view.requests.length, 2);
+  assert.equal(view.show().button('Update balance'), undefined);
+});
+
+test('check a possible match in the destination without discarding the file or submitting it', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const { view } = await previewExitFile(os, ([possible, exact]) => ({ possibleMatches: [possible], duplicates: [exact] }));
+    const opener = new view.FocusControl();
+    const heading = new view.FocusControl();
+    const first = view.show();
+    assert.match(first.previewText(), /one day earlier or later with a matching memo or payee/);
+    first.preview.onOverride(2);
+    const reviewing = view.show();
+    reviewing.section('Review the import').headingRef(heading);
+    const action = reviewing.preview.activityAction.props;
+    assert.equal(action.label, 'Check account activity');
+    assert.equal(action.accessibilityLabel, 'Check activity in Travel checking');
+    action.ref.current = opener;
+    action.onPress({ currentTarget: opener });
+    action.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 1);
+    const [modal] = view.modalOpeners;
+    assert.deepEqual(modal.href, { pathname: '/account/activity/[id]', params: { id: account.id } });
+    assert.equal(modal.opener, opener);
+    assert.equal(modal.fallback(), heading);
+    assert.deepEqual(view.departures, []);
+    assert.equal(view.requests.length, 1);
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    const returned = view.show();
+    assert.equal(returned.confirmation, undefined);
+    assert.deepEqual(returned.preview.overrides, [2]);
+    assert.equal(view.guarded, true);
+    if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+    returned.button('Import 1 transaction').onPress();
+    assert.equal(view.requests.length, 2);
+    assert.deepEqual(view.requests[1].approval,
+      { approved: [2], reviewedPossible: [2], reviewedPending: [], overrides: [2] });
+  }
+});
+
+test('a changed CSV match clears the override and sends only newly reviewed evidence on retry', async () => {
+  const original = 'a'.repeat(64);
+  const replacement = 'b'.repeat(64);
+  const unchecked = 'c'.repeat(64);
+  const { view, plan } = await previewExitFile('web', (rows) => ({ possibleMatches: rows,
+    possibleMatchEvidence: { 2: original, 3: unchecked } }));
+  view.show().preview.onOverride(2);
+  const save = view.show().button('Import 1 transaction');
+  save.onPress();
+  assert.deepEqual(view.requests.at(-1).approval, {
+    approved: [2], reviewedPossible: [2, 3], reviewedPending: [], overrides: [2], reviewedOverrideEvidence: { 2: original },
+  });
+  await view.complete({ plan: { ...plan, possibleMatchEvidence: { 2: replacement, 3: unchecked } }, imported: 0, changed: true });
+  const refreshed = view.show();
+  assert.match(refreshed.error.message, /The ledger changed since your preview/);
+  assert.deepEqual(refreshed.preview.overrides, []);
+  save.onPress();
+  assert.equal(view.requests.length, 2);
+  refreshed.preview.onOverride(2);
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.reviewedOverrideEvidence, { 2: replacement });
+});
+
+test('file review can reopen Activity after Back during a covered account check', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const { view } = await previewExitFile(os, (rows) => ({ possibleMatches: rows }));
+    const opener = new view.FocusControl();
+    const first = view.show().preview.activityAction.props;
+    first.ref.current = opener;
+    first.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 1);
+    view.setAccessStatus('checking');
+    view.setFocused(false);
+    view.cover();
+    view.setFocused(true);
+    view.setAccessStatus('ready');
+    const again = view.show().preview.activityAction.props;
+    again.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 2);
+    assert.equal(view.requests.length, 1);
+    assert.deepEqual(view.departures, []);
+    if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+  }
+});
+
+test('a second check after the Activity return render keeps focus pending until access is restored', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const { view } = await previewExitFile(os, (rows) => ({ possibleMatches: rows }));
+    const opener = new view.FocusControl();
+    const action = view.show().preview.activityAction.props;
+    action.ref.current = opener;
+    action.onPress({ currentTarget: opener });
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    view.show(() => view.setAccessStatus('checking'));
+    assert.equal(view.show().preview.activityAction.props.disabled, true);
+    assert.deepEqual(view.restoredFocus, []);
+    view.setAccessStatus('ready');
+    const enabled = view.show().preview.activityAction.props;
+    assert.equal(Boolean(enabled.disabled), false);
+    view.show();
+    assert.deepEqual(view.restoredFocus, os === 'web' ? [] : [{ target: opener, event: 'focus' }]);
+    enabled.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 2);
+    assert.equal(view.requests.length, 1);
+  }
+});
+
+test('a captured Activity action rejects changed sessions, access, destinations, and outdated file reviews', async () => {
+  const { view } = await previewExitFile('web', (rows) => ({ possibleMatches: rows }));
+  const action = view.show().preview.activityAction.props;
+  const open = () => action.onPress({ currentTarget: {} });
+  view.setFocused(false);
+  open();
+  view.setFocused(true);
+  view.setAccessStatus('checking');
+  open();
+  view.setAccessStatus('ready');
+  view.accountRead.isFetching = true;
+  assert.equal(view.show().preview.activityAction.props.disabled, true);
+  open();
+  view.accountRead.isFetching = false;
+  for (const change of [{ is_hidden: true }, { is_manual: false }, { owner_user_id: 'other' }, { name: 'New' },
+    { visibility: 'family' }, { household_id: 'elsewhere' }, { currency: 'CAD' }, { plaid_item_id: 'other' }]) {
+    view.accountRead.data = [{ ...account, ...change }];
+    open();
+  }
+  view.accountRead.data = [account];
+  view.show().control('mdy').onChange('dmy');
+  view.show();
+  open();
+  view.replaceReader('other');
+  open();
+  assert.deepEqual(view.modalOpeners, []);
+  assert.equal(view.requests.length, 1);
+});
+
+test('a linked account offers checked Activity without promising adjacent manual matching', async () => {
+  const linked = { ...account, is_manual: false, plaid_item_id: 'bank', plaid_account_id: 'account' };
+  const { view } = await previewExitFile('web', (rows) => ({ possibleMatches: rows }), linked);
+  const screen = view.show();
+  assert.doesNotMatch(screen.previewText(), /one day earlier or later/);
+  assert.equal(screen.preview.activityAction.props.label, 'Check account activity');
+});
 
 test('web Escape and Back preserve a possible-match review until discard is confirmed', async () => {
   const { view } = await previewExitFile('web', ([possible, exact]) => ({ possibleMatches: [possible], duplicates: [exact] }));
@@ -3459,6 +4665,7 @@ test('exact and pending-only previews can close without a discard prompt', async
   ]) {
     const { view } = await previewExitFile('web', outcome);
     const reviewed = view.show();
+    assert.equal(reviewed.preview.activityAction, null);
     assert.equal(view.guarded, false);
     assert.equal(view.reload(), true);
     reviewed.close.onClose();
@@ -3490,6 +4697,9 @@ test('account pickers own dismissal while import work stays guarded', async () =
     view.show().button('Choose account').onPress();
     const picking = view.show();
     assert.equal(picking.accountPicker.visible, true);
+    const chooseAccount = {};
+    picking.button('Choose account').ref.current = chooseAccount;
+    assert.equal(picking.accountPicker.returnFocusRef?.current, chooseAccount);
     assert.equal(picking.close.closeDisabled, true);
     if (os === 'web') assert.equal(view.escape(), true, 'the route leaves Escape to the picker');
     // The native modal receives onRequestClose instead of the route BackHandler.
@@ -3543,6 +4753,11 @@ test('choosing another source after posting moves focus from the removed receipt
     view.show().button('Import 1 transaction').onPress();
     await view.complete({ plan, imported: 1, changed: false });
     const next = 'Choose another account from this file';
+    const receipt = view.show();
+    assert.match(receipt.text, /1 more account in this file to review/);
+    assert.equal(receipt.button(next).variant, 'primary');
+    assert.equal(receipt.button('Done').variant, 'secondary');
+    assert.deepEqual(receipt.buttonLabels.filter((label) => label === next || label === 'Done'), [next, 'Done']);
     const requestsBefore = view.focus.length;
     view.show().button(next).onPress();
     view.show().sourcePicker.onClose();
@@ -3698,14 +4913,14 @@ test('iOS waits for each source-switch modal to dismiss and preserves the review
   assert.deepEqual(view.departures, []);
 });
 
-async function postOtherSource(os, prepareDraft = (view) => view.show().accountPicker.onSelect(account)) {
-  const view = workflow([account, card], twoSources, undefined, os);
+async function postOtherSource(os, prepareDraft = (view) => view.show().accountPicker.onSelect(account), destination = card) {
+  const view = workflow([account, destination], twoSources, undefined, os);
   await view.show().button('Choose statement file').onPress();
   const [draft, posted] = view.show().checklist.groups;
   view.show().checklist.onSelect(draft);
   await prepareDraft(view);
   view.show().checklist.onSelect(posted);
-  view.show().accountPicker.onSelect(card);
+  view.show().accountPicker.onSelect(destination);
   view.show().button('Preview import').onPress();
   const rows = view.requests.at(-1).input.rows;
   const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
@@ -3715,11 +4930,27 @@ async function postOtherSource(os, prepareDraft = (view) => view.show().accountP
   return { view, draft, posted };
 }
 
+test('opening balance review keeps an unfinished mapping for another source', async () => {
+  const destination = { ...card, is_asset: false, current_balance_cents: -5200 };
+  const { view, draft } = await postOtherSource('web', undefined, destination);
+  assert.equal(view.guarded, true);
+  const receipt = view.show();
+  receipt.button('Update balance').onPress({ currentTarget: {} });
+  assert.equal(view.modalOpeners.length, 1);
+  assert.deepEqual(view.departures, []);
+  assert.equal(view.show().confirmation, undefined);
+  assert.equal(view.show().checklist.mappings.get(draft.value).destination.id, account.id);
+});
+
 test('a posted source discloses unfinished destination mapping and guards receipt exits', async () => {
   const cases = [
     ['web', (view) => view.show().button('Done').onPress(), ['dismiss']],
     ['web', (view) => view.show().button('Review account in Activity').onPress(),
       ['dismissTo', { pathname: '/(tabs)/transactions', params: { accountId: card.id, review: '1', resetFilters: '1' } }]],
+    ['web', (view) => view.show().button('View period in Reports').onPress(),
+      ['dismissTo', { pathname: '/(tabs)/reports', params: { currency: 'USD', reportStart: '2026-12-14', reportEnd: '2026-12-14' } }]],
+    ['ios', (view) => view.show().button('View period in Reports').onPress(),
+      ['dismissTo', { pathname: '/(tabs)/reports', params: { currency: 'USD', reportStart: '2026-12-14', reportEnd: '2026-12-14' } }]],
     ['web', (view) => view.show().close.onClose(), ['dismiss']],
     ['web', (view) => assert.equal(view.browserBack(), false), ['history', -1]],
     ['android', (view) => assert.equal(view.back(), true), ['dismiss']],
@@ -3853,7 +5084,11 @@ test('reselecting detected format and completing or matching a source leaves the
         await view.complete({ plan, imported: 1, changed: false });
       }
     });
-    assert.doesNotMatch(view.show().text, /unfinished mapping work/);
+    const receipt = view.show();
+    assert.doesNotMatch(receipt.text, /unfinished mapping work/);
+    assert.equal(receipt.button('Choose another account from this file').variant, prior === 'untouched' ? 'primary' : 'secondary');
+    assert.equal(receipt.button('Done').variant, prior === 'untouched' ? 'secondary' : 'primary');
+    if (prior !== 'untouched') assert.doesNotMatch(receipt.text, /more accounts? in this file to review/);
     assert.equal(view.guarded, false);
     view.show().button('Done').onPress();
     assert.deepEqual(view.departures, [['dismiss']]);
@@ -3961,7 +5196,12 @@ test('a missing CSV commit receipt requires a read-only preview before another s
   assert.equal(attempts[0].signal.aborted, true);
   original.onPress();
   assert.equal(view.requests.length, 2);
-  retry.button('Check for imported rows').onPress();
+  assert.equal(view.escape(), false);
+  const leaving = view.show();
+  assert.equal(leaving.confirmation.title, 'Discard changes?');
+  assert.match(leaving.text, /Check Activity before importing this file again/);
+  leaving.button('Keep editing').onPress();
+  view.show().button('Check for imported rows').onPress();
   await view.runRequest();
   held.resolve({ plan, imported: 2, changed: false });
   await new Promise(setImmediate);

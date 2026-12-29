@@ -318,7 +318,7 @@ test('staff can review a delayed offer and continue without replaying it', async
   assert.equal(view.screen().get('AssistedBillOffer'), undefined);
 });
 
-test('an absent case does not confirm publication or permit replay', async (t) => {
+test('an expired assignment keeps checking the exact publication receipt after an initial miss', async (t) => {
   const view = deskWorkspace(t);
   view.screen();
   view.calls[0].finish({ ...snapshot, assigned: [{ ...item, contacted: true }] });
@@ -326,15 +326,35 @@ test('an absent case does not confirm publication or permit replay', async (t) =
   view.screen().get('Button', 'Enter offer').onPress();
   const submission = view.screen().get('DeskRequestDialog').save;
   submission({ action: 'quote', result: { monthly_cents: 3500 } });
-  view.calls.at(-1).reject('');
+  const write = view.calls.at(-1);
+  write.reject('');
   await view.settle();
   assert.match(view.screen().text, /Could not confirm the request update/);
-  view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+  const expired = { ...snapshot, assigned: [{ ...item, assigned_until: '2026-12-22T19:59:59Z' }] };
+  view.calls.at(-1).finish(expired);
   await view.settle();
-  assert.match(view.screen().text, /This request changed or is no longer available/);
+  const receipt = view.calls.at(-1);
+  assert.equal(receipt.name, 'assisted_bill_staff_published');
+  assert.deepEqual(receipt.input, write.input);
   assert.doesNotMatch(view.screen().text, /Result published/);
-  assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
+  receipt.finish(false);
+  await view.settle();
+  const unconfirmed = view.screen();
+  assert.match(unconfirmed.text, /Could not confirm that the result was published/);
+  assert.doesNotMatch(unconfirmed.text, /Result published|Example ISP|MT-SYNTHETIC/);
+  assert.equal(unconfirmed.get('Button', 'Retry same action'), undefined);
+  assert.equal(unconfirmed.get('AssistedBillOffer'), undefined);
   submission({ action: 'quote', result: { monthly_cents: 3500 } });
+  unconfirmed.get('Button', 'Check publication').onPress();
+  view.calls.at(-1).finish(expired);
+  await view.settle();
+  const recheck = view.calls.at(-1);
+  assert.equal(recheck.name, receipt.name);
+  assert.deepEqual(recheck.input, write.input);
+  recheck.finish(true);
+  await view.settle();
+  assert.match(view.screen().text, /Result published for the owner/);
+  assert.equal(view.screen().get('Button', 'Check publication'), undefined);
   assert.equal(view.calls.filter(({ name }) => name === 'assisted_bill_staff_case').length, 1);
 });
 
@@ -390,7 +410,7 @@ test('returning to the desk checks an interrupted publication before presenting 
   assert.equal(view.screen().get('AssistedBillOffer'), undefined);
 });
 
-test('a reopened desk drops the old offer when the assignment revision changes', async (t) => {
+test('a reopened desk confirms the interrupted offer only from its exact receipt after the assignment revision changes', async (t) => {
   const view = deskWorkspace(t);
   const { write } = await dispatchOffer(view);
   view.leave();
@@ -398,12 +418,184 @@ test('a reopened desk drops the old offer when the assignment revision changes',
   view.reopen();
   view.calls.at(-1).finish({ ...quoteReadyDesk, assigned: [{ ...quoteReadyDesk.assigned[0], revision: item.revision + 1 }] });
   await view.settle();
+  const receipt = view.calls.at(-1);
+  assert.equal(receipt.name, 'assisted_bill_staff_published');
+  assert.deepEqual(receipt.input, write.input);
+  assert.equal(view.screen().get('AssistedBillOffer'), undefined);
+  assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
+  receipt.finish(true);
+  await view.settle();
   const updated = view.screen();
-  assert.match(updated.text, /This request changed or is no longer available/);
+  assert.match(updated.text, /Result published for the owner/);
   assert.equal(updated.get('AssistedBillOffer'), undefined);
   assert.equal(updated.get('Button', 'Retry same action'), undefined);
   assert.equal(updated.get('Button', 'Enter offer').disabled, false);
   assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
+});
+
+test('the receipt check uses the exact failed cancellation and limitation publications', async (t) => {
+  for (const [button, command] of [
+    ['Post cancellation steps', { action: 'cancellation_steps', result: { next_step: 'cancel_online' } }],
+    ['Report limitation', { action: 'unavailable', result: { reason: 'owner_required' } }],
+  ]) await t.test(command.action, async (scenario) => {
+    const view = deskWorkspace(scenario);
+    view.screen();
+    view.calls[0].finish({ ...snapshot, assigned: [{ ...item, kind: 'cancel' }] });
+    await view.settle();
+    view.screen().get('Button', button).onPress();
+    view.screen().get('DeskRequestDialog').save(command);
+    const write = view.calls.at(-1);
+    write.reject('');
+    await view.settle();
+    view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+    await view.settle();
+    const receipt = view.calls.at(-1);
+    assert.equal(receipt.name, 'assisted_bill_staff_published');
+    assert.deepEqual(receipt.input, write.input);
+    assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
+    receipt.finish(false);
+    await view.settle();
+    view.poll();
+    view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+    await view.settle();
+    const recheck = view.calls.at(-1);
+    assert.equal(recheck.name, receipt.name);
+    assert.deepEqual(recheck.input, write.input);
+    recheck.finish(true);
+    await view.settle();
+    assert.match(view.screen().text, /Result published for the owner/);
+    assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
+  });
+});
+
+test('stopping an in-flight publication check ignores its late success and clears read-only recovery', async (t) => {
+  const view = deskWorkspace(t);
+  const { write } = await dispatchOffer(view);
+  write.reject('');
+  await view.settle();
+  const deskWithoutAssignment = { ...snapshot, assigned: [] };
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  const firstCheck = view.calls.at(-1);
+  firstCheck.finish(false);
+  await view.settle();
+
+  const retry = view.screen().get('Button', 'Check publication').onPress;
+  retry();
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  const inFlight = view.calls.at(-1);
+  assert.equal(inFlight.name, firstCheck.name);
+  const stop = view.screen().get('Button', 'Stop checking');
+  assert.equal(Boolean(stop.disabled), false);
+  stop.onPress();
+  assert.equal(inFlight.signal.aborted, true);
+  inFlight.finish(true);
+  await view.settle();
+  assert.doesNotMatch(view.screen().text, /Result published|Could not confirm the request update/);
+  assert.equal(view.screen().get('Button', 'Check publication'), undefined);
+  assert.equal(view.screen().get('Button', 'Stop checking'), undefined);
+
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  view.poll();
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  assert.equal(view.screen().get('Button', 'End shift').disabled, false);
+  assert.equal(view.calls.filter(({ name }) => name === inFlight.name).length, 2);
+  assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
+});
+
+test('a timed-out publication lookup can be rechecked without showing the retired draft', async (t) => {
+  const view = deskWorkspace(t);
+  const { write, save } = await dispatchOffer(view);
+  write.reject('');
+  await view.settle();
+  view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+  await view.settle();
+  const stalled = view.calls.at(-1);
+  assert.equal(stalled.name, 'assisted_bill_staff_published');
+  await view.timeout();
+  assert.equal(stalled.signal.aborted, true);
+  assert.match(view.screen().get('ErrorNotice').message, /Checking the publication took too long/);
+  assert.doesNotMatch(view.screen().text, /Example ISP|MT-SYNTHETIC|Result published/);
+  view.screen().get('Button', 'Check publication').onPress();
+  view.calls.at(-1).finish(quoteReadyDesk);
+  await view.settle();
+  const retry = view.calls.at(-1);
+  assert.equal(retry.name, stalled.name);
+  assert.deepEqual(retry.input, write.input);
+  assert.equal(view.screen().get('AssistedBillOffer'), undefined);
+  assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
+  stalled.finish(true);
+  await view.settle();
+  assert.doesNotMatch(view.screen().text, /Result published/);
+  retry.finish(false);
+  await view.settle();
+  save({ action: 'quote', result: { monthly_cents: 3500, expires_on: '2026-12-24' } });
+  assert.match(view.screen().text, /Could not confirm that the result was published/);
+  assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
+});
+
+test('an interrupted publication lookup ignores late success across background and sign-in changes', async (t) => {
+  const view = deskWorkspace(t);
+  const { write } = await dispatchOffer(view);
+  write.reject('');
+  await view.settle();
+  const unavailable = { ...snapshot, assigned: [] };
+  view.calls.at(-1).finish(unavailable);
+  await view.settle();
+  const oldReceipt = view.calls.at(-1);
+  assert.equal(oldReceipt.name, 'assisted_bill_staff_published');
+  assert.equal(view.show(false).text, '');
+  assert.equal(oldReceipt.signal.aborted, true);
+  view.show(true);
+  view.calls.at(-1).finish(unavailable);
+  await view.settle();
+  const resumed = view.calls.at(-1);
+  assert.equal(resumed.name, oldReceipt.name);
+  assert.deepEqual(resumed.input, write.input);
+  oldReceipt.finish(true);
+  await view.settle();
+  assert.doesNotMatch(view.screen().text, /Result published/);
+  view.signIn();
+  assert.equal(resumed.signal.aborted, true);
+  resumed.finish(true);
+  view.calls.at(-1).finish(unavailable);
+  await view.settle();
+  assert.doesNotMatch(view.screen().text, /Result published|Could not confirm the request update|MT-SYNTHETIC/);
+  assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
+});
+
+test('publication receipt authorization or shift loss clears private recovery state', async (t) => {
+  for (const code of ['42501', '55000']) await t.test(code, async (scenario) => {
+    const view = deskWorkspace(scenario);
+    const { write } = await dispatchOffer(view);
+    write.reject('');
+    await view.settle();
+    view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+    await view.settle();
+    const firstCheck = view.calls.at(-1);
+    firstCheck.finish(false);
+    await view.settle();
+    view.screen().get('Button', 'Check publication').onPress();
+    view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+    await view.settle();
+    const denied = view.calls.at(-1);
+    assert.equal(denied.name, 'assisted_bill_staff_published');
+    denied.reject(code);
+    await view.settle();
+    const unavailable = view.screen();
+    assert.doesNotMatch(unavailable.text, /Result published|Could not confirm the request update|MT-SYNTHETIC/);
+    assert.equal(unavailable.get('AssistedBillOffer'), undefined);
+    assert.equal(unavailable.get('Button', 'Check publication'), undefined);
+    assert.equal(unavailable.get('Button', 'Stop checking'), undefined);
+    unavailable.get('ErrorNotice').onRetry();
+    view.calls.at(-1).finish({ ...snapshot, available_until: null, assigned: [] });
+    await view.settle();
+    assert.equal(view.screen().get('Button', 'Start shift').disabled, false);
+    assert.equal(view.calls.filter(({ name }) => name === denied.name).length, 2);
+  });
 });
 
 test('an explicit access denial discards an interrupted offer even if staff access later returns', async (t) => {
@@ -563,6 +755,27 @@ test('changing a shift distinguishes a stale sign-in from a changed case', async
   await assert.rejects(desk.setBillDeskShift(client, false, signal), /This sign-in no longer owns the shift/);
 });
 
+test('a publication receipt accepts only a boolean response', async () => {
+  const signal = new AbortController().signal;
+  const command = { action: 'unavailable', result: { reason: 'owner_required' } };
+  for (const data of [true, false, 'true', { published: true }, null]) {
+    const client = { rpc: (name, args) => {
+      assert.equal(name, 'assisted_bill_staff_published');
+      assert.deepEqual(args, {
+        p_case_id: item.id, p_revision: item.revision, p_request_id: 'request-key',
+        p_action: command.action, p_result: command.result,
+      });
+      return { abortSignal: (requestSignal) => {
+        assert.equal(requestSignal, signal);
+        return { data, error: null };
+      } };
+    } };
+    const result = desk.readBillDeskPublication(client, item, 'request-key', command, signal);
+    if (typeof data === 'boolean') assert.equal(await result, data);
+    else await assert.rejects(result, /Could not check whether the result was published/);
+  }
+});
+
 test('owner handoff and staff contact remain explicit actions and unsupported outcomes use structured reasons', () => {
   const make = (task, fixture = item) => {
     const calls = [];
@@ -629,7 +842,7 @@ test('quote preview requires a separate written-terms attestation before publish
   assert.equal(published[0].verified_terms, true);
 });
 
-test('quote choice groups use arrow navigation and one tab stop on web', () => {
+test('quote choice groups use arrows and one enabled tab stop on web', () => {
   const options = [{ value: 'same', label: 'Same service' }, { value: 'bundle', label: 'Bundled service' }];
   for (const platform of ['web', 'ios', 'android']) {
     const { screen } = deskUi('DeskChoice', { platform });
@@ -641,6 +854,9 @@ test('quote choice groups use arrow navigation and one tab stop on web', () => {
       assert.deepEqual(choices.map(({ tabIndex }) => tabIndex), platform === 'web'
         ? (value ? [-1, 0] : [0, -1]) : [undefined, undefined]);
       assert.deepEqual(choices.map(({ accessibilityState }) => accessibilityState.checked), [false, Boolean(value)]);
+      const disabled = screen({ label: 'Change in service', value, options, onChange: empty, disabled: true });
+      assert.deepEqual(disabled.tags.filter(({ props }) => props.accessibilityRole === 'radio').map(({ props }) => props.tabIndex),
+        platform === 'web' ? [-1, -1] : [undefined, undefined]);
     }
   }
 });

@@ -2,17 +2,22 @@
 // Run from the project root on the main branch deployment job. Never install
 // old-schema workers after starting an upgrade, including on a failed retry.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
-import { balanceCoverageGuard } from './release/balance-coverage.mjs';
+import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
+import { categorySuggestionGuard } from './release/category-suggestion.mjs';
+import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
+import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
-import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
+import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
+import { receiptBudgetGuard } from './release/receipt-budget.mjs';
+import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
+import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
 
@@ -31,7 +36,8 @@ function cliStep(args) {
   if (args[0] === 'link') return 'project link';
   if (args[0] === 'functions') return 'Edge deployment';
   if (args[1] === 'push') return args.includes('--dry-run') ? 'migration dry run' : 'migration push';
-  return args.includes('--file') ? 'legacy write hold' : 'linked database query';
+  return args.includes('--file') && args.at(-1) === 'scripts/release/hold-writes.sql'
+    ? 'legacy write hold' : 'linked database query';
 }
 
 function cliHint(error) {
@@ -93,7 +99,23 @@ function deploymentErrorMessage(error) {
 }
 
 function linkedQueryRows(run, sql) {
-  const result = JSON.parse(run(['db', 'query', '--linked', '--output', 'json', '--agent', 'no', sql], true));
+  const args = ['db', 'query', '--linked', '--output', 'json', '--agent', 'no'];
+  // Linux limits each argument to 32 pages, even when the complete command
+  // fits ARG_MAX. Keep the final schema check together in one transaction.
+  let output;
+  if (Buffer.byteLength(sql, 'utf8') >= 64 * 1024) {
+    const directory = mkdtempSync(join(tmpdir(), 'mintea-release-query-'));
+    try {
+      const path = join(directory, 'query.sql');
+      writeFileSync(path, sql, { flag: 'wx', mode: 0o600 });
+      output = run([...args, '--file', path], true);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  } else {
+    output = run([...args, sql], true);
+  }
+  const result = JSON.parse(output);
   // Supabase CLI emits a bare array in standard mode and a rows envelope in agent mode.
   const rows = Array.isArray(result) ? result : result?.rows;
   return Array.isArray(rows) ? rows : [];
@@ -155,8 +177,9 @@ function deployWorkers(run, deploy, version, pauseNames) {
         recursive: true,
         filter: (path) => {
           const entry = lstatSync(path);
-          return entry.isDirectory() ? !path.split('/').at(-1).startsWith('.') && !path.endsWith('node_modules')
-            : entry.isFile() && /(?:\.ts|deno\.jsonc?|deno\.lock)$/.test(path);
+          const name = basename(path);
+          return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
+            : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
         },
       });
       writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
@@ -226,39 +249,155 @@ export function confirmRevision(run, env) {
   }
 }
 
-// Check each stored body without invoking it as the deployment role. Match
-// by name because earlier migrations can define several functions.
-function migrationDigest(filename, name, schema = 'public') {
-  const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const definitions = [...source.matchAll(/create (?:or replace )?function (\w+)\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
-    .filter(([, namespace, candidate]) => namespace === schema && candidate === name);
-  if (definitions.length !== 1 || !definitions[0][3]) throw new Error('Expected one body for ' + name + ' in ' + filename);
-  return createHash('sha256').update(definitions[0][3].replaceAll('\r\n', '\n')).digest('hex');
-}
+const previousCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)';
+const skipRulesCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text,boolean)';
+const skipRulesCaptureDigest = migrationDigest('20261227130000_skip_manual_rules_for_capture.sql', 'capture_manual_transaction');
 const searchDigest = migrationDigest('20261225180000_normalize_activity_search.sql', 'ledger_matches_literal');
 const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
+const subscriptionTransferEvidenceMigration = '20261226233000_exclude_transfers_from_subscription_evidence.sql';
 const paymentAmountDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_amount');
-const paymentClaimDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_other_claim');
+const paymentClaimDigest = migrationDigest(subscriptionTransferEvidenceMigration, 'reviewed_bill_payment_other_claim');
 const paymentCandidatesDigest = migrationDigest('20261224070000_review_private_bill_payments.sql', 'list_reviewed_bill_payment_candidates');
 const paymentSaveDigest = migrationDigest(renewalMigration, 'save_reviewed_bill_payment_match');
-const paymentEvidenceDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_evidence');
+const paymentEvidenceDigest = migrationDigest(subscriptionTransferEvidenceMigration, 'reviewed_bill_payment_evidence');
 const paymentRetirementDigest = migrationDigest(renewalMigration, 'retire_reviewed_bill_payment_matches');
 const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual_subscription_price');
 const receiptUploadDigest = migrationDigest('20261225165000_signal_retired_receipt_upload.sql', 'reserve_transaction_receipt_upload_v2');
 const receiptRetirementDigest = migrationDigest('20261221012610_bind_receipt_upload_requests.sql', 'retire_receipt_upload_request');
 const finalChargeDigest = migrationDigest('20261225235000_review_final_bill_charge.sql', 'save_reviewed_final_bill_charge');
-const statementDigest = migrationDigest('20261225231000_review_apple_card_statements.sql', 'import_reviewed_bank_statement');
+const finalChargeReadMigration = '20261226083000_read_final_bill_charge.sql';
+const finalChargeReadDigest = migrationDigest(finalChargeReadMigration, 'read_reviewed_final_bill_charge');
+const finalChargeRequestDigest = migrationDigest(finalChargeReadMigration, 'check_reviewed_final_bill_charge_request');
+const billMemberDigest = migrationDigest('20261221032000_review_family_bill_sharing.sql', 'family_bill_member');
+const statementMigration = '20261225231000_review_apple_card_statements.sql';
+const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
+const withoutBridge = (body) =>
+  body.replace("p_format not in ('simplefin', 'ofx', 'qfx', 'camt', 'apple-card')", "p_format not in ('ofx', 'qfx', 'camt', 'apple-card')");
+const guardedStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', withoutBridge);
+const ruleStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public',
+  (body) => withManualRules(withoutBridge(body)));
+const simplefinPostingMigration = '20261226113000_review_simplefin_posting_receipts.sql';
+const simplefinReceiptMigration = '20261226130500_check_simplefin_import_receipt.sql';
+const simplefinLedgerLockMigration = '20261226160000_serialize_simplefin_ledger_review.sql';
+const simplefinLedgerLock = readFileSync(new URL('../supabase/migrations/' + simplefinLedgerLockMigration, import.meta.url), 'utf8')
+  .split('$ledger_lock$')[1]?.replaceAll('\r\n', '\n');
+if (!simplefinLedgerLock) throw new Error('Could not identify the SimpleFIN ledger lock in the release migration.');
+const simplefinLedgerMatch = '  select result.pending_match_lines, result.pending_match_deadlines into pending, deadlines';
+const simplefinOverlapMigration = '20261227003000_review_simplefin_linked_account_holds.sql';
+const simplefinOverlapSource = readFileSync(new URL('../supabase/migrations/' + simplefinOverlapMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const [overlapDeclarations, overlapLock, oldMatch, overlapMatch, overlapPossible] =
+  ['overlap_declarations', 'overlap_lock', 'old_match', 'overlap_match', 'overlap_possible']
+    .map((name) => simplefinOverlapSource.split('$' + name + '$')[1]);
+if (![overlapDeclarations, overlapLock, oldMatch, overlapMatch, overlapPossible].every(Boolean)) {
+  throw new Error('Could not identify the SimpleFIN overlap review in the release migration.');
+}
+const pendingFactsRelease = '20261227010000';
+const pendingFactsMigration = pendingFactsRelease + '_preserve_simplefin_pending_bank_facts.sql';
+const pendingFactsSource = readFileSync(new URL('../supabase/migrations/' + pendingFactsMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const [bankQuery, bankEvidence, oldFacts, newFacts, holdRank, rankedHold, holdFilter, verifiedHold, holdEnd, readPending, writePending] =
+  ['bank_query', 'bank_evidence', 'old_facts', 'new_facts', 'hold_rank', 'ranked_hold', 'hold_filter', 'verified_hold', 'hold_end',
+    'read_pending_revisions', 'write_pending_observations'].map((name) => pendingFactsSource.split('$' + name + '$')[1]);
+if (![bankQuery, bankEvidence, oldFacts, newFacts, holdRank, rankedHold, holdFilter, verifiedHold, holdEnd, readPending, writePending].every(Boolean)) {
+  throw new Error('Could not identify the pending bank observations in the release migration.');
+}
+const pendingFactsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${pendingFactsRelease}')`;
+const transactionRevisionDigest = migrationDigest('20261221005900_guard_split_child_revisions.sql', 'advance_transaction_revision');
+const pendingFactsWriterDigest = migrationDigest('20261222147000_preserve_plaid_transaction_observations.sql',
+  'apply_plaid_transaction_delta_internal', 'public', (body) => body
+    .replace('  before_revisions jsonb;', '  before_revisions jsonb;\n  before_pending_revisions jsonb;')
+    .replace('  select * into result from public.apply_plaid_transaction_delta_ledger(', (call) => readPending + call)
+    .replace('  return query select result.applied, result.added, result.modified, result.removed, result.accounts_imported;',
+      (result) => writePending + result));
+const simplefinReviewDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews');
+const simplefinImportBody = (body) =>
+  body.replace('changed_lines, pending_lines, pending_deadlines)',
+    'changed_lines, pending_lines, pending_deadlines, destination_id, destination_visibility)')
+    .replace('changed, pending, deadlines);', 'changed, pending, deadlines, destination.id, destination.visibility);')
+    .replace('  if prior.request_id is not null then', `  if prior.request_id is not null then
+    perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', prior.connection_id, null, prior.calendar);`)
+    .replace('  if p_approved_lines is null then', `  if review.expires_at <= clock_timestamp() then raise exception 'Refresh the SimpleFIN preview.' using errcode = '40001'; end if;
+  perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', review.connection_id, null, review.calendar);
+  if p_approved_lines is null then`)
+    .replace(simplefinLedgerMatch, simplefinLedgerLock + simplefinLedgerMatch)
+    .replace('  pending integer[];', overlapDeclarations)
+    .replace('  select * into destination from public.accounts account where account.id = p_account_id',
+      (lookup) => overlapLock + lookup)
+    .replace(oldMatch, overlapMatch)
+    .replace('  available := array(select unnest(requested_lines) as line except select unnest(exact || changed || possible || pending) order by line);',
+      (availability) => overlapPossible + availability);
+const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', simplefinImportBody);
+const simplefinPendingFactsBody = (body) =>
+  simplefinImportBody(body).replace(bankQuery, bankEvidence).replace(oldFacts, newFacts)
+    .replace(holdRank, rankedHold).replace(holdFilter, verifiedHold).replace(holdEnd, holdEnd + '))');
+const simplefinPendingFactsDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', simplefinPendingFactsBody);
+const simplefinReviewBindingRelease = '20261227021000';
+const simplefinReviewBindingMigration = simplefinReviewBindingRelease + '_bind_simplefin_changed_preview_evidence.sql';
+const simplefinReviewBindingSource = readFileSync(new URL('../supabase/migrations/' + simplefinReviewBindingMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const [oldAmount, bankAmount, oldAccountScope, bankAccountScope, oldPreview, currentPreview] =
+  ['old_amount', 'bank_amount', 'old_account_scope', 'bank_account_scope', 'old_preview', 'current_preview']
+    .map((name) => simplefinReviewBindingSource.split('$' + name + '$')[1]);
+if (![oldAmount, bankAmount, oldAccountScope, bankAccountScope, oldPreview, currentPreview].every(Boolean)) {
+  throw new Error('Could not identify the changed SimpleFIN review in the release migration.');
+}
+const simplefinReviewBindingApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${simplefinReviewBindingRelease}')`;
+const simplefinReviewBindingBody = (body) =>
+  simplefinPendingFactsBody(body).replace(oldAmount, bankAmount).replace(oldAccountScope, bankAccountScope)
+    .replace(oldPreview, currentPreview);
+const simplefinReviewBindingDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public',
+  simplefinReviewBindingBody);
+const simplefinStopRelease = '20261227054000';
+const simplefinStopMigration = simplefinStopRelease + '_stop_simplefin_activity.sql';
+const simplefinStopSource = readFileSync(new URL('../supabase/migrations/' + simplefinStopMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const simplefinStopApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${simplefinStopRelease}')`;
+function stoppedSimplefinBody(body, replacements) {
+  for (const [previous, current] of replacements) {
+    const oldBody = simplefinStopSource.split('$' + previous + '$')[1];
+    const newBody = simplefinStopSource.split('$' + current + '$')[1];
+    if (!oldBody || !newBody || body.split(oldBody).length !== 2) throw new Error('Could not identify the SimpleFIN stop boundary.');
+    body = body.replace(oldBody, () => newBody);
+  }
+  return body;
+}
+const simplefinStoppedConnectionDigest = migrationDigest('20261224100000_private_simplefin_bridge.sql',
+  'simplefin_connection_action', 'public', (body) => stoppedSimplefinBody(body, [
+    ['old_begin', 'guarded_begin'], ['old_read', 'guarded_read'], ['old_eligibility', 'guarded_eligibility'],
+  ]));
+const simplefinStoppedStageDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews', 'public', (body) =>
+  stoppedSimplefinBody(body, [['old_variable', 'revision_variable'], ['old_stage', 'guarded_stage'], ['old_insert', 'stamped_insert']]));
+const simplefinStoppedImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+  stoppedSimplefinBody(simplefinReviewBindingBody(body), [['old_review', 'guarded_review']]));
+const simplefinActivityFenceDigest = migrationDigest(simplefinStopMigration, 'require_activity', 'mintea_bridge');
+const simplefinActivityOperatorDigest = migrationDigest(simplefinStopMigration, 'set_activity_enabled', 'mintea_bridge');
+const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
+const savingsReturnCheckDigest = migrationDigest('20261227004500_confirm_final_savings_return_check.sql', 'record_automated_savings_observation');
+const legacySavingsReturnRelease = '20261227020000';
+const creditSandboxRelease = '20261227030500';
+const creditSandboxDigest = migrationDigest(creditSandboxRelease + '_inspect_credit_sandbox.sql', 'inspect_credit_sandbox');
+const savingsReadDigests = [
+  '20261226101000_automated_savings_attention.sql',
+  '20261222110200_verified_savings_sandbox_enrollment.sql',
+  '20261222110000_automated_savings_rules.sql',
+].map((migration) => migrationDigest(migration, 'read_automated_savings'));
 const environmentMergeMigration = '20261226013500_guard_cross_environment_account_merges.sql';
 const connectionEnvironmentDigest = migrationDigest(environmentMergeMigration, 'get_visible_bank_connections_with_environment');
 const accountMergePreviewDigest = migrationDigest(environmentMergeMigration, 'account_merge_preview');
 const walletPaymentDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'import_reviewed_apple_card');
+const ruleWalletDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'import_reviewed_apple_card',
+  'public', withManualRules);
 const walletSeedDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'seed_card_credits', 'mintea_statement_import');
 const creditOverlapMigration = '20261226000500_review_late_card_credits.sql';
+const depositoryOverlapMigration = '20261226212000_review_late_depository_credits.sql';
+const depositoryCreditEvidenceMigration = '20261226225000_review_depository_transfer_evidence.sql';
 const overlapApiMigration = '20261221026010_review_posted_purchase_overlaps.sql';
 const creditOverlapDigest = migrationDigest(creditOverlapMigration, 'card_credit_overlap_candidates', 'mintea_statement_import');
-const transactionOverlapDigest = migrationDigest(creditOverlapMigration, 'transaction_overlap_candidates', 'mintea_statement_import');
+const depositoryOverlapDigest = migrationDigest(depositoryCreditEvidenceMigration, 'depository_credit_overlap_candidates', 'mintea_statement_import');
+const transactionOverlapDigest = migrationDigest(depositoryOverlapMigration, 'transaction_overlap_candidates', 'mintea_statement_import');
 const transactionReadDigest = migrationDigest(creditOverlapMigration, 'read_csv_transaction_overlaps');
 const transactionHideDigest = migrationDigest(creditOverlapMigration, 'hide_reviewed_csv_transaction_overlap');
 const overlapUndoDigest = migrationDigest(creditOverlapMigration, 'undo_ledger_bulk_change');
@@ -268,19 +407,51 @@ const overlapEvidenceDigest = migrationDigest('20261221038010_review_cross_windo
 const overlapReadDigest = migrationDigest(overlapApiMigration, 'read_csv_purchase_overlaps');
 const overlapHideDigest = migrationDigest(overlapApiMigration, 'hide_reviewed_csv_purchase_overlap');
 const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
+const ruleCsvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3',
+  'public', withManualRules);
+const adjacentCsvRelease = '20261227160000';
+const adjacentCsvMigration = adjacentCsvRelease + '_review_adjacent_csv_postings.sql';
+const adjacentCsvApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${adjacentCsvRelease}')`;
+const adjacentCsvSource = readFileSync(new URL('../supabase/migrations/' + adjacentCsvMigration, import.meta.url), 'utf8');
+const adjacentCsvDigest = migrationDigest(adjacentCsvMigration, 'import_reviewed_csv_transactions_v3');
+const csvMatcherDigest = migrationDigest(adjacentCsvMigration, 'review_csv_rows', 'mintea_statement_import');
+const csvStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', (body) =>
+  withManualRules(withoutBridge(body)).replace(adjacentCsvSource.split('$previous$')[1], adjacentCsvSource.split('$statement$')[1]));
+const csvOverrideRelease = '20261227180000';
+const csvOverrideMigration = `${csvOverrideRelease}_bind_csv_override_evidence.sql`;
+const csvOverrideApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${csvOverrideRelease}')`;
+const csvOverrideEvidenceDigest = migrationDigest(csvOverrideMigration, 'csv_override_evidence', 'mintea_statement_import');
+const csvOverrideImportDigest = migrationDigest(csvOverrideMigration, 'import_reviewed_csv_transactions_v5');
+const csvPostingLockRelease = '20261227210000';
+const csvPostingLockMigration = `${csvPostingLockRelease}_stabilize_csv_override_postings.sql`;
+const csvPostingLockApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${csvPostingLockRelease}')`;
+const csvPostingLockDigest = migrationDigest(csvPostingLockMigration, 'import_reviewed_csv_transactions_v5');
+
+const ruleCategoryDigest = migrationDigest('20261221051000_review_csv_import_categories.sql', 'import_reviewed_csv_transactions_v4',
+  'public', withManualRules);
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 const manualCorrection = '20261224060000_reverse_private_goal_contribution.sql';
 const plannedCorrection = '20261226075000_reverse_planned_savings_contribution.sql';
+const versionedCorrection = '20261226170000_version_planned_contribution_undo.sql';
+const plannedOutcome = '20261226173000_check_planned_contribution_outcome.sql';
+const recurringSavingsMigration = '20261221015400_private_recurring_savings_contributions.sql';
+const savingsMonthDate = 'public.savings_contribution_month_date(date,date)';
+const savingsCanReverse = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
+const savingsCanReverseV2 = 'public.savings_contribution_can_reverse_v2(public.savings_goals,public.savings_goal_contributions)';
+const reverseSavingsV2 = 'public.reverse_reviewed_savings_contribution_v2(uuid,uuid,integer,uuid,bigint,date)';
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
-const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
+const savingsPlanLockDigest = migrationDigest(recurringSavingsMigration, 'lock_savings_contribution_plan_goal');
 const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
 const legacySavingsGoalMigration = '20261221000400_private_savings_goals.sql';
 const financialMfaMigration = '20261221002900_financial_mfa_gate.sql';
+const deletionRecoveryMigration = '20261226231500_fence_interrupted_native_account_deletion.sql';
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
   select public.mintea_release_version() as contract,
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
+    (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
+    (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.recurring_bill_plans'::regclass
@@ -295,13 +466,82 @@ export const releasedSchemaSql = `
       and not has_function_privilege('authenticated', 'public.finish_account_deletion(uuid)', 'EXECUTE')
       as deletion_guard,
     exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226231500'
+    ) and exists (
+      select 1 from pg_catalog.pg_class generations
+      where generations.oid = to_regclass('mintea_account_deletion.review_generations')
+        and generations.relkind = 'r' and generations.relrowsecurity
+        and not exists (select 1 from pg_catalog.pg_policy p where p.polrelid = generations.oid)
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as client(role_name)
+          where has_schema_privilege(client.role_name, generations.relnamespace, 'USAGE,CREATE')
+            or has_table_privilege(client.role_name, generations.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or has_any_column_privilege(client.role_name, generations.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+        )
+    ) and not exists (
+      select 1 from (values
+        ('public.review_account_deletion(uuid)', 's', '${migrationDigest(deletionRecoveryMigration, 'review_account_deletion')}'),
+        ('public.prepare_reviewed_account_deletion(uuid,text)', 'v', '${migrationDigest(deletionRecoveryMigration, 'prepare_reviewed_account_deletion')}'),
+        ('public.recover_native_account_deletion(uuid)', 'v', '${migrationDigest(deletionRecoveryMigration, 'recover_native_account_deletion')}')
+      ) as expected(signature, volatility, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        where rpc.oid = to_regprocedure(expected.signature) and rpc.prokind = 'f'
+          and rpc.prorettype = 'jsonb'::regtype and not rpc.proretset and not rpc.proisstrict
+          and rpc.provolatile::text = expected.volatility and rpc.prosecdef and 'search_path=""' = any(rpc.proconfig)
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+          and not exists (select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
+      )
+    ) and not exists (
+      select 1 from (values ('public.preview_account_deletion(uuid)'), ('public.prepare_account_deletion(uuid)'),
+        ('public.prepare_household_deletion(uuid)')) as legacy(signature)
+      cross join (values ('anon'), ('authenticated'), ('service_role')) as client(role_name)
+      where has_function_privilege(client.role_name, to_regprocedure(legacy.signature), 'EXECUTE') is distinct from false
+    ) as deletion_recovery_guard,
+    exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261223014000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261223015000'
     ) and to_regprocedure('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)') is null
-      and has_function_privilege('authenticated', capture.rpc, 'EXECUTE')
-      and not has_function_privilege('anon', capture.rpc, 'EXECUTE')
-      and not has_function_privilege('service_role', capture.rpc, 'EXECUTE')
+      and to_regprocedure(capture.rpc) is not null
+      and has_function_privilege('authenticated', to_regprocedure(capture.rpc), 'EXECUTE')
+      and not has_function_privilege('authenticated', to_regprocedure(capture.rpc), 'EXECUTE WITH GRANT OPTION')
+      and not has_function_privilege('anon', to_regprocedure(capture.rpc), 'EXECUTE')
+      and not has_function_privilege('service_role', to_regprocedure(capture.rpc), 'EXECUTE')
+      and ${manualCaptureSkipApplied} = (split_part(public.mintea_release_version(), '@', 1) >= '20261227130000')
+      and (not ${manualCaptureSkipApplied} or (
+        to_regprocedure('${previousCaptureRpc}') is null
+        and exists (
+          select 1 from pg_catalog.pg_proc rpc
+          where rpc.oid = to_regprocedure(capture.rpc) and rpc.prosecdef and rpc.proretset
+            and rpc.prokind = 'f' and not rpc.proisstrict and rpc.provolatile = 'v' and not rpc.proleakproof
+            and rpc.proparallel = 'u' and rpc.prolang = (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+            and rpc.prorettype = 'record'::regtype and rpc.pronargdefaults = 7
+            and pg_get_function_arguments(rpc.oid) ~ 'p_skip_saved_rules boolean DEFAULT false$'
+            and rpc.proargnames = array['p_household_id','p_request_id','p_kind','p_account_id','p_currency','p_date',
+              'p_amount_cents','p_description','p_notes','p_category_id','p_tag_ids','p_transfer_account_id',
+              'p_expected_account_visibility','p_expected_transfer_visibility','p_skip_saved_rules','transaction_id','counterpart_id']
+            and rpc.proconfig = array['search_path=pg_catalog, public, pg_temp']
+            and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${skipRulesCaptureDigest}'
+            and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+              and other.proname = rpc.proname and other.oid <> rpc.oid)
+        )
+        and exists (
+          select 1 from pg_catalog.pg_class receipt
+          join pg_catalog.pg_attribute col on col.attrelid = receipt.oid
+          join pg_catalog.pg_attrdef d on d.adrelid = col.attrelid and d.adnum = col.attnum
+          where receipt.oid = to_regclass('public.manual_transaction_requests') and receipt.relrowsecurity
+            and not receipt.relforcerowsecurity
+            and col.attname = 'skip_saved_rules' and not col.attisdropped and col.attnotnull
+            and col.atttypid = 'boolean'::regtype and pg_get_expr(d.adbin, d.adrelid) = 'false'
+            and not has_column_privilege('authenticated', receipt.oid, col.attnum, 'SELECT,INSERT,UPDATE')
+            and not has_column_privilege('anon', receipt.oid, col.attnum, 'SELECT,INSERT,UPDATE')
+        )
+      ))
       as capture_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224020000'
@@ -568,8 +808,16 @@ export const releasedSchemaSql = `
         or (rpc.proname = 'import_reviewed_csv_transactions_v3' and (
           rpc.proisstrict or ('search_path=""' = any(rpc.proconfig)) is distinct from true
           or rpc.provolatile <> 'v' or rpc.pronargdefaults <> 4 or not rpc.proretset
+          or rpc.prolang <> (select oid from pg_catalog.pg_language
+            where lanname = case when ${adjacentCsvApplied} then 'sql' else 'plpgsql' end)
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <>
+            case when ${adjacentCsvApplied} then '${adjacentCsvDigest}'
+              when ${manualRulesApplied} then '${ruleCsvDigest}' else '${csvDigest}' end))
+        or (rpc.proname = 'import_reviewed_csv_transactions_v4' and ${manualRulesApplied} and (
+          rpc.proisstrict or rpc.proconfig is distinct from array['search_path=""']
+          or rpc.provolatile <> 'v' or rpc.pronargdefaults <> 0 or not rpc.proretset
           or rpc.prolang <> (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
-          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> '${csvDigest}'))
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> '${ruleCategoryDigest}'))
         or rpc.proargnames[1:rpc.pronargs] is distinct from (array['p_account_id', 'p_currency', 'p_rows', 'p_approved_lines',
           'p_reviewed_possible_lines', 'p_override_lines', 'p_reviewed_pending_lines'] || csv.extra_arguments)
         or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
@@ -579,7 +827,56 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
+    ) and (not ${adjacentCsvApplied} or exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])')
+        and rpc.prokind = 'f' and lang.lanname = 'plpgsql' and rpc.provolatile = 'v'
+        and not rpc.prosecdef and not rpc.proisstrict and rpc.proretset and rpc.prorettype = 'record'::regtype
+        and rpc.pronargdefaults = 4 and rpc.provariadic = 0
+        and rpc.proconfig = array['search_path=""']
+        and rpc.proargnames = array['p_account_id','p_currency','p_rows','p_match_nearby','p_approved_lines',
+          'p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','new_lines','exact_match_lines',
+          'possible_match_lines','pending_match_lines','pending_match_deadlines','inserted_count','preview_changed']
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${csvMatcherDigest}'
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    )) and (split_part(public.mintea_release_version(), '@', 1) < '${csvPostingLockRelease}' or ${csvPostingLockApplied}) and (
+      (not ${csvOverrideApplied} and split_part(public.mintea_release_version(), '@', 1) < '${csvOverrideRelease}')
+      or (${csvOverrideApplied} and not exists (
+        select 1 from (values
+          ('mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])', 'sql', 0, false, 'jsonb'::regtype,
+            array['p_account_id','p_currency','p_rows','p_possible_lines'], '${csvOverrideEvidenceDigest}'),
+          ('public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)',
+            'plpgsql', 6, true, 'record'::regtype, array['p_account_id','p_currency','p_rows','p_approved_lines',
+              'p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_category_review','p_override_evidence',
+              'new_lines','exact_match_lines','possible_match_lines','pending_match_lines','pending_match_deadlines',
+              'inserted_count','preview_changed','possible_match_evidence'],
+            case when ${csvPostingLockApplied} then '${csvPostingLockDigest}' else '${csvOverrideImportDigest}' end)
+        ) expected(signature, language, defaults, returns_set, return_type, argnames, digest)
+        left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
+        left join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid is null or rpc.prokind <> 'f' or lang.lanname <> expected.language
+          or rpc.provolatile <> 'v' or rpc.prosecdef or rpc.proisstrict or rpc.provariadic <> 0
+          or rpc.proretset <> expected.returns_set or rpc.prorettype <> expected.return_type
+          or rpc.pronargdefaults <> expected.defaults or rpc.proargnames is distinct from expected.argnames
+          or rpc.proconfig is distinct from array['search_path=""']
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> expected.digest
+          or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+          or has_function_privilege('authenticated', rpc.oid, 'EXECUTE WITH GRANT OPTION')
+          or has_function_privilege('anon', rpc.oid, 'EXECUTE') or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          or exists (
+            select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+          )
+      ))
     ) as csv_guard,
+    (${manualRuleGuard(migrationDigest)}) as manual_account_rule_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224050000'
     ) and not exists (
@@ -603,11 +900,20 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as transaction_edit_guard,
+    ) and (${categorySuggestionGuard(migrationDigest)}) as transaction_edit_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224060000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226075000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226170000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226173000'
+    ) and exists (
+      select 1 from pg_catalog.pg_attribute attribute
+      where attribute.attrelid = to_regclass('public.savings_goal_contributions')
+        and attribute.attname = 'reviewed_revision' and attribute.attnum > 0 and not attribute.attisdropped
+        and attribute.atttypid = 'integer'::regtype and not attribute.attnotnull
     ) and not exists (
       select 1
       from (values
@@ -616,31 +922,48 @@ export const releasedSchemaSql = `
           's', 'record'::regtype,
           array['i', 'i', 'i', 'i', 't', 't', 't', 't', 't', 't']::"char"[],
           array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean']::regtype[],
-          '${migrationDigest(manualCorrection, 'list_savings_contribution_activity')}', true),
+          '${migrationDigest(manualCorrection, 'list_savings_contribution_activity')}', true, false),
         ('public.list_savings_contributions(uuid,uuid,integer,uuid)',
           array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at'],
           's', 'record'::regtype, '{i,i,i,i,t,t,t,t}'::"char"[],
           array['uuid', 'uuid', 'bigint', 'timestamptz']::regtype[],
-          '${migrationDigest(manualCorrection, 'list_savings_contributions')}', true),
+          '${migrationDigest(manualCorrection, 'list_savings_contributions')}', true, false),
         ('public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents'],
-          'v', 'boolean'::regtype, null, null, '${migrationDigest(manualCorrection, 'reverse_reviewed_savings_contribution')}', true),
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(versionedCorrection, 'reverse_reviewed_savings_contribution')}', true, false),
+        ('public.list_savings_contribution_activity_v2(uuid,uuid,integer,uuid)',
+          array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at', 'reversed_at', 'can_reverse', 'due_on'],
+          's', 'record'::regtype, '{i,i,i,i,t,t,t,t,t,t,t}'::"char"[],
+          array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean', 'date']::regtype[],
+          '${migrationDigest(versionedCorrection, 'list_savings_contribution_activity_v2')}', true, false),
+        ('${reverseSavingsV2}',
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents', 'p_due_on'],
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(versionedCorrection, 'reverse_reviewed_savings_contribution_v2')}', true, false),
         ('public.read_savings_contribution_plan(uuid,uuid,integer)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on',
             'reporting_date', 'last_resolved_on', 'due_count', 'recorded_count', 'linked'],
           's', 'record'::regtype, '{i,i,i,t,t,t,t,t,t,t,t,t,t}'::"char"[],
           array['uuid', 'text', 'bigint', 'date', 'date', 'date', 'date', 'integer', 'integer', 'boolean']::regtype[],
-          '${migrationDigest(plannedCorrection, 'read_savings_contribution_plan')}', true),
+          '${migrationDigest(plannedCorrection, 'read_savings_contribution_plan')}', true, false),
+        ('public.check_savings_contribution_plan_occurrence(uuid,uuid,uuid,integer,uuid,date,bigint)',
+          array['p_reader_id', 'p_household_id', 'p_goal_id', 'p_revision', 'p_plan_id', 'p_due_on', 'p_amount_cents'],
+          's', 'text'::regtype, null, null, '${migrationDigest(plannedOutcome, 'check_savings_contribution_plan_occurrence')}', true, false),
         ('public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'p_plan_id', 'p_due_on', 'p_amount_cents', 'p_record'],
-          'v', 'boolean'::regtype, null, null, '${migrationDigest(plannedCorrection, 'resolve_savings_contribution_plan_occurrence')}', true),
-        ('public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)',
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(plannedCorrection, 'resolve_savings_contribution_plan_occurrence')}', true, false),
+        ('${savingsCanReverse}',
           array['goal', 'contribution'], 's', 'boolean'::regtype, null, null,
-          '${migrationDigest(plannedCorrection, 'savings_contribution_can_reverse')}', false)
-      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types, digest, reader)
+          '${migrationDigest(versionedCorrection, 'savings_contribution_can_reverse')}', false, false),
+        ('${savingsCanReverseV2}',
+          array['goal', 'contribution'], 's', 'boolean'::regtype, null, null,
+          '${migrationDigest(versionedCorrection, 'savings_contribution_can_reverse_v2')}', false, false),
+        ('${savingsMonthDate}',
+          array['p_month', 'p_anchor'], 'i', 'date'::regtype, null, null,
+          '${migrationDigest(recurringSavingsMigration, 'savings_contribution_month_date')}', false, true)
+      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types, digest, reader, strict)
       left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(correction.signature)
       left join pg_catalog.pg_language lang on lang.oid = rpc.prolang
-      where rpc.oid is null or rpc.prokind <> 'f' or rpc.proisstrict or rpc.prosecdef <> correction.reader
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.proisstrict <> correction.strict or rpc.prosecdef <> correction.reader
         or lang.lanname is distinct from (case when correction.reader then 'plpgsql' else 'sql' end)::name
         or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> correction.digest
         or rpc.provolatile::text <> correction.volatility or rpc.prorettype <> correction.result_type
@@ -652,7 +975,29 @@ export const releasedSchemaSql = `
         or rpc.proconfig is distinct from array['search_path=""']
         or has_function_privilege('authenticated', rpc.oid, 'EXECUTE') <> correction.reader
         or has_function_privilege('anon', rpc.oid, 'EXECUTE')
-        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        -- The original date helper retains compatible hosted defaults for the worker role.
+        or (correction.signature <> '${savingsMonthDate}' and has_function_privilege('service_role', rpc.oid, 'EXECUTE'))
+        or (rpc.proname = 'check_savings_contribution_plan_occurrence' and exists (
+          select 1 from (values ('public.savings_goals'), ('public.savings_contribution_plans'),
+              ('public.savings_contribution_plan_entries'), ('public.savings_goal_contributions')) as required(relation)
+          where has_table_privilege(rpc.proowner, to_regclass(required.relation), 'SELECT') is not true
+        ))
+        or exists (
+          select 1 from (values
+            ('list_savings_contribution_activity', '${savingsCanReverse}'),
+            ('savings_contribution_can_reverse', '${savingsCanReverseV2}'),
+            ('list_savings_contribution_activity_v2', '${savingsCanReverseV2}'),
+            ('reverse_reviewed_savings_contribution', '${reverseSavingsV2}'),
+            ('reverse_reviewed_savings_contribution_v2', '${savingsCanReverseV2}'),
+            ('read_savings_contribution_plan', '${savingsMonthDate}'),
+            ('check_savings_contribution_plan_occurrence', 'public.current_savings_household_id()'),
+            ('check_savings_contribution_plan_occurrence', 'public.financial_mfa_authorized()'),
+            ('resolve_savings_contribution_plan_occurrence', '${savingsMonthDate}')
+          ) as dependency(caller, signature)
+          where rpc.proname = dependency.caller
+            and (has_function_privilege(rpc.proowner, to_regprocedure(dependency.signature), 'EXECUTE') is not true
+              or has_schema_privilege(rpc.proowner, rpc.pronamespace, 'USAGE') is not true)
+        )
         or exists (
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
@@ -662,6 +1007,8 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261224070000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225164000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226233000'
     ) and not exists (
       select 1 from (values
         ('public.reviewed_bill_payment_amount(public.recurring_bill_plans,date)',
@@ -897,9 +1244,138 @@ export const releasedSchemaSql = `
         and has_function_privilege('service_role', f.oid, 'EXECUTE')
         and not has_function_privilege('anon', f.oid, 'EXECUTE')
         and not has_function_privilege('authenticated', f.oid, 'EXECUTE')
+        and (not (${simplefinStopApplied}) or
+          encode(sha256(convert_to(replace(f.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${simplefinStoppedConnectionDigest}')
         and not exists (select 1 from pg_catalog.pg_proc other
           where other.pronamespace = f.pronamespace and other.proname = f.proname and other.oid <> f.oid)
     ) as private_bridge_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226130500')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226145500')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226160000')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261227003000')
+    and (split_part(public.mintea_release_version(), '@', 1) < '${pendingFactsRelease}' or ${pendingFactsApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${simplefinReviewBindingRelease}' or ${simplefinReviewBindingApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${simplefinStopRelease}' or ${simplefinStopApplied})
+    and (not (${simplefinStopApplied}) or (
+      exists (
+        select 1 from pg_catalog.pg_class relation
+        join pg_catalog.pg_attribute enabled on enabled.attrelid = relation.oid and enabled.attname = 'enabled'
+        join pg_catalog.pg_attrdef initial on initial.adrelid = relation.oid and initial.adnum = enabled.attnum
+        where relation.oid = to_regclass('mintea_bridge.activity_control')
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and enabled.atttypid = 'boolean'::regtype and enabled.attnotnull and pg_get_expr(initial.adbin, initial.adrelid) = 'false'
+          and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_table_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+              or has_any_column_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
+      ) and 2 = (
+        select count(*) from (values ('mintea_bridge.connections', 'read_activity_revision'),
+          ('mintea_bridge.posting_reviews', 'activity_revision')) required(relation, column_name)
+        join pg_catalog.pg_attribute attribute on attribute.attrelid = to_regclass(required.relation)
+          and attribute.attname = required.column_name and attribute.attnum > 0 and not attribute.attisdropped
+          and attribute.atttypid = 'uuid'::regtype
+      ) and 2 = (
+        select count(*) from (values
+          ('mintea_bridge.set_activity_enabled(boolean)', 'void'::regtype, '${simplefinActivityOperatorDigest}'),
+          ('mintea_bridge.require_activity()', 'uuid'::regtype, '${simplefinActivityFenceDigest}')
+        ) expected(signature, return_type, digest)
+        join pg_catalog.pg_proc f on f.oid = to_regprocedure(expected.signature)
+        where f.prokind = 'f' and f.provolatile = 'v' and not f.prosecdef and not f.proretset
+          and f.prorettype = expected.return_type and f.proconfig = array['search_path=""']
+          and encode(sha256(convert_to(replace(f.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_function_privilege(api.role, f.oid, 'EXECUTE'))
+      )
+    ))
+    and (not (${pendingFactsApplied}) or (
+      exists (
+        select 1 from pg_catalog.pg_proc rpc
+        where rpc.oid = to_regprocedure('public.apply_plaid_transaction_delta_internal(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[])')
+          and rpc.prosecdef and rpc.proconfig = array['search_path=""']
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${pendingFactsWriterDigest}'
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_function_privilege(api.role, rpc.oid, 'EXECUTE'))
+      ) and exists (
+        select 1 from pg_catalog.pg_trigger revision_trigger
+        join pg_catalog.pg_proc revision_writer on revision_writer.oid = revision_trigger.tgfoid
+        where revision_trigger.tgrelid = 'public.transactions'::regclass
+          and revision_trigger.tgname = 'transactions_updated_at' and not revision_trigger.tgisinternal
+          and revision_trigger.tgenabled in ('O', 'A') and revision_trigger.tgtype = 19
+          and revision_trigger.tgattr = ''::int2vector and revision_trigger.tgnargs = 0 and revision_trigger.tgqual is null
+          and revision_writer.oid = to_regprocedure('public.advance_transaction_revision()')
+          and revision_writer.proconfig = array['search_path=""']
+          and encode(sha256(convert_to(replace(revision_writer.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${transactionRevisionDigest}'
+      ) and exists (
+        select 1 from pg_catalog.pg_class relation
+        where relation.oid = to_regclass('mintea_bank.pending_transaction_observations')
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+          and not exists (
+            select 1 from (values ('transaction_id', 'public.transactions'::regclass), ('item_id', 'public.plaid_items'::regclass))
+              as required(column_name, parent)
+            where not exists (
+              select 1 from pg_catalog.pg_constraint fk
+              join pg_catalog.pg_attribute child_key on child_key.attrelid = relation.oid and child_key.attname = required.column_name
+              join pg_catalog.pg_attribute parent_key on parent_key.attrelid = required.parent and parent_key.attname = 'id'
+              where fk.conrelid = relation.oid and fk.confrelid = required.parent
+                and fk.conkey = array[child_key.attnum] and fk.confkey = array[parent_key.attnum]
+                and fk.contype = 'f' and fk.confdeltype = 'c' and fk.convalidated
+            )
+          )
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_schema_privilege(api.role, relation.relnamespace, 'USAGE, CREATE')
+              or has_table_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+              or has_any_column_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
+      )
+    ))
+    and 3 = (
+      select count(*) from (values
+        ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,
+          array['p_owner','p_household','p_session','p_aal','p_connection','p_calendar','p_accounts'],
+          case when ${simplefinStopApplied} then '${simplefinStoppedStageDigest}' else '${simplefinReviewDigest}' end),
+        ('public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)',
+          'record'::regtype, true, 5, true,
+          array['p_account_id','p_currency','p_rows','p_reader_id','p_request_id','p_destination','p_simplefin_review_id',
+            'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_previous_request_id',
+            'new_lines','exact_match_lines','possible_match_lines','changed_posting_lines','pending_match_lines',
+            'pending_match_deadlines','inserted_count','preview_changed','statement_saved'],
+          case when ${simplefinStopApplied} then '${simplefinStoppedImportDigest}'
+            when ${simplefinReviewBindingApplied} then '${simplefinReviewBindingDigest}'
+            when ${pendingFactsApplied} then '${simplefinPendingFactsDigest}' else '${simplefinImportDigest}' end),
+        ('public.check_simplefin_import_receipt(uuid,uuid)', 'integer'::regtype, false, 0, true,
+          array['p_household_id','p_request_id'], '${simplefinReceiptDigest}')
+      ) as expected(signature, return_type, returns_rows, defaults, reader, argument_names, digest)
+      join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.prosecdef and rpc.provolatile = 'v'
+        and not rpc.proisstrict and rpc.prorettype = expected.return_type and rpc.proretset = expected.returns_rows
+        and rpc.pronargdefaults = expected.defaults and rpc.provariadic = 0 and rpc.proargnames = expected.argument_names
+        and rpc.proconfig = array['search_path=""']
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
+        and has_function_privilege('service_role', rpc.oid, 'EXECUTE') = (not expected.reader)
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+          and other.proname = rpc.proname and other.oid <> rpc.oid)
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+    ) and 2 = (
+      select count(*) from (values ('destination_id', 'uuid'::regtype), ('destination_visibility', 'text'::regtype)) required(name, type)
+      join pg_catalog.pg_attribute attribute on attribute.attname = required.name and attribute.atttypid = required.type
+      where attribute.attrelid = to_regclass('mintea_bridge.posting_imports') and attribute.attnum > 0 and not attribute.attisdropped
+    ) and exists (
+      select 1 from pg_catalog.pg_constraint guard
+      where guard.conrelid = to_regclass('mintea_bridge.posting_imports')
+        and guard.conname = 'posting_imports_destination_scope' and guard.contype = 'c' and guard.convalidated
+    ) and not exists (
+      select 1 from (values ('posting_reviews'), ('review_postings'), ('posting_receipts'), ('posting_imports'),
+        ('linked_overlap_previews')) as required(name)
+      left join pg_catalog.pg_class relation on relation.oid = to_regclass('mintea_bridge.' || required.name)
+      where relation.oid is null or relation.relkind <> 'r' or not relation.relrowsecurity
+        or exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+        or exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(name)
+          where has_table_privilege(api.name, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            or has_any_column_privilege(api.name, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
+    ) as simplefin_posting_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224110000'
     ) and not exists (
@@ -943,6 +1419,24 @@ export const releasedSchemaSql = `
         or has_function_privilege('anon', rpc.oid, 'EXECUTE') or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         or exists (select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
+    ) and (
+      split_part(public.mintea_release_version(), '@', 1) < '${creditSandboxRelease}'
+      or (exists (select 1 from supabase_migrations.schema_migrations where version = '${creditSandboxRelease}')
+        and exists (
+          select 1 from pg_catalog.pg_proc rpc
+          where rpc.oid = to_regprocedure('public.inspect_credit_sandbox(uuid)')
+            and rpc.prokind = 'f' and rpc.prosecdef and rpc.provolatile = 's'
+            and not rpc.proretset and rpc.prorettype = 'jsonb'::regtype
+            and rpc.proargnames = array['p_tester'] and rpc.proargmodes is null
+            and rpc.pronargdefaults = 0 and rpc.provariadic = 0 and 'search_path=""' = any(rpc.proconfig)
+            and rpc.prolang = (select oid from pg_catalog.pg_language where lanname = 'sql')
+            and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${creditSandboxDigest}'
+            and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+            and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+            and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+            and not exists (select 1 from pg_catalog.pg_proc other
+              where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
+        ))
     ) as credit_review_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224120000'
@@ -958,6 +1452,10 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261226000500'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226002000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226212000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226225000'
     ) and exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.categories'::regclass and tgname = 'seed_card_credits'
@@ -981,6 +1479,8 @@ export const releasedSchemaSql = `
           'trigger', false, 'plpgsql', 'v', false, false, '${walletSeedDigest}'),
         ('mintea_statement_import.card_credit_overlap_candidates(uuid,uuid,text,date,date)',
           'record', true, 'sql', 's', false, false, '${creditOverlapDigest}'),
+        ('mintea_statement_import.depository_credit_overlap_candidates(uuid,uuid,text,date,date)',
+          'record', true, 'sql', 's', false, false, '${depositoryOverlapDigest}'),
         ('mintea_statement_import.transaction_overlap_candidates(uuid,uuid,text,date,date)',
           'record', true, 'sql', 's', false, false, '${transactionOverlapDigest}'),
         ('public.csv_purchase_overlap_candidates(uuid,uuid,text,date,date)',
@@ -1016,8 +1516,13 @@ export const releasedSchemaSql = `
       )
     ) and (
       select count(*) = 2 from (values
-        ('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)', '${statementDigest}'),
-        ('public.import_reviewed_apple_card(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)', '${walletPaymentDigest}')
+        ('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)',
+          case when ${adjacentCsvApplied} then '${csvStatementDigest}'
+            when ${manualRulesApplied} then '${ruleStatementDigest}'
+            when exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
+            then '${guardedStatementDigest}' else '${statementDigest}' end),
+        ('public.import_reviewed_apple_card(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)',
+          case when ${manualRulesApplied} then '${ruleWalletDigest}' else '${walletPaymentDigest}' end)
       ) as expected(signature, digest)
       join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
@@ -1065,14 +1570,23 @@ export const releasedSchemaSql = `
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225235000'
     ) and exists (
-      select 1 from pg_catalog.pg_proc rpc
+      select 1 from supabase_migrations.schema_migrations where version = '20261226083000'
+    ) and 3 = (
+      select count(*) from (values
+        ('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)',
+          array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
+            'p_name','p_amount_cents','p_currency','p_due_date','p_account_id'], 'v', 'uuid'::regtype, '${finalChargeDigest}'),
+        ('public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)',
+          array['p_household_id','p_subscription_id','p_plan_revision','p_cancellation_date'], 's', 'uuid'::regtype, '${finalChargeReadDigest}'),
+        ('public.check_reviewed_final_bill_charge_request(uuid,uuid)',
+          array['p_household_id','p_request_id'], 'v', 'text'::regtype, '${finalChargeRequestDigest}')
+      ) as required(signature, argument_names, volatility, result_type, digest)
+      join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(required.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
-      where rpc.oid = to_regprocedure('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)')
-        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+      where lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile::text = required.volatility
         and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
-        and rpc.prorettype = 'uuid'::regtype
-        and rpc.proargnames = array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
-          'p_name','p_amount_cents','p_currency','p_due_date','p_account_id']
+        and rpc.prorettype = required.result_type
+        and rpc.proargnames = required.argument_names
         and rpc.proargmodes is null and rpc.pronargdefaults = 0 and rpc.provariadic = 0
         and rpc.proconfig = array['search_path=""']
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
@@ -1080,7 +1594,36 @@ export const releasedSchemaSql = `
         and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
           and other.proname = rpc.proname and other.oid <> rpc.oid)
-        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${finalChargeDigest}'
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = required.digest
+    ) and exists (
+      select 1 from pg_catalog.pg_proc guard
+      join pg_catalog.pg_language lang on lang.oid = guard.prolang
+      where guard.oid = to_regprocedure('public.lock_ledger_bulk_scope()')
+        and lang.lanname = 'plpgsql' and guard.prokind = 'f' and guard.provolatile = 'v'
+        and not guard.prosecdef and guard.proretset and not guard.proisstrict
+        and guard.prorettype = 'record'::regtype and guard.proconfig = array['search_path=""']
+        and guard.proargnames = array['household_id','membership_token']
+        and guard.proargmodes = '{t,t}'::"char"[]
+        and guard.proallargtypes::regtype[] = array['uuid','uuid']::regtype[]
+        and not has_function_privilege('authenticated', guard.oid, 'EXECUTE')
+        and not has_function_privilege('anon', guard.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(guard.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') =
+          '${migrationDigest('20261221014800_restore_ledger_undo_side_effects.sql', 'lock_ledger_bulk_scope')}'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc member
+      join pg_catalog.pg_language lang on lang.oid = member.prolang
+      where member.oid = to_regprocedure('public.family_bill_member(uuid)')
+        and lang.lanname = 'sql' and member.prokind = 'f' and member.provolatile = 's'
+        and not member.prosecdef and member.proretset and not member.proisstrict
+        and member.prorettype = 'record'::regtype and member.proconfig = array['search_path=""']
+        and member.proargnames = array['p_household_id','user_id','membership_token','role','timezone']
+        and member.proargmodes = '{i,t,t,t,t}'::"char"[]
+        and member.proallargtypes::regtype[] = array['uuid','uuid','uuid','text','text']::regtype[]
+        and member.pronargdefaults = 0 and member.provariadic = 0
+        and not has_function_privilege('authenticated', member.oid, 'EXECUTE')
+        and not has_function_privilege('anon', member.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', member.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(member.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${billMemberDigest}'
     ) and exists (
       select 1 from pg_catalog.pg_class receipt
       where receipt.oid = to_regclass('public.reviewed_final_bill_charge_requests')
@@ -1112,8 +1655,50 @@ export const releasedSchemaSql = `
             and pg_get_indexdef(idx.indexrelid, 2, true) = 'cancellation_date'
             and regexp_replace(pg_get_expr(idx.indpred, idx.indrelid), '[[:space:]()]', '', 'g') = 'bill_idISNOTNULL'
         )
+    ) and exists (
+      select 1 from pg_catalog.pg_attribute column_def
+      where column_def.attrelid = to_regclass('public.recurring_bill_plans')
+        and column_def.attname = 'final_charge_on_or_after' and not column_def.attisdropped
+        and column_def.atttypid = 'date'::regtype and not column_def.attnotnull and not column_def.atthasdef
+    ) and 3 = (
+      -- The lookup can be correct while ordinary edits or calendar moves bypass the cutoff.
+      select count(*) from (values
+        ('public.recurring_bill_plans', 'recurring_bill_final_charge_guard',
+          'public.guard_reviewed_final_bill_charge()', 23, true,
+          array['final_charge_on_or_after','cadence','classification','anchor_date','card_account_id'],
+          null, '${migrationDigest(finalChargeReadMigration, 'guard_reviewed_final_bill_charge')}'),
+        ('public.reviewed_final_bill_charge_requests', 'reviewed_final_bill_charge_cutoff',
+          'public.record_final_bill_charge_cutoff()', 5, false, array[]::text[],
+          'BILL_ID', '${migrationDigest(finalChargeReadMigration, 'record_final_bill_charge_cutoff')}'),
+        ('public.recurring_bill_occurrences', 'recurring_bill_final_charge_move_guard',
+          'public.guard_reviewed_final_bill_move()', 23, false, array['bill_id','moved_date'],
+          'MOVED_DATE', '${migrationDigest(finalChargeReadMigration, 'guard_reviewed_final_bill_move')}')
+      ) as expected(relation, name, handler, kind, definer, watched, required_column, digest)
+      join pg_catalog.pg_trigger tr on tr.tgrelid = to_regclass(expected.relation) and tr.tgname = expected.name
+        and tr.tgfoid = to_regprocedure(expected.handler)
+      join pg_catalog.pg_proc fn on fn.oid = tr.tgfoid
+      join pg_catalog.pg_language lang on lang.oid = fn.prolang
+      where tr.tgenabled in ('O', 'A') and tr.tgtype = expected.kind and not tr.tgisinternal and tr.tgnargs = 0
+        and array(
+          select att.attname::text from unnest(tr.tgattr) with ordinality cols(num, ordinal)
+          join pg_catalog.pg_attribute att on att.attrelid = tr.tgrelid and att.attnum = cols.num and not att.attisdropped
+          order by cols.ordinal
+        ) = expected.watched
+        and case when expected.required_column is null then tr.tgqual is null
+          else tr.tgqual is not null and position(
+            'WHENNEW.' || expected.required_column || 'ISNOTNULLEXECUTEFUNCTION' in
+            regexp_replace(upper(pg_get_triggerdef(tr.oid)), '[[:space:]()]', '', 'g')
+          ) > 0 end
+        and lang.lanname = 'plpgsql' and fn.prokind = 'f' and fn.provolatile = 'v'
+        and fn.prosecdef = expected.definer and fn.prorettype = 'trigger'::regtype
+        and not fn.proretset and not fn.proisstrict and fn.proconfig = array['search_path=""']
+        and not has_function_privilege('authenticated', fn.oid, 'EXECUTE')
+        and not has_function_privilege('anon', fn.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', fn.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
     ) as final_bill_charge_guard,
-    (${plaidExchangeGuard}) as plaid_exchange_guard,
+    (${plaidExchangeGuard(migrationDigest)}) as plaid_exchange_guard,
+    (${plaidPilotGuard(migrationDigest)}) as plaid_pilot_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225081500'
     ) and exists (
@@ -1196,6 +1781,8 @@ export const releasedSchemaSql = `
         and stamp.tgfoid = to_regprocedure('public.stamp_balance_currency()') and stamp.tgenabled in ('O', 'A')
     ) as balance_history_export_guard,
     (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard,
+    (${plaidBalanceCostGuard(migrationDigest)}) as plaid_balance_cost_guard,
+    (${propertyEstimateGuard(migrationDigest)}) as property_estimate_guard,
     (${transactionMoveGuard(migrationDigest)}) as transaction_move_check_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226011000')
     and not exists (
@@ -1231,6 +1818,55 @@ export const releasedSchemaSql = `
             and other.proname = rpc.proname and other.oid <> rpc.oid)
       )
     ) as savings_recovery_queue_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261227004500')
+    and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)')
+        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+        and rpc.prosecdef and not rpc.proisstrict and not rpc.proretset and rpc.prorettype = 'boolean'::regtype
+        and rpc.proargnames = array['p_id','p_lease','p_status','p_transfer_id','p_requires_review','p_linked_credit_seen']
+        and rpc.pronargdefaults = 0 and rpc.proconfig = array['search_path=""']
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${savingsReturnCheckDigest}'
+        and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+    ) and (split_part(public.mintea_release_version(), '@', 1) < '${legacySavingsReturnRelease}' or
+      exists (select 1 from supabase_migrations.schema_migrations where version = '${legacySavingsReturnRelease}')
+    ) as savings_return_check_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261226101000')
+    and not exists (
+      select 1 from (values
+        ('public.read_automated_savings(uuid,uuid,date,uuid)', true, '${savingsReadDigests[0]}'),
+        ('public.read_automated_savings_v2(uuid,uuid,date,uuid)', false, '${savingsReadDigests[1]}'),
+        ('public.read_automated_savings_v1(uuid,uuid,date,uuid)', false, '${savingsReadDigests[2]}')
+      ) as expected(signature, owner_read, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature)
+          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 's'
+          and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+          and rpc.prorettype = 'jsonb'::regtype and rpc.proconfig = array['search_path=""']
+          and rpc.proargnames = array['p_household_id','p_goal_id','p_before_on','p_before_id']
+          and rpc.proargmodes is null and rpc.pronargdefaults = 2 and rpc.provariadic = 0
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.owner_read
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.aclexplode(coalesce(rpc.proacl, pg_catalog.acldefault('f', rpc.proowner))) acl
+            where acl.privilege_type = 'EXECUTE' and acl.grantee <> rpc.proowner
+              and (not expected.owner_read or acl.grantee <> 'authenticated'::regrole::oid or acl.is_grantable)
+          )
+          and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+            and other.proname = rpc.proname and other.oid <> rpc.oid)
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_index idx
+      where idx.indexrelid = to_regclass('public.automated_savings_occurrences_unresolved_idx')
+        and idx.indrelid = to_regclass('public.automated_savings_occurrences') and idx.indisvalid and idx.indisready
+    ) as savings_attention_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226013500')
     and not exists (
       select 1 from (values
@@ -1272,6 +1908,7 @@ export const releasedSchemaSql = `
       )
     ) as plaid_merge_environment_guard,
     (${serviceConsentGuard(migrationDigest)}) as service_consent_guard,
+    (${subscriptionRateReviewGuard(migrationDigest)}) as subscription_rate_review_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261221012610'
     ) and exists (
@@ -1314,7 +1951,7 @@ export const releasedSchemaSql = `
         and lang.lanname = 'plpgsql' and fn.proconfig = array['search_path=""']
         and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${receiptRetirementDigest}'
     ) as receipt_upload_guard
-  from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
+  from (select case when ${manualCaptureSkipApplied} then '${skipRulesCaptureRpc}' else '${previousCaptureRpc}' end) as capture(rpc)
 `;
 
 // Also used by the manual preflight. Keep all writes and worker changes in
@@ -1361,13 +1998,18 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     invalidateRevision(run);
   }
   const exchange = state.upgraded && !state.exchange_fenced;
-  if (drainLegacy || exchange) {
+  // Old property workers can dispatch without claiming a budget unit.
+  const propertyEstimates = state.populated && state.plan.latest < propertyEstimateRelease;
+  const pausedWorkers = drainLegacy ? legacyFunctions : [
+    ...(exchange ? bankCutoverFunctions : []),
+    ...(propertyEstimates ? ['property-value'] : []),
+  ];
+  if (pausedWorkers.length > 0) {
     await checkMain();
-    const names = drainLegacy ? legacyFunctions : bankCutoverFunctions;
     console.log(drainLegacy ? 'Pausing all legacy Edge handlers before an unpublished account rollout.'
-      : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
-    deployWorkers(run, deploy, null, names);
-    const paused = () => check(names, maintenanceRelease);
+      : `Pausing ${pausedWorkers.join(', ')} before applying the cutover migrations.`);
+    deployWorkers(run, deploy, null, pausedWorkers);
+    const paused = () => check(pausedWorkers, maintenanceRelease);
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
@@ -1394,6 +2036,15 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new DeploymentError('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  if (schema[0].registration_budget_guard !== true) {
+    throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');
+  }
+  if (schema[0].receipt_budget_guard !== true) {
+    throw new DeploymentError('Could not verify the receipt storage allowance and reservation guards. Keep the current workers in place.');
+  }
+  if (schema[0].deletion_recovery_guard !== true) {
+    throw new DeploymentError('Could not verify interrupted account deletion recovery. Keep the current workers in place.');
   }
   if (schema[0].savings_guard !== true) {
     throw new DeploymentError('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
@@ -1425,11 +2076,17 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].private_bridge_guard !== true) {
     throw new DeploymentError('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');
   }
+  if (schema[0].simplefin_posting_guard !== true) {
+    throw new DeploymentError('Could not verify the SimpleFIN review and posting receipts. Keep the current workers in place.');
+  }
   if (schema[0].credit_review_guard !== true) {
     throw new DeploymentError('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');
   }
   if (schema[0].statement_import_guard !== true) {
     throw new DeploymentError('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
+  }
+  if (schema[0].manual_account_rule_guard !== true) {
+    throw new DeploymentError('Could not verify private manual account rules, permissions and capture. Keep the current workers in place.');
   }
   if (schema[0].final_bill_charge_guard !== true) {
     throw new DeploymentError('Could not verify the final bill charge RPC and private receipts. Keep the current workers in place.');
@@ -1437,11 +2094,20 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].plaid_exchange_guard !== true) {
     throw new DeploymentError('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
   }
+  if (schema[0].plaid_pilot_guard !== true) {
+    throw new DeploymentError('Could not verify the production Plaid connection limits and private receipts. Keep the current workers in place.');
+  }
   if (schema[0].balance_history_export_guard !== true) {
     throw new DeploymentError('Could not verify the balance history export migration and its reader scope. Keep the current workers in place.');
   }
   if (schema[0].balance_coverage_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
+  }
+  if (schema[0].plaid_balance_cost_guard !== true) {
+    throw new DeploymentError('Could not verify the production Plaid balance limits and private usage records. Keep the current workers in place.');
+  }
+  if (schema[0].property_estimate_guard !== true) {
+    throw new DeploymentError('Could not verify the property estimate limits and private usage records. Keep the current workers in place.');
   }
   if (schema[0].transaction_move_check_guard !== true) {
     throw new DeploymentError('Could not verify the transaction move recovery migrations and RPCs. Keep the current workers in place.');
@@ -1449,11 +2115,20 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].savings_recovery_queue_guard !== true) {
     throw new DeploymentError('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
   }
+  if (schema[0].savings_return_check_guard !== true) {
+    throw new DeploymentError('Could not verify the final Sandbox savings return check. Keep the current workers in place.');
+  }
+  if (schema[0].savings_attention_guard !== true) {
+    throw new DeploymentError('Could not verify the owner-only savings transfer status read. Keep the current workers in place.');
+  }
   if (schema[0].plaid_merge_environment_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid duplicate account environment guard. Keep the current workers in place.');
   }
   if (schema[0].service_consent_guard !== true) {
     throw new DeploymentError('Could not verify concierge and savings authorization checks. Keep the current workers in place.');
+  }
+  if (schema[0].subscription_rate_review_guard !== true) {
+    throw new DeploymentError('Could not verify private subscription rate reviews and payment checks. Keep the current workers in place.');
   }
   if (schema[0].receipt_upload_guard !== true) {
     throw new DeploymentError('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');

@@ -1,13 +1,7 @@
 /**
  * Which Plaid environment a call belongs to, and where it should go.
  *
- * Deliberately dependency-free. Deno and Docker are not installed on the dev
- * machine, so Edge Functions cannot be run or type-checked locally; the only
- * way to test this logic is to import it from `tests/*.test.mjs` under Node's
- * type-stripping loader. That loader rejects TypeScript parameter properties,
- * which both `HttpError` and `PlaidApiError` use — so importing `plaid.ts` or
- * `http.ts` from here would make the whole module untestable. Everything in
- * this file is a pure function over strings for the same reason.
+ * Dependency-free helpers used by the Edge Functions and Node tests.
  *
  * The environment is a property of the household and of each stored Item. It
  * is never read from a request, and never inferred from a global secret at

@@ -88,10 +88,8 @@ export type TagColor = (typeof TAG_COLORS)[number];
 export const DEFAULT_TAG_COLOR: TagColor = '#74808E';
 
 /** Falls back to the default rather than rendering an arbitrary stored value. */
-export const tagColor = (tag: Pick<TagRow, 'color'>): string =>
-  (TAG_COLORS as readonly string[]).includes(tag.color)
-    ? tag.color
-    : DEFAULT_TAG_COLOR;
+export const tagColor = (tag: Pick<TagRow, 'color'>): TagColor =>
+  TAG_COLORS.find((color) => color === tag.color) ?? DEFAULT_TAG_COLOR;
 
 export type TagWithUsage = TagRow & { transactionCount: number };
 

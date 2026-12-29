@@ -1,26 +1,261 @@
 # Mintea product roadmap
 
-Updated December 26, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
+Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
 
 ## What a household should be able to do
 
-**Mintea is free for now.** A person should be able to try it, track accounts, review a week of spending, plan for bills and export their own history without buying a subscription. No trial, card collection or purchase gate belongs in the current release. P12 and P13 preserve earlier design work in case that decision changes.
+**Mintea is free for now.** A household should be able to import statements, track accounts, set budgets, share a plan and export its history for free. The current release collects no card and starts no trial. [Pricing and profitability](roadmap/P14-pricing.md) is an active production requirement.
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
 
+## Before release · Verify pricing on web, iOS, Android and server
+
+Use the [household strategy and cost scenarios](CONNECT_STRATEGY.md) to
+decide whether the optional plan can launch. Keep sales off while evidence
+is missing. The release candidate must demonstrate these outcomes.
+
+- Free households can import, budget, share and export without a card or bank login.
+- One purchase covers one household. All clients show the same verified
+  coverage. Each billing source supports cancellation and recovery.
+- Automatic updates use cached balances. One completed check on a chosen
+  bank counts each UTC month. Fund up to two provider attempts per household,
+  including failures, and enforce a service-wide limit. No paid refresh packs.
+- Run `--check-connect` with actual commitments, first-month exposure,
+  measured demand and an approved cash reserve, then verify the agreed
+  offer against [two closed months](PRICING_ACTUALS.md) before expansion.
+
+## Release priority · Fund the free tier
+
+Keep manual accounts, imports, rules, splits, custom budgets, goals, net
+worth, Family sharing and exports free. Preserve earlier connections during
+review. Public checkout, paid gates and trials remain off.
+
+Test **Connect at $4.99 monthly or $49.99 annually per household**. With the
+fictional costs in [P14](roadmap/P14-pricing.md), start by testing two bank
+logins with automatic transaction updates, cached balances and one completed
+balance check per UTC month. Compare demand for a second request and a third
+login before choosing an allowance. Keep existing purchases on their
+verified terms if a future offer changes.
+
+Before choosing the price, [compare $4.49 with $4.99 monthly](roadmap/P14-pricing.md#test-a-lower-monthly-price)
+at the same $49.99 annual price and bank limits. At the example costs, the
+lower price needs 56 more paying households per 10,000 to preserve profit.
+Verify conversion, annual billing share, support costs and cash at the new
+volume. Keep the comparison separate from the rollout decision.
+
+Test [direct US web pricing](roadmap/P14-pricing.md#compare-direct-web-pricing)
+at **$4.49 monthly or $44.99 yearly**. In the fictional example, app store
+fees exceed the bank bill. The web offer earns $351.72 more per month at
+1,000 payers before extra costs. If both stores charge 15%, it earns $45.45
+less. Verify fees, tax, refunds, support, conversion and payout timing before
+selecting the channel and price. Keep checkout disabled during research.
+
+[Model the actual Apple, Google Play and web mix](roadmap/P14-pricing.md#combine-web-and-store-subscriptions)
+before offering a discount. At a fictional $250 of extra monthly expense,
+a 50% web share earns $74.14 less than stores alone. Preserving profit
+requires at least 71.08% on web if both billing periods have the same
+share. Check half the expected adoption, zero web sales and no paid
+sales. At 500 subscribers split evenly across web and stores, a full-use
+28-day month would lose $477.91. Verify the timing of web fees before
+committing that cost.
+
+Check [which households switch to web](roadmap/P14-pricing.md#which-subscribers-would-switch).
+At $100 in example monthly web costs, a 50% web share could gain $75.86
+or lose $56.53 per month depending on the store mix left behind. Measure
+refunds, acquisition costs and turnover separately before offering a discount.
+Fund the costlier whole-household split, and check that the reserve also
+covers a full cohort that stays in the stores.
+
+Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
+Verify both logins can be completed and confirm the cost of starting and
+finishing a connection. At the example rates, 118 possible additional
+charges fit both margin targets. The 2,000 extra charges possible if
+everyone connects at once would produce a loss. Keep paid enrollment
+closed until the cost and the server limits are verified.
+Run the [opening cost check](roadmap/P14-pricing.md#check-the-first-provider-month)
+for a simultaneous start. With 10,000 households and the example costs,
+the two margin targets take 955 paying households in ordinary use and
+4,041 if every login starts together with a second possible charge.
+
+The [private pilot guard](PLAID_PILOT_BUDGET.md#rehearse-the-private-connect-seat-guard)
+reserves one of two slots per bank start and requires a signed match to
+complete it. It starts off. Verify Link event access, timely confirmation,
+invoice matching, purchase and renewal before offering the plan.
+
+Set the [free signup limit](roadmap/P14-pricing.md#how-many-free-households-can-we-support)
+from three months of cash before counting any subscription sales. At the
+example costs with no bank charges, $2,100 funds 2,500 free households.
+Count existing households, possible Family separations and outstanding
+commitments before opening new places. Recheck support, storage and hosting.
+For a fixed number of free households, [estimate how many additional bank
+charges fit](roadmap/P14-pricing.md#how-many-extra-bank-logins-can-a-fixed-free-cohort-fund).
+A new connection can take two requests. Apply the provider and request
+limits before promising any free connections.
+
+Size the first paid group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
+With the illustrative $600 monthly overhead, the 100-household case loses
+money even with everyone paying. At 10% adoption the 5,000-household case
+earns money in an average month and loses money in the short month.
+Track [subscriber turnover](roadmap/P14-pricing.md#pay-for-subscriber-turnover)
+even when enrollment is steady. Replacing 8% of 1,000 payers monthly in
+the example costs $320 a month and leaves $951.55 of expected profit.
+At 10% replacement, the plan misses both margin targets. Measure paid
+starts, acquisition spend and support time before expanding.
+
+Count replacements within the monthly billed login limit. Show the next
+available date before someone gives up a slot. The [calculator](roadmap/P14-pricing.md#what-the-numbers-mean)
+finds affordable bank rates and annual prices at a 20% expected margin
+and a 5% margin under heavy use. Confirm the paid connection limits and
+the cost of [receipts](RECEIPT_CAPACITY.md), [property estimates](PROPERTY_ESTIMATE_COSTS.md)
+and hosting before rollout. Verify that [free rules](roadmap/P1-smart-transactions.md#free-rules-for-manual-accounts)
+work without a bank login.
+
+| Milestone | Evidence needed |
+|---|---|
+| [Competitive value](roadmap/P14-pricing.md#competitive-check) | Recheck US list prices and offers. Demonstrate the free workflows on web, iOS and Android. Spell out differences in bank connectivity. |
+| [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Compare a private inventory snapshot with approved funding. Include Family exits, the [signup limit](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot), [receipt uploads and downloads](BANK_COST_RECONCILIATION.md#budget-for-receipts), removed but billable connections, overlapping provider periods and early invoices. Verify three months of coverage at enforced limits. |
+| [Select a price and channel](roadmap/P14-pricing.md#compare-direct-web-pricing) | Compare fees at each billing period, test affordable price points with volunteers and verify cash at the actual volume. Prevent double subscriptions. |
+| [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Require 20% operating margin at expected use and 5% with full bills, 28 days of earnings, higher fees and deductions, and at most 12 paid months. Cover the larger of zero-sales and full-use costs for at least three months and through the first payout. |
+| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Fund current obligations and the [largest cash draw between payouts](PRICING_ACTUALS.md#compare-reconciled-cash-draw). Reconcile separate free and paid service costs, match invoices to billed quantities and test both margins at each month's observed adoption, replacement starts, paid seconds, cadence mix, commissions and losses for the exact offer. Verify renewal and retention when due. |
+
+## Release priority · Verify every production integration
+
+Start with the services every reader needs. Verify recovery, hosting
+eligibility, sign-in and email delivery, support and account deletion on
+the exact release. Check each bank, bureau, payment processor and bill
+partner separately before making a customer promise.
+
+| Milestone | Exit condition |
+|---|---|
+| [Shared services](PRODUCTION_INTEGRATIONS.md#services-shared-by-web-and-mobile) | The public pages, auth returns, private storage, email and deployed APIs work together on the intended build. Verify each optional channel before turning it on. |
+| [Account access](PRODUCTION_INTEGRATIONS.md#financial-services) | The provider confirms the commercial use, specific production products, geography, permissions and pricing. Record which institutions and account types actually work. |
+| [Customer pilot](PRODUCTION_INTEGRATIONS.md#order-of-work) | A consenting participant can connect, review, correct, revoke and delete. Confirm service-specific failures, costs, support, reconciliation and a safe stop before widening access. |
+
 ## Everyday tasks come first
+
+**What is ready to try?** The development build supports manual credit
+scores, statement imports, savings plans and self-service cancellation
+and negotiation. On December 27 we verified Spinwheel and Dwolla
+Sandbox access and read one fictional checking account through Mastercard.
+No credit pull, money movement or bank import took place.
+Dwolla verified a fictional customer. Its [Open Banking check](AUTOMATED_SAVINGS.md#verify-open-banking-access)
+found that the account still needs permission to verify banks and check
+available funds.
+The bill partner acknowledged an inquiry. No staffed service is active.
+Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERAGE.md)
+
+**What happens when live bank setup is paused?** The updated app offers
+free statement import and manual entry before a new Link session. If a
+bank authorization already started, open **Bank connections** to check
+it before another attempt. Keep existing sync, repairs and removal available.
+The [pilot budget](PLAID_PILOT_BUDGET.md) limits new production work.
+Ordinary refreshes use cached balances. Reconnecting spends no [live balance
+request](PLAID_BALANCE_COSTS.md). A future live request needs per-bank
+confirmation and both monthly budgets. These changes require the new backend.
+
+**Can Mintea connect a real bank through Mastercard?** No. On December 27,
+the Open Finance project showed **Sandbox ready** and **Production not
+requested**. Mastercard accepted the company details. The submitted due
+diligence application shows **Pending Mastercard review**. Production
+product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
+covers verified coverage gaps, consent, data accuracy and revocation.
+
+**When can I install it?** Neither store has released Mintea. Apple first
+showed a processing notice. Its latest dashboard offers enrollment again,
+so [confirm the original application](STORE_SUBMISSION.md#verify-the-organization-record)
+before starting another one. Google
+Play verified the contact mailboxes and organization website, received
+the organization certificate and saved the Trader declaration. Google is reviewing the
+representative’s identity. Phone verification and app creation are locked.
+Both stores still need signed builds and approval. Preview and simulator
+checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
+
+**Where did a fully refunded purchase go?** Open **Overview → Top spending**.
+One category with a zero balance appears as **Offset by credits**.
+Open it to check the original purchases and refunds. Use **Reports** to
+see all categories. Refunds that exceed purchases show a net credit.
+
+**Can I continue after trying the demo?** On a narrow screen with sign-in
+enabled, **Create account** and **Sign in** appear before the sample tasks.
+Browser Back restores focus to the link you used. Your sample changes
+stay separate from a new account.
+
+**Before sending anyone a store link**, verify the signed-out website in
+a browser. On December 27 both production addresses still served the earlier
+home page at Help, Privacy, Delete account and the signed-in deletion
+review. The development site has separate public guides. A successful
+HTTP response alone can still open the wrong page.
+[Public listing checks](STORE_SUBMISSION.md#public-urls)
+
+**Where do I start without linking a bank?** In the updated Overview,
+choose **Add manual account** to enter a balance or **Import statements**
+to bring in activity. You can add a destination even before choosing a
+file. On wide screens, you can start a budget alongside account setup.
+Look for **Download transactions** or **Export** at your bank. A PDF
+statement requires manual entry in Activity.
+Search for “alternative to Plaid” to compare the free file options with
+SimpleFIN Bridge, a separate paid service for existing subscribers.
+[Bank coverage](INSTITUTION_COVERAGE.md)
 
 **Where do I sign out?** In the earlier public build, open **Settings →
 Session**. In the development build, the compact shortcut reads **Profile
 & sign out**. Open Profile from a main tab or the sidebar, check the email,
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
-before handing over the device.
+before handing over the device. A browser signs out all Mintea tabs at
+that web address. If you also signed in at another address, sign out there
+separately. If the browser stalls at **Opening Google…**, choose
+**Cancel sign-in** to return to the sign-in form.
+
+**What about my old phone?** Search for “sign out on another phone” to
+review other sessions. Confirming keeps this session open. Search for
+“log out just this phone” to sign out here. Search alone never revokes access.
+
+**Can I try a different monthly plan?** Open Plan → Cash flow → Monthly
+scenarios. Enter usual income and spending, then choose a time frame.
+Add changes or a one-time cost to see the effect on the projected total.
+[Monthly scenarios](roadmap/P9-advanced-planning.md#monthly-scenarios-and-debt)
+
+**Does recording an expense change the balance I typed?** A manual
+balance is the amount you last checked with your bank. Adding a purchase
+updates Activity, cash flow and eligible budget totals. If your balance
+already includes that purchase, leave it as it is. To record a new
+balance, choose **Review balance** after saving or open the account in
+**Accounts**. [First account check](PRODUCT_REVIEW.md#current-release-candidate)
+
+**What happens to plans on my phone when I delete my account?** The
+default is to clear saved copies on this phone after Mintea confirms
+account deletion. If the reply is lost, those copies can remain. Turn on
+**Remove device copies first** to clear them before sending the request.
+They stay removed even if account deletion fails. Changing this choice
+clears the typed confirmation. After a lost reply, connect to the internet
+and choose **Check deletion status**. If you chose to remove device copies
+first, Mintea remembers the pending check across a restart.
+If deletion has not started, the check stops the old request from
+starting later and lets you save plans again. If it has started, follow
+the recovery steps before saving. Other people who use the phone can still save their plans.
+Signing out alone does not prove deletion.
+
+**Did my scheduled deposit go through?** If the answer to Record or Skip
+didn’t arrive, choose **Check current plan** before leaving the goal.
+Mintea checks the original amount and date. It can show a deposit, a
+skipped date, an Undo, an open date or a changed plan. This is a check of
+your savings records. It does not transfer money.
+[Planned deposits](roadmap/P5-goals.md)
+
+**How do I split the tax on a receipt?** In a posted purchase, choose
+**Calculate from receipt**. Enter each item’s price after discounts.
+Check the subtotal against the posted amount, then review each category.
+If the difference is tax or a shared charge, select **Apply proportional
+adjustment** before saving. If the difference comes from a missing item,
+go back and add it. [Receipt example](roadmap/P1-smart-transactions.md#categorize-a-receipt)
 
 **What if the text is too small?** Increase the browser text size. On a
 narrow phone in the development build, transaction types stack, the full
 date stays beside the calendar control and **Record** and **Save** remain
 reachable. In a narrow account editor, **Save** moves below the title so
-the form still fits. In **More**, Search, Settings and Help use the available width.
+the form still fits. When adding an account, the opening balance and
+privacy choices stack as needed. **Only me** stays selected by default.
+In **More**, Search, Settings and Help use the available width.
 On a wide display, Overview cards follow the height of the card above
 them in each column. The selected control keeps focus as the cards reflow.
 [Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
@@ -35,6 +270,35 @@ accounts, Plaid may still recognize a previous profile. If you have no
 bank connected, choose **Use a different Plaid profile** during setup.
 Enter the phone number for that profile. Your Mintea sign-in stays the same.
 
+**Where are my subscriptions?** Choose **Subscriptions** in Search.
+The link opens that section in Bills, even when you need to sign in first.
+Search **Active** or **Ended** by name or account. With two or more
+active schedules, **Highest charge** sorts the next charges within each
+currency. **Annual cost** highlights the estimated yearly total in the
+original currency. Each row shows how many payments make up that amount,
+the charge and its due date when available. To follow up on a cancellation or negotiation, search for
+“check the status of my cancellation request” and open **Bill requests**.
+[Subscription review](roadmap/P4-recurring-bills.md)
+
+**What changed in my spending?** In a personal report with two complete
+periods, choose **Explain spending change**. Check which categories
+contributed to the difference and open the posted entries from either
+period. On the web, Back returns to the transaction that opened the
+details when it’s still available, or to the report control that led there.
+[Comparing periods](roadmap/P2-reports.md#coverage-and-comparisons)
+
+**Can I be over budget with money left this month?** A category can be
+over its limit while the monthly cap still has room. Overview now counts
+the categories over their limits. Open Budget to check each one. When a
+smaller flexible plan sets the limit, the phone summary explains which
+uncategorized purchases count and how much remains under the cap. In the
+sample household, the overage stays beside the category after you finish
+editing. [Monthly budgeting](roadmap/P3-budgeting.md)
+
+**Can I use the keyboard?** The search field and Clear button show
+focus independently. When you load another page in Activity, focus
+follows the new transactions unless you have already moved elsewhere.
+
 **How do I find help quickly?** Try “cancel my Netflix subscription,”
 “negotiate my internet bill” or “what’s my credit score” in Search or
 Help. These open guides. Opening a guide never contacts a biller or
@@ -47,12 +311,29 @@ shared. Payments count as transfers and refunds reduce spending. Link
 the payment to its withdrawal in Activity when both appear. Import
 a new file for each month. [Apple Card guide](roadmap/P8-connectivity.md#apple-card-monthly-csv)
 
-**Do I have to connect a bank?** You can use **Skip for now** at the
-top of the setup card on a phone. Use **Show account setup** to come
-back. Manual balances and file imports remain available. With a linked
+**Can I check a few Wallet transactions first?** An optional iPhone test
+build can [review a selection](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
+on the device. It keeps credits and debits separate. The picker stays off
+in ordinary builds pending signed device checks. Automatic Wallet sync
+and a second live bank feed remain open.
+
+**What if a deposit appears twice?** First compare the transactions in
+Activity. If the bank posted a second copy, the account owner can use
+[Review overlaps](roadmap/P8-connectivity.md#review-late-bank-postings) to
+compare eligible entries and hide the extra one. Undo restores it.
+If a matching deposit is still pending, wait for the bank to finish
+posting it before you decide which copy to keep.
+
+**Do I have to connect a bank?** Choose **Skip for now** in account
+setup. On phones with larger text, look below the setup card.
+**Show account setup** stays above
+Budget so you can come back. Manual balances and file imports remain available. With a linked
 account and no activity, Home offers **Import transactions**. Check the
 last sync before importing the same dates. When the only account was
 removed, **Review removed accounts** opens the recovery dialog.
+If the accounts are hidden, **Review accounts** opens the existing list.
+The cash forecast starts in an available account currency and respects
+a currency you choose.
 
 **Why can’t I choose my account?** For a bank or card statement, Mintea
 shows accounts with the right currency and account type. If none match,
@@ -61,15 +342,33 @@ name the account and enter its opening balance. Back in Import, select
 the new account and confirm the destination. Changing files requires
 a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
 
+**Why does a hidden entry count on my statement?** A hidden fee still
+affects your bank balance. When comparing a manual account, open
+**Hidden** and check the posted entry against the statement. If you
+find a duplicate, choose **Review as duplicate** and then **Exclude this
+duplicate**. **Undo duplicate exclusion** counts it again. This only
+changes the current comparison. Refreshing drops an exclusion if the
+entry changed or disappeared. The ledger and saved balance stay intact.
+
 **Have I recorded this deposit already?** Review the due contribution.
 Mintea checks the last 24 hours for an active deposit of the same amount,
 even when the history is long. If it’s the same deposit, skip that due date.
+To undo a planned entry, check its original due date in contribution
+history. An older app can still read the entry but cannot undo it as an
+ordinary manual deposit.
 [Contribution plans](roadmap/P5-goals.md)
 
 **Can I check my statement while entering a credit score?** On the web,
 switch tabs briefly and come back within two minutes. Mintea checks
-your access and history before showing unfinished fields again. Reloading
-or switching accounts clears them. **Today** updates with the reporting
+your access and history before showing unfinished fields again. Each
+score with a prior entry shows the point change and the earlier score
+and date for that bureau and model. **Add another score** keeps that
+bureau and model and clears the score and date. **Add for another bureau
+or model** starts with all fields blank. **Other or unknown** prevents
+saving a score under an incompatible model and keeps the open draft.
+Choose **Compare scores** for the
+latest pair or select any two dates in that history. Reloading
+or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
 
 **What if the app stops responding after I save a transfer receipt?**
@@ -89,7 +388,9 @@ opens the one on the saved entry. Return to the purchase to keep reviewing.
 
 **Is this balance from today?** On Overview, tap the plot or choose
 **Explore chart**. Select a day to see whether Mintea recorded a balance
-or carried one forward. Open **View values** for the dates and amounts.
+or carried one forward. If the range starts before your first balance,
+the expanded chart explains why the comparison covers fewer days.
+Open **View values** for the dates and amounts.
 Choose **View report** on the cash flow card to check the posted entries.
 A [partial bank update](roadmap/P8-connectivity.md#when-some-balances-stay-the-same)
 keeps the previous amounts on missing accounts. Open the individual
@@ -156,7 +457,12 @@ statements**. Check the latest sync before importing overlapping dates.
 If Plaid finds no eligible accounts or cannot connect a supported product,
 choose **Import statements** in the recovery panel. File imports are free.
 New users can add a manual account and returning users can record activity.
-Where available, SimpleFIN Bridge requires its own paid subscription.
+After a retryable connection failure, **Other ways to add activity**
+keeps the alternatives available. Where available, SimpleFIN Bridge
+requires its own paid subscription. Plaid remains the automatic feed.
+The [Finicity Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+read seven posted credits from one fictional account. [MX](MX_INTEGRATION.md)
+access is pending. Neither check establishes new coverage for a real bank.
 [Connection alternatives](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
 
 An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
@@ -265,6 +571,7 @@ after changes to sign-in, navigation or saved drafts.
 | Change recurring savings | Review the oldest due contribution before changing the plan. Stopping the plan preserves the history. | Try changing the amount just after midnight. Record one due date, skip the next and verify one addition. |
 | Resume a paused savings goal | Choose **Update balance** on an eligible manual account. Confirm an unchanged amount or edit it. **Manage account link** changes the source. | Test two same-day observations and another reader. Verify one observation for the date and no new transaction. |
 | Track a private request | **Review bill requests** finds owner-only follow-ups behind closed cases. **Show all requests** restores history and both templates. Repeated requests show the time when other labels match. | Place an offer behind 20 closed cases. Check privacy with a second member. Close the request without a provider outcome and confirm the bill stays scheduled. |
+| Verify the first charge after a rate change | [Track a confirmed rate](roadmap/P4-recurring-bills.md#track-a-confirmed-rate) separately from the schedule. Review the first posted debit, open it from its month and optionally use the reviewed price to compare another offer. | Retry an interrupted save. Verify one payment, the unchanged schedule and the keyboard return path. Edit the debit, add a duplicate or reclassify it as a transfer and verify that unsupported savings disappear. |
 | Compare a quote | **Compare prices** uses a shared first year. Check whether later charges fall on the same day or at month-end. Confirm what you still owe before a delayed offer starts. **Prepare to negotiate** uses those costs in its price target. | Verify that keeping two equal monthly prices produces no savings. Check a waiver, unknown costs, a moved charge and the next regular date. Verify keyboard and screen reader access, and confirm provider guidance separately. |
 | Plan the last payment | **Review final charge** opens a one-time bill after recording a [cancellation](roadmap/P4-recurring-bills.md#record-a-cancellation). | End a subscription on January 15 and save one last payment due January 20. Check the forecast, Back, an unconfirmed earlier bill save and a household change. |
 | Review a subscription charge | **Bills → Subscriptions → Review** can show separate posted debits after cancellation and a possible charge above twice the scheduled price. Both open the original transaction for review. | Check two eligible equal debits on one canceled date, a debit claimed elsewhere, and a debit above twice the active price. Repeat with incomplete history and another reader. [Review rules](roadmap/P4-recurring-bills.md#review-an-unusually-high-charge) |
@@ -288,7 +595,10 @@ Starting from an eligible bank or credit card account suggests that account.
 Starting from Bank connections leaves the choice open. The new
 [institution comparison](INSTITUTION_COVERAGE.md) checks which account
 types a second provider could reach using approved catalog samples. Plaid
-remains the only automatic feed.
+remains the only automatic feed. The [Mastercard Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+verified a mock checking account and posted credits. Verify debits, page
+boundaries and real account coverage before offering a provider choice.
+Keep Teller testing separate until developer access is verified.
 
 [Sign-in tests](PRODUCT_REVIEW.md#december-26-browser-and-sign-in-checks)
 cover a locked device, a replaced login and a browser reload during a
@@ -339,6 +649,12 @@ freezes and fraud alerts. A simulator review cannot authorize a verification
 text when the credit test provider changes. In-app bureau pulls remain
 restricted to fictional tests. [Credit center](CREDIT_CENTER.md)
 
+**Check the last bill after cancellation.** A detected monthly payment that
+doesn’t renew stays available for 14 days as **Renewal unconfirmed**. Open
+**Find cancellation steps** to identify the biller, check the last payment
+or prepare a request. A final charge linked to a recorded cancellation
+stays a one-time bill even when edited elsewhere. [Bills and subscriptions](roadmap/P4-recurring-bills.md#record-a-cancellation)
+
 **Keep service permissions current.** [Concierge requests](ASSISTED_BILLS.md)
 require current provider approval and separate owner consent. Removing
 a goal waits for outstanding [Dwolla Sandbox return checks](AUTOMATED_SAVINGS.md).
@@ -350,9 +666,26 @@ and who can see the account before importing. A CSV with a pending or
 currency warning above a recognizable header requires a fresh export.
 [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement)
 
-The release contains 263 migrations plus three earlier records on a Family
-preview installation. A local encrypted restore and upgrade reached 266
-records from 22. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
+**Keep bank imports unique.** A [SimpleFIN review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
+can approve new transactions for up to two hours. A [service pause](SIMPLEFIN_ACTIVITY.md)
+expires unsaved reviews. Private receipts prevent
+a second import of a saved posting, including after an edit or deletion.
+If the bank changes the date, amount, currency or displayed description,
+compare the change with Activity before correcting the saved transaction.
+Older imports without receipts still rely on transaction matching.
+If your preview closes during a save, choose **Check import receipt**
+in the open Import screen. The original session can check the count
+without contacting the bank. If the result is unclear, check Activity
+before importing again.
+The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
+confirmation and read-only recovery. It uses fictional responses.
+
+Check the [current release counts](RELEASE.md) for a fresh installation or
+an upgrade from the Family preview. In an earlier rehearsal, a local database restored an encrypted
+22-record Family fixture and upgraded it to 272 records. The local checks
+passed 35 ledger and six account-deletion scenarios. Both preview and
+replay withheld SimpleFIN details after the test session expired under lock. The previous PostgreSQL
+17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.
 In WebKit, retrying a lost upload reply reused its original request. A
@@ -430,15 +763,16 @@ before release. Physical testing is deferred.
 | [P1 · Transactions](roadmap/P1-smart-transactions.md) | Keyboard merchant selection, account-scoped and private saved searches, same-day recorded-time order for purchases and splits, separate posted and pending totals, purchase checks with linked evidence, single-field bank restores, reviewed edits and Undo, reversible bulk categorization with a read-only update check, private receipt galleries, and reviewed iOS and Android receipt scans | Verify hosted legacy-client behavior, bulk Undo focus and mobile scanning on physical devices. [Bulk categorization](roadmap/P1-smart-transactions.md#change-categories-for-selected-transactions) · [Android receipts](ANDROID_RECEIPTS.md) |
 | [P2 · Reports](roadmap/P2-reports.md) | Cash flow with paired period comparisons, linked posted evidence and bank corrections applied to the original income or expense, day and week calendar, linked trend selection and numbered Sankey drilldowns, private and Family views, Ask Mintea questions about cash movements, changes by category or merchant, purchase counts and days with no recorded purchases that exclude automatic split corrections, personal report images that hide exact amounts by default, and tagged business or rental statements with CSV | Hosted saved-view recovery and withdrawal checks, more supported questions and bookkeeper review of statement exports |
 | [P3 · Budget](roadmap/P3-budgeting.md) | First-limit guidance, USD fixed and flexible limits, current-month purchase previews that open the daily cash forecast, an upcoming target calendar, exact deadlines and private funding checks, weekly pacing, cap reviews, carry on new and existing limits, exclusions, history resets, private tag caps, a savings preview, a daily allowance compared with the current plan before spending, a refill calculator and opt-in reminders for funding and due dates | Test reminders across time zones. A personal refill calculation is temporary |
-| [P4 · Bills](roadmap/P4-recurring-bills.md) | Agendas with a preview count and separate currency totals, calendar and reviewed private payment matches for manual bills and unambiguous detected renewals, monthly posted subscription spending, renewal and duplicate checks, an optional final one-time bill, read-only review of post-cancellation and unusually high charges, first-year cost comparisons with separate charge dates, opt-in Family schedules, cancellation and negotiation guides with a generic calendar follow-up, and private request history | Verify posted history with changed prices, removed matches, and canceled renewals on the release environment. Check browser download, native sharing, and manual calendar import. Verify scheduled reminders on staging separately. Advisory concierge starts disabled pending provider and operator approval. [Assisted bills](ASSISTED_BILLS.md) |
-| [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, interrupted save recovery, due-date checks, contribution receipts and reviewed Undo of the latest eligible private manual or planned contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts | Reconcile linked savings across institutions. External Dwolla Sandbox testing and all live transfer approvals remain pending. [Automated savings](AUTOMATED_SAVINGS.md) |
+| [P4 · Bills](roadmap/P4-recurring-bills.md) | Agendas with a preview count and separate currency totals, calendar and reviewed private payment matches for manual bills and unambiguous detected renewals, monthly posted subscription spending, renewal and duplicate checks, an optional final one-time bill that reopens from the cancellation, read-only review of post-cancellation and unusually high charges, first-year cost comparisons with separate charge dates, opt-in Family schedules, cancellation and negotiation guides with a generic calendar follow-up, and private request history | Verify posted history with changed prices, removed matches, and canceled renewals on the release environment. Check browser download, native sharing, and manual calendar import. Verify scheduled reminders on staging separately. Advisory concierge starts disabled pending provider and operator approval. [Assisted bills](ASSISTED_BILLS.md) |
+| [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, interrupted save recovery, due-date checks, contribution receipts and reviewed Undo of the latest eligible private manual or planned contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts. Dwolla Sandbox verified a fictional customer | Obtain Open Banking and balance access, verify two synthetic funding sources and test the transfer lifecycle. Reconcile linked savings across institutions and obtain live transfer approval. [Automated savings](AUTOMATED_SAVINGS.md) |
 | [P6 · Households](roadmap/P6-family-accounts.md) | Invitation review, roles, shared summaries, withdrawable reports, named readers for eligible bills, participant-only goals, assignments, attribution, reviewed readers on account creation, owner-only visibility history, private recovery of removed accounts and a two-step exit for eligible non-owners without dependent data | Account moves between populated households, ownership transfers and more history of shared changes |
 | [P7 · Investments](roadmap/P7-investments.md) | Manual positions, reviewed CSV, cross-account overlap and allocation comparisons, private open purchase lots, statement sales with reviewed lot reconciliation and gains where basis is known, private annual sales CSV, allocation, price and quantity changes, gains on positions with known basis, checked cash-flow history, Modified Dietz, time-weighted account returns with a manually entered benchmark, and a same-currency comparison of two accounts over common verified dates | Verify partial results and access changes. Verified quotes, fund contents, benchmark feeds and provider reconciliation |
-| [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
+| [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview with posting receipts, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
 | [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions with Back and focus recovery, reduced-motion scrolling, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch, first-day history guidance and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with a daily shortfall breakdown and alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
 | [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
 | [P11 · Notifications](roadmap/P11-notifications.md) | Recipient-specific alerts that reconcile bank corrections on splits, private preferences, in-app budget deadlines, weekly review reminders, optional email with signed bounce and complaint handling, and separately authorized native push | Hosted schedule, real delivery and suppression checks, and consent on physical devices |
-| [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Deferred | Keep free access independent of purchases |
+| [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free feature list, competitor prices, household proposal, cost simulator, rate ceilings and [actuals check](PRICING_ACTUALS.md) | Reconcile contracts, inventory, adoption, cash, cap enforcement and downside before launch |
+| [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Charging remains off | Verify entitlement, renewal, restore, cancellation and free access after lapse before enabling purchases |
 | [Credit center](CREDIT_CENTER.md) | Score guidance, private manual scores with an explicit date, bureau and model, confirmed bureau review dates, a private JSON export, an optional check-in calendar file and links to official U.S. reports, dispute, freeze and fraud resources. Enrolled testers can authorize one fictional report with MFA | Verify external Sandbox recovery and cleanup when available. Live reports, supplied scores and ongoing monitoring require provider and operational approval |
 
 ## Mobile progress
@@ -450,6 +784,14 @@ six for private PDF previews. The Android receipt retry used a local
 storage metadata adapter and kept three prices in an unsaved split draft,
 with one active receipt after a simulated HTTP 503.
 [Mobile verification](IOS_ANDROID_PLAN.md#current-state)
+
+At `89ac1b18`, the Android 16 emulator read three prices while the
+test backend was unavailable. The first upload happened only after
+**Save receipt**. Retrying a lost reply left one attachment. The
+[iPhone simulator check](PRODUCT_REVIEW.md#current-release-candidate)
+at `077856b5` also read the same three prices from a saved picture
+without a new upload. The Play build checks now require camera and
+autofocus hardware to be optional for people who use file import.
 
 An earlier iPhone 17e simulator run checked local sign-in, reports and Apple
 Vision with synthetic receipts. An earlier Android run read a saved
@@ -490,6 +832,7 @@ distribution requirements.
 7. **Validate the weekly review.** Inspect both entries behind a possible duplicate charge or a purchase above the earlier high. Repeat with too little history, repeated amounts, shared accounts and unequal access.
 8. **Check route recovery.** Interrupt a page download and keep a draft open on a different tab. Confirm the other tab still works before reloading. Verify the signed-out homepage, preview, sign-in and private deep links after upgrading a cached deployment.
 9. **Check the assumptions behind comparisons.** Try a cost before and after payday with the same cash minimum. Compare two time-weighted returns over the same dates and currency. Verify that missing or changed evidence clears an earlier result.
+10. **Fund free access and validate the proposed price.** Apply the [economic release checks](roadmap/P14-pricing.md#release-criteria). Keep any provider operation without a verified budget closed. Check the free workflows with no subscription and after cancellation.
 
 ## Upgrade checks
 

@@ -20,6 +20,8 @@ const camtMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const manualOccurrencesMigration = '20261225152000_match_manual_statement_occurrences.sql';
 const reassignmentMigration = '20261225161000_reassign_manual_statement_matches.sql';
 const lateCardCreditsMigration = '20261226000500_review_late_card_credits.sql';
+const simplefinReceiptsMigration = '20261226113000_review_simplefin_posting_receipts.sql';
+const adjacentCsvMigration = '20261227160000_review_adjacent_csv_postings.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -32,7 +34,7 @@ const rows = [
 ];
 
 async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false, beforeReassignment = false,
-  beforeLateCardCredits = false } = {}) {
+  beforeLateCardCredits = false, beforeSimplefinReceipts = false, beforeAdjacentCsv = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -52,6 +54,8 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
       if (beforeManualOccurrences && file >= manualOccurrencesMigration) continue;
       if (beforeReassignment && file >= reassignmentMigration) continue;
       if (beforeLateCardCredits && file >= lateCardCreditsMigration) continue;
+      if (beforeSimplefinReceipts && file >= simplefinReceiptsMigration) continue;
+      if (beforeAdjacentCsv && file >= adjacentCsvMigration) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -106,10 +110,11 @@ async function applyV2(db, data, { approved = null, possible = null, overrides =
   [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
 }
 
-async function applyV3(db, data, { approved = null, possible = null, overrides = null, pending = null } = {}) {
+async function applyV3(db, data, { approved = null, possible = null, overrides = null, pending = null,
+  target = account, currency = 'CAD' } = {}) {
   return (await db.query(`select * from public.import_reviewed_csv_transactions_v3(
     $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[])`,
-  [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
+  [target, currency, JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
 }
 
 const reviewedDestination = { name: 'CAD account', owner_user_id: owner, household_id: household, visibility: 'family', type: 'other' };
@@ -144,6 +149,14 @@ async function applyV4(db, assignments, { lines = reviewedLines, destination = r
     $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[], $8::jsonb)`,
   [target, currency, JSON.stringify(data), lines.approved, lines.possible, lines.overrides, lines.pending,
     JSON.stringify({ destination, assignments })])).rows[0];
+}
+
+async function applyV5(db, data, { approved = null, possible = null, overrides = null, pending = null,
+  categoryReview = null, evidence = null, target = account, currency = 'CAD' } = {}) {
+  return (await db.query(`select * from public.import_reviewed_csv_transactions_v5(
+    $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[], $8::jsonb, $9::jsonb)`,
+  [target, currency, JSON.stringify(data), approved, possible, overrides, pending,
+    categoryReview && JSON.stringify(categoryReview), evidence && JSON.stringify(evidence)])).rows[0];
 }
 
 test('reviewed categories use the v3 matcher and only apply to newly approved rows', () => withDb(async (db) => {
@@ -247,27 +260,45 @@ test('every CSV import RPC rejects a stale active household even when the destin
   assert.equal((await db.query('select count(*)::int as count from transactions where description = $1', [data[0].description])).rows[0].count, 0);
 }));
 
-test('CSV adapter uses v4 only for reviewed choices and never falls back after an unavailable v4', async () => {
+test('CSV adapter binds chosen evidence and categories without falling back after an unavailable v5', async () => {
   const calls = [];
-  const preview = { new_lines: [2], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
-    pending_match_deadlines: {}, inserted_count: 0, preview_changed: false };
+  const stamp = 'a'.repeat(64);
+  const preview = { new_lines: [3], exact_match_lines: [], possible_match_lines: [2], pending_match_lines: [],
+    pending_match_deadlines: {}, inserted_count: 0, preview_changed: false, possible_match_evidence: { 2: stamp } };
   const client = { rpc(name, args) {
     calls.push({ name, args });
-    return { single: async () => name.endsWith('_v4') ? { error: { code: 'PGRST202' } } : { data: preview } };
+    return { single: async () => args.p_category_review ? { error: { code: 'PGRST202' } }
+      : { data: args.p_approved_lines ? { ...preview, inserted_count: args.p_approved_lines.length,
+        possible_match_evidence: {} } : preview } };
   } };
-  const input = { accountId: account, currency: 'CAD', rows: [{ line: 2, date, description: 'Purchase', amountCents: -1000,
-    notes: 'private', tags: ['private'], sourceCategory: 'private' }] };
-  const approval = { approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [] };
-  await prepareCsvImport(client, input);
+  const input = { accountId: account, currency: 'CAD', rows: [
+    { line: 2, date, description: 'Purchase', amountCents: -1000, notes: 'private', tags: ['private'], sourceCategory: 'private' },
+    { line: 3, date, description: 'Transfer', amountCents: -2000, transferCandidate: true },
+  ] };
+  const approval = { approved: [2, 3], reviewedPossible: [2], reviewedPending: [], overrides: [2],
+    reviewedOverrideEvidence: { 2: stamp } };
+  assert.deepEqual((await prepareCsvImport(client, input)).plan.possibleMatchEvidence, { 2: stamp });
+  await assert.rejects(prepareCsvImport(client, input, { ...approval, reviewedOverrideEvidence: undefined }), /Preview the CSV again/);
   await prepareCsvImport(client, input, { ...approval, categoryReview: { destination: reviewedDestination, assignments: [] } });
   await assert.rejects(prepareCsvImport(client, input, { ...approval, categoryReview: { destination: reviewedDestination,
     assignments: [{ line: 2, categoryId, name: 'Groceries', updatedAt: '2026-12-20T00:00:00Z',
       groupId: categoryGroup, groupName: 'Everyday', groupType: 'expense', sourceLabel: 'private' }] } }), /import was not saved/);
   assert.deepEqual(calls.map(({ name }) => name), [
-    'import_reviewed_csv_transactions_v3', 'import_reviewed_csv_transactions_v3', 'import_reviewed_csv_transactions_v4',
+    'import_reviewed_csv_transactions_v5', 'import_reviewed_csv_transactions_v5', 'import_reviewed_csv_transactions_v5',
   ]);
   assert.doesNotMatch(JSON.stringify(calls).replace('"visibility":"private"', ''), /private/);
   assert.equal(calls[2].args.p_category_review.assignments[0].category_id, categoryId);
+  assert.equal(calls[0].args.p_override_evidence, undefined);
+  assert.deepEqual(calls[1].args.p_override_evidence, { 2: stamp });
+  assert.deepEqual(calls[2].args.p_override_evidence, { 2: stamp });
+  for (const { args } of calls) {
+    assert.equal(args.p_rows[0].transfer_candidate, undefined);
+    assert.equal(args.p_rows[1].transfer_candidate, true);
+  }
+  for (const evidence of [undefined, { 2: 'posting id' }, { 2: stamp, 3: stamp }, { 3: stamp }]) {
+    const unsafe = { rpc: () => ({ single: async () => ({ data: { ...preview, possible_match_evidence: evidence } }) }) };
+    await assert.rejects(prepareCsvImport(unsafe, input), /Could not verify the CSV match evidence/);
+  }
 });
 
 test('one multi-account file can be reviewed and retried independently on each existing destination', () => withDb(async (db) => {
@@ -796,6 +827,269 @@ async function applyBankStatement(db, data, {
     approved, possible, overrides, pending, previousRequestId])).rows[0];
 }
 
+test('ordinary CSV reviews adjacent dates across a month boundary before saving either approval path', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const choice = await setupCsvCategories(db);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,original_description,currency)
+    values ($1,$2,'2027-01-01',-1250,'My grocery label','NORTHSIDE-GROCERY #204','CAD'),
+      ($1,$2,'2026-12-30',-1725,'Acme Market','Old memo','CAD'),
+      ($1,$2,'2026-12-30',-3300,'Exact posting',null,'CAD'),
+      ($1,$2,'2026-12-30',-4400,'Same-day posting',null,'CAD')`, [household, statementDestination]);
+  const on = (line, cents, description, date = '2026-12-31') => ({ ...statementRow(line, cents, description), date });
+  const data = [
+    { ...on(2, -1250, 'Imported grocery label'), original_description: 'Northside Grocery #204' },
+    { ...on(3, -1250, 'Imported grocery label'), original_description: 'Northside Grocery #204' },
+    { ...on(4, -1725, 'ACME-MARKET'), original_description: 'New memo' },
+    on(5, -3300, 'Exact posting'),
+    on(6, -3300, 'Exact posting', '2026-12-30'),
+    on(7, -4400, 'Same-day posting'),
+    on(8, -4400, 'Changed label', '2026-12-30'),
+  ];
+  const target = { target: statementDestination };
+  await asOwner(db);
+  const original = await applyV3(db, data, target);
+  assert.deepEqual(original.new_lines, [2, 3, 4, 5, 7]);
+  assert.deepEqual(original.exact_match_lines, [6]);
+  assert.deepEqual(original.possible_match_lines, [8]);
+  const bankTarget = { format: 'qfx' };
+  const originalStatement = await applyBankStatement(db, data, bankTarget);
+
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL(adjacentCsvMigration, dir), 'utf8'));
+  await asOwner(db);
+  const preview = await applyV3(db, data, target);
+  assert.deepEqual(preview.new_lines, [3, 5, 7]);
+  assert.deepEqual(preview.exact_match_lines, [6]);
+  assert.deepEqual(preview.possible_match_lines, [2, 4, 8]);
+  assert.deepEqual(await applyBankStatement(db, data, bankTarget), originalStatement);
+
+  const outdated = { approved: original.new_lines, possible: original.possible_match_lines, overrides: [], pending: [] };
+  assert.deepEqual(await applyV3(db, data, { ...target, ...outdated }), { ...preview, preview_changed: true });
+  const assignments = [{ line: 3, ...choice }];
+  const categorized = { ...target, data, destination: {
+    name: statementAccount.name, owner_user_id: owner, household_id: household, visibility: 'private', type: 'depository',
+  } };
+  assert.deepEqual(await applyV4(db, assignments, { ...categorized, lines: outdated }), { ...preview, preview_changed: true });
+
+  const approved = { approved: [2, 3, 5, 7], possible: [2, 4, 8], pending: [], overrides: [2] };
+  assert.deepEqual(await applyV4(db, assignments, { ...categorized, lines: approved }), { ...preview, inserted_count: 4 });
+  const retry = await applyV3(db, data, { ...target, ...approved });
+  assert.equal(retry.preview_changed, true);
+  assert.equal(retry.inserted_count, 0);
+  assert.deepEqual(retry.exact_match_lines, [2, 3, 5, 6, 7]);
+  assert.deepEqual((await db.query(`select category_id, category_overridden from transactions
+    where account_id = $1 and date = '2026-12-31' and original_description = 'Northside Grocery #204'
+    order by category_overridden`, [statementDestination])).rows, [
+    { category_id: null, category_overridden: false },
+    { category_id: categoryId, category_overridden: true },
+  ]);
+}, { beforeAdjacentCsv: true }));
+
+test('adjacent CSV keeps exact matches and reallocates equivalent postings to cover distinct file rows', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const [coffee, books] = [id(984), id(985)];
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,original_description,currency)
+    values ($1,$3,$4,'2026-12-20',-2400,'Coffee Shop','POS','CAD'),
+      ($2,$3,$4,'2026-12-20',-2400,'Bookstore','POS','CAD')`, [coffee, books, household, statementDestination]);
+  await asOwner(db);
+  const file = [
+    { ...statementRow(2, -2400, 'Bookstore'), original_description: 'POS' },
+    { ...statementRow(3, -2400, 'Coffee Shop'), date: '2026-12-21', original_description: 'Card purchase' },
+    { ...statementRow(4, -2400, 'Coffee Shop'), date: '2026-12-21', original_description: 'Card purchase' },
+  ];
+  const target = { target: statementDestination };
+  const preview = await applyV3(db, file, target);
+  assert.deepEqual(preview.exact_match_lines, [2]);
+  assert.deepEqual(preview.possible_match_lines, [3]);
+  assert.deepEqual(preview.new_lines, [4]);
+  assert.deepEqual(await applyV3(db, file, { ...target, approved: [3, 4], possible: [], overrides: [], pending: [] }),
+    { ...preview, preview_changed: true });
+
+  await db.exec('reset role');
+  await db.query('delete from transactions where id = $1', [books]);
+  await asOwner(db);
+  const onePosting = await applyV3(db, file, target);
+  assert.deepEqual(onePosting.exact_match_lines, [2]);
+  assert.deepEqual(onePosting.possible_match_lines, []);
+  assert.deepEqual(onePosting.new_lines, [3, 4]);
+}));
+
+test('CSV override evidence rejects a replacement posting on both save paths and permits exact retries', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const choice = await setupCsvCategories(db);
+  const target = { target: statementDestination };
+  const add = (posting, when, cents, description) => db.query(`insert into transactions
+    (id, household_id, account_id, date, amount_cents, description, currency) values ($1,$2,$3,$4,$5,$6,'CAD')`,
+  [posting, household, statementDestination, when, cents, description]);
+  for (const [index, categorized] of [false, true].entries()) {
+    const [first, replacement, unchecked, unrelated] = Array.from({ length: 4 }, (_, offset) => id(700 + index * 4 + offset));
+    const cents = -2400 - index * 10;
+    await db.exec('reset role');
+    await add(first, '2026-12-20', cents, 'Coffee Shop');
+    await add(unchecked, '2026-12-20', cents - 1, 'Lunch');
+    const file = [
+      { ...statementRow(2, cents, 'Coffee Shop'), date: '2026-12-21' },
+      { ...statementRow(3, cents - 2, 'Another purchase'), date: '2026-12-21' },
+      { ...statementRow(4, cents - 1, 'Lunch'), date: '2026-12-21' },
+    ];
+    await asOwner(db);
+    const { possible_match_evidence: originalEvidence, ...preview } = await applyV5(db, file, target);
+    assert.deepEqual(preview, await applyV3(db, file, target));
+    assert.deepEqual(preview.possible_match_lines, [2, 4]);
+    assert.deepEqual(Object.keys(originalEvidence), ['2', '4']);
+    assert.match(originalEvidence[2], /^[a-f0-9]{64}$/);
+    assert.doesNotMatch(JSON.stringify(originalEvidence), /Coffee|65000000-/);
+    const categoryReview = categorized ? { assignments: [{ line: 2, ...choice }], destination: {
+      name: statementAccount.name, owner_user_id: owner, household_id: household, visibility: 'private', type: 'depository',
+    } } : null;
+    const approval = { ...target, approved: [2, 3], possible: [2, 4], pending: [], overrides: [2], categoryReview };
+    assert.equal((await applyV5(db, file, approval)).inserted_count, 0);
+
+    await db.exec('reset role');
+    await db.query('update transactions set deleted_at = now() where id = $1', [first]);
+    await add(replacement, '2026-12-22', cents, 'Coffee Shop');
+    await asOwner(db);
+    const stale = await applyV5(db, file, { ...approval, evidence: { 2: originalEvidence[2] } });
+    assert.deepEqual(stale.possible_match_lines, [2, 4]);
+    assert.deepEqual(stale.new_lines, [3]);
+    assert.equal(stale.preview_changed, true);
+    assert.equal(stale.inserted_count, 0);
+    assert.notEqual(stale.possible_match_evidence[2], originalEvidence[2]);
+    assert.equal(stale.possible_match_evidence[4], originalEvidence[4]);
+    assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1 and date = $2 and amount_cents = $3',
+      [statementDestination, '2026-12-21', cents])).rows[0].count, 0);
+
+    await db.exec('reset role');
+    await db.query("update transactions set date = '2026-12-22' where id = $1", [unchecked]);
+    await add(unrelated, '2026-12-22', cents, 'Another payee');
+    await db.query("update transactions set notes = 'Reviewed separately' where id = $1", [replacement]);
+    await asOwner(db);
+    const latest = await applyV5(db, file, target);
+    assert.equal(latest.possible_match_evidence[2], stale.possible_match_evidence[2]);
+    assert.notEqual(latest.possible_match_evidence[4], stale.possible_match_evidence[4]);
+    const reviewed = { ...approval, evidence: { 2: stale.possible_match_evidence[2] } };
+    const saved = await applyV5(db, file, reviewed);
+    assert.equal(saved.preview_changed, false);
+    assert.equal(saved.inserted_count, 2);
+    assert.deepEqual((await db.query('select category_id, category_overridden from transactions where account_id = $1 and date = $2 and amount_cents = $3',
+      [statementDestination, '2026-12-21', cents])).rows, [{ category_id: categorized ? categoryId : null, category_overridden: categorized }]);
+    const retry = await applyV5(db, file, reviewed);
+    assert.equal(retry.inserted_count, 0);
+    assert.equal(retry.preview_changed, true);
+    assert.deepEqual(retry.exact_match_lines, [2, 3]);
+  }
+  await assert.rejects(applyV5(db, [statementRow(2, -1000, 'Private')], { target: privateAccount, currency: 'USD' }),
+    /destination account not found/i);
+}));
+
+test('CSV override evidence refreshes after ordinary owner edits add or remove a match', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const [original, candidate] = [id(719), id(720)];
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description, currency)
+    values ($1,$3,$4,'2026-12-20',-2410,'Coffee Shop','CAD'), ($2,$3,$4,'2026-12-22',-2411,'Coffee Shop','CAD')`,
+  [original, candidate, household, statementDestination]);
+  await asOwner(db);
+  await db.query("select set_config('request.path', '/transactions', false), set_config('request.headers', $1, false)",
+    [JSON.stringify({ 'x-client-info': 'mintea/ledger-v2' })]);
+
+  const target = { target: statementDestination };
+  const file = [{ ...statementRow(2, -2410, 'Coffee Shop'), date: '2026-12-21' }];
+  const opening = await applyV5(db, file, target);
+  assert.deepEqual(opening.possible_match_lines, [2]);
+  const approved = { ...target, approved: [2], possible: [2], pending: [], overrides: [2],
+    evidence: { 2: opening.possible_match_evidence[2] } };
+  assert.equal((await db.query('update transactions set amount_cents = -2410 where id = $1', [candidate])).affectedRows, 1);
+  const rejected = await applyV5(db, file, approved);
+  assert.equal(rejected.preview_changed, true);
+  assert.equal(rejected.inserted_count, 0);
+  assert.deepEqual(rejected.possible_match_lines, [2]);
+  assert.notEqual(rejected.possible_match_evidence[2], opening.possible_match_evidence[2]);
+
+  assert.equal((await db.query("update transactions set date = '2026-12-17' where id = any($1::uuid[])",
+    [[original, candidate]])).affectedRows, 2);
+  const newPreview = { new_lines: [2], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
+    pending_match_deadlines: {}, inserted_count: 0, preview_changed: false, possible_match_evidence: {} };
+  assert.deepEqual(await applyV5(db, file, target), newPreview);
+  assert.deepEqual(await applyV5(db, file, approved), { ...newPreview, preview_changed: true });
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1', [statementDestination])).rows[0].count, 2);
+}));
+
+test('CSV override evidence covers same-day amounts and bank authorization dates', () => withDb(async (db) => {
+  await db.query(`insert into transactions (household_id,account_id,date,authorized_date,amount_cents,description,currency,plaid_transaction_id)
+    values ($1,$2,'2026-12-23','2026-12-20',-475,'Coffee shop','CAD','synthetic-authorization')`, [household, account]);
+  await asOwner(db);
+  const file = [statementRow(2, -475, 'Coffee shop'), statementRow(3, -700, 'Statement label')];
+  const preview = await applyV5(db, file);
+  assert.deepEqual(preview.possible_match_lines, [2, 3]);
+  assert.deepEqual(Object.keys(preview.possible_match_evidence), ['2', '3']);
+  await db.exec('reset role');
+  await db.exec("update transactions set date = '2026-12-24' where plaid_transaction_id = 'synthetic-authorization'");
+  await asOwner(db);
+  const stale = await applyV5(db, file, { approved: [2], possible: [2, 3], pending: [], overrides: [2],
+    evidence: { 2: preview.possible_match_evidence[2] } });
+  assert.deepEqual(stale.possible_match_lines, [2, 3]);
+  assert.equal(stale.inserted_count, 0);
+  assert.equal(stale.preview_changed, true);
+  assert.notEqual(stale.possible_match_evidence[2], preview.possible_match_evidence[2]);
+  assert.equal(stale.possible_match_evidence[3], preview.possible_match_evidence[3]);
+}));
+
+test('adjacent CSV assigns each nearby posting once and rechecks an override when the posting changes', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const [earlier, later, peerAccount] = [id(975), id(976), id(977)];
+  await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,currency,visibility,is_manual)
+    values ($1,$2,$3,'Shared manual account','depository','CAD','family',true)`, [peerAccount, household, other]);
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,currency)
+    values ($1,$3,$4,'2026-12-20',-4400,'City Market','CAD'),
+      ($2,$3,$4,'2026-12-22',-4400,'City Market','CAD'),
+      ($5,$3,$4,'2026-12-20',-5100,'CAD only','USD'),
+      ($6,$3,$4,'2026-12-20',5900,'Credit','CAD'),
+      ($7,$3,$8,'2026-12-20',-6200,'Shared manual','CAD'),
+      ($9,$10,$11,'2026-12-20',-7300,'Other household','USD'),
+      ($12,$3,$4,'2026-12-20',-9500,'Nearby Shop','CAD'),
+      ($13,$3,$4,'2026-12-20',-9500,'Another shop','CAD')`,
+    [earlier, later, household, statementDestination, id(978), id(979), id(980), peerAccount,
+      id(981), otherHousehold, privateAccount, id(982), id(983)]);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency,is_pending,deleted_at)
+    values ($1,$2,'2026-12-20',-6400,'Pending','CAD',true,null),
+      ($1,$2,'2026-12-20',-6500,'Deleted','CAD',false,now())`, [household, statementDestination]);
+  await asOwner(db);
+  const data = [
+    { ...statementRow(2, -4400, 'City-Market'), date: '2026-12-21' },
+    { ...statementRow(3, -4400, 'City Market'), date: '2026-12-19' },
+    { ...statementRow(40000, -4400, 'City Market'), date: '2026-12-19' },
+    { ...statementRow(5, -5100, 'CAD only'), date: '2026-12-19' },
+    { ...statementRow(6, -5900, 'Credit'), date: '2026-12-19' },
+    { ...statementRow(7, -6200, 'Shared manual'), date: '2026-12-19' },
+    { ...statementRow(8, -6400, 'Pending'), date: '2026-12-19' },
+    { ...statementRow(9, -6500, 'Deleted'), date: '2026-12-19' },
+    { ...statementRow(10, -4400, 'City Market'), date: '2026-12-18' },
+    { ...statementRow(11, -4400, 'Other Market'), date: '2026-12-19' },
+    { ...statementRow(12, -9500, 'Nearby Shop'), date: '2026-12-21' },
+    statementRow(13, -9500, 'Same-day amount'),
+  ];
+  const target = { target: statementDestination };
+  const preview = await applyV3(db, data, target);
+  assert.deepEqual(preview.possible_match_lines, [2, 3, 12, 13]);
+  assert.deepEqual(preview.new_lines, [5, 6, 7, 8, 9, 10, 11, 40000]);
+  assert.deepEqual((await applyV3(db, [data[5]], { target: peerAccount })).new_lines, [7]);
+  await assert.rejects(applyV3(db, data, { target: privateAccount, currency: 'USD' }), /destination account not found/i);
+
+  const reviewed = { ...target, approved: [3, ...preview.new_lines], possible: [2, 3, 12, 13], overrides: [3], pending: [] };
+  await db.exec('reset role');
+  await db.query("update transactions set date = '2026-12-25' where id = $1", [earlier]);
+  await asOwner(db);
+  const changed = await applyV3(db, data, reviewed);
+  assert.equal(changed.preview_changed, true);
+  assert.equal(changed.inserted_count, 0);
+  assert.deepEqual(changed.possible_match_lines, [2, 12, 13]);
+
+  const included = { ...target, approved: [2, 3, ...preview.new_lines], possible: [2, 12, 13], overrides: [2], pending: [] };
+  assert.equal((await applyV3(db, data, included)).inserted_count, included.approved.length);
+  assert.equal((await applyV3(db, data, included)).inserted_count, 0);
+  assert.deepEqual((await applyV3(db, data, target)).exact_match_lines, included.approved);
+}));
+
 test('adjacent-day statements flag punctuation variants without merging unrelated payees or references', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,original_description,currency)
@@ -827,7 +1121,7 @@ test('adjacent-day statements flag punctuation variants without merging unrelate
   assert.deepEqual(preview.new_lines, [3, 5, 6, 7, 9, 10, 11, 12]);
   assert.deepEqual(preview.exact_match_lines, []);
   assert.equal(preview.inserted_count, 0);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('same-day statement matches use the payee before the order of equal-amount rows', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -863,7 +1157,7 @@ test('same-day statement matches use the payee before the order of equal-amount 
   assert.deepEqual(recovered.exact_match_lines, [2, 4, 5]);
   assert.deepEqual(recovered.possible_match_lines, [3, 6, 7]);
   assert.deepEqual(recovered.new_lines, []);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('manual statements review adjacent-day duplicates and same-day lookalikes, with exact Mintea request recovery', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -926,7 +1220,7 @@ test('manual statements review adjacent-day duplicates and same-day lookalikes, 
   await db.query('delete from transactions where account_id=$1', [statementDestination]);
   await db.query('delete from accounts where id=$1', [statementDestination]);
   assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('an earlier bank statement review cannot approve a changed audience, reader or linked state', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -950,7 +1244,7 @@ test('an earlier bank statement review cannot approve a changed audience, reader
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 0);
   await db.exec('reset role');
   assert.equal((await db.query('select count(*)::int as count from mintea_statement_import.receipts')).rows[0].count, 0);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('CAMT requires an authenticated reviewed depository account in the statement currency', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -987,7 +1281,7 @@ test('CAMT requires an authenticated reviewed depository account in the statemen
   const connected = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
   await assert.rejects(applyBankStatement(db, data, approval), /destination account changed/i);
   assert.deepEqual((await applyBankStatement(db, data, { ...input, destination: connected })).new_lines, [2]);
-  await assert.rejects(applyBankStatement(db, data, { format: 'simplefin', destination: connected }), /own manual bank or card account/i);
+  await assert.rejects(applyBankStatement(db, data, { format: 'simplefin', destination: connected }), { code: '42501' });
   assert.deepEqual((await db.query('select id from transactions where account_id=$1', [statementDestination])).rows, []);
   assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
 }));
@@ -1416,9 +1710,7 @@ test('manual OFX, QFX and CAMT assign nearby evidence only to remaining occurren
       assert.deepEqual(preview.pending_match_lines, []);
     }
   }
-  const bridge = await applyBankStatement(db, data, { format: 'simplefin' });
-  assert.deepEqual(bridge.new_lines, []);
-  assert.deepEqual(bridge.possible_match_lines, [2, 3, 5, 6, 7, 8, 2_147_483_647]);
+  await assert.rejects(applyBankStatement(db, data, { format: 'simplefin' }), { code: '42501' });
 }));
 
 test('manual OFX and QFX reserve same-day evidence before looking nearby', () => withDb(async (db) => {
@@ -1630,10 +1922,10 @@ const appleCardAccount = { ...statementAccount, name: 'Fixture Apple Card', type
 
 async function insertAppleCardFixtureAccount(db, target, destination, currency = 'USD') {
   await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,currency,visibility,is_manual,
-    plaid_item_id,plaid_account_id,is_asset,current_balance_cents) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,-4125)`,
+    plaid_item_id,plaid_account_id,is_asset,subtype,current_balance_cents) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,-4125)`,
   [target, destination.household_id, destination.owner_user_id, destination.name, destination.type, currency,
     destination.visibility, destination.is_manual, destination.plaid_item_id, destination.plaid_account_id,
-    destination.type !== 'credit']);
+    destination.type !== 'credit', destination.subtype ?? null]);
 }
 
 test('Apple Card requires an active visible USD credit account owned by the reader and a fresh visibility review', () => withDb(async (db) => {
@@ -2041,17 +2333,161 @@ test('a late card credit or payment can be reviewed, hidden explicitly, and undo
 
 async function insertCreditEvidence(db, target, entries) {
   await db.query(`insert into transactions (id, household_id, account_id, date, authorized_date, amount_cents, currency,
-      description, plaid_transaction_id, plaid_category, is_pending, is_hidden, deleted_at, has_splits,
+      description, original_description, plaid_transaction_id, plaid_category, is_pending, is_hidden, deleted_at, has_splits,
       date_overridden, amount_overridden, category_id)
     select row.id, $1, $2, row.date, row.authorized_date, row.amount_cents, coalesce(row.currency, 'USD'),
-      row.description, row.plaid_transaction_id, row.plaid_category, coalesce(row.is_pending, false),
+      row.description, row.original_description, row.plaid_transaction_id, row.plaid_category, coalesce(row.is_pending, false),
       coalesce(row.is_hidden, false), row.deleted_at, coalesce(row.has_splits, false),
       coalesce(row.date_overridden, false), coalesce(row.amount_overridden, false), row.category_id
     from jsonb_to_recordset($3::jsonb) as row(id uuid, date date, authorized_date date, amount_cents bigint, currency text,
-      description text, plaid_transaction_id text, plaid_category jsonb, is_pending boolean, is_hidden boolean,
+      description text, original_description text, plaid_transaction_id text, plaid_category jsonb, is_pending boolean, is_hidden boolean,
       deleted_at timestamptz, has_splits boolean, date_overridden boolean, amount_overridden boolean, category_id uuid)`,
   [household, target, JSON.stringify(entries)]);
 }
+
+test('a statement deposit and refund can be reviewed after Plaid sync without changing the bank entry or balance', () => withDb(async db => {
+  const target = id(3420);
+  const destination = { ...lateCreditAccount, type: 'depository', visibility: 'private',
+    name: 'Fictional checking', plaid_account_id: 'fixture-late-deposit' };
+  await insertAppleCardFixtureAccount(db, target, { ...destination, subtype: 'checking' });
+  const deposit = statementRow(2, 125_000, 'Fictional Mill Payroll');
+  const refund = statementRow(3, 2650, 'Fictional Depot Refund');
+  const input = { format: 'ofx', currency: 'USD', target, destination };
+  await asOwner(db);
+  assert.deepEqual((await applyBankStatement(db, [deposit, refund], input)).new_lines, [2, 3]);
+  assert.equal((await applyBankStatement(db, [deposit, refund], {
+    ...input, approved: [2, 3], possible: [], pending: [], overrides: [],
+  })).inserted_count, 2);
+  assert.deepEqual(await readTransactionOverlaps(db, target), []);
+  await db.exec('reset role');
+  const syncRows = [
+    { ...deposit, plaid_transaction_id: 'late-paycheck', plaid_category: { primary: 'INCOME', detailed: 'INCOME_WAGES' } },
+    { ...refund, plaid_transaction_id: 'late-bank-refund', date: '2026-12-22', authorized_date: date },
+  ].map(row => ({ ...row, operation: 'added', plaid_account_id: destination.plaid_account_id,
+    currency: 'USD', original_description: row.description.toUpperCase(), is_pending: false }));
+  await db.query('select * from public.apply_plaid_transaction_sync($1, $2, $3, $4, $5, $6, $7, $8)',
+    [item, household, null, 'deposit-overlap-cursor', new Date().toISOString(), '[]', JSON.stringify(syncRows), []]);
+  const ledger = async () => (await db.query(`select id, plaid_transaction_id, amount_cents, notes, is_hidden
+    from transactions where account_id = $1 order by id`, [target])).rows;
+  const balance = async () => (await db.query('select current_balance_cents from accounts where id = $1', [target])).rows[0];
+  await db.query(`update transactions set notes = 'Keep my import detail' where account_id = $1
+    and amount_cents = $2 and plaid_transaction_id is null`, [target, deposit.amount_cents]);
+  await asOwner(db);
+  const before = await ledger();
+  const recordedBalance = await balance();
+  assert.equal(before.length, 4);
+  assert.deepEqual(await readOverlaps(db, target), []);
+  const pairs = await readTransactionOverlaps(db, target);
+  assert.deepEqual(pairs.map(({ evidence }) => evidence).sort(), ['authorization-date', 'same-date']);
+  const paycheck = pairs.find(({ evidence }) => evidence === 'same-date');
+  const bank = paycheck.entries.find(entry => entry.source === 'bank');
+  const extra = paycheck.entries.find(entry => entry.source === 'other');
+  assert.equal(extra.has_note, true);
+  await assert.rejects(hideTransactionOverlap(db, extra, bank, target, 'private'), { code: '40001' });
+  const undo = await hideTransactionOverlap(db, bank, extra, target, 'private');
+  assert.deepEqual(await ledger(), before.map(row => row.id === extra.id ? { ...row, is_hidden: true } : row));
+  assert.deepEqual(await balance(), recordedBalance);
+  assert.deepEqual((await readTransactionOverlaps(db, target)).map(({ evidence }) => evidence), ['authorization-date']);
+  await db.query('select public.undo_ledger_bulk_change($1)', [undo]);
+  assert.deepEqual(await ledger(), before);
+  assert.deepEqual(await balance(), recordedBalance);
+}));
+
+test('competing savings deposits on either side block stale hide and generic inflows stay separate', () => withDb(async db => {
+  const target = id(3430);
+  const destination = { ...lateCreditAccount, type: 'depository', subtype: 'savings', visibility: 'private',
+    name: 'Fictional savings', plaid_account_id: 'fixture-late-savings' };
+  await insertAppleCardFixtureAccount(db, target, destination);
+  await insertAppleCardFixtureAccount(db, id(3431), { ...destination, subtype: 'money market', plaid_account_id: 'fixture-money-market' });
+  let next = 3432;
+  const posting = (description, amount_cents, fields = {}) => ({ id: id(next++), date, description,
+    original_description: description, amount_cents, ...fields });
+  const pair = (label, cents, extra = {}, bank = {}) => [posting(label, cents, extra),
+    posting(label, cents, { plaid_transaction_id: id(next), ...bank })];
+  const authorization = '2026-12-14';
+  const oldAuthorization = '2026-12-12';
+  const genericDescriptions = [
+    'MOBILE CHECK DEPOSIT', 'REMOTE DEPOSIT CAPTURE #1234', 'BANK INTEREST', 'SAVINGS INTEREST CREDITED',
+    'ATM CASH DEPOSIT', 'RDC DEPOSIT', 'MOBILE_CHECK_DEPOSIT_8732', 'INTEREST PAID ON SAVINGS', 'DIRECT DEPOSIT POSTED 5512',
+    'ONLINE_TRANSFER_SAVINGS_1234', 'PAYMENT_RECEIVED_1234', 'XFER_9981', 'ACH DEPOSIT [removed]', 'ACH DEPOSIT ACCT XXXX1234',
+  ];
+  await insertCreditEvidence(db, target, [
+    ...pair('Fictional Mill Payroll', 8000),
+    ...pair('ACH Deposit 1234', 8001),
+    ...pair('Fictional Mill Transfer', 8002),
+    ...pair('Fictional Mill Refund', 8003, {}, { date: '2026-12-21' }),
+    ...pair('Fictional Market Refund', 8004, { original_description: null }),
+    ...pair('Fictional Mill Credit', 8005, {}, { plaid_category: { primary: 'TRANSFER_IN' } }),
+    ...pair('Fictional Mill Refund', 8006, { is_pending: true }),
+    ...pair('Fictional Mill Refund', 8007, {}, { amount_overridden: true }),
+    ...pair('Fictional Mill Refund', 8008, {}, { original_description: 'Fictional Depot Refund' }),
+    ...pair('Fictional Mill Refund', 8009, { currency: 'CAD' }),
+    ...pair('Fictional Mill Refund', 8010, { plaid_transaction_id: 'second-independent-bank-credit' }),
+    ...pair('ACH DD 1234', 8011),
+    ...pair('Fictional Lake Payroll', 8012, {}, { authorized_date: authorization }),
+    ...pair('Fictional Bay Payroll', 8013),
+    ...pair('Fictional Cove Payroll', 8014, {}, { authorized_date: oldAuthorization }),
+    posting('Fictional Cove Payroll', 8014, { date: oldAuthorization }),
+    ...pair('Fictional Coast Payroll', 8015, { date: authorization }, { authorized_date: authorization }),
+    ...pair('MOBILE CHECK DEPOSIT Fictional Harbour', 8016),
+    ...pair('ACH CREDIT REFUND · Fictional Depot', 8017),
+    ...pair('Fictional Bank Interest', 8018),
+    ...pair('MOBILE CHECK DEPOSIT Fictional Harbour REF 12', 8019, {}, {
+      original_description: 'MOBILE CHECK DEPOSIT Fictional Harbour REF 34',
+    }),
+    ...genericDescriptions.flatMap((label, index) => pair(label, 8020 + index)),
+  ]);
+  await insertCreditEvidence(db, id(3431), pair('Fictional Mill Payroll', 8000));
+  await asOwner(db);
+  const range = [date, date];
+  assert.deepEqual(await readTransactionOverlaps(db, id(3431), range), []);
+  const read = () => readTransactionOverlaps(db, target, range);
+  const seen = pairs => pairs.map(({ entries: [entry], evidence }) => [entry.amount_cents, evidence])
+    .sort(([first], [second]) => first - second);
+  const eligible = await read();
+  const unambiguous = [[8014, 'same-date'], [8015, 'authorization-date'], [8016, 'same-date'],
+    [8017, 'same-date'], [8018, 'same-date']];
+  assert.deepEqual(seen(eligible), [[8000, 'same-date'], [8012, 'same-date'], [8013, 'same-date'], ...unambiguous]);
+  await db.exec('reset role');
+  await insertCreditEvidence(db, target, [
+    posting('Fictional Mill Payroll', 8000, { date: '2026-12-21', plaid_transaction_id: 'separate-equal-deposit' }),
+    posting('Fictional Lake Payroll', 8012, { date: authorization }),
+    posting('Fictional Bay Payroll', 8013, {
+      date: '2026-12-26', authorized_date: date, plaid_transaction_id: 'separate-authorization-deposit',
+    }),
+  ]);
+  await asOwner(db);
+  assert.deepEqual(seen(await read()), unambiguous);
+  for (const { entries } of eligible.filter(({ entries: [entry] }) => entry.amount_cents < 8014)) {
+    const bank = entries.find(({ source }) => source === 'bank');
+    const extra = entries.find(({ source }) => source === 'other');
+    await assert.rejects(hideTransactionOverlap(db, bank, extra, target, 'private', range), { code: '40001' });
+  }
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1 and is_hidden', [target])).rows[0].count, 0);
+  await assert.rejects(db.query('select * from mintea_statement_import.depository_credit_overlap_candidates($1,$2,$3,$4,$5)',
+    [target, household, 'USD', ...range]), { code: '42501' });
+}));
+
+test('a pending bank credit can block hiding an otherwise matching depository credit', () => withDb(async db => {
+  const target = id(3490);
+  await insertAppleCardFixtureAccount(db, target, { ...lateCreditAccount, type: 'depository', subtype: 'checking',
+    visibility: 'private', plaid_account_id: 'fixture-pending-credit' });
+  const credit = { date, description: 'Fictional Mill Payroll', original_description: 'Fictional Mill Payroll', amount_cents: 8000 };
+  await insertCreditEvidence(db, target, [
+    { ...credit, id: id(3491) }, { ...credit, id: id(3492), plaid_transaction_id: 'fictional-posted-credit' },
+  ]);
+  await asOwner(db);
+  const [review] = await readTransactionOverlaps(db, target);
+  const keep = review.entries.find(({ source }) => source === 'bank');
+  const extra = review.entries.find(({ source }) => source === 'other');
+  await db.exec('reset role');
+  await insertCreditEvidence(db, target, [{ ...credit, id: id(3493), date: '2026-12-26', authorized_date: date,
+    plaid_transaction_id: 'fictional-pending-credit', is_pending: true }]);
+  await asOwner(db);
+  assert.deepEqual(await readTransactionOverlaps(db, target, [date, date]), []);
+  await assert.rejects(hideTransactionOverlap(db, keep, extra, target, 'private', [date, date]), { code: '40001' });
+  assert.equal((await db.query('select is_hidden from public.transactions where id = $1', [extra.id])).rows[0].is_hidden, false);
+}));
 
 test('card credit overlaps exclude weaker, ineligible, and out-of-scope evidence', () => withDb(async (db) => {
   const target = id(3210);

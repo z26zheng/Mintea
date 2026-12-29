@@ -4,6 +4,7 @@ import type { TransactionEditorContext, TransactionEditPatch } from '../domain/t
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 export type ManualDescriptionReview = Database['public']['Functions']['preview_manual_description_replacement']['Returns'][number];
+export type ReviewedCategorySuggestion = Database['public']['Functions']['read_reviewed_category_suggestion']['Returns'][number];
 
 export async function fetchManualDescriptionReview(
   client: MinteaClient, entry: Pick<TransactionRow, 'id' | 'updated_at'>, signal: RequestSignal,
@@ -103,12 +104,19 @@ export async function fetchTransactionEditorContext(client: MinteaClient, transa
 
 export async function fetchTransactionCategorySuggestion(
   client: MinteaClient, transaction: Pick<TransactionRow, 'id' | 'updated_at'>, signal: RequestSignal,
-) {
-  const rows = unwrap(await client.rpc('transaction_category_suggestion', {
+): Promise<ReviewedCategorySuggestion | null> {
+  const result = await client.rpc('read_reviewed_category_suggestion', {
     p_transaction_id: transaction.id,
     p_expected_updated_at: transaction.updated_at,
-  }).abortSignal(signal));
-  return rows[0] ?? null;
+  }).abortSignal(signal);
+  if (result.error?.code === 'PGRST202' || result.error?.code === '42883') return null;
+  const rows = unwrap(result);
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
+  if (!row || row.source !== 'plaid' || typeof row.review_stamp !== 'string' || !/^[0-9a-f]{64}$/.test(row.review_stamp) ||
+      !Number.isSafeInteger(row.correction_count) || row.correction_count < 3 || typeof row.category_id !== 'string' || !row.category_id ||
+      typeof row.category_name !== 'string' || !row.category_name.trim() || typeof row.category_updated_at !== 'string' ||
+      !Number.isFinite(Date.parse(row.category_updated_at))) return null;
+  return row;
 }
 
 export async function saveTransactionEdit(

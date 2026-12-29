@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CODE_HASH'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Mintea · Household pricing</title>
+<style>
+:root { color-scheme:light; --ink:#102923; --quiet:#45665b; --green:#006848; --paper:#f4f7f3; --line:#d9e4dc; --down:#a63228; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; font-variant-numeric:tabular-nums }
+main { width:min(1180px,94%); margin:0 auto; padding:26px 0 46px }
+header, .row, .heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+header { padding-bottom:20px; border-bottom:1px solid var(--line) }
+.logo { display:flex; align-items:center; gap:10px; font-size:23px; font-weight:700; letter-spacing:-.05em }
+.logo svg { width:34px; height:34px }
+.chip { text-transform:uppercase; font-size:11px; font-weight:700; letter-spacing:.08em; color:var(--green); background:#e1eee5; padding:7px 11px; border-radius:99px }
+h1,h2,h3,p { margin:0; text-wrap:pretty }
+h1 { font-size:clamp(2rem,4vw,3.3rem); letter-spacing:-.055em; line-height:1.08; margin:28px 0 9px }
+h2 { font-size:20px; letter-spacing:-.035em }
+small,.muted,footer { color:var(--quiet); font-size:13px }
+.lead { color:var(--quiet); max-width:78ch; font-size:16px }
+nav { display:flex; flex-wrap:wrap; gap:4px 20px; margin:12px 0 -10px }
+nav a { color:var(--green); font-size:14px; font-weight:600; text-underline-offset:4px; padding:6px 0 }
+[id] { scroll-margin-top:16px }
+.layout { display:grid; grid-template-columns:minmax(300px, .95fr) minmax(0,2fr); gap:22px; margin:26px 0 18px; align-items:start }
+.panel { background:white; border:1px solid var(--line); border-radius:22px; padding:23px; min-width:0 }
+.controls { padding:20px }
+@media(min-width:831px) and (min-height:560px) {
+  .controls { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto; scrollbar-gutter:stable }
+}
+button,input { color:var(--ink); font:inherit; font-variant-numeric:inherit }
+button { padding:9px 14px; border:0; color:white; background:var(--green); font-weight:600; border-radius:99px; cursor:pointer }
+button:hover { background:#004f39 }
+:focus-visible { outline:3px solid #159c79; outline-offset:3px }
+details { border-top:1px solid var(--line); margin-top:14px }
+summary { padding:14px 0 0; font-weight:650; cursor:pointer }
+label { display:grid; grid-template-columns:1fr 6.5rem; gap:10px; align-items:center; margin:11px 0; font-size:14px }
+input { min-width:0; text-align:right; padding:9px 8px; border:1px solid #bfcec4; background:#fcfdfb; border-radius:10px; width:100% }
+input:invalid,input[aria-invalid=true] { border-color:var(--down) }
+input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
+[role=alert] { color:var(--down); font-weight:600; margin-top:12px }
+.summary { display:grid; gap:16px; min-width:0 }
+.hero { background:linear-gradient(120deg,#092e27,#09523c); color:#f4fff6; padding:26px; border:0 }
+.hero .muted,.hero small { color:#c6e9da }
+#profit { font-size:clamp(2.5rem,5vw,4.5rem); line-height:1.1; overflow-wrap:anywhere; font-weight:650; letter-spacing:-.055em }
+#result { font-size:14px; max-width:28ch; color:#b7ffcf; font-weight:600 }
+#result.warn { color:#ffdbc3 }
+.hero .flag { color:#dcf4e6; margin-top:15px; font-size:14px }
+.opening { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin-top:14px; border-top:1px solid #ffffff42; padding-top:13px; font-size:14px }
+.opening a { color:inherit; text-underline-offset:4px; font-weight:650 }
+.opening a:focus-visible { outline-color:white }
+#openingSummary { flex:1 1 17rem; color:#caffd9 }
+#openingSummary.warn { color:#ffdbc3 }
+.hero .stats { border-top:1px solid #ffffff42; padding-top:17px; margin-top:20px }
+.stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:15px }
+.stats b { display:block; font-size:22px; font-weight:600; letter-spacing:-.035em; overflow-wrap:anywhere }
+#curve { display:block; width:100%; aspect-ratio:3/1; min-height:140px; margin:14px 0 5px; overflow:visible }
+#curve text { font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; fill:var(--quiet) }
+#curve .zero { stroke:#7a948b; stroke-width:1.2; stroke-dasharray:4 4 }
+#curve .forecast { fill:none; stroke:#008964; stroke-linejoin:round; stroke-width:3 }
+#curve .stress { fill:none; stroke:#996132; stroke-width:2.6; stroke-dasharray:7 4 }
+.legend { display:flex; flex-wrap:wrap; gap:15px; margin-top:6px; font-size:13px; align-items:center }
+.key:before { display:inline-block; width:18px; vertical-align:middle; margin-right:7px; content:''; border-top:3px solid #008964 }
+.key.alt:before { border-top:3px dashed #996132 }
+#margin { color:#d1ffe7 }
+#results[hidden],#freeResults[hidden] { display:none }
+.down { color:var(--down) }
+.up { color:var(--green) }
+#scenarios>div { display:grid; grid-template-columns:1fr auto; grid-template-rows:auto auto; gap:3px 12px; border-top:1px solid var(--line); padding:14px 0 }
+#scenarios>div:first-child { margin-top:15px }
+#scenarios b { font-size:17px; overflow-wrap:anywhere; letter-spacing:-.02em }
+#scenarios small { grid-column:1/-1 }
+#scenarios>div>strong { font-weight:600 }
+#waterfall { margin:10px 0 }
+#waterfall>div { display:flex; justify-content:space-between; gap:10px; padding:7px 0; border-bottom:1px solid var(--line) }
+#waterfall>div:last-child { border-bottom:0; font-weight:700 }
+#waterfall b { text-align:right; overflow-wrap:anywhere; max-width:56% }
+.note { background:#eaf5e6; padding:13px 15px; border-radius:14px; font-size:14px; color:#215440; margin-top:10px }
+.note.caution { color:#704010; background:#fff4e6 }
+.insight { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0 }
+.insight div { padding:14px; background:#f3f7f3; border-radius:14px; min-width:0 }
+.insight b { display:block; font-size:21px; letter-spacing:-.03em; line-height:1.25; overflow-wrap:anywhere; margin:4px 0 }
+.insight b.down { font-size:17px }
+.bundles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:16px }
+.bundles button { display:grid; align-content:start; gap:4px; padding:13px; border:1px solid #c8d9ce; border-radius:15px; text-align:left; background:#fff; color:var(--ink); overflow-wrap:anywhere }
+.bundles button:hover:enabled { background:#f2f9f3 }
+.bundles button[aria-pressed=true] { border-color:var(--green); box-shadow:inset 0 0 0 1px var(--green); background:#ecf8ee }
+.bundles button:disabled { color:var(--quiet); cursor:default; background:#f4f6f5 }
+.bundles b { font-size:19px; letter-spacing:-.025em }
+.bundles small { font-weight:500 }
+#bundles[hidden] { display:none }
+.scale { margin-top:14px }
+.size { display:grid; grid-template-columns:1fr repeat(4,minmax(0,1fr)); align-items:baseline; padding:12px 6px; gap:6px; border-top:1px solid var(--line); font-size:14px; overflow-wrap:anywhere; text-align:right }
+.size strong { text-align:left }
+.size small { display:block; font-weight:400 }
+.size.chosen { background:#eff7f0; border-radius:10px; border-color:transparent }
+.size b { letter-spacing:-.025em; font-weight:600 }
+.size b small { letter-spacing:0 }
+.size-head { padding-top:0; border:0; color:var(--quiet); font-size:13px }
+.size b small { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+@media(max-width:1020px) and (min-width:831px), (max-width:650px) {
+  .size-head { display:none }
+  .size { grid-template-columns:repeat(2,minmax(0,1fr)); text-align:left; padding:12px; gap:10px }
+  .size strong { grid-column:1/-1 }
+  .size strong small { display:inline; margin-left:8px }
+  .size b small { position:static; width:auto; height:auto; overflow:visible; clip-path:none }
+}
+.compare { font-size:14px; padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:center }
+.compare:last-child { border:0; padding-bottom:0 }
+.compare b { text-align:right; overflow-wrap:anywhere; flex-shrink:0; max-width:46% }
+.panel a { color:var(--green); text-underline-offset:3px }
+.compare small { display:block }
+.alternatives { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:16px 0 4px }
+.alternatives label { display:flex; flex-direction:column; align-items:stretch; justify-content:end; gap:6px; margin:0; min-width:0 }
+.alternatives input { text-align:left; font-size:16px }
+.reset-link { padding:6px 0; background:none; color:var(--green); font-size:14px; text-decoration:underline; text-underline-offset:3px }
+.reset-link:hover { background:none; color:#003b2b }
+.compare-table { width:100%; border-collapse:collapse; table-layout:fixed; margin:14px 0; font-size:14px }
+.compare-table td,.compare-table th { padding:10px 6px; text-align:right; overflow-wrap:anywhere; vertical-align:top; border-bottom:1px solid var(--line) }
+.compare-table th:first-child { text-align:left; width:38%; padding-left:0 }
+.compare-table th[scope=row] { font-weight:500 }
+.compare-table td { font-weight:600 }
+.compare-table tr>:last-child { background:#f3f7f3 }
+.compare-table thead th:last-child { border-radius:12px 12px 0 0 }
+.compare-table td small { display:block; font-weight:400; margin-top:2px }
+#discountResults td span { font-size:16px }
+#discountNote { margin-top:4px }
+.web-cost-fields { grid-template-columns:repeat(2,minmax(0,1fr)); margin-bottom:12px }
+#webComparisonError:empty,#webComparisonStatus:empty { display:none }
+#webComparisonResults .note { margin-bottom:12px }
+#webComparisonResults .note.hold { color:#704010; background:#fff4e6 }
+.web-offers th:first-child { width:35% }
+.web-offers thead th { padding-top:12px; font-size:15px; letter-spacing:-.02em }
+.web-offers thead small { display:block; font-weight:500; letter-spacing:0 }
+.web-offers tr>:last-child { background:transparent }
+.web-offers tr>.match { background:#ebf7ee; color:#135036 }
+.web-offers thead .match { border-radius:12px 12px 0 0 }
+.web-offers tr:last-child td.match { border-radius:0 0 12px 12px }
+.web-offers tbody tr:last-child>* { border-bottom:0 }
+.web-offers td small { font-size:12px }
+#webCash { margin-top:8px; font-weight:550; font-size:14px }
+#webCostNotes { margin-top:8px }
+#mixTitle { margin-bottom:5px }
+#mixError:empty,#mixConditions:empty { display:none }
+#mixAssumptions h3 { margin:14px 0 4px }
+#mixAssumptions input::placeholder { color:var(--quiet); opacity:1 }
+#mixConditions { font-size:14px; margin-top:10px }
+#mixConditions.hold { color:#704010 }
+#mixVerdict.hold { color:#704010; background:#fff4e6 }
+#mixCash,#mixRanges p+p,#mixDetail,#mixFirstFees { margin-top:8px }
+#mixDownside { margin-top:18px }
+#mixDownside h3 { margin-bottom:4px }
+#mixDetail .compare-table { margin:5px 0 8px }
+#mixDetail th:first-child { width:29% }
+@media(max-width:465px) {
+  #mixDetail .compare-table, #mixDetail thead, #mixDetail tbody { display:block }
+  #mixDetail tr { display:grid; grid-template-columns:23% 41% 36%; align-items:baseline }
+  #mixDetail tr>:first-child { grid-column:1/-1; width:100%; padding:9px 0 0; border-bottom:0 }
+  #mixDetail tr>:nth-child(2) { text-align:left; padding-left:0 }
+  #mixDetail thead th:first-child { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%) }
+  #mixDetail td { padding-top:4px }
+}
+#mixTrack { display:flex; height:13px; overflow:hidden; border-radius:9px; margin:15px 0 10px; background:var(--line) }
+#mixTrack span { transition:width .18s ease-out }
+#mixTrack span:nth-child(1),.appleDot:before { background:#2f4852 }
+#mixTrack span:nth-child(2),.playDot:before { background:#958159 }
+#mixTrack span:nth-child(3),.webDot:before { background:#008665 }
+#mixLegend { display:flex; gap:6px 14px; flex-wrap:wrap; font-size:13px }
+#mixLegend span:before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px }
+#mixChart[hidden] { display:none }
+@media(prefers-reduced-motion:reduce) { #mixTrack span { transition:none } }
+@media(max-width:950px) and (min-width:831px), (max-width:540px) {
+  .web-offers tr { display:grid; grid-template-columns:repeat(var(--offers,3),minmax(0,1fr)) }
+  .web-offers,.web-offers thead,.web-offers tbody { display:block }
+  .web-offers[data-offers="2"] { --offers:2 }
+  .web-offers th:first-child { grid-column:1/-1; width:auto !important; border-bottom:0; font-size:13px; padding:8px 0 1px }
+  .web-offers thead th:first-child { position:absolute; width:1px !important; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .web-offers tr>:not(:first-child) { text-align:left; padding:6px 3px 9px; font-size:13px }
+  .web-offers thead small { font-size:12px }
+}
+#modelConnectionCap { max-width:100%; overflow-wrap:anywhere; margin-bottom:10px }
+#alternativeNote { margin-top:6px }
+#alternativeResult p+p { margin-top:4px }
+footer { max-width:106ch }
+footer p+p { margin-top:9px }
+@media(max-width:830px) {
+  .layout { grid-template-columns:1fr }
+  .controls { padding:18px }
+  #fields { display:grid; grid-template-columns:1fr 1fr; gap:0 24px }
+  .stats b { font-size:20px }
+}
+@media(max-width:590px) {
+  main { padding:16px 0 30px; width:92% }
+  .panel { padding:17px; border-radius:18px }
+  #fields { display:block }
+  .insight { grid-template-columns:1fr }
+  .bundles { grid-template-columns:1fr }
+  .bundles button { grid-template-columns:1fr auto; align-items:center }
+  .bundles button small { grid-column:1/-1 }
+  .alternatives { grid-template-columns:1fr; gap:10px }
+  .alternatives label { display:grid; align-items:center; grid-template-columns:1fr minmax(0,6.5rem) }
+  .alternatives input { text-align:right }
+  .compare-table { font-size:13px }
+  .compare-table td,.compare-table th { padding:9px 4px }
+  #scenarios>div { display:block }
+  #scenarios b,#scenarios small { display:block; margin-top:3px }
+  .stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+  .stats div:last-child { grid-column:1/-1 }
+  h1 { margin-top:18px }
+  #curve { min-height:110px }
+}
+@media(max-width:365px) {
+  .compare-table th:first-child { width:31% }
+  .compare-table td,.compare-table th { padding:9px 3px }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="logo"><svg aria-hidden="true" viewBox="0 0 36 36"><rect fill="#084c39" width="36" height="36" rx="12"/><path fill="#88ffbd" d="M8 11c7 0 10 3 10 9v6C11 25 8 20 8 11Z"/><path fill="#efffea" d="M19 24V14c0-4 5-7 10-7 0 9-2 14-10 17Z"/></svg>Mintea</div>
+<div class="chip">Private · Offline model</div>
+</header>
+<h1>Can free stay free?</h1>
+<p class="lead" id="intro">Test one paid plan against the cost of serving every household. No purchases or bank connections happen here.</p>
+<nav aria-label="Model sections">
+<a href="#inputs">Assumptions</a>
+<a href="#freeTitle">Free launch</a>
+<a href="#offersTitle" id="offersLink">Bank limits</a>
+<a href="#providerTitle" id="providerLink">Bank providers</a>
+<a href="#packTitle" id="packLink">Refresh packs</a>
+<a href="#connectionTitle" id="connectionLink">Simultaneous linking</a>
+<a href="#priceTitle" id="priceLink">Price test</a>
+<a href="#webChannelTitle" id="webChannelLink">Web pricing</a>
+<a href="#mixTitle" id="mixLink">Sales mix</a>
+<a href="#scaleTitle" id="scaleLink">Pilot size</a>
+<a href="#demandTitle" id="demandLink">Demand</a>
+<a href="#ratesTitle" id="ratesLink">Provider rates</a>
+<a href="#costsTitle" id="costsLink">Monthly costs</a>
+</nav>
+<div class="layout">
+<section class="panel controls" aria-labelledby="inputs">
+<div class="heading"><h2 id="inputs">Assumptions</h2><button type="button" id="reset">Reset</button></div>
+<div id="fields"></div>
+<p id="error" role="alert"></p>
+</section>
+<div>
+<p id="noResult" hidden>Fix the indicated assumptions to recalculate the paid scenarios.</p>
+<section class="summary" id="results" aria-label="Monthly economics">
+<div class="panel hero">
+<p class="muted">Estimated monthly operating result · App stores only</p>
+<div class="row" aria-live="polite" aria-atomic="true"><b id="profit"></b><span id="result"></span></div>
+<div class="stats">
+<div><small>Operating margin</small><b id="margin"></b></div>
+<div><small>Break-even households</small><b id="breakEven"></b></div>
+<div><small>Paying share</small><b id="conversion"></b></div>
+</div>
+<p class="flag" id="stressSummary"></p>
+<div class="opening"><a href="#connectionTitle">First month of linking</a><span id="openingSummary"></span></div>
+</div>
+<section class="panel" aria-labelledby="offersTitle">
+<h2 id="offersTitle">Which bank allowance fits?</h2>
+<p class="muted" id="offerHint" style="margin-top:5px"></p>
+<div id="bundles" role="group" aria-label="Proposed Connect offers" class="bundles">
+<button type="button" id="offerCheck"></button>
+<button type="button" id="offer21"></button>
+<button type="button" id="offer22"></button>
+<button type="button" id="offer32"></button>
+</div>
+<p id="offerDetail" aria-live="polite" class="note"></p>
+</section>
+<section class="panel" aria-labelledby="providerTitle">
+<div class="heading"><h2 id="providerTitle" tabindex="-1">Would a second bank provider save money?</h2>
+<button type="button" id="resetProvider" class="reset-link">Reset comparison</button></div>
+<p id="providerContext" class="muted"></p>
+<div class="alternatives" id="providerFields"></div>
+<details><summary>Separate minimums and existing obligations</summary>
+<p class="muted">Choose a shared minimum or two product minimums. Moving already billed logins or calls here subtracts them from the first provider. Add duplicate connections separately.</p>
+<div class="alternatives" id="providerAdvanced"></div>
+</details>
+<p id="providerError" role="alert"></p>
+<div id="providerResults">
+<p class="note" id="providerResult" aria-live="polite" aria-atomic="true"></p>
+<table class="compare-table" aria-label="Monthly integration costs and remaining household profit">
+<thead><tr><th scope="col">Monthly cost</th><th scope="col">One provider</th><th scope="col">Two providers</th></tr></thead>
+<tbody id="providerRows"></tbody>
+</table>
+<p id="providerStress" class="muted"></p>
+<p id="providerWarning" class="muted" style="margin-top:8px"></p>
+<p class="muted" style="margin-top:8px">The two-provider estimate replaces the first provider’s share of the work. All nonbank fees must be entered separately. Leave unpriced products off. No projected savings from this comparison fund the main plan.</p>
+</div>
+</section>
+<section class="panel" aria-labelledby="packTitle">
+<div class="heading"><h2 id="packTitle" tabindex="-1">Would selling live balance checks work?</h2>
+<button type="button" id="resetPack" class="reset-link">Reset pack</button></div>
+<p class="muted">Research only. A check requests a balance from one selected bank login. Reloading Mintea, reading saved balances and syncing available transactions use no checks.</p>
+<div class="alternatives" id="packFields"></div>
+<p id="packError" role="alert"></p>
+<div id="packResults">
+<p class="note" id="packVerdict" aria-live="polite" aria-atomic="true"></p>
+<table class="compare-table" aria-label="Contribution after every check in a pack is used">
+<thead><tr><th scope="col">Per pack</th><th scope="col">One login per check</th><th id="packAll" scope="col">All logins per check</th></tr></thead>
+<tbody id="packRows"></tbody>
+</table>
+<p id="packFee" class="muted"></p>
+<p id="packFunding" class="muted" style="margin-top:8px"></p>
+</div>
+<details><summary>How does this affect the plan?</summary>
+<p style="margin-top:8px">The plan earns no pack revenue in the forecast. Everyone could decline. A connected login can still cost money every month. Charge only for a delivered result if this option ever opens. Fund failed requests separately and never add automatic overages.</p>
+<p class="muted" style="margin-top:8px">Each extra attempt means one more billed provider call per pack, regardless of the number of logins. Include all retries and uncertain outcomes. The calculation charges the unit rate for every attempt and assumes every outstanding pack can be fully used. Allow separately for unused provider minimums, credit refunds, platform rules, funding delays and costs of running the business.</p>
+</details>
+</section>
+<section class="panel" aria-labelledby="connectionTitle">
+<h2 id="connectionTitle" tabindex="-1">Can we fund everyone connecting at once?</h2>
+<div class="alternatives web-cost-fields">
+<label for="openingServiceDays">Minimum paid service days in the first provider month
+<input id="openingServiceDays" type="number" min="0" max="28" step="1" placeholder="28"></label>
+<label for="openingOtherItems">Other possible billed logins in that month
+<input id="openingOtherItems" type="number" min="0" max="100000000000" step="1" placeholder="0"></label>
+</div>
+<p id="openingError" role="alert"></p>
+<p class="note" id="connectionUnavailable" hidden></p>
+<div id="connectionResults">
+<p class="note" id="connectionCurrent" tabindex="-1"></p>
+<div class="insight">
+<div><small>Total extra logins allowed by both margin targets</small><b id="connectionMarginLimit"></b></div>
+<div><small>Total extra logins allowed by both margins and funded cash</small><b id="connectionFundedLimit"></b></div>
+</div>
+<p id="connectionCohort" class="muted"></p>
+<table class="compare-table" aria-label="Cost of simultaneous linking">
+<tbody>
+<tr><th scope="row">Opening profit and margin at full use</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
+<tr><th scope="row">Cash needed before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>
+<tr><th scope="row">Paying households needed if all start together</th><td><span id="openingMinimum"></span><small id="openingMinimumCash"></small></td></tr>
+<tr><th scope="row">Maximum login rate for both margins</th><td><span id="connectionRate"></span><small>Per month with other rates fixed</small></td></tr>
+</tbody>
+</table>
+<button type="button" id="modelConnectionCap" hidden></button>
+<p class="muted">Cost illustration only. Verify actual charges and provider limits separately.</p>
+</div>
+</section>
+<div class="panel">
+<div class="row"><h2>How many households need to pay?</h2><span class="muted" id="price"></span></div>
+<div class="legend"><span class="key">Expected use</span><span class="key alt">Full use in a 28-day month</span></div>
+<svg id="curve" role="img" aria-label="Monthly operating result by number of paying households"></svg>
+<p id="curveInfo" class="muted"></p>
+<p id="decision" class="note"></p>
+<p id="requiredPaying" class="muted" style="margin-top:10px"></p>
+</div>
+<section class="panel" aria-labelledby="scaleTitle">
+<h2 id="scaleTitle">Can the first 100 households cover costs?</h2>
+<p class="muted" id="sizeNote" style="margin-top:5px"></p>
+<div class="scale">
+<div aria-hidden="true" class="size size-head"><strong>Households</strong><span>Expected</span><span>Heavy use</span><span>Fixed limit</span><span>Cash needed</span></div>
+<div id="sizes" role="list" aria-label="Alternative household counts"></div>
+</div>
+<p class="note" id="firstHundred"></p>
+<p class="muted" style="margin-top:10px">The fixed limit is the most monthly overhead that keeps both margins. Cash covers full bills before payouts. These are separate launch sizes. Confirm actual demand, service capacity and rate changes before expanding.</p>
+</section>
+<div class="panel">
+<h2 id="ratesTitle">How much can we pay the bank provider?</h2>
+<p class="muted" style="margin-top:5px">Each limit holds the other rate fixed. Recalculate after changing either one.</p>
+<div class="insight">
+<div><small>Per billed login each month</small><b id="itemCeiling"></b><small id="itemRate"></small></div>
+<div><small>Per live balance request</small><b id="callCeiling"></b><small id="callRate"></small></div>
+</div>
+<p class="note" id="sponsorship"></p>
+</div>
+<section class="panel" aria-labelledby="priceTitle">
+<h2 id="priceTitle">How low can we price Connect?</h2>
+<p class="muted" style="margin-top:5px">Vary one price at a time. Each range holds the other price, demand, bank usage and store mix fixed. Check actual store prices and funding separately.</p>
+<div class="insight">
+<div><small>Monthly price</small><b id="monthlyBand"></b><small id="monthlyWindow"></small></div>
+<div><small>Annual price</small><b id="annualBand"></b><small id="annualWindow"></small></div>
+</div>
+<h3>Would $4.49 a month pay off?</h3>
+<p class="muted" id="discountNote"></p>
+<div id="discountResults" hidden>
+<table class="compare-table" aria-label="Monthly discount compared with the current forecast">
+<tbody>
+<tr><th scope="row">Monthly profit at current demand</th><td><span id="discountProfit"></span><small id="discountDifference"></small></td></tr>
+<tr><th scope="row">Payers to meet both margins</th><td><span id="discountFloor"></span><small id="discountMargins"></small></td></tr>
+<tr><th scope="row">Payers to also keep current profit</th><td><span id="discountParity"></span><small id="discountDemand"></small></td></tr>
+<tr><th scope="row">Cash at that volume</th><td><span id="discountCash"></span><small id="discountFunding"></small></td></tr>
+</tbody>
+</table>
+<p id="discountDecision" class="note"></p>
+</div>
+</section>
+<section class="panel" aria-labelledby="webChannelTitle">
+<h2 id="webChannelTitle" tabindex="-1">Could web subscriptions cost less?</h2>
+<p class="muted" style="margin-top:5px">Research only. Payments are off. Compare an independent US web offer with the app stores at the same demand and bank limits.</p>
+<div class="alternatives web-cost-fields">
+<label for="webMonthlyOverhead">Extra fixed cost per month ($)
+<input id="webMonthlyOverhead" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+<label for="webPerPayer">Extra monthly cost per subscriber ($)
+<input id="webPerPayer" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+<label for="webSetupCost">Web setup and cash due before payout ($)
+<input id="webSetupCost" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+<label for="webSalesTax">Sales tax added at checkout (%)
+<input id="webSalesTax" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+</div>
+<p id="webComparisonError" role="alert"></p>
+<p id="webComparisonStatus" class="muted" role="status"></p>
+<div id="webComparisonResults" hidden>
+<p id="webDecision" class="note" role="status"></p>
+<p id="webBaseline" class="muted"></p>
+<table class="compare-table web-offers" id="webComparisonTable" role="table" aria-label="Direct web pricing and required subscriptions">
+<thead role="rowgroup"><tr id="webTitles" role="row"></tr></thead>
+<tbody role="rowgroup" id="webOffers"></tbody>
+</table>
+<p id="webCash"></p>
+<p class="muted" id="webCostNotes">Domestic US cards. Estimate 2.9% + $0.30 per charge, 0.7% for billing and 0.5% for tax software on the full charge. Pass sales tax through and spread annual fees over 12 months. Test actual fees, funding and demand separately.</p>
+</div>
+</section>
+<section class="panel" aria-labelledby="mixTitle">
+<div class="heading">
+<h2 id="mixTitle" tabindex="-1">What if people pay in different places?</h2>
+<button type="button" id="resetMix" class="reset-link">Reset mix</button>
+</div>
+<p class="muted">Use the <a href="#webChannelTitle">web costs above</a> to compare web and app store sales at the same total demand. Shared costs count once. Fixed web costs stay even with no web sales.</p>
+<div class="alternatives web-cost-fields">
+<label for="webMonthlyUsd">Web price per month ($)
+<input id="webMonthlyUsd" type="number" min="0.50" max="6.99" step="0.01" inputmode="decimal" value="4.49" required autocomplete="off">
+</label>
+<label for="webAnnualUsd">Web price per year ($)
+<input id="webAnnualUsd" type="number" min="0.50" max="59.99" step="0.01" inputmode="decimal" value="44.99" required autocomplete="off">
+</label>
+<label for="monthlyWebPct">Monthly plans paid on web (%)
+<input id="monthlyWebPct" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="50" required autocomplete="off">
+</label>
+<label for="annualWebPct">Annual plans paid on web (%)
+<input id="annualWebPct" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="50" required autocomplete="off">
+</label>
+</div>
+<details id="mixAssumptions">
+<summary>Who switches to the web, and what do those customers cost?</summary>
+<p id="mixDefaults" class="muted">Blank fields use the values in Assumptions. Changes here affect only this comparison. The stores-only forecast stays the same.</p>
+<h3>Who stays in the stores?</h3>
+<p class="muted">Enter Apple’s share of the subscribers who still pay through an app store. The rest pay through Google Play.</p>
+<div class="alternatives web-cost-fields" id="mixRemaining"></div>
+<h3>How much does a web customer cost?</h3>
+<p class="muted">Include refunds, chargebacks and taxes you absorb in losses. Keep web processing fees and the cost of attracting subscribers separate.</p>
+<div class="alternatives web-cost-fields" id="mixWebCosts"></div>
+<button type="button" class="reset-link" id="resetChannelCosts">Use the main assumptions</button>
+</details>
+<p id="mixError" role="alert"></p>
+<div id="mixResults" hidden>
+<div id="mixChart">
+<div id="mixTrack" aria-hidden="true"></div>
+<div id="mixLegend" aria-label="Projected subscribers by billing channel"></div>
+</div>
+<p id="mixVerdict" class="note" role="status"></p>
+<p id="mixConditions" class="muted"></p>
+<div class="insight">
+<div><small>Expected monthly profit</small><b id="mixProfit"></b><small id="mixChange"></small></div>
+<div><small>Full use in 28 days at forecast volume</small><b id="mixStress"></b><small id="mixMargin"></small></div>
+<div><small>Cash needed before payouts</small><b id="mixReserve"></b><small id="mixCash"></small></div>
+<div><small>Monthly cost with no sales</small><b id="mixNoSales"></b><small id="mixNoSalesCash"></small></div>
+</div>
+<p id="mixTarget"></p>
+<p id="mixThreshold" class="muted" style="margin-top:6px"></p>
+<div id="mixDownside" hidden>
+<h3>What if demand falls short?</h3>
+<p class="muted">Profit in a 28-day month at full use. Committed web costs stay in every case.</p>
+<div id="mixDownsideRows"></div>
+</div>
+<details id="mixDetail">
+<summary>See subscribers, revenue and fees by channel</summary>
+<table class="compare-table" role="table" aria-label="Projected subscribers, monthly gross revenue and fees">
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Plan</th><th role="columnheader" scope="col">Payers</th><th role="columnheader" scope="col">Gross</th><th role="columnheader" scope="col">Fees</th></tr></thead>
+<tbody role="rowgroup" id="mixRows"></tbody>
+</table>
+<p class="muted">Monthly amounts before refunds, service costs and bank charges. Expected counts can be fractional. Annual payments and fees are spread over 12 months.</p>
+<p class="muted" id="mixFirstFees"></p>
+<div class="muted" id="mixRanges"></div>
+</details>
+</div>
+</section>
+<div class="panel"><h2>Can we hold the price?</h2>
+<p id="allowance" class="note" tabindex="-1"></p>
+<button id="trial" type="button" hidden style="margin-top:12px"></button>
+<p class="muted" style="margin-top:6px">Each row tests a 28-day month with full costs and up to 12 months of paid retention.</p>
+<div id="comparisons"></div></div>
+<section class="panel" aria-labelledby="demandTitle">
+<div class="heading"><h2 id="demandTitle">Would fewer bank logins still pay off?</h2>
+<button id="resetAlternative" class="reset-link" type="button">Reset comparison</button></div>
+<p id="oneLogin" class="muted" hidden>The current plan includes one bank login. Choose at least two to compare a smaller allowance.</p>
+<div id="alternatives">
+<p class="muted">Estimate demand for a smaller allowance at the same price. The one-login case is illustrative. Editing this comparison leaves your main assumptions unchanged.</p>
+<div class="alternatives" id="alternativeFields"></div>
+<p id="alternativeNote" class="muted"></p>
+<p id="alternativeError" role="alert"></p>
+<div id="alternativeResults">
+<table class="compare-table" aria-label="Current and smaller plan at the same price">
+<thead><tr><th scope="col">Plan</th><th scope="col" id="currentPlan"></th><th scope="col" id="smallerPlan"></th></tr></thead>
+<tbody id="demandRows"></tbody>
+</table>
+<div class="insight">
+<div><small>Payers to meet both margins</small><b id="marginFloor"></b><small id="marginPolicy"></small></div>
+<div><small>Payers to also keep monthly profit</small><b id="parityFloor"></b><small id="parityChange"></small></div>
+</div>
+<div class="note" id="alternativeResult" aria-live="polite" aria-atomic="true">
+<p><strong id="profitDifference"></strong></p>
+<p id="demandDecision"></p>
+</div>
+<p class="muted" style="margin-top:10px">This compares two possible launches with the same replacement slots, live calls, store mix and retention. Budget for earlier promises separately. Verify demand and funding before offering a plan.</p>
+</div>
+</div>
+</section>
+<div class="panel"><h2>What changes the result?</h2><div id="scenarios"></div>
+<p class="muted">Full paid usage uses the lower average yield, higher store fee, higher deductions and both billing ceilings. Heavy use also tests 28 days of earnings against a full bill and a paid lifetime of at most 12 months.</p>
+</div>
+<div class="panel"><h2 id="costsTitle">Where each month’s money goes</h2><div id="waterfall"></div>
+<p id="budget" class="note"></p></div>
+<section class="panel" aria-labelledby="replacementTitle">
+<h2 id="replacementTitle">How many subscribers can we replace?</h2>
+<p class="muted" style="margin-top:5px">Change the monthly replacement rate in Operating costs. Each estimate uses the higher cost of replacing subscribers or spreading acquisition across their paid lifetime.</p>
+<div class="insight">
+<div><small>Monthly share that fits both margins</small><b id="replacementMargin"></b></div>
+<div><small>Monthly share that also fits the cash budget</small><b id="replacementCash"></b></div>
+</div>
+<p id="replacementSummary" aria-live="polite"></p>
+</section>
+<div class="panel"><h2>Before a paid launch</h2><p id="reserve" class="note"></p><p id="review" class="muted" style="margin-top:14px"></p></div>
+</section>
+<section class="panel" aria-labelledby="freeTitle" style="margin-top:16px">
+<h2 id="freeTitle">Fund the free launch</h2>
+<p id="freeError" role="alert"></p>
+<div id="freeResults">
+<div class="note" aria-live="polite"><strong id="freeMonthly"></strong><p id="freeRunway"></p><p id="freeCapacity"></p><p id="freeFunding"></p></div>
+<p id="freeSpend" class="muted" style="margin-top:10px"></p>
+<details>
+<summary>How many extra bank logins can this cohort fund?</summary>
+<p class="muted" style="margin-top:8px">Hold the household count and call limit fixed. Include earlier and pending logins. Budget for one possible charge per request. A new bank connection normally uses two requests. Interruptions and outstanding work can reduce capacity.</p>
+<label for="freeRemainingItemCapacity">Remaining provider capacity for billed logins
+<input id="freeRemainingItemCapacity" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
+<label for="freeDispatchUnitsCap">Remaining lifetime requests
+<input id="freeDispatchUnitsCap" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
+<p id="freeBankCapacityError" role="alert"></p>
+<div id="freeBankCapacityResults" class="note" aria-live="polite">
+<p><strong id="freeBankFinancial"></strong></p>
+<p id="freeBankWithinLimits"></p>
+</div>
+<p class="muted" style="margin-top:10px">Use the larger of the planned and enabled remaining dispatch allowances. Verify both limits against the reviewed provider inventory and deployed policy before enabling links. Keep live Balance off for the free launch.</p>
+</details>
+</div>
+<p class="muted" style="margin-top:10px">Uses shared service costs, bank rates and funded reserve with the free launch limits. Enforce every paid provider limit separately.</p>
+</section>
+</div>
+</div>
+<footer>
+<p>Illustrative operating model in US dollars. Annual revenue is spread over 12 months. The chart holds the household count fixed. A bank connection is one provider login, which can contain multiple accounts. Costs outside the modeled provider belong in additional provider spend.</p>
+<p>Plan terms, tax treatment, refunds, retention, staffing and actual usage must be reconciled before charging. A positive estimate grants no approval. This file contains its initial assumptions and makes no network requests. Reload restores those assumptions and discards your edits.</p>
+</footer>
+</main>
+<script type="module">CALCULATOR_CODE</script>
+</body>
+</html>

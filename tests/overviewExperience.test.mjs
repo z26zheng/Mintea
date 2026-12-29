@@ -4,26 +4,30 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { createElement, useId } from 'react';
+import { Activity, act, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
-import { BUDGET_CURRENCY, monthlyBudget } from '../packages/core/src/domain/budget.ts';
+import { BUDGET_CURRENCY, isBudgetCategory, monthlyBudget } from '../packages/core/src/domain/budget.ts';
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
+import { summarizeNetWorth } from '../packages/core/src/domain/accounts.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import { normalizePlaidPhoneNumber } from '../packages/core/src/domain/phone.ts';
 import * as reports from '../packages/core/src/domain/reports.ts';
+import { EdgeFunctionResponseError, EdgeFunctionTransportError } from '../packages/core/src/db/client.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 import * as plot from '../apps/mintea/lib/plot.ts';
+import { sampleDate, sampleHistory, sampleStart } from '../apps/mintea/lib/sample.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
@@ -51,6 +55,15 @@ function loadOverview(file, modules, globals = {}) {
     modules['../../lib/overviewLayout'] = overviewLayout;
     modules['./MonthlyCards'] ??= { LeafContours: ({ quiet }) => quiet ? '[quiet leaf]' : null };
   }
+  if (file === 'Welcome.tsx') {
+    modules['react-native'] = { Pressable: pass, ...modules['react-native'] };
+    modules['../ui'] = { DecorativeIcon: empty, ...modules['../ui'] };
+    modules['../family/FamilyInvitationFirst'] ??= { FamilyInvitationFirst: empty };
+    modules['../../lib/theme'] ??= { useTheme: () => ({ colors: {} }) };
+  }
+  if (file === '../PlaidConnectOptions.tsx') {
+    modules['./BankAvailability'] ??= { BankAvailability: empty };
+  }
   if (file === 'Activity.tsx') {
     modules['../ActivityGlyph'] ??= { OverviewActivityGlyph: empty };
   }
@@ -63,6 +76,7 @@ function loadOverview(file, modules, globals = {}) {
 const removalQueries = loadOverview('../../lib/recentManualAccountRemovals.ts', {
   '@tanstack/react-query': { infiniteQueryOptions: (options) => options }, '@mintea/core': {},
 });
+const spendingDisplay = loadOverview('../reports/spendingDisplay.ts', { '@mintea/core': { formatMoney } });
 
 test('balance cards and chart groups disambiguate accounts and keep the exact detail opener and history targets', () => {
   const viewerId = 'owner';
@@ -99,7 +113,7 @@ test('balance cards and chart groups disambiguate accounts and keep the exact de
     '../../lib/auth': { useClient: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => opened.push({ href, opener, fallback }) },
-    '../ui': { Card: pass, Money: empty, DecorativeIcon: empty }, '../SpendingTransactions': {},
+    '../ui': { Card: pass, Money: empty, DecorativeIcon: empty }, '../SpendingTransactions': {}, '../reports/spendingDisplay': spendingDisplay,
     './Activity': { SectionTop: ({ heading }) => { heading.current = balancesHeading; return null; } },
   };
   const { BalanceChanges } = loadOverview('BalanceChanges.tsx', modules);
@@ -124,6 +138,138 @@ test('balance cards and chart groups disambiguate accounts and keep the exact de
   assert.doesNotMatch(renderToStaticMarkup(createElement(AccountBalances, { accounts, labels, stale: true, currency: 'USD' })), /Maple/);
 });
 
+test('Overview identifies offset spending and opens its posted expense and credit', () => {
+  const name = 'Community garden annual maintenance and supplies';
+  const category = { id: 'garden', name };
+  const purchase = { id: 'purchase', category, amount_cents: -12525 };
+  const refund = { id: 'refund', category, amount_cents: 12525 };
+  const rows = reports.breakdownByCategory([purchase, refund], new Map()).rows;
+  const buttons = new Map();
+  const texts = new Map();
+  let open = null;
+  let evidence;
+  let reportOpened = false;
+  const { TopSpending } = loadOverview('OverviewDetails.tsx', {
+    react: { useRef: (current) => ({ current }), useState: () => [open, (next) => { open = next; }] },
+    'react-native': {
+      View: ({ children, className }) => createElement('div', { className }, children),
+      Text: (props) => {
+        texts.set(props.children, props);
+        return createElement('span', null, props.children);
+      },
+      Pressable: (props) => {
+        buttons.set(props.accessibilityLabel ?? props.accessibilityHint, props);
+        return createElement('button', { 'aria-expanded': props['aria-expanded'] }, props.children);
+      },
+    },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': {},
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/routeModal': {},
+    './Activity': { SectionTop: empty },
+    '../ui': { Card: pass },
+    '../reports/spendingDisplay': spendingDisplay,
+    '../SpendingTransactions': { SpendingTransactions: (props) => { evidence = props; return 'Posted entries'; } },
+  });
+  const render = (entries) => {
+    evidence = undefined;
+    buttons.clear();
+    texts.clear();
+    return renderToStaticMarkup(createElement(TopSpending, {
+      rows: entries, currency: 'CAD', month: 'December', overviewHeading: { current: null },
+      onReport: () => { reportOpened = true; },
+    }));
+  };
+  assert.match(render([]), /No posted expenses or credits in December yet/);
+  const offsetOnly = render(rows);
+  assert.match(offsetOnly, /No categories with net spending in December.*Community garden annual maintenance and supplies.*CA\$0\.00.*Offset by credits/);
+  assert.doesNotMatch(offsetOnly, /No posted expenses|Share of positive net spending|Other categories/);
+  assert.equal(texts.get(name).numberOfLines, undefined);
+  assert.match(offsetOnly, /flex-row flex-wrap items-center justify-between/);
+  const buttonName = `${name}, CA$0.00, Offset by credits`;
+  assert.deepEqual(buttons.get(buttonName).accessibilityState, { expanded: false });
+  buttons.get(buttonName).onPress();
+  assert.match(render(rows), /aria-expanded="true".*Posted entries/);
+  assert.deepEqual(evidence.transactions, [purchase, refund]);
+  assert.equal(evidence.currency, 'CAD');
+  assert.equal(evidence.showContext, true);
+  buttons.get(buttonName).onPress();
+  assert.doesNotMatch(render(rows), /Posted entries/);
+
+  const secondOffset = { ...rows[0], id: 'other-offset', label: 'Other offset' };
+  const credit = { ...rows[0], id: 'credit', label: 'Travel', amountCents: -500 };
+  const expense = { ...rows[0], id: 'expense', label: 'Groceries', amountCents: 6000, share: 1 };
+  const mixed = render([expense, ...rows, secondOffset, credit]);
+  assert.match(mixed, /Share of positive net spending.*Groceries.*100%.*Travel.*\+CA\$5\.00.*Net credit.*Offset by credits.*Other categories/);
+  assert.doesNotMatch(mixed, /Other offset/);
+  buttons.get('Opens the spending breakdown in Reports').onPress();
+  assert.equal(reportOpened, true);
+  assert.match(render([{ ...expense, amountCents: NaN }, ...rows]), /category totals are out of range/);
+  assert.equal(buttons.size, 0);
+});
+
+test('Top spending returns to live evidence or a heading after an edit removes the transaction row', async (t) => {
+  const { root, visibleNodes } = mountDomFixture(t);
+  const presses = new Map();
+  const opened = [];
+  const open = () => (href, opener, fallback) => opened.push({ href, opener, fallback });
+  const native = {
+    Platform: { OS: 'web' }, View: ({ children }) => createElement('div', null, children),
+    Text: ({ accessibilityRole, ref, tabIndex, children }) =>
+      createElement(accessibilityRole === 'header' ? 'h2' : 'span', { ref, tabIndex }, children),
+    Pressable: ({ accessibilityLabel, onPress, ref, children }) => {
+      presses.set(accessibilityLabel, onPress);
+      return createElement('button', { ref, 'aria-label': accessibilityLabel }, children);
+    },
+  };
+  const modules = {
+    'react-native': native, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { formatMoney, formatFullDate, formatShortDate },
+    '../lib/accountDisambiguation': {}, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Card: pass, Money: empty }, './ui': { Money: empty },
+  };
+  const { SpendingTransactions } = loadOverview('../SpendingTransactions.tsx', {
+    ...modules, '../lib/routeModal': { useRouteModal: open },
+  });
+  const { TopSpending } = loadOverview('OverviewDetails.tsx', {
+    ...modules, '../../lib/theme': modules['../lib/theme'], '../../lib/routeModal': {},
+    '../reports/spendingDisplay': spendingDisplay, '../SpendingTransactions': { SpendingTransactions },
+    './Activity': loadOverview('Activity.tsx', modules),
+  });
+  const category = { id: 'groceries', name: 'Groceries' };
+  const purchase = { id: 'produce', amount_cents: -1000, date: '2026-12-20', description: 'Produce', category };
+  const latest = { ...purchase, id: 'bread', date: '2026-12-22', description: 'Bread' };
+  const overviewHeading = { current: null };
+  const render = (transactions) => act(() => root.render(createElement('section', null,
+    createElement('h1', { ref: overviewHeading, tabIndex: -1 }, 'Overview'),
+    transactions && createElement(TopSpending, {
+      rows: reports.breakdownByCategory(transactions, new Map()).rows, currency: 'USD', month: 'December',
+      onReport: empty, overviewHeading,
+    }),
+  )));
+  const action = (prefix) => visibleNodes().find(node => node.getAttribute('aria-label')?.startsWith(prefix));
+
+  await render([latest, purchase]);
+  const heading = visibleNodes().find(node => node.tagName === 'H2');
+  assert.equal(heading.getAttribute('tabindex'), '-1');
+  await act(() => presses.get(action('Groceries,').getAttribute('aria-label'))());
+  const opener = action('View Bread');
+  presses.get(opener.getAttribute('aria-label'))({ currentTarget: opener });
+  const detail = opened.at(-1);
+  assert.deepEqual(detail.href, { pathname: '/transaction/[id]', params: { id: latest.id } });
+  assert.equal(detail.opener, opener);
+
+  await render([purchase]);
+  assert.equal(action('View Bread'), undefined);
+  assert.equal(detail.fallback(), action('View Produce'));
+  await render([]);
+  assert.equal(action('View Produce'), undefined);
+  assert.equal(visibleNodes().find(node => node.tagName === 'H2'), heading);
+  assert.equal(detail.fallback(), heading);
+  await render(null);
+  assert.equal(detail.fallback(), overviewHeading.current);
+});
+
 test('the Overview editor names the web dialog, focuses its heading on every platform and tracks its opener', () => {
   for (const os of ['web', 'ios', 'android']) {
     const slots = [{ key: overviewLayout.overviewStorageKey('reader'), layout: overviewLayout.DEFAULT_OVERVIEW }];
@@ -131,7 +277,9 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
     let attached;
     let scroll;
     let fallback;
+    let section;
     let frame;
+    const returnSection = { current: null };
     const focus = [];
     const title = { focus: () => focus.push('web heading') };
     const { useOverviewLayout } = loadOverview('OverviewLayoutEditor.tsx', {
@@ -156,7 +304,7 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
       },
       '@react-native-async-storage/async-storage': {},
       '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-      '../DialogFocusReturn': { DialogFocusReturn: ({ fallback: ref }) => { fallback = ref; return null; } },
+      '../DialogFocusReturn': { DialogFocusReturn: (props) => { ({ fallback, section } = props); return null; } },
       '../PickerModal': { PickerBackdrop: empty, PickerModal: (props) => { attached = props; return props.children; } },
       '../../lib/theme': { useTheme: () => ({ colors: {} }) },
       '../../lib/overviewLayout': overviewLayout,
@@ -164,12 +312,13 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
       '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
       '../ui': { Button: empty, IconButton: empty },
     }, { requestAnimationFrame: (callback) => { frame = callback; } });
-    const read = () => { slot = 0; return useOverviewLayout('reader'); };
+    const read = () => { slot = 0; return useOverviewLayout('reader', returnSection); };
     assert.equal(read().editor, null);
     read().edit();
     const { editor, trigger } = read();
     const html = renderToStaticMarkup(editor);
     assert.equal(fallback, trigger);
+    assert.equal(section, returnSection);
     assert.equal(attached['aria-labelledby'], os === 'web' ? 'overview-editor-heading' : undefined);
     assert.match(html, /<h2 id="overview-editor-heading"(?: tabindex="-1")?>Edit overview<\/h2>/i);
     assert.notEqual(scroll.showsVerticalScrollIndicator, false);
@@ -189,6 +338,7 @@ test('the Overview editor retains focus during reordering and saves hiding and r
     const slots = [];
     const effectQueue = [];
     const layouts = [];
+    const returnSection = { current: null };
     let cursor, top;
     const buttons = new Map();
     const saved = [];
@@ -252,7 +402,7 @@ test('the Overview editor retains focus during reordering and saves hiding and r
     function render() {
       cursor = top = 0;
       buttons.clear();
-      const state = useOverviewLayout('reader');
+      const state = useOverviewLayout('reader', returnSection);
       renderToStaticMarkup(state.editor);
       layouts.splice(0).forEach((run) => run());
       effectQueue.splice(0).forEach((run) => run());
@@ -428,7 +578,7 @@ test('the action strip keeps each action once and sends the review count to the 
     const setup = renderToStaticMarkup(createElement(OverviewActions, { ...props, needsAccount: true, width }));
     assert.match(setup, /Add (?:manual )?account/);
     assert.doesNotMatch(setup, /Add transaction/);
-    actions.get('Add manual account')();
+    actions.get('Add account')();
     assert.equal(clicked.at(-1), 'add');
   }
 });
@@ -544,10 +694,10 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   assert.match(first, />Add your first transaction<\/button>/);
   const manual = render(328, { needsAccount: true });
   assert.doesNotMatch(manual, /justify-between/);
-  assert.match(manual, /aria-label="Add manual account">Add manual account<\/button>/);
+  assert.match(manual, /aria-label="Add account">Add account<\/button>/);
 });
 
-test('phone quick actions give the review queue priority and keep full accessible names at large text sizes', () => {
+test('phone quick actions keep their visible names and tap targets when the row wraps', () => {
   const rows = [];
   const buttons = new Map();
   const invoked = [];
@@ -557,7 +707,7 @@ test('phone quick actions give the review queue priority and keep full accessibl
       Text: (props) => { assert.equal(props.numberOfLines, undefined); return props.children; },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
-    '@expo/vector-icons/Ionicons': { __esModule: true, default: ({ name }) => name === 'file-tray-outline' ? '[queue icon]' : null },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': { Button: empty },
   });
@@ -570,55 +720,35 @@ test('phone quick actions give the review queue priority and keep full accessibl
       issue: null, retry() {}, review: { count: 3, more: true }, ...options,
     }));
   };
-  for (const width of [288, 358, 528]) {
-    const html = render(width, 1);
-    assert.match(html, /Add transaction3\+ to reviewPrivacy Options/);
-    const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
-    assert.match(row.className, /flex-row flex-wrap.*gap-1.5/);
-    assert.equal(row.children.filter(Boolean).length, 3);
-    const controls = [...buttons.values()];
-    assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ to review in Activity']);
-    assert.ok(buttons.get('Add transaction').className.includes(width >= 380 ? 'web:!min-w-[7rem]' : 'web:!min-w-[5.5rem]'));
-    const queue = buttons.get('3+ to review in Activity');
-    assert.ok(queue.className.includes('web:!min-w-[4.75rem]'));
-    assert.match(queue.className, /bg-ink-100\/75.*dark:bg-ink-900/);
-    assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
-    assert.ok(controls.every(({ className }) =>
-      /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\].*active:bg-/.test(className)));
-    assert.ok(controls.every(({ className }) => !/animate-|transition-|scale-|translate-/.test(className)));
+  for (const [width, scale] of [[288, 1], [358, 1], [528, 1], [288, 2], [358, 2]]) {
+    for (const review of [null, { count: 3, more: true }]) {
+      const html = render(width, scale, { review, weeklyInToolbar: false, billsShortcut: true, controls: 'Bills Privacy Options' });
+      assert.equal(html, `Add transaction${review ? '3+ to review' : ''}Bills Privacy Options`);
+      const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
+      assert.match(row.className, /flex-row flex-wrap.*gap-1.5/);
+      assert.equal(row.children.filter(Boolean).length, review ? 3 : 2);
+      assert.deepEqual([...buttons.keys()], review ? ['Add transaction', '3+ to review in Activity'] : ['Add transaction']);
+      const add = buttons.get('Add transaction');
+      assert.match(add.className, /max-w-full shrink-0.*grow/);
+      assert.match(add.children[1].props.className, /overflow-wrap:anywhere.*web:!leading-5/);
+      assert.ok([...buttons.values()].every(({ className, style }) => style === undefined &&
+        /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\] /.test(className)));
+      if (review) assert.equal(buttons.get('3+ to review in Activity').accessibilityHint, 'Opens transactions marked for review');
+    }
   }
-  const large = render(288, 2);
-  assert.match(large, /Add\[queue icon\]3\+Privacy Options/);
-  assert.equal(buttons.get('Add transaction').children[1].props.children, 'Add');
-  assert.equal(buttons.get('3+ transactions to review').accessibilityHint, 'Opens transactions marked for review');
-  for (const button of buttons.values()) button.onPress();
-  assert.deepEqual(invoked, ['add', 'queue']);
-
-  const noQueue = render(288, 1, { review: null });
-  assert.match(noQueue, /Add transactionWeekly reviewPrivacy Options/);
-  assert.ok(buttons.get('Weekly review').className.includes('web:!min-w-[4rem]'));
-  buttons.get('Weekly review').onPress();
-  assert.equal(invoked.at(-1), 'weekly');
-  assert.match(render(288, 2, { review: null, weeklyInToolbar: false, firstTransaction: true }), /AddPrivacy Options/);
-  assert.deepEqual([...buttons.keys()], ['Add your first transaction']);
-
-  assert.match(render(288, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add3\+ to reviewBills Privacy Options/);
-  assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add transaction3\+ to reviewBills Privacy Options/);
-  assert.match(buttons.get('Add transaction').className, /web:!min-w-\[7\.25rem\]/);
-  for (const width of [288, 352, 358, 414, 459]) {
-    render(width, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: { count: 1, more: false } });
-    assert.ok(buttons.get('1 to review in Activity').className.includes('web:!min-w-[5rem]'));
-    assert.ok([...buttons.values()].every(({ className }) => /\bpx-1 /.test(className) && className.includes('min-h-[44px]')));
-    assert.equal(buttons.get('Add transaction').children[0], null);
+  for (const [options, name] of [
+    [{ firstTransaction: true }, 'Add your first transaction'],
+    [{ needsAccount: true }, 'Add account'],
+    [{ needsAccount: true, reviewHiddenAccounts: true }, 'Review accounts'],
+  ]) {
+    assert.equal(render(288, 2, { ...options, review: null, weeklyInToolbar: false }), `${name}Privacy Options`);
+    assert.deepEqual([...buttons.keys()], [name]);
   }
-  render(460, 1, { billsShortcut: true, controls: 'Bills Privacy Options' });
-  assert.equal(buttons.get('Add transaction').children[0].props.name, 'add');
   const landscape = render(611, 1, { billsShortcut: true, controls: 'Bills Privacy Options', weeklyInToolbar: true });
-  assert.match(landscape, /Add transactionActivity · 3\+Weekly reviewBills Privacy Options/);
-  assert.equal(buttons.get('Activity, 3+ transactions to review').accessibilityHint, 'Opens transactions marked for review');
-  assert.ok([...buttons.values()].every(({ className }) => className.includes('min-h-[44px]') && className.includes('min-w-[44px]')));
-  assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: null }), /AddWeekly reviewBills Privacy Options/);
-  assert.match(render(288, 2, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add\[queue icon\]3\+Bills Privacy Options/);
+  assert.equal(landscape, 'Add transaction3+ to reviewWeekly reviewBills Privacy Options');
+  assert.equal(buttons.get('Add transaction').children[0].props.name, 'add');
+  for (const button of buttons.values()) button.onPress();
+  assert.deepEqual(invoked, ['add', 'queue', 'weekly']);
 });
 
 test('Overview and Accounts include file import on first use and remember each opener', () => {
@@ -631,27 +761,39 @@ test('Overview and Accounts include file import on first use and remember each o
   let refIndex = 0;
   let width = 0;
   let fontScale = 1;
+  let webTextScale = 1;
   let layout;
-  let manualStyle;
+  let measureWebText;
+  const choices = new Map();
+  const glyphs = [];
   let compactBank;
   let outsideEdges;
   const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
-    react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
+    react: { useId, useRef: () => [manual, property, csv][refIndex++], useState: (initial) => initial === 0
+      ? [width, (value) => { width = value; }] : [webTextScale, (value) => { webTextScale = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }),
       useNavigation: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
-      Platform: platform, useWindowDimensions: () => ({ fontScale }),
+      Platform: platform, useWindowDimensions: () => ({ width: 320, fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
-      View: ({ children, onLayout }) => { if (onLayout) layout = onLayout; return children; },
+      Pressable: (props) => {
+        choices.set(props.accessibilityLabel, props);
+        actions.set(props.accessibilityLabel, props.onPress);
+        return props.children;
+      },
+      View: ({ children, onLayout, 'aria-hidden': hidden }) => {
+        if (onLayout && hidden) measureWebText = onLayout;
+        else if (onLayout) layout = onLayout;
+        return children;
+      },
     },
     'react-native-safe-area-context': { SafeAreaView: ({ edges, children }) => { outsideEdges = edges; return children; } },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
-    '../ui': { Button: ({ label, onPress, className }) => {
-      if (label === 'Add manual account') manualStyle = className;
+    '../ui': { Button: ({ label, onPress }) => {
       actions.set(label, onPress);
       return label;
-    }, Card: pass, Screen: pass },
+    }, Card: pass, Screen: pass, DecorativeIcon: ({ name }) => { glyphs.push(name); return null; } },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: () => 'Bank sync status' },
     './FirstBankAction': { FirstBankAction: ({ householdId, fitContent, setupActions }) => {
       compactBank = fitContent;
@@ -659,9 +801,11 @@ test('Overview and Accounts include file import on first use and remember each o
     } },
     './WelcomeIllustration': { WelcomeIllustration: () => 'Balance illustration' },
   });
-  const render = (page = 'Accounts') => {
+  const render = (page = 'Accounts', firstAccount = true) => {
     refIndex = 0;
-    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page, nextFocus: next },
+    choices.clear();
+    glyphs.length = 0;
+    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page, nextFocus: next, firstAccount },
       page === 'Accounts' ? 'Recently removed account' : undefined));
   };
   for (const page of ['Overview', 'Accounts']) {
@@ -680,16 +824,43 @@ test('Overview and Accounts include file import on first use and remember each o
   }
   platform.OS = 'web';
 
-  for (const [contentWidth, scale, isWide] of [[288, 1, false], [288, 2, false], [950, 1, true], [950, 1.75, false]]) {
+  for (const [contentWidth, scale, showArt, sideBySide] of [
+    [288, 1, false, false], [288, 2, false, false], [358, 1, false, false], [358, 2, false, false],
+    [470, 1, true, false], [540, 1, true, true], [540, 2, false, false], [950, 1, true, true],
+  ]) {
     layout({ nativeEvent: { layout: { width: contentWidth } } });
     fontScale = scale;
     const welcome = render();
     assert.equal(welcome.includes('Start with a balance or import your transactions.'), contentWidth / scale < 320);
-    assert.equal(welcome.includes('Balance illustration'), isWide);
-    assert.equal(compactBank, isWide);
-    assert.equal(manualStyle, isWide ? 'self-start' : undefined);
-    assert.match(welcome, /Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
+    assert.equal(welcome.includes('Balance illustration'), showArt);
+    assert.equal(compactBank, contentWidth / scale >= 404);
+    assert.match(welcome, /Add manual account.*Start with a balance.*Import statements.*Bring in transactions from a file.*Bank option for home.*Add real estate.*Open Budget/);
+    assert.deepEqual([...choices.keys()], ['Add manual account', 'Import statements']);
+    assert.deepEqual(glyphs.filter((name) => name !== 'chevron-forward'),
+      contentWidth / scale >= 260 ? ['wallet-outline', 'document-text-outline'] : []);
+    assert.equal(glyphs.includes('chevron-forward'), contentWidth / scale >= 260);
+    for (const [label, choice] of choices) {
+      assert.equal(choice.accessibilityRole, 'button');
+      assert.equal(choice.accessibilityLabel, label);
+      if (contentWidth / scale < 260) assert.match(choice.className, /p-\[12px\]/);
+      assert.match(choice.className, /min-h-\[44px\].*android:min-h-\[48px\]/);
+      assert.match(choice.className, /focus-visible:ring-2.*focus-visible:ring-inset/);
+      assert.match(choice.className, /hover:bg-.*active:bg-/);
+      assert.equal(choice.className.includes('flex-1 items-start'), sideBySide);
+      assert.equal(choice.className.includes('flex-row items-center'), !sideBySide);
+    }
   }
+
+  fontScale = 1;
+  layout({ nativeEvent: { layout: { width: 540 } } });
+  assert.match(render(), /Balance illustration/);
+  const returning = render('Accounts', false);
+  assert.match(returning, /<h2>Add an account<\/h2>/);
+  assert.doesNotMatch(returning, /Balance illustration/);
+  measureWebText({ nativeEvent: { layout: { width: 32 } } });
+  assert.doesNotMatch(render(), /Balance illustration/);
+  assert.equal(compactBank, false);
+  assert.match(render(), /Add manual account.*Import statements.*Add real estate/);
 
   actions.get('Add manual account')();
   actions.get('Add real estate')();
@@ -715,10 +886,19 @@ test('first-account setup keeps manual and budget actions available while bank a
   const routes = [];
   let retries = 0;
   let windowWidth = 320;
+  let windowHeight = 640;
+  let fontScale = 1;
+  const platform = { OS: 'web' };
+  const controls = new Map();
+  const details = new Map();
+  let setupTitle;
   let bankRead = {};
   let bankQuery;
   const requests = [];
   const client = {};
+  const sessionScope = {};
+  const draftScope = {};
+  let openedScope = null;
   let exchangeReview = null;
   const profileDraft = [];
   let draftSlot = 0;
@@ -726,24 +906,31 @@ test('first-account setup keeps manual and budget actions available while bank a
   let continued;
   const router = { navigate: (route) => routes.push(route) };
   const bankConnectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
-  const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
+  const ui = { Button: (props) => {
+    controls.set(props.label, props);
+    actions.set(props.label, props.onPress);
+    return props.label;
+  },
     Card: pass, Screen: pass, IconBadge: empty };
   const Saving = () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…');
   const usePlaidExchangeReview = () => ({ review: exchangeReview });
-  function LinkAccountButton({ label, beforeLink, description, statementHelp, disabled, phoneNumber }) {
-    if (['exchanging', 'recovering'].includes(exchangeReview?.phase)) return createElement(Saving);
+  function LinkAccountButton({ label, beforeLink, bankStatus, description, statementHelp, disabled, phoneNumber }) {
+    if (['exchanging', 'recovering'].includes(exchangeReview?.phase)) return createElement('div', null, createElement(Saving), bankStatus);
     if (exchangeReview) return 'Review the interrupted link';
     if (label === 'Continue with this number') continued = { phoneNumber, disabled };
+    if (bankStatus !== undefined) return createElement('div', null, beforeLink, bankStatus);
     return createElement('div', null, beforeLink, description, label, statementHelp ? 'Can’t find your bank?' : null);
   }
   const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
     react: { ...createRequire(import.meta.url)('react'), useState(initial) {
       const index = draftSlot++;
       if (!(index in profileDraft)) profileDraft[index] = initial;
-      return [profileDraft[index], (value) => { profileDraft[index] = value; }];
+      return [profileDraft[index], (value) => {
+        profileDraft[index] = typeof value === 'function' ? value(profileDraft[index]) : value;
+      }];
     } },
     '@mintea/core': { normalizePlaidPhoneNumber },
-    'expo-router': { useRouter: () => router },
+    'expo-router': { useRouter: () => router, useNavigation: () => router },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: ({ children, onPress, ref }) => {
       actions.set(children.props.children, onPress);
       if (ref) ref.current = { focus() {} };
@@ -755,6 +942,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     './ui': { ...ui, Field: (props) => { phoneField = props; return props.label; } },
   });
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
+    react: { useMemo: () => draftScope, useState: () => [openedScope, (next) => { openedScope = next; }] },
     '@tanstack/react-query': { useQuery(options) {
       bankQuery = options;
       return { isFetchedAfterMount: true, refetch: () => { retries++; }, ...bankRead };
@@ -765,21 +953,50 @@ test('first-account setup keeps manual and budget actions available while bank a
       requests.push({ ...request, signal });
       return request.promise;
     } },
-    'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
-    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'self' } } }) },
+    'expo-router': { useRouter: () => router }, 'react-native': { Platform: platform, Text: pass, View: pass },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'self' } }, queryViewer: 'self', sessionScope }) },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ status: 'ready', monitor: { lastVerifiedHousehold: () => 'home' } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
     '../../lib/requestDeadline': deadlines,
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ request: empty, target: () => empty }) },
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
       usePlaidExchangeReview },
     '../PlaidConnectOptions': { PlaidConnectOptions }, '../PlaidLink': { LinkAccountButton }, '../ui': ui,
     '../PlaidLinkFailure': { PlaidConnectionSaving: Saving },
   });
+  let offerInvite = true;
+  let currentInviteSession = true;
+  let inviteScreenFocused = true;
+  const { FamilyInvitationFirst } = loadOverview('../family/FamilyInvitationFirst.tsx', {
+    'expo-router': { useNavigation: () => ({ isFocused: () => inviteScreenFocused }) },
+    'react-native': {
+      Platform: platform, View: pass,
+      Pressable: (props) => { controls.set(props.accessibilityLabel, props); return props.children; },
+      Text: ({ children, nativeID }) => { if (nativeID) details.set(nativeID, children); return children; },
+    },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {
+      getSnapshot: () => ({ recoveryExit: null }), isSoloOwnerWithNoAccounts: (viewer, home) => offerInvite && viewer === 'self' && home === 'home',
+    } }) },
+    '../../lib/auth': { useAuth: () => ({ queryViewer: 'self', sessionScope, isCurrentSession: () => currentInviteSession }) },
+    '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
+  });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
-      Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale: 1 }),
+      Platform: platform, View: pass, useWindowDimensions: () => ({ width: windowWidth, height: windowHeight, fontScale }),
+      Pressable: (props) => {
+        controls.set(props.accessibilityLabel, props);
+        actions.set(props.accessibilityLabel, props.onPress);
+        return props.children;
+      },
+      Text: ({ children, nativeID, className, 'aria-level': level }) => {
+        if (nativeID) details.set(nativeID, children);
+        if (level === 2) setupTitle = className;
+        return children;
+      },
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
+    '../family/FamilyInvitationFirst': { FamilyInvitationFirst },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: empty },
     './FirstBankAction': { FirstBankAction }, './WelcomeIllustration': { WelcomeIllustration: empty }, '../ui': ui,
   });
@@ -790,9 +1007,15 @@ test('first-account setup keeps manual and budget actions available while bank a
     actions.clear();
     return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page: 'Accounts' }, 'Credit center shortcut'));
   };
-  assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
+  const initial = render({ data: [], isFetching: true });
+  assert.match(initial, /Add manual account.*Import statements.*Bank linking \(optional\).*Open Budget/);
+  assert.doesNotMatch(initial, /Checking bank connections|Connect a bank with Plaid|Use a different Plaid profile/);
+  assert.equal(bankQuery.enabled, false);
+  actions.get('Bank linking (optional)')();
+  assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Optional bank connection.*Checking bank connections.*Open Budget/);
+  assert.equal(bankQuery.enabled, true);
   const failed = render({ data: [], isError: true });
-  assert.match(failed, /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections.*Open Budget/);
+  assert.match(failed, /Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections.*Open Budget/);
   assert.equal(failed.match(/Add manual account/g)?.length, 1);
   assert.equal(failed.match(/Import statements/g)?.length, 1);
   assert.doesNotMatch(failed, /Connect a bank with Plaid|Use a different Plaid profile/);
@@ -813,7 +1036,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   const ready = { data: [], isSuccess: true };
   assert.match(render({ ...ready, isFetchedAfterMount: false }), /Checking bank connections/);
   assert.doesNotMatch(render({ ...ready, isFetchedAfterMount: false }), /Connect a bank with Plaid|Use a different Plaid profile/);
-  assert.match(render(ready), /Add manual account.*Optional\. Read-only sync of balances and transactions\..*Connect a bank with Plaid.*Can’t find your bank\?.*Use a different Plaid profile.*Open Budget/);
+  assert.match(render(ready), /Add manual account.*Approve read-only access to balances and transactions through Plaid and your bank.*You don’t need a separate Plaid account.*Connect a bank with Plaid.*Can’t find your bank\?.*Use a different Plaid profile.*Open Budget/);
   actions.get('Use a different Plaid profile')();
   assert.match(render(ready), /Different Plaid account.*Plaid phone number.*Continue with this number.*Cancel/);
   assert.deepEqual(continued, { phoneNumber: undefined, disabled: true });
@@ -868,41 +1091,112 @@ test('first-account setup keeps manual and budget actions available while bank a
   const renderSetup = (read, recoveryAction) => {
     bankRead = read;
     draftSlot = 0;
+    controls.clear();
+    details.clear();
     return renderToStaticMarkup(createElement(AccountSetupCard, {
       householdId: 'home', onSkip: () => { skipped++; },
       firstAccount: !recoveryAction, recoveryAction,
     }));
   };
-  for (const width of [320, 390]) {
+  for (const [width, scale] of [[320, 1], [390, 1], [320, 2], [390, 2]]) {
     windowWidth = width;
-    const phone = renderSetup({ data: [], isSuccess: true });
-    assert.match(phone, /Add your first account.*Skip for now.*Add manual account.*Import statements.*Optional.*Connect a bank with Plaid.*Add real estate/);
+    fontScale = scale;
+    const phone = renderSetup(ready);
+    assert.match(phone, /Account setup.*Add manual accountStart with a balance\..*Import statementsBring in transactions from a file\..*Optional bank connection.*Connect a bank with Plaid/);
+    assert.match(phone, /Join a family.*Use your invitation before adding accounts or saving a budget.*Add manual account/);
+    const invitation = controls.get('Join a family');
+    assert.match(invitation.className, /min-h-\[44px\].*android:min-h-\[48px\]/s);
+    assert.equal(details.get(invitation['aria-describedby']), 'Use your invitation before adding accounts or saving a budget.');
+    assert.match(setupTitle, /text-lg leading-6/);
+    assert.equal(phone.indexOf('Skip for now') < phone.indexOf('Add manual account'), scale === 1);
+    for (const [label, description] of [['Add manual account', 'Start with a balance.'], ['Import statements', 'Bring in transactions from a file.']]) {
+      const control = controls.get(label);
+      assert.equal(details.get(control['aria-describedby']), description);
+      assert.equal(control.accessibilityHint, undefined);
+      assert.equal(control.children[1].props.children[1].props.nativeID, control['aria-describedby']);
+      assert.equal(control.children[1].props.children[1].props.children, description);
+    }
     for (const action of [/Skip for now/g, /Add manual account/g, /Import statements/g, /Connect a bank with Plaid/g, /Use a different Plaid profile/g]) {
       assert.equal(phone.match(action)?.length, 1);
     }
   }
+  windowWidth = 667;
+  windowHeight = 375;
+  fontScale = 1;
+  const landscapeSetup = renderSetup(ready);
+  assert.match(landscapeSetup, /Account setup.*Skip for now.*Add manual account.*Import statements/);
+  assert.doesNotMatch(landscapeSetup, /Enter a balance or bring your transaction history/);
+  windowWidth = 320;
+  windowHeight = 568;
+  fontScale = 2;
+  for (const os of ['ios', 'android']) {
+    platform.OS = os;
+    openedScope = null;
+    assert.match(renderSetup(ready), /Add manual account.*Import statements.*Bank linking \(optional\)/);
+    assert.equal(bankQuery.enabled, false);
+    controls.get('Bank linking (optional)').onPress();
+    assert.match(renderSetup(ready), /Optional bank connection.*Connect a bank with Plaid/);
+    assert.equal(bankQuery.enabled, true);
+    assert.equal(controls.get('Add manual account').accessibilityHint, 'Start with a balance.');
+    assert.equal(controls.get('Import statements').accessibilityHint, 'Bring in transactions from a file.');
+    assert.equal(controls.get('Import statements')['aria-describedby'], undefined);
+    assert.equal(controls.get('Join a family').accessibilityHint, 'Use your invitation before adding accounts or saving a budget.');
+  }
   actions.get('Skip for now')();
   assert.equal(skipped, 1);
+  platform.OS = 'web';
+  fontScale = 1;
   const recovery = renderSetup({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review removed accounts');
-  assert.match(recovery, /Add an account.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
+  assert.match(recovery, /Account setup.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
+  assert.doesNotMatch(recovery, /Join a family/);
   const retry = renderSetup({ isError: true });
-  assert.match(retry, /Skip for now.*Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  assert.match(retry, /Skip for now.*Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
+  fontScale = 2;
+  exchangeReview = { phase: 'unconfirmed' };
+  const interrupted = renderSetup(ready);
+  assert.match(interrupted, /Review the interrupted link.*Skip for now/);
+  assert.doesNotMatch(interrupted, /Add manual account|Import statements/);
+  fontScale = 1;
+  exchangeReview = null;
   windowWidth = 1260;
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
+  const openInvitation = controls.get('Join a family').onPress;
+  const routeCount = routes.length;
+  currentInviteSession = false;
+  openInvitation();
+  currentInviteSession = true;
+  inviteScreenFocused = false;
+  openInvitation();
+  inviteScreenFocused = true;
+  offerInvite = false;
+  openInvitation();
+  assert.equal(routes.length, routeCount);
+  assert.doesNotMatch(renderSetup(ready), /Join a family/);
+  offerInvite = true;
+  renderSetup(ready);
+  controls.get('Join a family').onPress();
+  assert.deepEqual(routes.slice(routeCount), ['/family/accept']);
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const queries = new QueryClient();
+  openedScope = null;
+  render(ready);
   const observer = new QueryObserver(queries, bankQuery);
   const unsubscribe = observer.subscribe(() => {});
   t.after(() => { unsubscribe(); queries.clear(); });
   const renderLive = () => render(observer.getCurrentResult());
+  assert.equal(requests.length, 0);
+  assert.match(renderLive(), /Bank linking \(optional\)/);
+  actions.get('Bank linking (optional)')();
+  renderLive();
+  observer.setOptions(bankQuery);
   assert.equal(requests.length, 1);
   assert.match(renderLive(), /Add manual account.*Import statements.*Checking bank connections/);
   t.mock.timers.tick(15_000);
   await new Promise(setImmediate);
 
   assert.equal(requests[0].signal.aborted, true);
-  assert.match(renderLive(), /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  assert.match(renderLive(), /Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
   assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
   actions.get('Retry bank connections')();
   assert.equal(requests.length, 2);
@@ -916,6 +1210,138 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
   exchangeReview = { phase: 'unconfirmed' };
   assert.match(renderLive(), /Review the interrupted link/);
+});
+
+test('first-account bank checks keep setup controls and an open Plaid profile draft focused', async (t) => {
+  const { root, document, visibleNodes } = mountDomFixture(t);
+  document.visibilityState = 'visible';
+  const actions = ['Add manual account', 'Import statements'];
+  const presses = new Map();
+  const starts = [];
+  const navigation = { addListener(_event, callback) { this.blur = callback; return () => { delete this.blur; }; } };
+  const Text = ({ children, ref, tabIndex }) => createElement('span', { ref, tabIndex }, children);
+  const Button = ({ label, ref, onPress, disabled, children }) => {
+    presses.set(label ?? children.props.children, onPress);
+    return createElement('button', { ref, onClick: onPress, disabled }, label ?? children);
+  };
+  const views = { View: 'div', Text, Platform: { OS: 'web' }, Pressable: Button };
+  let field;
+  const inline = loadOverview('../../lib/useInlineFocus.ts', { 'react-native': views }, { document });
+  const ui = { Button, Field: (props) => {
+    field = props;
+    return createElement('input', { 'aria-label': props.label, autoFocus: props.autoFocus });
+  } };
+  let bankRead;
+  let review = null;
+  let householdId = 'home';
+  let access = { status: 'ready', revision: 0, monitor: { lastVerifiedHousehold: () => householdId } };
+  let auth = { session: { user: { id: 'reader' } }, queryViewer: 'reader', sessionScope: {} };
+  const usePlaidExchangeReview = () => ({ review });
+  const { LinkAccountButton } = loadOverview('../PlaidLink.web.tsx', {
+    'react-native': views, './ui': ui,
+    '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ phase: 'idle', start: (options) => starts.push(options) }) },
+    './PlaidLinkFailure': { PlaidLinkFailure: empty, PlaidConnectionSaving: empty, PlaidStatementHelp: empty },
+  });
+  const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
+    'react-native': views, './ui': ui, './PlaidLink': { LinkAccountButton },
+    'expo-router': { useRouter: empty, useNavigation: () => navigation }, '@mintea/core': { normalizePlaidPhoneNumber },
+    '../lib/usePlaidConnect': { usePlaidExchangeReview }, '../lib/bankConnectionNavigation': {},
+  });
+  const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
+    'react-native': views, '../ui': ui, '../PlaidConnectOptions': { PlaidConnectOptions },
+    '@tanstack/react-query': { useQuery: () => bankRead },
+    '@mintea/core': { queryKeys: { plaidItems: ['plaid-items'] } },
+    'expo-router': { useRouter: empty }, '../../lib/auth': { useAuth: () => auth },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => access },
+    '../../lib/bankConnectionNavigation': {}, '../../lib/requestDeadline': deadlines,
+    '../../lib/useInlineFocus': inline,
+    '../../lib/usePlaidConnect': { usePlaidExchangeReview, plaidExchangeReviewBusy: () => false },
+  });
+  const button = (label) => visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
+  const render = async (read, mode = 'visible') => {
+    bankRead = read;
+    await act(() => root.render(createElement(Activity, { mode }, createElement(FirstBankAction, {
+      householdId,
+      setupActions: createElement('div', null, actions.map(label => createElement(Button, { label, key: label }))),
+    }))));
+  };
+  const ready = { data: [], isSuccess: true, isFetchedAfterMount: true };
+  await render({ ...ready, isFetching: true });
+  const [manual, importer] = actions.map(button);
+  const openBankOptions = () => act(() => presses.get('Bank linking (optional)')());
+  const bankOptions = button('Bank linking (optional)');
+  bankOptions.focus();
+  await openBankOptions();
+  assert.equal(document.activeElement.textContent, 'Optional bank connection');
+  assert.deepEqual(starts, []);
+  manual.focus();
+  assert.equal(button('Connect a bank with Plaid'), undefined);
+  await render(ready);
+  assert.equal(document.activeElement, manual);
+  assert.equal(button(actions[0]), manual);
+  assert.ok(button('Use a different Plaid profile'));
+  assert.deepEqual(starts, []);
+  await act(() => presses.get('Connect a bank with Plaid')());
+  assert.deepEqual(starts.map(({ phoneNumber }) => phoneNumber), [undefined]);
+  starts.length = 0;
+
+  importer.focus();
+  for (const status of [
+    { ...ready, isFetching: true }, { isError: true },
+    { ...ready, data: [{ household_id: 'home', owner_user_id: 'reader' }] },
+    ready,
+  ]) {
+    await render(status);
+    assert.equal(document.activeElement, importer);
+    assert.equal(button(actions[1]), importer);
+  }
+
+  const profile = 'Use a different Plaid profile';
+  const continueLabel = 'Continue with this number';
+  const phoneField = () => visibleNodes().find((node) => node.tagName === 'INPUT');
+  const press = (label) => act(() => presses.get(label)());
+  async function enterNumber() {
+    if (button('Bank linking (optional)')) await openBankOptions();
+    await press(profile);
+    assert.equal(field.value, '');
+    await act(() => field.onChangeText('(202) 555-0100'));
+  }
+
+  await enterNumber();
+  const phone = phoneField();
+  phone.focus();
+  await render({ ...ready, isFetching: true });
+  assert.equal(field.value, '(202) 555-0100');
+  assert.equal(phoneField(), phone);
+  assert.equal(document.activeElement, phone);
+  assert.equal(button(continueLabel).getAttribute('disabled'), '');
+  await press(continueLabel);
+  assert.deepEqual(starts, []);
+  await render(ready);
+  assert.equal(button(continueLabel).getAttribute('disabled'), null);
+  await press(continueLabel);
+  assert.deepEqual(starts.map(({ phoneNumber }) => phoneNumber), ['+12025550100']);
+  await press('Cancel');
+  assert.equal(document.activeElement, button(profile));
+
+  for (const retire of [
+    () => act(() => navigation.blur()),
+    () => render(ready, 'hidden'),
+    async () => { access = { ...access, status: 'checking' }; await render(ready); access = { ...access, status: 'ready' }; },
+    async () => { auth = { ...auth, sessionScope: {} }; await render(ready); },
+    async () => { auth = { ...auth, isSigningOut: true }; await render(ready); auth = { ...auth, isSigningOut: false }; },
+    async () => { auth = { ...auth, session: { user: { id: 'second' } }, queryViewer: 'second' }; await render(ready); },
+    async () => { householdId = 'second-home'; await render(ready); },
+    async () => { review = { phase: 'exchanging' }; await render(ready); review = null; },
+    () => render({ ...ready, data: [{ household_id: householdId, owner_user_id: auth.queryViewer }] }),
+    () => render({ data: [], isError: true }),
+  ]) {
+    await enterNumber();
+    await retire();
+    await render(ready);
+    assert.equal(phoneField(), undefined);
+    assert.equal(button(continueLabel), undefined);
+  }
 });
 
 test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
@@ -958,9 +1384,9 @@ test('Plaid offers a free statement route and gates setup while an exchange save
         useNavigation: empty,
       },
       '@tanstack/react-query': { useQueryClient: empty, useQuery: () => ({ data: { id: 'reader', household_id: 'home' } }) },
-      '@mintea/core': { profileQuery: empty, exchangePublicToken: async () => {
+      '@mintea/core': { EdgeFunctionResponseError, EdgeFunctionTransportError, profileQuery: empty, exchangePublicToken: async () => {
         if (waitingExchange) return waitingExchange.promise;
-        if (!persisted) throw new Error('Exchange response lost');
+        if (!persisted) throw new EdgeFunctionTransportError('Exchange response lost');
         return { itemId: 'existing-bank' };
       } },
       './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => true }) },
@@ -999,9 +1425,9 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, ...props }));
     };
     const hook = connect.usePlaidConnect();
-    const description = 'Optional. Read-only sync of balances and transactions.';
+    const description = 'Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account.';
     const discover = render({ beforeLink, description, statementHelp: true });
-    assert.match(discover, /Add manual account.*Import statements.*Optional\. Read-only sync of balances and transactions\..*Connect an account.*Can’t find your bank\?/);
+    assert.match(discover, /Add manual account.*Import statements.*Approve read-only access to balances and transactions through Plaid and your bank.*You don’t need a separate Plaid account.*Connect an account.*Can’t find your bank\?/);
     const connectAction = actions.get('Connect an account');
     assert.equal(connectAction.accessibilityHint, undefined);
     if (platform === 'web') {
@@ -1018,19 +1444,27 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has(simplefinAccessLabel), false);
     actions.get('Can’t find your bank?').onPress();
     const expanded = render({ beforeLink, statementHelp: true });
-    assert.match(expanded, /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
+    assert.match(expanded, /Use Import statements to review a CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement/);
     assert.equal(actions.get('Can’t find your bank?').expanded, true);
+    assert.equal(actions.has('Import a statement'), false, 'first setup already offers statement import');
+    render({ statementHelp: true, hasStatementImport: true });
+    assert.equal(actions.has('Import a statement'), false, 'Accounts already offers statement import');
+    render({ statementHelp: true });
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
     if (canStartSimplefin) {
       assert.match(expanded, /existing paid SimpleFIN Bridge subscription.*Availability depends on your Mintea account/);
-      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
-      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+      assert.equal(actions.has('Manage SimpleFIN connection'), false);
     } else {
-      assert.doesNotMatch(expanded, /SimpleFIN/);
+      assert.match(expanded, /Check SimpleFIN availability for browser setup or manage a saved connection/);
+      assert.doesNotMatch(expanded, /existing paid SimpleFIN Bridge subscription/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
+    const bridgeAction = canStartSimplefin ? simplefinAccessLabel : 'Manage SimpleFIN connection';
+    actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+    actions.get('Can’t find your bank?').onPress();
     hook.failToOpen();
     const failed = render({ beforeLink, description });
     assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
@@ -1043,6 +1477,23 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     for (const [label] of setupActions) actions.get(label).onPress();
     assert.deepEqual(setupRoutes, [manualHref, '/import']);
     assert.deepEqual(modals, []);
+
+    const recoveryLabel = 'Other ways to add activity';
+    const failedWithHelp = render({ beforeLink, statementHelp: true });
+    assert.match(failedWithHelp, /Plaid Link could not open.*Other ways to add activity/);
+    assert.equal(actions.has('Can’t find your bank?'), false);
+    assert.equal(actions.get(recoveryLabel).expanded, false);
+    assert.equal(actions.has(simplefinAccessLabel), false);
+    assert.equal(actions.has('Manage SimpleFIN connection'), false);
+    actions.get(recoveryLabel).onPress();
+    assert.match(render({ beforeLink, statementHelp: true }), /Other ways to add activity.*Use Import statements/);
+    assert.equal(actions.has('Import a statement'), false);
+    assert.equal(actions.has(simplefinAccessLabel), canStartSimplefin);
+    render({ statementHelp: true });
+    assert.equal(actions.has('Import statements'), true, 'the failure panel offers import without first setup');
+    assert.equal(actions.has('Import a statement'), false);
+    actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
 
     assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import statements/);
     for (const [label, href] of setupActions) {
@@ -1061,6 +1512,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(unsupported.match(/Import statements/g)?.length, 1);
     assert.match(unsupported, /Import statements.*Prepare bank coverage email.*support@example\.test/);
     assert.equal(unsupported.match(/Prepare bank coverage email/g)?.length, 1);
+    assert.equal(actions.has(recoveryLabel), false, 'unsupported-bank recovery already shows alternatives');
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.get('Connect an account').variant, 'secondary');
     const importOpener = {};
@@ -1069,6 +1521,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     actions.get('Add manual account').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), [manualHref, importOpener]);
     assert.match(render({ alternatives: undefined }), /Import statements.*Record activity.*Connect an account/);
+    assert.match(render({ alternatives: undefined, hasStatementImport: true }), /File imports are free.*Record activity.*Connect an account/);
+    assert.equal(actions.has('Import statements'), false, 'the existing Accounts import action remains the only import button');
     const reconnectImports = [];
     const reconnect = { itemId: 'existing-bank', alternatives: undefined, label: 'Reconnect',
       variant: 'secondary', onImportStatement: (opener) => reconnectImports.push(opener) };
@@ -1118,7 +1572,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.equal(actions.get('Connect an account').describedBy, undefined);
       assert.equal(actions.get('Connect an account').accessibilityLabel, undefined);
       if (remount) assert.equal(actions.get('Connect an account').loading, false);
-      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank|Prepare bank coverage email/);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank|Other ways to add activity|Prepare bank coverage email/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
     if (platform !== 'web') {
@@ -1128,13 +1582,13 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.doesNotMatch(restarting, /Add manual account|Import statements|You can continue without a bank connection/);
       phase = 'idle';
     }
-    waitingExchange.reject(new Error('Exchange response lost'));
+    waitingExchange.reject(new EdgeFunctionTransportError('Exchange response lost'));
     assert.equal(await savingExchange, null);
     waitingExchange = undefined;
     const unconfirmed = render({ beforeLink, description, statementHelp: true });
     assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
     assert.ok(!unconfirmed.includes(description));
-    assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
+    assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Other ways to add activity|Connect an account/);
     assert.equal(actions.has(simplefinAccessLabel), false);
     const accounts = render({ alternatives: undefined });
     assert.match(accounts, /Review bank connections.*Check for a saved connection/);
@@ -1163,6 +1617,31 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.match(render({ beforeLink }), /Add manual account.*Import statements.*Connect an account.*Restart Mintea to connect a bank/);
       assert.equal(actions.get('Connect an account').disabled, true);
     }
+
+    phase = 'idle';
+    hook.reset();
+    const known = connect.usePlaidExchangeReview();
+    if (known.review) known.store.acknowledge(known.review, 'none');
+    known.store.pauseEnrollment();
+    const paused = render({ beforeLink, statementHelp: true });
+    assert.match(paused, /New live bank connections are paused.*File imports are free.*Import statements.*Add manual account/);
+    assert.match(paused, /existing account that matches the statement/);
+    const pausedFirst = render({ beforeLink, alternatives: { ...alternatives, firstAccount: true }, statementHelp: true });
+    assert.match(pausedFirst, /Continue without a bank connection.*New live bank connections are paused.*Choose a statement first, then add an account/);
+    assert.doesNotMatch(pausedFirst, /existing account|needs attention|Connect an account|Use a different Plaid profile/);
+    assert.equal(actions.get('Import statements').variant, 'primary');
+    assert.doesNotMatch(paused, /Connect an account|Record activity|Other ways to add activity|Prepare bank coverage email|SimpleFIN/);
+    actions.get('Import statements').onPress({ currentTarget: importOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), ['/import', importOpener]);
+    assert.equal(actions.has('Add manual account'), true);
+    assert.match(render(reconnect), /Reconnect/);
+    assert.doesNotMatch(render(reconnect), /New live bank connections are paused/);
+
+    const finishing = known.store.begin(null);
+    known.store.settle(finishing, 'unconfirmed');
+    const reviewPause = render({ beforeLink, statementHelp: true });
+    assert.match(reviewPause, /New live bank connections are paused.*Review bank connections.*Check for a saved connection/);
+    assert.doesNotMatch(reviewPause, /Connect an account|Import statements|Add manual account|SimpleFIN/);
   }
 });
 
@@ -1285,6 +1764,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const actions = new Map();
   const buttons = new Map();
   const controlRows = [];
+  let accountFreeHeaderControls;
   const routes = [];
   const calls = new Map();
   const slots = [];
@@ -1300,8 +1780,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let historyDismissal;
   let dismissOptions;
   let refreshing = false;
-  let refreshCalls = 0;
+  let reloadCalls = 0;
+  let bankSyncCalls = 0;
+  let pullRefresh;
   let editCalls = 0;
+  let editorReturnSection;
   let slot = 0;
   let width = 390;
   let height = 844;
@@ -1310,6 +1793,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let measureTextScale;
   let cardGroups;
   let overviewHeader;
+  let chartReveal;
   const descriptions = new Map();
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
@@ -1382,11 +1866,17 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const native = {
     Platform: { OS: 'web' }, AppState: { currentState: 'active' }, Keyboard: { dismiss: empty },
-    View: ({ className, onLayout, onKeyUp, children, ref, dataSet }) => {
-      if (ref) ref.current = {};
+    View: ({ className, onLayout, onKeyUp, children, ref, dataSet, testID }) => {
+      if (testID === 'overview-account-setup') return createElement('section', {
+        'data-overview-setup': className.includes('flex-row') ? 'side-by-side' : 'stacked',
+      }, children);
+      if (ref) ref.current = { measureInWindow: (complete) => complete(0, 0, width, 1200) };
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
-      if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
+      if (className?.includes('justify-between gap-[4px]')) controlRows.push(children.filter(Boolean));
+      if (Array.isArray(children) && children.some((child) => child?.props?.accessibilityLabel === 'Overview controls')) {
+        accountFreeHeaderControls = children;
+      }
       if (className?.includes('gap-y-3 pt-4')) {
         overviewHeader = children;
         return createElement('header', { 'data-overview-toolbar': true }, children);
@@ -1407,8 +1897,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (className === 'gap-3 sm:gap-5 ') return createElement('section', { 'data-overview-row': 'stacked' }, children);
       return children;
     },
-    ScrollView: ({ children, ref }) => {
-      if (ref) ref.current = { scrollTo: (options) => scrolled.push(options) };
+    ScrollView: ({ children, ref, refreshControl }) => {
+      const viewport = { measureInWindow: (complete) => complete(0, 0, width, height - 56) };
+      if (ref) ref.current = { getNativeScrollRef: () => viewport, scrollTo: (options) => scrolled.push(options) };
+      if (refreshControl) pullRefresh = refreshControl.props.onRefresh;
       return children;
     }, RefreshControl: empty,
     AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
@@ -1434,7 +1926,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
     { document: { visibilityState: 'visible', activeElement: null, body: null } });
   const core = {
-    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, monthlyBudget, formatMoney, addBillDays, recurringTotals,
+    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, isBudgetCategory, monthlyBudget, formatMoney, addBillDays, recurringTotals,
     accountsQuery: query('accounts'), profileQuery: query('profile'), budgetMonthCapQuery: query('cap'),
     budgetPlansQuery: query('plans'), budgetIrregularTargetsQuery: query('targets'), categoriesQuery: query('categories'),
     transactionsQuery: (_client, options) => ({ queryKey: [options.needsReview ? 'review' : 'activity'] }),
@@ -1535,8 +2027,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: ({ placement, short }) =>
       createElement('button', { 'data-placement': placement }, short ? 'Search icon' : 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
-    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewCards,
-      edit: () => { editCalls++; } }) },
+    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: (_user, section) => {
+      editorReturnSection = section;
+      return { ready: true, layout: overviewCards, edit: () => { editCalls++; } };
+    } },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: privacyReady, hidden: hideDetails,
       setHidden: (next) => { hideDetails = next; privacyWrites.push(next); } }) },
     '../../components/overview/PrivateOverview': { PrivateOverview: ({ bills }) => {
@@ -1546,10 +2040,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
-      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined, allowPreview,
+      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined, allowPreview, revealChart,
     }) => {
       noBalanceHistory = emptyHistory;
       chartAllowsPreview = allowPreview;
+      chartReveal = revealChart;
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
       actions.set('Select trend currency', onCurrency);
@@ -1570,7 +2065,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/UncategorizedIncomeReview': incomeReview,
     '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
     '../../components/overview/Activity': actualActivity,
-    '../../components/AccountRefresh': { useAccountRefresh: () => ({ refreshing, refresh: () => { refreshCalls++; } }), RefreshFeedback: empty },
+    '../../components/AccountRefresh': { useAccountRefresh: () => ({
+      refreshing, reloading: refreshing, syncingBanks: refreshing, reload: () => { reloadCalls++; }, refresh: () => { bankSyncCalls++; },
+    }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, { ...frames, document, HTMLElement: Control });
   function render() {
@@ -1582,6 +2079,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     buttons.clear();
     descriptions.clear();
     controlRows.length = 0;
+    accountFreeHeaderControls = undefined;
     calls.clear();
     const html = renderToStaticMarkup(createElement(Dashboard));
     for (const effect of effects.splice(0)) effect();
@@ -1600,8 +2098,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   recurringBills = { data: { accounts: [], tracked: [], upcoming: [], today: reportingDate },
     verifiedScope: { userId: 'reader', householdId: 'home' }, historyStatus: 'ready', hasSavedBillSchedules: true };
   const first = render();
-  assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
-  assert.match(first, /Add your first account.*Add manual account.*December budget.*Set your first monthly cap/);
+  assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Account setup/);
+  assert.match(first, /Account setup.*Add manual account.*December budget.*Set your first monthly cap/);
   actions.get('Set your first monthly cap for December')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } });
   assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow|Review removed accounts|Open Budget|Weekly review/);
@@ -1609,6 +2107,55 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.equal(calls.get('activity'), false);
   assert.equal(calls.get('review'), false);
   assert.equal(calls.get('recent-manual-account-removals'), true);
+  await context.test('verified empty phones place the date with the existing controls when it fits', () => {
+    for (const phoneWidth of [320, 390]) {
+      width = phoneWidth;
+      measureContent({ nativeEvent: { layout: { width: width - 32 } } });
+      const normal = render();
+      const [date, weekly, settings] = accountFreeHeaderControls;
+      assert.equal(date.props.children, formatCompactDate(reportingDate));
+      assert.ok(!weekly);
+      assert.equal(settings.props.accessibilityLabel, 'Overview controls');
+      assert.equal(normal.split(formatCompactDate(reportingDate)).length, 2);
+      assert.match(normal, /Overview.*Profile.*Hide overview details.*Tools.*Account setup/);
+      assert.equal(normal.match(/>Tools/g)?.length, 1);
+      assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
+      fontScale = 2;
+      const enlarged = render();
+      assert.equal(accountFreeHeaderControls[0], null);
+      assert.equal(enlarged.split(formatShortDate(reportingDate)).length, 2);
+      assert.match(enlarged, /Profile.*Hide overview details.*Tools.*Account setup/);
+      fontScale = 1;
+    }
+
+    actions.get('Tools')();
+    assert.match(render(), /ToolsEdit overviewRefresh overview/);
+    dismissOptions({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.doesNotMatch(render(), /Edit overview|Refresh overview/);
+    assert.equal(focused.at(-1), 'Tools');
+
+    actions.get('Hide overview details')();
+    assert.match(render(), /Show overview details.*Tools.*Details hidden/);
+    assert.doesNotMatch(render(), /Account setup/);
+    actions.get('Show overview details')();
+
+    privacyReady = false;
+    assert.match(render(), /Loading overview preferences/);
+    assert.equal(accountFreeHeaderControls[0], null);
+    privacyReady = true;
+
+    width = 667;
+    height = 230;
+    measureContent({ nativeEvent: { layout: { width: 635 } } });
+    const shallow = render();
+    assert.equal(accountFreeHeaderControls[0], null);
+    assert.doesNotMatch(shallow, /Dec 21/);
+    assert.match(shallow, /Overview.*Profile icon.*Hide overview details.*Tools.*Add manual account/);
+    width = 390;
+    height = 844;
+    measureContent({ nativeEvent: { layout: { width: 358 } } });
+    render();
+  });
   const unlinkedPlan = { state: 'tracked', user_id: 'reader', household_id: 'home', currency: 'USD' };
   recurringBills.data.tracked = [{ plan: { ...unlinkedPlan, account_id: 'removed-account' } }];
   assert.doesNotMatch(render(), /Weekly review/);
@@ -1691,13 +2238,54 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.equal(focused.at(-1), 'Overview');
   recurringBills.data.tracked = [];
   assert.doesNotMatch(render(), /Open Budget|Weekly review/);
+  await context.test('wide empty Overview puts one ready Budget card alongside setup and reflows it in place', () => {
+    measureContent({ nativeEvent: { layout: { width: 914 } } });
+    const wide = render();
+    assert.match(wide, /data-overview-setup="side-by-side".*Add manual account.*data-overview-card="budget".*Set your first monthly cap/);
+    assert.equal(wide.match(/data-overview-card="budget"/g)?.length, 1);
+    const cap = reads.cap;
+    reads.cap = successful({ cap_cents: 15_000 });
+    assert.match(render(), /data-overview-setup="side-by-side".*December budget.*\$150\.00.*Left under the cap/);
+
+    fontScale = 2;
+    assert.match(render(), /data-overview-setup="stacked".*Add manual account.*data-overview-card="budget".*\$150\.00/);
+    fontScale = 1;
+    measureContent({ nativeEvent: { layout: { width: 860 } } });
+    assert.match(render(), /data-overview-setup="stacked".*data-overview-card="budget"/);
+    measureContent({ nativeEvent: { layout: { width: 914 } } });
+    render();
+
+    actions.get('Skip for now')();
+    assert.match(render(), /data-overview-setup="stacked".*Show account setup.*data-overview-card="budget".*\$150\.00/);
+    assert.equal(focused.at(-1), 'Show account setup');
+    actions.get('Show account setup')();
+    assert.match(render(), /data-overview-setup="side-by-side".*Add manual account.*\$150\.00/);
+    assert.equal(focused.at(-1), 'Add your first account');
+
+    hideDetails = true;
+    assert.doesNotMatch(render(), /data-overview-setup|Add manual account|\$150\.00/);
+    hideDetails = false;
+    overviewCards = { ...overviewCards, hidden: [...overviewCards.hidden, 'budget'] };
+    const hiddenBudget = render();
+    assert.match(hiddenBudget, /data-overview-setup="stacked".*Open Budget/);
+    assert.doesNotMatch(hiddenBudget, /data-overview-card="budget"|\$150\.00/);
+    overviewCards = overviewLayout.DEFAULT_OVERVIEW;
+
+    reads.cap = { isPending: true };
+    assert.match(render(), /data-overview-setup="stacked".*data-overview-card="budget"/);
+    reads.cap = { isError: true };
+    assert.match(render(), /data-overview-setup="stacked".*Open Budget.*Your budget couldn’t load/);
+    reads.cap = cap;
+    measureContent({ nativeEvent: { layout: { width: 0 } } });
+    render();
+  });
   recurringBills = {};
   width = 390;
   const emptyRemovals = reads['recent-manual-account-removals'];
   const returning = successful({ pages: [{ removals: [{ name: 'Private recovered checking' }] }] });
   reads['recent-manual-account-removals'] = returning;
   const recovery = render();
-  assert.match(recovery, /Add an account.*Review removed accounts.*Add manual account/);
+  assert.match(recovery, /Account setup.*Review removed accounts.*Add manual account/);
   assert.doesNotMatch(recovery, /Private recovered checking|Add your first account/);
   actions.get('Review removed accounts')();
   const reviewRoute = routes.pop();
@@ -1706,7 +2294,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   for (const unconfirmed of [{ isPending: true }, { ...returning, isPaused: true }, { ...returning, isPlaceholderData: true }]) {
     reads['recent-manual-account-removals'] = unconfirmed;
     const pending = render();
-    assert.match(pending, /Add an account.*Add manual account/);
+    assert.match(pending, /Account setup.*Add manual account/);
     assert.doesNotMatch(pending, /Review removed accounts|Private recovered checking/);
   }
   reads['recent-manual-account-removals'] = emptyRemovals;
@@ -1717,34 +2305,75 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
   reads.cap = completeCap;
   width = 320;
-  assert.match(render(), /Add your first account.*Skip for now.*Add manual account.*Import statements/);
+  assert.match(render(), /Account setup.*Skip for now.*Add manual account.*Import statements/);
   reads.cap = successful({ cap_cents: 15_000 });
   actions.get('Skip for now')();
   const skipped = render();
-  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first monthly cap/);
+  assert.doesNotMatch(skipped, /Account setup|Add manual account|Review removed accounts|Set your first monthly cap/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
-  assert.match(skipped, /December budget.*\$150\.00.*Left under the cap.*Show account setup/);
+  assert.match(skipped, /Show account setup.*December budget.*\$150\.00.*Left under the cap/);
   assert.doesNotMatch(skipped, /Open Budget|Weekly review/);
   assert.equal(focused.at(-1), 'Show account setup');
   actions.get('Show account setup')();
-  assert.match(render(), /Add your first account.*December budget.*\$150\.00/);
-  assert.equal(focused.at(-1), 'Add your first account');
+  assert.match(render(), /Account setup.*December budget.*\$150\.00/);
+  assert.equal(focused.at(-1), 'Account setup');
   width = 390;
   actions.get('Add manual account')();
   assert.deepEqual(routes.pop(), { pathname: '/account/new', params: { recordActivity: '1' } });
   hideDetails = true;
-  assert.doesNotMatch(render(), /\$150\.00|Weekly review/);
+  assert.doesNotMatch(render(), /Account setup|Add manual account|Import statements|\$150\.00|Weekly review/);
   hideDetails = false;
   reads.accounts = { ...successful([]), isPaused: true };
   const paused = render();
-  assert.doesNotMatch(paused, /Add your first account|Review removed accounts|December budget/);
+  assert.doesNotMatch(paused, /Account setup|Review removed accounts|December budget/);
   assert.match(paused, /Search<\/button>.*Reconnect to load your overview/);
 
-  reads.accounts = successful([account('cash', { household_id: 'home', owner_user_id: 'reader',
-    visibility: 'private', is_manual: true, current_balance_cents: 0 })]);
+  const hiddenLedger = account('hidden-cash', { household_id: 'home', owner_user_id: 'reader',
+    visibility: 'private', is_manual: true, is_hidden: true, currency: 'CAD' });
+  reads.accounts = successful([hiddenLedger]);
+  assert.match(render(), /Review accounts/);
+  assert.equal(actions.has('Add manual account'), false);
+  actions.get('Review accounts')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+  hideDetails = true;
+  assert.doesNotMatch(render(), /Review accounts|hidden-cash/);
+  hideDetails = false;
+
+  const cash = account('cash', { household_id: 'home', owner_user_id: 'reader',
+    visibility: 'private', is_manual: true, current_balance_cents: 0 });
+  reads.accounts = successful([cash, hiddenLedger]);
+  assert.match(render(), /Add your first transaction/);
+  assert.equal(actions.has('Review accounts'), false);
+  reads.accounts = successful([cash]);
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No activity yet.*Opening balances are tracked separately.*Import statement/);
+  await context.test('Overview supplies a chart reveal at 320 × 568 and keeps it scoped to the current route', () => {
+    const previousSize = { width, height };
+    const control = { measureLayout: (_parent, done) => done(0, 210, 144, 44) };
+    const plot = { measureLayout: (_parent, done) => done(0, 460, 288, 108) };
+    const startingScrolls = scrolled.length;
+    try {
+      width = 320;
+      height = 568;
+      render();
+      chartReveal(control, plot, () => true);
+      assert.deepEqual(scrolled.slice(startingScrolls), [{ y: 64, animated: false }]);
+      chartReveal(control, plot, () => false);
+      dashboardFocused = false;
+      chartReveal(control, plot, () => true);
+      assert.equal(scrolled.length, startingScrolls + 1);
+      dashboardFocused = true;
+      width = 1280;
+      height = 720;
+      render();
+      assert.equal(chartReveal, undefined);
+    } finally {
+      ({ width, height } = previousSize);
+      dashboardFocused = true;
+      render();
+    }
+  });
   assert.equal(buttons.get('Import statement').variant, 'ghost');
   assert.equal(buttons.get('Import statement').describedBy, undefined);
   assert.equal(actions.has('Weekly review'), false);
@@ -2066,6 +2695,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.match(recorded, /data-overview-grid="default"/);
     assert.deepEqual(cardOrder(recorded), defaultOrder);
     assert.deepEqual(cardGroups, defaultGroups);
+    assert.match(recorded, /data-overview-card="goal">.*Set a savings goal/);
     assert.match(recorded, /Purchase 5/);
 
     reads.chart = { ...successful([closingDay]), isPlaceholderData: true };
@@ -2082,6 +2712,36 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.reports = previousReports;
   });
 
+  await context.test('the layout editor has a live return target after its responsive or empty-state opener disappears', () => {
+    const previousAccounts = reads.accounts;
+    const previousCards = overviewCards;
+    try {
+      buttons.get('Tools').ref(null);
+      width = 1240;
+      assert.match(render(), /aria-label="Edit overview"/);
+      const section = editorReturnSection;
+      assert.equal(section.current.name, 'Overview');
+
+      width = 390;
+      const phone = render();
+      assert.doesNotMatch(phone, /Edit overview/);
+      assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
+      assert.equal(section.current.name, 'Tools');
+
+      reads.accounts = successful([{ ...previousAccounts.data[0], currency: 'CAD' }]);
+      overviewCards = { ...previousCards, hidden: overviewLayout.OVERVIEW_CARDS.filter(id => id !== 'budget') };
+      assert.match(render(), /Budgets are in USD.*Edit overview/);
+      overviewCards = previousCards;
+      assert.doesNotMatch(render(), /Budgets are in USD|Edit overview/);
+      assert.equal(section.current.name, 'Tools');
+    } finally {
+      reads.accounts = previousAccounts;
+      overviewCards = previousCards;
+      width = 390;
+      render();
+    }
+  });
+
   await context.test('an empty linked bank offers reviewed Import only for a verified usable destination', () => {
     const previousAccounts = reads.accounts;
     const previousActivity = reads.activity;
@@ -2090,7 +2750,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     const emptyRead = successful({ pages: [{ transactions: [], nextPage: null }] });
     reads.accounts = successful([linked]);
     reads.activity = emptyRead;
-    assert.match(render(), /AddWeekly reviewBills.*Recent activity.*No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
+    assert.match(render(), /Add transactionWeekly reviewBills.*Recent activity.*No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
     assert.equal(actions.has('Add transaction'), true);
     assert.equal(buttons.get('Import statement').variant, 'ghost');
     assert.ok(buttons.get('Import statement').describedBy);
@@ -2148,6 +2808,38 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.doesNotMatch(render(), /No bank activity yet|Import (?:transactions|statement)/);
     reads.accounts = previousAccounts;
     reads.activity = previousActivity;
+  });
+
+  await context.test('Overview labels an explicit bank sync separately from the pull gesture', () => {
+    const previousAccounts = reads.accounts;
+    const previousWidth = width;
+    const [manual] = previousAccounts.data;
+    reads.accounts = successful([{ ...manual, id: 'linked-checking', is_manual: false, plaid_item_id: 'bank' }]);
+    const initialReloads = reloadCalls;
+    const initialSyncs = bankSyncCalls;
+    try {
+      width = 390;
+      render();
+      pullRefresh();
+      assert.equal(reloadCalls, initialReloads + 1);
+      assert.equal(bankSyncCalls, initialSyncs);
+      actions.get('Tools')();
+      assert.match(render(), /Refresh banks/);
+      assert.ok(!actions.has('Refresh overview'));
+      actions.get('Refresh banks')();
+      assert.equal(bankSyncCalls, initialSyncs + 1);
+      actions.get('Tools')();
+
+      width = 1100;
+      assert.match(render(), /Refresh banks/);
+      actions.get('Refresh banks')();
+      assert.equal(bankSyncCalls, initialSyncs + 2);
+      assert.equal(reloadCalls, initialReloads + 1);
+    } finally {
+      reads.accounts = previousAccounts;
+      width = previousWidth;
+      render();
+    }
   });
 
   await context.test('native statement import restores focus to the verified Overview return target', () => {
@@ -2273,6 +2965,23 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const posted = render();
   assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
   assert.doesNotMatch(posted, /Review uncategorized inflows/);
+  await context.test('an overspent category stays visible with money left under the cap and clears after a refund', () => {
+    const prior = { ...reads };
+    const food = { id: 'food', group_id: 'expenses', household_id: 'home', name: 'Groceries', system_key: null, exclude_from_budget: false };
+    const group = { id: 'expenses', type: 'expense', household_id: 'home' };
+    const entry = { ...purchase, category_id: food.id, category: food };
+    const report = { transactions: [entry], categories: [food], groups: [group] };
+    reads.plans = successful([{ category_id: food.id, month: '2026-12-01', planned_cents: 1_000, bucket_type: 'fixed' }]);
+    reads.reports = successful(report);
+    assert.match(render(), /\$137\.25.*Left under the cap.*1 category over its limit/);
+    reads.reports = successful({ ...report, truncated: true });
+    assert.doesNotMatch(render(), /category over its limit/);
+    reads.reports = successful({ ...report, transactions: [entry, { ...entry, id: 'credit', amount_cents: 275 }] });
+    assert.doesNotMatch(render(), /category over its limit/);
+    reads.reports = successful({ ...report, categories: [{ ...food, exclude_from_budget: true }] });
+    assert.doesNotMatch(render(), /category over its limit/);
+    Object.assign(reads, prior);
+  });
   await context.test('667px landscape keeps the review queue and Weekly review beside the phone tools', () => {
     const previousQueue = reads.review;
     width = 667;
@@ -2280,8 +2989,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     measureContent({ nativeEvent: { layout: { width: 611 } } });
     reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
     const landscape = render();
-    assert.match(landscape, /Profile<\/a>.*Add transactionActivity · 1Weekly reviewBills.*Hide overview details.*Tools.*Balance chart/);
-    actions.get('Activity, 1 transaction to review')();
+    assert.match(landscape, /Profile<\/a>.*Add transaction1 to reviewWeekly reviewBills.*Hide overview details.*Tools.*Balance chart/);
+    actions.get('1 to review in Activity')();
     assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
     assert.equal(landscape.match(/Weekly review/g)?.length, 1);
     assert.equal(buttons.get('Tools').accessibilityHint, undefined);
@@ -2385,7 +3094,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 320;
   reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add1 to reviewBills.*Hide overview details.*Tools/s);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transaction1 to reviewBills.*Hide overview details.*Tools/s);
   assert.match(small, /Recent activity.*Weekly review/);
   assert.doesNotMatch(small, /Edit overview|Refresh overview/);
   assert.equal(buttons.get('Tools')['aria-describedby'], undefined);
@@ -2419,9 +3128,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('Tools')();
   render();
   actions.get('Edit overview')();
+  const previousReloads = reloadCalls;
   actions.get('Refresh overview')();
   assert.equal(editCalls, 1);
-  assert.equal(refreshCalls, 1);
+  assert.equal(reloadCalls, previousReloads + 1);
   refreshing = true;
   assert.match(render(), /Refreshing overview…/);
   assert.equal(buttons.get('Refreshing overview…').disabled, true);
@@ -2430,8 +3140,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /Weekly review|Edit overview|Refresh overview/);
   assert.equal(focused.at(-1), 'Tools');
   fontScale = 2;
-  assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Add1Bills.*Hide overview details.*Tools/s);
-  assert.equal(buttons.get('1 transaction to review').accessibilityHint, 'Opens transactions marked for review');
+  assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Add transaction1 to reviewBills.*Hide overview details.*Tools/s);
+  assert.equal(buttons.get('1 to review in Activity').accessibilityHint, 'Opens transactions marked for review');
   fontScale = 1;
   actions.get('Hide overview details')();
   overviewCards = overviewLayout.DEFAULT_OVERVIEW;
@@ -2975,7 +3685,7 @@ test('the first-visit artwork is one static decorative vector with light and dar
   const render = () => renderToStaticMarkup(createElement('section', null, createElement(WelcomeIllustration), createElement(WelcomeIllustration)));
   const light = render();
   assert.equal((light.match(/aria-hidden="true" data-pointer-events="none"/g) ?? []).length, 2);
-  assert.match(light, /viewBox="0 0 400 340"/);
+  assert.match(light, /viewBox="48 28 304 276"/);
   const finishes = [...light.matchAll(/<linearGradient id="([^"]+)"/g)].map(([, id]) => id);
   assert.equal(new Set(finishes).size, 2);
   for (const id of finishes) assert.ok(light.includes('fill="url(#' + id + ')"'));
@@ -3354,6 +4064,68 @@ test('no included balances is unavailable while zero is still a recorded amount'
   assert.doesNotMatch(stale, /View accounts/);
 });
 
+test('Overview explains a shorter balance comparison within the selected range', () => {
+  const reading = (date, cents, coverage = {}) => {
+    const metric = {
+      eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: date, ...coverage,
+    };
+    return { date, netCents: cents, assetsCents: cents, cashFlowCents: 0, balanceCoverage: { netWorth: metric, assets: metric } };
+  };
+  const june = { date: '2026-06-26', netCents: null, assetsCents: null, cashFlowCents: 0, balanceCoverage: null };
+  const september = reading('2026-09-26', 25000);
+  const december = reading('2026-12-26', 30000);
+  for (const platform of ['web', 'ios']) {
+    const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+      'react-native': {
+        Platform: { OS: platform }, View: pass, useWindowDimensions: () => ({ width: 320, height: 568, fontScale: 2 }),
+        Text: ({ children, className, accessibilityLiveRegion, 'aria-live': live }) => createElement('span', {
+          className, 'aria-live': live, 'data-live-region': accessibilityLiveRegion,
+        }, children),
+        Pressable: ({ children, accessibilityLabel, 'aria-checked': checked }) =>
+          createElement('button', { 'aria-label': accessibilityLabel, 'aria-checked': checked }, children),
+      },
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+      '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['3M', '6M'] },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+      '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+      '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+      '../FinancialChart': {
+        FinancialChart: ({ comparison, headlineLabel }) => createElement('div', { 'data-headline': headlineLabel }, comparison),
+        balancePointStatus: (point, carriedLabel) => point.coverage?.recordedAccounts ? 'Recorded' : carriedLabel,
+      },
+      './TrendControls': { TrendControls: empty },
+    });
+    const render = (overrides = {}) => renderToStaticMarkup(createElement(TrendPanel, {
+      data: [june, september, december], preset: '6M', currency: 'USD', currencies: ['USD', 'CAD'],
+      summary: { netCents: 30000, assetsCents: 30000, liabilitiesCents: 0 }, openAccounts: empty,
+      ...overrides,
+    })).replaceAll('<!-- -->', '');
+    const short = render();
+    const note = 'This comparison starts at the first available balance.';
+    assert.match(short, /aria-label="6M chart range" aria-checked="true"/);
+    assert.match(short, /\+\$50\.00 \(20\.0%\).*Sep 26 – Dec 26/);
+    assert.equal(short.split(note).length - 1, 1);
+    assert.match(short, /dark:text-ink-300[^>]*aria-live="polite" data-live-region="polite">This comparison starts/);
+
+    const carry = reading('2026-06-26', 10000, { recordedAccounts: 0, lastRecordedDate: '2026-06-18' });
+    const complete = render({ data: [carry, september, december] });
+    assert.match(complete, /Jun 26 – Dec 26/);
+    assert.doesNotMatch(complete, /first available balance|Available balances begin/);
+
+    const unverified = reading('2026-07-02', null, { recordedAccounts: 0, coveredAccounts: 0, lastRecordedDate: null, unverifiedAccounts: 1 });
+    const asset = render({ data: [june, unverified, september, december], currency: 'CAD', display: { metric: 'assets', chart: 'bar' } });
+    assert.match(asset, /Verified assets, December 26, 2026.*Available balances begin September 26, 2026.*verified CAD balances only/);
+    assert.doesNotMatch(asset, /20\.0%|first available balance/);
+
+    const lastUnverified = { ...unverified, date: '2026-12-26' };
+    const endingGap = render({ data: [carry, september, lastUnverified], currency: 'CAD' });
+    assert.match(endingGap, /Verified chart closing balance, September 26, 2026.*No verified CAD balance for December 26, 2026/);
+    assert.doesNotMatch(endingGap, /first available balance|Available balances begin/);
+    assert.doesNotMatch(render({ display: { metric: 'cashFlow', chart: 'line' } }), /first available balance|Available balances begin/);
+  }
+});
+
 test('Overview shows one amount before and after the first balance date, with ranges to find earlier observations', () => {
   const actions = new Map();
   const todayTrigger = { current: null };
@@ -3426,6 +4198,8 @@ test('Overview shows one amount before and after the first balance date, with ra
   const recorded = (data, overrides = {}) => render({ data, noBalanceHistory: false, todayBalance: undefined, ...overrides });
   const withHistory = recorded([firstObservation]);
   assert.match(withHistory, /Up to five years of history.*Recorded December 21, 2026.*\$4,321\.98.*A second balance date starts the trend.*Add earlier balances.*View accounts/);
+  const fromBank = recorded([firstObservation], { includesBankBalances: true });
+  assert.match(fromBank, /Recorded December 21, 2026.*Bank balance dates show when Mintea recorded the amounts/);
   assert.equal(withHistory.match(/\$4,321\.98/g).length, 1);
   assert.doesNotMatch(withHistory, /Update today’s balance|Current total|Latest assets|data-chart/);
   assert.ok(actionKeys.get(todayTrigger));
@@ -3583,6 +4357,146 @@ test('Overview keeps one balance update above the chart with several currencies 
   assert.equal(enlargedWide.match(/Update balance/g)?.length, 1);
 });
 
+test('chart choices stay keyboard reachable, close after selection and return focus to the chart trigger', () => {
+  const actions = new Map();
+  const groups = new Map();
+  const effects = [];
+  const focused = [];
+  const changes = [];
+  const nodes = new Map();
+  const movePickerFocus = () => {};
+  let panel = null;
+  let display = { metric: 'netWorth', chart: 'line' };
+  const { TrendControls } = loadOverview('TrendControls.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useEffect: (effect) => effects.push(effect),
+      useState: () => [panel, (next) => { panel = typeof next === 'function' ? next(panel) : next; }] },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: (props) => {
+      if (props.accessibilityLabel) groups.set(props.accessibilityLabel, props);
+      return props.children;
+    }, Pressable: (props) => {
+      const label = props.accessibilityLabel;
+      if (!nodes.has(label)) nodes.set(label, { focus: () => focused.push(label) });
+      if (props.ref) props.ref.current = nodes.get(label);
+      actions.set(label, props);
+      return props.children;
+    } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': financialCharts,
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { movePickerFocus },
+  });
+  const render = () => {
+    actions.clear();
+    groups.clear();
+    renderToStaticMarkup(createElement(TrendControls, {
+      display, onDisplay: (next, opener) => { display = next; changes.push({ next, opener }); },
+      currency: 'USD', currencies: ['USD', 'CAD'], onWidth: empty, onCurrency: empty,
+    }));
+    effects.splice(0).forEach((effect) => effect());
+  };
+
+  render();
+  const trigger = 'Chart options, Net worth';
+  actions.get(trigger).onPress();
+  render();
+  assert.equal(focused.at(-1), 'Line chart');
+  assert.equal(groups.get('Chart style').onKeyDown, movePickerFocus);
+  assert.equal(actions.get('Bar chart').accessibilityRole, 'button');
+  assert.equal(actions.get('Line chart')['aria-pressed'], true);
+  actions.get('Bar chart').onPress();
+  assert.deepEqual(changes, [{ next: { metric: 'netWorth', chart: 'bar' }, opener: nodes.get(trigger) }]);
+  assert.equal(focused.at(-1), trigger);
+  render();
+  assert.equal(actions.has('Bar chart'), false);
+
+  actions.get(trigger).onPress();
+  render();
+  assert.equal(focused.at(-1), 'Bar chart');
+  actions.get('Bar chart').onPress();
+  assert.equal(changes.length, 1);
+  render();
+  actions.get(trigger).onPress();
+  render();
+  actions.get('Cash. Balances in cash accounts').onPress();
+  assert.deepEqual(display, { metric: 'cash', chart: 'bar' });
+  assert.equal(focused.at(-1), trigger);
+  render();
+  assert.equal(actions.get('Chart options, Cash')['aria-expanded'], false);
+  assert.ok(actions.has('Overview currency, USD'));
+});
+
+test('chart choices reveal the updated plot on short screens while the opener still has focus', () => {
+  const opener = {};
+  const dateAxis = {};
+  let axisReady;
+  const document = { activeElement: opener };
+  const viewport = { width: 320, height: 568, fontScale: 1 };
+  const states = [];
+  const effects = [];
+  const frames = [];
+  const reveals = [];
+  let slot = 0;
+  let options;
+  let display = { metric: 'netWorth', chart: 'line' };
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useState(initial) {
+      const index = slot++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], (value) => { states[index] = value; }];
+    }, useRef(initial) { return states[slot++] ??= { current: initial }; },
+    useLayoutEffect: (effect) => effects.push(effect) },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass, useWindowDimensions: () => viewport },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: (props) => { axisReady = props.onOverviewAxisReady; return null; }, balancePointStatus: empty },
+    './TrendControls': { TrendControls: (props) => { options = props; return null; } },
+  }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
+  const render = () => {
+    slot = 0;
+    renderToStaticMarkup(createElement(TrendPanel, {
+      data: [{ date: '2026-12-20', netCents: 1000 }, { date: '2026-12-21', netCents: 2000 }],
+      summary: { netCents: 2000, assetsCents: 2000, liabilitiesCents: 0 },
+      currency: 'USD', currencies: ['USD'], onCurrency: empty, preset: '1M', onPreset: empty, openAccounts: empty,
+      display, onDisplay: (next) => { display = next; },
+      revealChart: (control, target, current) => reveals.push([control, target, current()]),
+    }));
+    effects.splice(0).forEach((effect) => effect());
+  };
+
+  render();
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  render();
+  assert.equal(frames.length, 0, 'a new chart can still be waiting for its width');
+  axisReady(dateAxis);
+  axisReady(dateAxis);
+  frames.splice(0).forEach((frame) => frame());
+  assert.deepEqual(reveals, [[opener, dateAxis, true]]);
+  options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
+  render();
+  axisReady(dateAxis);
+  document.activeElement = {};
+  frames.splice(0).forEach((frame) => frame());
+  assert.equal(reveals.length, 1);
+  document.activeElement = opener;
+  document.hidden = true;
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  render();
+  axisReady(dateAxis);
+  frames.splice(0).forEach((frame) => frame());
+  assert.equal(reveals.length, 1);
+  document.hidden = false;
+  Object.assign(viewport, { width: 1200, height: 900 });
+  render();
+  options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
+  render();
+  axisReady(dateAxis);
+  assert.equal(frames.length, 0);
+});
+
 test('a phone trend preview keeps verified dates and amounts and expands in the current reader and currency only', () => {
   let slot;
   let evidence;
@@ -3613,12 +4527,12 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motion },
     '../../lib/choiceKeyboard': { moveInlineRadio: empty },
-    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: ({ cents, currency }) => cents === null ? 'Out of range' : formatMoney(cents, { currency }) },
     '../FinancialChart': { FinancialChart: (props) => {
       chart = props;
       const disclosure = props.overviewDisclosure;
       controlledChart = disclosure ? { nativeID: disclosure.id, children: props.overviewPreview ? null : disclosure.ranges } : undefined;
-      return createElement('div', null, formatMoney(props.headlineCents), props.comparison, disclosure?.trigger, controlledChart?.children);
+      return createElement('div', null, formatMoney(props.headlineCents, { currency: props.currency }), props.comparison, disclosure?.trigger, controlledChart?.children);
     }, balancePointStatus: (point, carriedLabel) => point.coverage?.recordedAccounts ? 'Recorded' : carriedLabel },
     './TrendControls': { TrendControls: ({ balanceAction }) => balanceAction },
   });
@@ -3691,7 +4605,8 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   Object.assign(window, { width: 667, height: 375 });
   render();
   assert.equal(chart.height, 120);
-  assert.ok(chart.overviewDisclosure.dateAxis);
+  render({ revealChart: empty });
+  assert.equal(typeof chart.onOverviewAxisReady, 'function');
   Object.assign(window, { width: 320, height: 568 });
   assert.match(render({ historyScope: ['second', 'home', [['bank']]] }), /Explore chart/);
   assert.match(render({ currency: 'CAD' }), /Explore chart.*View accounts in CAD/);
@@ -3712,18 +4627,61 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
     assert.doesNotMatch(render(overrides), /Explore chart|Collapse chart/);
     assert.notEqual(chart?.overviewPreview, true);
   }
+
+  const partial = (date, cents) => reading(date, cents, { eligibleAccounts: 3, coveredAccounts: 2, recordedAccounts: 2 });
+  const history = [partial(first.date, 384677), partial(last.date, 432198)];
+  const accounts = [
+    account('cash', { currency: 'CAD', deleted_at: null, current_balance_cents: 300000 }),
+    account('hidden-savings', { currency: 'CAD', is_hidden: true, deleted_at: null, current_balance_cents: 132198 }),
+    account('linked-card', { currency: 'CAD', is_asset: false, deleted_at: null, current_balance_cents: 3813 }),
+    account('excluded', { currency: 'CAD', include_in_net_worth: false, deleted_at: null, current_balance_cents: 100000 }),
+  ];
+  const summary = summarizeNetWorth(accounts);
+  let openedAccounts = false;
+  const mixed = { data: history, summary, currency: 'CAD', openAccounts: () => { openedAccounts = true; } };
+  assert.match(render(mixed), /Current net worth.*CA\$4,360\.11.*CA\$4,321\.98.*Chart change.*\+CA\$475\.21.*Net credit.*CA\$38\.13.*View accounts in CAD/);
+  assert.equal(chart.headlineCents, 432198);
+  assert.equal(chart.secondaryBalanceHeadline, true);
+  assert.deepEqual(chart.series.map(({ date, valueCents }) => [date, valueCents]), [[first.date, 384677], [last.date, 432198]]);
+  accountsLink.onPress();
+  assert.equal(openedAccounts, true);
+  assert.match(render({ ...mixed, balancesStale: true }), /Last loaded net worth.*CA\$4,360\.11/);
+  assert.doesNotMatch(render({ ...mixed, balancesStale: true }), /Current net worth|Chart change/);
+  assert.match(render({ ...mixed, summary: { ...summary, netCents: null } }), /Current net worth.*Out of range.*CA\$4,321\.98/);
+  assert.match(render({ ...mixed, data: undefined }), /Current net worth.*CA\$4,360\.11.*Loading history/);
 });
 
 function renderBalanceChart(platform, options = {}, fontScale = 1) {
   const states = [];
   const refs = [];
   const frames = [];
+  const effects = [];
   let stateSlot;
   let refSlot;
   let views;
   let buttons;
   let texts;
   let focusMoves = 0;
+  let readingProps;
+  const moves = [];
+  const doc = { visibilityState: 'visible', body: {}, documentElement: {}, querySelectorAll: () => [] };
+  doc.activeElement = doc.body;
+  class Control {
+    constructor(name) { this.name = name; }
+    ownerDocument = doc;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus(options) {
+      doc.activeElement = this;
+      moves.push(['focus', this.name, options]);
+    }
+    scrollIntoView(options) { moves.push(['scroll', this.name, options]); }
+  }
+  doc.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const reading = new Control('reading');
+  const row = new Control('row');
+  const nextControl = new Control('next');
   const focus = () => { focusMoves++; };
   const React = createRequire(import.meta.url)('react');
   const { FinancialChart } = loadOverview('../FinancialChart.tsx', {
@@ -3731,12 +4689,23 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       const index = stateSlot++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
       return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
-    }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; } },
+    }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; },
+    useLayoutEffect: options.onOverviewAxisReady ? (effect) => effects.push(effect) : React.useLayoutEffect },
     'react-native': {
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }),
       Animated: { View: pass, Value: class {} },
       AccessibilityInfo: { sendAccessibilityEvent: focus },
-      View: (props) => { views.push(props); return props.children; },
+      View: (props) => {
+        views.push(props);
+        if (props.ref && props.collapsable === false && props.className === 'flex-row justify-between px-4') {
+          props.ref.current = new Control('date labels');
+        }
+        if (props.role === 'group' && props.tabIndex === -1 && props.ref) {
+          props.ref.current = reading;
+          readingProps = props;
+        }
+        return props.children;
+      },
       Text: (props) => {
         texts.push(props);
         if (props.ref && props.accessibilityRole === 'header') props.ref.current = { focus };
@@ -3750,6 +4719,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     'react-native-svg': { __esModule: true, default: pass,
       ...Object.fromEntries(['Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, empty])) },
     '../lib/theme': { useTheme: () => ({ colors: { textMuted: '#536663' } }) }, '../lib/plot': plot,
+    '../lib/modalRouteFocus': modalRouteFocus,
   }, { requestAnimationFrame: (callback) => frames.push(callback) });
   const balance = (date, valueCents, recordedAccounts, lastRecordedDate = date, eligibleAccounts = 2) => ({
     date, valueCents, coverage: { eligibleAccounts, coveredAccounts: 2, recordedAccounts, lastRecordedDate },
@@ -3765,13 +4735,27 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       series, label: 'Net worth', headlineLabel: 'Latest net worth', headlineCents: 15010,
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
+    effects.splice(0).forEach((effect) => effect());
     frames.splice(0).forEach((callback) => callback());
-    return { html, buttons, texts, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+    return { html, buttons, texts, focusMoves, readingProps, moves: [...moves], focusRow: () => { doc.activeElement = row; },
+      focusNext: () => { doc.activeElement = nextControl; }, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
       carrySwatch: views.find(({ className }) => className?.includes('w-4 border-t-2 border-dashed')),
       comparison: views.find(({ className }) => className === 'mt-1 justify-center'),
       title: views[0].children[0].props.children[0] };
   };
 }
+
+test('a remounted overview waits for the measured axis, including without an expandable preview', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const targets = [];
+    const render = renderBalanceChart(platform, { onOverviewAxisReady: (target) => { targets.push(target.name); } });
+    const initial = render();
+    assert.deepEqual(targets, []);
+    initial.layout({ nativeEvent: { layout: { width: 278 } } });
+    render();
+    assert.deepEqual(targets, ['date labels']);
+  }
+});
 
 test('an enlarged web balance keeps its exact cents and reserves the widest chart amount before interaction', () => {
   const valueCents = Number.MAX_SAFE_INTEGER;
@@ -3882,7 +4866,7 @@ test('compact balance dates and status leave the plot in place at large text siz
   }
 });
 
-test('selected balance dates show their provenance and evidence keeps row focus on selection', () => {
+test('selected balance dates show their provenance and selecting a value focuses the chart reading', () => {
   const render = renderBalanceChart('web');
   render().layout({ nativeEvent: { layout: { width: 320 } } });
   const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
@@ -3907,11 +4891,50 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   assert.equal(evidence.focusMoves, 1);
   assert.equal(evidence.buttons.get('December 2, 2026 · Carried from December 1, 2026, $100.10').accessibilityState.selected, true);
   const mixed = 'December 3, 2026 · 1 of 2 balances updated · 2 of 3 accounts represented, $150.10';
+  evidence.focusRow();
   evidence.buttons.get(mixed).onPress();
   const inspected = render();
   assert.equal(inspected.focusMoves, 1);
+  assert.deepEqual(inspected.moves, [
+    ['focus', 'reading', { preventScroll: true }],
+    ['scroll', 'reading', { block: 'start', inline: 'nearest', behavior: 'instant' }],
+  ]);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
   assert.match(inspected.html, /Dec 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
+});
+
+test('a June 8 selection on the earlier 1M values page reveals the headline without losing the page', () => {
+  const { start } = dates.resolveRange('1M', { todayIso: sampleDate, earliest: sampleStart });
+  const series = financialCharts.buildFinancialChartSeries(sampleHistory().filter(({ date }) => date >= start), 'netWorth', 'daily');
+  for (const options of [
+    {},
+    { overviewDisclosure: { id: 'overview', view: 'netWorth-line-1M', trigger: null, ranges: null }, webTextScale: 2 },
+  ]) {
+    const render = renderBalanceChart('web', { ...options, series, headlineCents: series.at(-1).valueCents });
+    render().layout({ nativeEvent: { layout: { width: 288 } } });
+    render().buttons.get('View values').onPress();
+    render().buttons.get('Show earlier values').onPress();
+    const earlier = render();
+    const name = 'June 8, 2026, $72,694.10';
+    earlier.focusRow();
+    earlier.buttons.get(name).onPress();
+    const selected = render();
+    assert.equal(selected.readingProps.accessibilityLabel, name);
+    assert.equal(selected.readingProps.tabIndex, -1);
+    assert.match(selected.readingProps.className, /web:scroll-mt-2/);
+    assert.match(selected.html, /June 8, 2026\$72,694\.10|\$72,694\.10June 8, 2026/);
+    assert.equal(selected.buttons.get(name).accessibilityState.selected, true);
+    assert.ok(selected.buttons.has('Show newer values'));
+    assert.deepEqual(selected.moves, [
+      ['focus', 'reading', { preventScroll: true }],
+      ['scroll', 'reading', { block: 'start', inline: 'nearest', behavior: 'instant' }],
+    ]);
+
+    selected.focusRow();
+    selected.buttons.get(name).onPress();
+    selected.focusNext();
+    assert.deepEqual(render().moves, selected.moves, 'leave focus alone if the reader moved to another control');
+  }
 });
 
 test('wide Overview gives a sparse balance trend a shorter stage and keeps its real dates and amounts', () => {
@@ -3997,7 +5020,7 @@ test('Overview retains the unverified closing date for evidence without drawing 
 test('Overview separates current account totals from the partial chart and keeps freshness details', () => {
   const { balancePointStatus } = loadOverview('../FinancialChart.tsx', {
     'react-native': {}, 'react-native-svg': {}, 'd3-shape': {}, '@expo/vector-icons/Ionicons': {},
-    '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {},
+    '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {}, '../lib/modalRouteFocus': modalRouteFocus,
   });
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }) },
@@ -4023,11 +5046,11 @@ test('Overview separates current account totals from the partial chart and keeps
   assert.doesNotMatch(render(0), /2 of 5 accounts/);
   assert.doesNotMatch(render(1), /2 of 5 accounts/);
   assert.match(render(2), /Current total.*\$200\.00.*History covers 2 of 5 accounts on December 22, 2026/);
-  for (const recorded of [0, 1]) {
-    assert.match(render(recorded, 2), /Latest assets/);
-    assert.doesNotMatch(render(recorded, 2), /Current account totals|2 of 2 accounts/);
+  for (const recorded of [0, 1, 2]) {
+    assert.match(render(recorded, 2), /Current net worth.*\$200\.00.*Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00/);
+    assert.doesNotMatch(render(recorded, 2), /2 of 2 accounts/);
   }
-  assert.match(render(2, 2), /Recorded December 22, 2026.*\$100\.00.*Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00/);
+  assert.match(render(2, 2), /Current net worth.*\$200\.00.*Recorded December 22, 2026.*\$100\.00/);
   assert.match(render(1), /1 of 2 balances updated/);
   assert.match(render(0), /Latest reading Dec 21/);
 });

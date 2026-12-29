@@ -75,6 +75,38 @@
     },
     {
       "source": "/",
+      "has": [{ "type": "query", "key": "access_token" }],
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
+      "source": "/",
+      "has": [{ "type": "query", "key": "refresh_token" }],
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
+      "source": "/",
+      "has": [{ "type": "query", "key": "provider_token" }],
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
+      "source": "/",
+      "has": [{ "type": "query", "key": "provider_refresh_token" }],
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
+      "source": "/",
       "has": [{ "type": "query", "key": "error" }],
       "headers": [
         { "key": "Cache-Control", "value": "no-store" },

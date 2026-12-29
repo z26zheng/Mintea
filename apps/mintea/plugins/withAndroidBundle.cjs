@@ -1,6 +1,12 @@
-const { withAppBuildGradle } = require('expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
 const { readAndroidFirebaseConfig } = require('../../../scripts/android-firebase.cjs');
 const { isStoreBuild } = require('../../../scripts/public-client.cjs');
+
+const optionalCameraFeatures = new Set([
+  'android.hardware.camera',
+  'android.hardware.camera.autofocus',
+  'android.hardware.camera.any',
+]);
 
 // React Native's Gradle task cannot see the Expo environment or all the
 // shared workspace inputs. Let Metro check its own cache and client target
@@ -25,6 +31,21 @@ const signingRule = `if (System.getenv('EAS_BUILD_PROFILE') == 'production' || S
 }`;
 
 module.exports = function withAndroidBundle(config) {
+  config = withAndroidManifest(config, (mod) => {
+    const { manifest } = mod.modResults;
+    const features = manifest['uses-feature'] ?? [];
+    manifest.$['xmlns:tools'] ??= 'http://schemas.android.com/tools';
+    // Play infers camera hardware from the receipt capture permission.
+    // Replace library declarations so a required camera cannot hide file-only use.
+    manifest['uses-feature'] = [
+      ...features.filter(({ $ }) => !optionalCameraFeatures.has($?.['android:name'])),
+      ...Array.from(optionalCameraFeatures, (name) => ({
+        $: { 'android:name': name, 'android:required': 'false', 'tools:node': 'replace' },
+      })),
+    ];
+    return mod;
+  });
+
   return withAppBuildGradle(config, (mod) => {
     // Android prebuild also runs locally without EAS_BUILD_PLATFORM.
     if (isStoreBuild(process.env) && process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH === 'true') {

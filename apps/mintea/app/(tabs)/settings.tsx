@@ -11,6 +11,7 @@ import { BREAKPOINTS } from '../../lib/breakpoints';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
+import { searchControlFocus } from '../../lib/searchFieldStyles';
 import { useAuth } from '../../lib/auth';
 import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
 import { Card, DecorativeIcon, Divider, Screen, Title } from '../../components/ui';
@@ -243,7 +244,7 @@ function SettingsWorkspace() {
   } : {};
   const listProps = isWeb ? { role: 'listbox' as unknown as ViewProps['role'], 'aria-label': 'Matching settings' } : {};
   const search = (
-    <View className={`min-h-11 flex-row items-center gap-2 rounded-2xl border border-ink-200 bg-white pl-3 dark:border-ink-700 dark:bg-ink-900 web:focus-within:border-mint-500 dark:web:focus-within:border-mint-400 ${colorMotion}`}>
+    <View testID="settings-search-field" className="min-h-11 flex-row items-center gap-2 rounded-2xl border border-field-outline bg-white pl-3 dark:bg-ink-900">
       <Ionicons aria-hidden name="search-outline" size={17} color={colors.textMuted} accessible={false} />
       <TextInput ref={input} nativeID="settings-search-input" inputMode="search" accessibilityLabel="Search settings" placeholder="Search settings"
         placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} editable={!exitBusy}
@@ -268,11 +269,11 @@ function SettingsWorkspace() {
           setActive(next);
           document.getElementById(`${resultsId}-${results[next]!.id}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }}
-        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg pr-1 text-base text-ink-900 dark:text-ink-50 ${focus}`} />
+        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg px-1 text-base text-ink-900 dark:text-ink-50 ${searchControlFocus}`} />
       {query.length ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={exitBusy}
           onPress={() => { updateQuery(''); input.current?.focus(); }}
-          className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion}`}>
+          className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${searchControlFocus} ${colorMotion}`}>
           <Ionicons name="close" size={18} color={colors.textMuted} accessible={false} />
         </Pressable>
       ) : null}

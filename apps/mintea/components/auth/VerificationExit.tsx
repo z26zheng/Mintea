@@ -13,7 +13,7 @@ export type Cancellation = { action: VerificationAction; cancelling: boolean; on
 export const interruptedSignOut = {
   title: 'You’re still signed in',
   description: Platform.OS === 'web'
-    ? 'Your details are hidden. Close other Mintea tabs and allow site data. Wait for sign-in before sharing this device.'
+    ? 'Your details are hidden. Close other tabs at this Mintea web address and allow site data. Wait for sign-in before sharing this device.'
     : 'Your details are hidden. Unlock this device and try again. Wait for sign-in before sharing it.',
 };
 
@@ -49,7 +49,7 @@ function SlowVerification({ invite, switchInvite, reviewFamily }: { invite: stri
   const browser = Platform.OS === 'web';
   const failed = verificationExit === 'failed';
   const description = failed ? interruptedSignOut.description
-    : browser ? 'Your details are hidden. Cancelling signs you out of Mintea in all tabs in this browser.'
+    : browser ? 'Your details are hidden. Cancelling signs you out in all tabs at this Mintea web address.'
       : 'Your details are hidden. Cancelling signs you out of Mintea on this device.';
   return (
     <AuthFrame title={failed ? interruptedSignOut.title : verificationExit ? 'Signing out…' : 'Checking your sign-in'} glyph="lock-closed-outline"

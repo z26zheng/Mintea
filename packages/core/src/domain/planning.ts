@@ -188,6 +188,21 @@ function isCashFlowBaseline(baseline: CashFlowBaseline) {
   return isPlanningAmount(baseline.incomeCents) && isPlanningAmount(baseline.spendingCents);
 }
 
+/** Spread a one-time purchase over whole months. Assign odd cents to the
+ * first months so the displayed remainder is the smallest of the period. */
+export function reviewPurchasePlan(baseline: CashFlowBaseline, priceCents: number, months: number) {
+  if (!isCashFlowBaseline(baseline) || !isPlanningAmount(priceCents) || priceCents === 0 ||
+      !Number.isInteger(months) || months < 1 || months > 12) return null;
+  const baselineCents = baseline.incomeCents - baseline.spendingCents;
+  const firstMonthCents = Math.ceil(priceCents / months);
+  return {
+    baselineCents, firstMonthCents,
+    lighterMonths: months * firstMonthCents - priceCents,
+    leftCents: baselineCents - firstMonthCents,
+    earliestMonths: baselineCents > 0 ? Math.ceil(priceCents / baselineCents) : null,
+  };
+}
+
 function isCalendarMonth(value: unknown): value is string {
   return typeof value === 'string' && /^(?!0000)\d{4}-(0[1-9]|1[0-2])-01$/.test(value);
 }

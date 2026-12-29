@@ -36,10 +36,10 @@ import {
   SIGNED_IN_RESET_PREFIX,
   WEB_TASK_TTL_MS,
   authReturnFailureMessage,
-  authReturnPath,
   browserAuthReturnUrl,
   createAuthTask,
   matchesSignedInReset,
+  nativeAuthReturnUrl,
   normalizeInviteToken,
   readAuthIntent,
   readAuthReturn,
@@ -62,7 +62,7 @@ export type SignUpResult = { status: 'signed-in' } | { status: 'confirmation-req
 export class AuthActionError extends Error {
   readonly needsConfirmation: boolean;
 
-  constructor(message: string, needsConfirmation = false) {
+  constructor(message: string, needsConfirmation = false, readonly checkRegistration = false) {
     super(message);
     this.needsConfirmation = needsConfirmation;
   }
@@ -371,8 +371,6 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
     : null;
   const inviteRecord = intent && JSON.stringify(intent);
   const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
-  const path = authReturnPath(flow, attempt);
-  const [route = '', search] = path.split('?');
   const redirectTo = Platform.OS === 'web'
     ? typeof window !== 'undefined'
       ? browserAuthReturnUrl(flow, attempt, window.location.origin, {
@@ -381,7 +379,8 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
         previewOrigin: process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN,
       })
       : null
-    : Linking.createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
+    : nativeAuthReturnUrl(flow, attempt, Linking.createURL,
+      Constants.executionEnvironment === 'storeClient' || Boolean(Constants.expoConfig?.hostUri));
   if (!redirectTo) throw new AuthActionError('Open the published Mintea site to continue signing in.');
   return { redirectTo, inviteRecord, emailRecord, taskIntent };
 }
@@ -502,7 +501,7 @@ async function requestConfirmation(email: string, password: string | null, invit
               [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null]], matches()).catch(() => false)) {
           await writeAuthTaskIntent(null, current);
         }
-        throw friendlyAuthError(error, message);
+        throw friendlyAuthError(error, message, password !== null);
       }
       if (data.session) {
         const next = data.session;
@@ -877,6 +876,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // A second tab may have already taken this verifier. Do not change
       // its in-flight reservation or send a request with an empty proof.
       if (!verifier) return null;
+      // Consume the verifier before sending the code. An interrupted response
+      // can follow a successful exchange, so never restore it for another try.
       if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], ...reservation],
         [[NATIVE_VERIFIER_KEY, verifier], ...expectations])) return null;
       return { verifier };
@@ -1006,7 +1007,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     const info = readAuthReturn(url);
     if (info.flow === 'oauth') return;
+    const signedInReset = info.flow === 'recovery' && Boolean(info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX));
     const linkSession = nativeLinkSession.current;
+    const start = boundary.snapshot();
     // Only a code bound to a verifier on this device may start a new session.
     // Accepting tokens supplied by another app could switch the active reader.
     return nativeReturns.run(null, (signal) => {
@@ -1017,19 +1020,27 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         async () => {
           if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || !queued()) return false;
           const taskEpoch = authTask.getEpoch();
-          const expected = link.kind === 'code' && !info.hasError && !info.hasTokens ? await sessionForReturn(client, info) : false;
-          if (!queued()) return false;
+          const expected = link.kind === 'code' && !info.hasError && !info.hasTokens
+            ? await sessionForReturn(client, info).catch<false>(() => false) : false;
+          const isCurrent = () => {
+            if (!queued()) return false;
+            const current = boundary.snapshot();
+            // Startup can publish the saved credential while a live return
+            // reads it. Keep the return only for that same verified login.
+            return current.scope === start.scope || (signedInReset && !start.session && expected !== false &&
+              !!expected.session && !!current.session && !current.recovering &&
+              matchesStoredSession(JSON.stringify(current.session), expected.session));
+          };
+          if (!isCurrent()) return false;
           if (link.kind !== 'code' || expected === false) {
             await finishLink(info, null, taskEpoch, expectedCallback);
             return false;
           }
-          const { scope } = boundary.snapshot();
-          const result = await exchangeStoredCode(link.code, expected.session,
-            () => active() && scope === boundary.snapshot().scope,
-            { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal });
-          if (!active()) return false;
+          const result = await exchangeStoredCode(link.code, expected.session, isCurrent,
+            { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal }).catch(() => null);
           const linked = result?.data.session ?? null;
           const current = boundary.snapshot();
+          if (!active() || (linked ? current.session?.access_token !== linked.access_token : !isCurrent())) return false;
           const recovering = current.recovering && current.session?.access_token === linked?.access_token;
           const flow = recovering ? 'recovery' : info.flow;
           const next = flow === 'recovery' && !recovering ? null : linked;
@@ -1499,7 +1510,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       if (sessionEvent === undefined) boundary.record('INITIAL_SESSION', data.session);
       const bootSession = sessionEvent === undefined ? data.session : sessionEvent;
-      if (bootSession) authTask.discardPublicTask();
+      // A cold native return has already restored its approved destination.
+      // A pre-existing login still discards unclaimed sign-in tasks.
+      if (bootSession && !nativeReturn) authTask.discardPublicTask();
       authTask.setUser(bootSession?.user.id ?? null);
       if (callback && !signedOut) {
         const { code } = callback;
@@ -2095,7 +2108,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!isCurrent()) throw new AuthActionError('Your sign-in changed. Try again.');
         await clearNativeOAuth();
         const credentials = { email: normalizeEmail(email), password };
-        const publish = (next: Session) => receiveSession.current?.('SIGNED_IN', next);
+        const publish = (next: Session) => {
+          if (Platform.OS !== 'web') {
+            setAuthReturn(null);
+            setLinkError(null);
+            setPasswordResetDraft('');
+          }
+          receiveSession.current?.('SIGNED_IN', next);
+        };
         const { data, error } = attempt ? await requestWebPasswordSignIn(credentials, attempt.isCurrent, publish, signal)
           : await requestNativePasswordSignIn(credentials, isCurrent, publish, signal);
         if (error) {
@@ -2120,69 +2140,91 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
       const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
       if (Platform.OS === 'web') {
+        if (signal?.aborted) return false;
         clearWebSignInRecovery();
         const id = Crypto.randomUUID();
         const location = window.location.href;
         const expectedCallback = callbackEpoch.current;
+        const controller = new AbortController();
+        const cancelPreparation = () => controller.abort();
+        signal?.addEventListener('abort', cancelPreparation, { once: true });
         launchedWebOAuth.current = id;
-        const isCurrent = () => launchedWebOAuth.current === id && window.location.href === location &&
-          callbackEpoch.current === expectedCallback;
+        const isCurrent = () => !signal?.aborted && receiveSession.current !== null && launchedWebOAuth.current === id &&
+          window.location.href === location && callbackEpoch.current === expectedCallback && boundary.snapshot().scope === dataScope;
+        const vacant = (raw: string | null) => raw === null && !boundary.snapshot().session && isCurrent();
+        const reservation: AuthStorageEntry = [WEB_EXCHANGE_KEY, id];
+        const changed = () => new AuthActionError('Your session changed. Try again.');
         let cancelTask: (() => void) | undefined;
+        let reserved = false;
         let navigating = false;
         try {
-          return await runAuthCommand(async () => {
-            if (!isCurrent()) return false;
+          const start = await runAuthCommand(async () => {
+            if (!isCurrent()) return null;
             clearWebOAuthAttempt();
             void writeAuthTaskIntent(null);
             cancelTask = authTask.beginWebSignIn(window.location);
             if (switching) authTask.discardPublicTask();
-            const stored = await sessionStorage.getItem(authSessionKey);
-            if (!isCurrent()) return false;
-            if (boundary.snapshot().session || stored !== null) throw new AuthActionError('Your session changed. Try again.');
-
+            // Reserve this exact attempt before releasing the queue. A newer
+            // sign-in or chooser can retire it even if the browser is still signed out.
+            reserved = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation]);
+            if (!isCurrent()) return null;
+            if (!reserved) throw changed();
             const providerInvite = reviewFamily ? null : invite;
-            const { redirectTo, taskIntent } = prepareAuthRedirect('oauth', providerInvite, authTask, { webOAuthAttempt: id });
-            const { url, verifier } = await withWebOAuthClient(null, async (auth, readVerifier) => {
-              const { data, error } = await auth.signInWithOAuth({ provider, options: {
-                redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
-              } });
-              if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
-              return { url: data.url, verifier: readVerifier() };
-            });
+            return { providerInvite, ...prepareAuthRedirect('oauth', providerInvite, authTask, { webOAuthAttempt: id }) };
+          }, signal);
+          if (!start || !isCurrent()) return false;
+          const { redirectTo, taskIntent, providerInvite } = start;
+          const prepared = await waitForPrivateAuth(() => withWebOAuthClient(null, async (auth, readVerifier) => {
+            const { data, error } = await auth.signInWithOAuth({ provider, options: {
+              redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
+            } });
+            if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
+            return { url: data.url, verifier: readVerifier() };
+          }, undefined, controller.signal), controller.signal);
+          if (!isCurrent()) return false;
+          if (!prepared) throw new AuthActionError('Google sign-in timed out. Check your connection and try again.');
+          const { url, verifier } = prepared;
+          if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
 
-            // Publish the continuation and navigate in the same turn, after
-            // existing task writes have finished and the screen is still current.
+          return await runAuthCommand(async () => {
+            // Wait for earlier task writes, then recheck the exact reservation
+            // before publishing this tab’s verifier and navigating.
             await taskStorage;
             if (!isCurrent()) return false;
-            if (boundary.snapshot().session) throw new AuthActionError('Your session changed. Try again.');
-            if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
-            // Sign-out from another tab must retire an open Google chooser.
-            const started = await sessionStorage.updateIfCurrent(authSessionKey,
-              (raw) => raw === null && !boundary.snapshot().session && isCurrent(), [[WEB_EXCHANGE_KEY, id]]);
+            const started = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [], [reservation], () => {
+              try {
+                window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
+                  id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
+                  ...(reviewFamily ? { reviewFamily: true } : {}),
+                  ...(switching ? { switching: true } : {}),
+                } satisfies WebOAuthAttempt));
+                writeTaskStorage(taskIntent && JSON.stringify(taskIntent));
+                window.location.assign(url);
+                navigating = true;
+              } catch {
+                clearWebOAuthAttempt(id);
+                writeTaskStorage(null);
+              }
+            });
+            if (navigating) return;
             if (!isCurrent()) return false;
-            if (!started) throw new AuthActionError('Your session changed. Try again.');
-            try {
-              window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
-                id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
-                ...(reviewFamily ? { reviewFamily: true } : {}),
-                ...(switching ? { switching: true } : {}),
-              } satisfies WebOAuthAttempt));
-              writeTaskStorage(taskIntent && JSON.stringify(taskIntent));
-              window.location.assign(url);
-              navigating = true;
-            } catch {
-              clearWebOAuthAttempt(id);
-              writeTaskStorage(null);
-              throw new AuthActionError('Could not open Google sign-in. Allow site data for Mintea and try again.');
-            }
-          });
+            if (!started) throw changed();
+            throw new AuthActionError('Could not open Google sign-in. Allow site data for Mintea and try again.');
+          }, signal);
         } catch (error) {
           if (!isCurrent()) return false;
           throw error;
         } finally {
-          if (!navigating && launchedWebOAuth.current === id) {
-            cancelTask?.();
-            launchedWebOAuth.current = null;
+          signal?.removeEventListener('abort', cancelPreparation);
+          controller.abort();
+          if (!navigating) {
+            if (reserved) {
+              void sessionStorage.updateIfCurrent(authSessionKey, () => true, [[WEB_EXCHANGE_KEY, null]], [reservation]).catch(() => {});
+            }
+            if (launchedWebOAuth.current === id) {
+              cancelTask?.();
+              launchedWebOAuth.current = null;
+            }
           }
         }
       }
@@ -2205,7 +2247,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const expiresAt = Date.now() + NATIVE_OAUTH_TTL_MS;
       const attempt = JSON.stringify({
         id, provider, switching, expiresAt, invite: token,
-        destination: !token && typeof pending === 'string' ? pending : null,
+        destination: !token && (typeof pending === 'string' || pending?.kind === 'bill-subscriptions') ? pending : null,
       } satisfies NativeOAuthAttempt);
       let ownedStorage: AuthStorageEntry[] | undefined;
       let cleanup: Promise<void> | undefined;
@@ -2560,7 +2602,7 @@ function invalidCredentials({ code, message }: { code?: string; message: string 
   return code === 'invalid_credentials' || message.toLowerCase().includes('invalid login credentials');
 }
 
-function friendlyAuthError({ code, message }: { code?: string; message: string }, fallback: string): AuthActionError {
+function friendlyAuthError({ code, message }: { code?: string; message: string }, fallback: string, checkRegistration = false): AuthActionError {
   const lower = message.toLowerCase();
   if (invalidCredentials({ code, message })) {
     return new AuthActionError('That email and password combination is not right.');
@@ -2590,7 +2632,7 @@ function friendlyAuthError({ code, message }: { code?: string; message: string }
   if (lower.includes('failed to fetch') || lower.includes('network')) {
     return new AuthActionError('Check your internet connection and try again.');
   }
-  return new AuthActionError(fallback);
+  return new AuthActionError(fallback, false, checkRegistration);
 }
 
 /** Public routes also render in a demo-only build without an auth provider. */

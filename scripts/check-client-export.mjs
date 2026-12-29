@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Use the same client environment as the export. Never print either value.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { createRequire } from 'node:module';
+import { landingImagePins, maximumLandingImageBytes } from './landing-webp.mjs';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
@@ -18,7 +19,7 @@ import {
 
 export { checkProductionClientTarget };
 
-const vercelPublicSettings = [
+export const vercelPublicSettings = [
   'EXPO_PUBLIC_SUPABASE_URL',
   'EXPO_PUBLIC_SUPABASE_ANON_KEY',
   'EXPO_PUBLIC_MINTEA_SITE_URL',
@@ -53,14 +54,21 @@ const authDestinations = [
   '/reset-password?flow=recovery&attempt=signed-in.' + testAttempt,
   '/auth/email-change',
 ];
-const publishedReturns = authDestinations.flatMap((path) => {
-  const joiner = path.includes('?') ? '&' : '?';
-  return [path, path + joiner + 'code=mintea-static-check', path + joiner + 'error=access_denied'];
-}).concat([
+const legacyHomeReturns = [
   '/?code=mintea-static-check',
   '/?error=access_denied',
   '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
+  '/?access_token=mintea-static-check',
+  '/?refresh_token=mintea-static-check',
+  '/?provider_token=mintea-static-check',
+  '/?provider_refresh_token=mintea-static-check',
+];
+const publishedReturns = authDestinations.flatMap((path) => {
+  const joiner = path.includes('?') ? '&' : '?';
+  return [path, path + joiner + 'code=mintea-static-check', path + joiner + 'error=access_denied'];
+}).concat([
+  ...legacyHomeReturns,
   '/family/accept',
   '/sign-in',
   '/verify-mfa',
@@ -68,6 +76,9 @@ const publishedReturns = authDestinations.flatMap((path) => {
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
+// LandingPage's hero image and FinalTeaScene's static fallback. The leaf GLB
+// is an enhancement that can fail independently of these two still images.
+const requiredLandingImages = Object.entries(landingImagePins);
 const releaseAttribute = 'data-mintea-revision';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
@@ -78,10 +89,19 @@ const publishedRevisionPages = [
     '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH].map((path) => ({ path, file: 'index.html', privateReturn: true })),
   { path: deletionReviewPath, file: 'index.html' },
 ];
+// Bare paths are already covered by the manifest. Probe the submitted and
+// returned query variants too, using the same built document for each path.
+const promotionPages = [
+  ...publishedRevisionPages,
+  ...publishedReturns.filter((path) => path.includes('?')).map((path) => ({
+    path, route: path.startsWith('/?') ? 'home' : undefined, privateReturn: true,
+  })),
+];
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
     mime: /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/ },
   style: { label: 'CSS', file: /^\/_expo\/static\/css\/[\w.+-]+\.css$/, accept: 'text/css', mime: /^text\/css$/ },
+  landingImage: { label: 'WebP image', accept: 'image/webp', mime: /^image\/webp$/ },
 };
 
 function readPulledEnv(env) {
@@ -151,6 +171,13 @@ function productionWebConfig(env, storeWeb) {
   return { origin: store?.origin ?? publishedMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL ?? ''), webOrigin, contact };
 }
 
+export function checkProductionWebSettings(env) {
+  const storeWeb = isStoreBuild(env);
+  checkProductionClientTarget(env);
+  if (!storeWeb) checkProductionWebsite(env, env);
+  productionWebConfig(env, storeWeb);
+}
+
 function baselineStylesheet(attributes) {
   const rel = linkRelations(attributes);
   if (!rel.includes('stylesheet') || rel.includes('alternate') || attributes.has('disabled')) return false;
@@ -205,7 +232,7 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error(`Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|built-web-revision|store-web> <export-directory> [--vercel-env], production-web-revision <full-git-sha>, production-target, store-target, store-contact, or ${storeSiteUsage}`);
+    throw new Error(`Usage: node scripts/check-client-export.mjs <web|web-styles|demo-web|ios|android|production-web|built-web-revision|store-web> <export-directory> [--vercel-env], production-web-revision <full-git-sha>, production-target, store-target, store-contact, or ${storeSiteUsage}`);
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -343,7 +370,8 @@ function publicFallback(fallback, route, contact) {
         attributes.get('data-mintea-resource') !== (home ? undefined : route)) continue;
     let complete = false, deletionReview = false;
     for (const element of htmlElements(main, true)) {
-      if (element.tag === 'a' && element.attributes.get('href') === deletionReviewPath && exactText(element.node).trim()) {
+      if (element.tag === 'a' && element.attributes.get('href') === deletionReviewPath &&
+          !element.attributes.has('download') && exactText(element.node).trim()) {
         deletionReview = true;
       }
       if (element.tag !== 'section' || !(home ? element.attributes.get('id') === 'about' :
@@ -417,8 +445,11 @@ function checkPublicPage(html, route, { origin, contact }) {
   if (!contact && (markers || mailLinks || bylines)) {
     throw new Error('The ' + path + ' page still contains a publisher or support contact. Rebuild the personal site.');
   }
+  if (contact && route === 'delete-account' && (!fallback.deletionReview ||
+      [...htmlElements(document)].some(({ tag, attributes }) => tag === 'base' && attributes.has('href')))) {
+    throw new Error(`The ${path} page is missing a direct link to the browser deletion review.`);
+  }
   checkPublicPageMetadata(document, path, publicPageTitles[route]);
-  return fallback;
 }
 
 function checkSiteMode(entries, expectPublisher) {
@@ -525,6 +556,28 @@ async function readPublishedBody(response, limit, prefixOnly = false, budget, ha
   }
 }
 
+async function readPublishedLandingImage(response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Missing image response body.');
+  try {
+    const declared = response.headers.get('content-length');
+    if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maximumLandingImageBytes)) {
+      throw new Error('Image exceeds the size limit.');
+    }
+    const bytes = Buffer.allocUnsafe(maximumLandingImageBytes);
+    let length = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return bytes.subarray(0, length);
+      if (value.byteLength > bytes.length - length) throw new Error('Image exceeds the size limit.');
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
 async function checkPublishedAsset({ url, kind, label, active, integrity }, request, signal, budget) {
   const asset = publishedAssetTypes[kind];
   let response;
@@ -549,6 +602,18 @@ async function checkPublishedAsset({ url, kind, label, active, integrity }, requ
   if (problem) {
     void response.body?.cancel().catch(() => {});
     throw new Error(`${label} ${problem}.`);
+  }
+  if (kind === 'landingImage') {
+    let bytes;
+    try {
+      bytes = await readPublishedLandingImage(response);
+    } catch {
+      throw new Error(`${label} could not be read within the landing image size limit.`);
+    }
+    if (assetIntegrity(bytes) !== integrity) {
+      throw new Error(`${label} does not match the pinned, complete static WebP image.`);
+    }
+    return;
   }
   const executed = kind === 'script' && active;
   const hash = integrity ? createHash('sha256') : undefined;
@@ -599,7 +664,34 @@ function activeWebRevisionAssets(html, pageUrl, page, withLocations = false) {
 
 function builtWebAssetIntegrity(directory, { url }) {
   const file = new URL(url).pathname.slice(1);
-  return 'sha256-' + createHash('sha256').update(readFileSync(join(directory, file))).digest('base64');
+  return assetIntegrity(readFileSync(join(directory, file)));
+}
+
+function assetIntegrity(bytes) {
+  return 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+}
+
+function builtLandingImageIntegrity(directory, path, expectedIntegrity) {
+  let fd;
+  try {
+    fd = openSync(join(directory, path.slice(1)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > maximumLandingImageBytes) throw new Error('Image exceeds the size limit.');
+    const buffer = Buffer.allocUnsafe(info.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (!read) break;
+      length += read;
+    }
+    const integrity = assetIntegrity(buffer.subarray(0, length));
+    if (length !== info.size || integrity !== expectedIntegrity) throw new Error('Unexpected image bytes.');
+    return integrity;
+  } catch {
+    throw new Error(`The built landing image ${path} must match the pinned, complete static WebP within the size limit.`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 // Put the revision and browser-enforced integrity on the executing script.
@@ -657,6 +749,90 @@ function publicPageFingerprint(html, route, page) {
   return createHash('sha256').update(JSON.stringify([...metadata, ...fallbacks].map((node) => serializeOuter(node)))).digest('hex');
 }
 
+// Match emitted values, not references to environment variables or public
+// service names. Expo can retain those references in an unconfigured bundle.
+const demoProviderSettings = [
+  /\bsb_(?:publishable|secret)_[A-Za-z0-9_-]{8,}/,
+  /https?:\/\/[a-z0-9]{20}\.supabase\.co\b/i,
+  /\b(?:access|link|public)-(?:sandbox|development|production)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i,
+  /\b[0-9][\w-]*\.apps\.googleusercontent\.com\b/,
+  /\bAIza[A-Za-z0-9_-]{35}\b/,
+  /\b(?:nativeSimplefin|iosGoogleAndApple|androidGoogle)["']?\s*:\s*(?:true|!0)(?=[\s,}])/,
+  /\b(?:nativePushProjectId|plaidIosLink)["']?\s*:\s*["'][^"']+/,
+];
+const demoPrivateDestinations = new Set([
+  '/dashboard', '/accounts', '/import', '/settings', '/forgot-password',
+  ...publishedRevisionPages.filter(({ privateReturn }) => privateReturn).map(({ path }) => path),
+  deletionReviewPath,
+]);
+
+function hasDemoProviderSettings(source) {
+  if (demoProviderSettings.some((pattern) => pattern.test(source))) return true;
+  // Supabase's legacy credentials and user sessions are JWTs. Inspect the
+  // role to avoid treating arbitrary dotted asset names as credentials.
+  for (const [, payload] of source.matchAll(/\beyJ[A-Za-z0-9_-]+\.(eyJ[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+/g)) {
+    try {
+      const { role } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (['anon', 'authenticated', 'service_role'].includes(role)) return true;
+    } catch { /* Not a Supabase JWT. */ }
+  }
+  return false;
+}
+
+export function checkDemoWebFiles(directory) {
+  // Include lazy chunks and unused public files. They can still be downloaded
+  // even when the entry's router never renders them.
+  for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+    if (entry.isSymbolicLink()) throw new Error('The demo export must not contain symbolic links.');
+    if (entry.isDirectory()) continue;
+    if (!entry.isFile()) throw new Error('The demo export must contain only regular files and directories.');
+    if (!/\.(?:html|css|[cm]?js|json|map)$/i.test(entry.name)) continue;
+    const source = readFileSync(join(entry.parentPath, entry.name), 'utf8');
+    if (hasDemoProviderSettings(source)) {
+      throw new Error('The demo export contains a provider credential or enabled native configuration.');
+    }
+  }
+  checkIosAssociation(directory, {});
+}
+
+export function checkDemoWebExport(directory, config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))) {
+  checkDemoWebFiles(directory);
+  const pages = [
+    { path: '/preview', file: 'index.html' },
+    ...publishedRevisionPages.filter(({ route }) => route),
+  ];
+  const demoOrigin = 'https://demo.invalid';
+  let mainScripts;
+  for (const { path, route, file } of pages) {
+    const rewrite = config.rewrites?.find(({ source, has, missing }) => !has && !missing && new RegExp('^(?:' + source + ')$').test(path));
+    if (rewrite?.destination !== '/' + file) throw new Error('The ' + path + ' demo route does not serve the expected export file.');
+    const html = readFileSync(join(directory, file), 'utf8');
+    const { scripts } = activeWebRevisionAssets(html, new URL(path, demoOrigin), path);
+    checkWebStyles(directory, html);
+    const names = scripts.map(({ url }) => new URL(url).pathname.slice(1));
+    if (!mainScripts) {
+      mainScripts = names;
+      if (names.some((name) => !readFileSync(join(directory, name), 'utf8').trim())) {
+        throw new Error('The demo entry must contain executable JavaScript.');
+      }
+    } else if (names.length !== mainScripts.length || names.some((name, index) => name !== mainScripts[index])) {
+      throw new Error('The ' + path + ' page does not load the demo entry.');
+    }
+
+    const document = parsePage(html, false);
+    const elements = [...htmlElements(document, true)];
+    const modes = elements.filter(({ tag, attributes }) => tag === 'meta' && attributes.get('name') === 'mintea-build-mode');
+    if (modes.length !== 1 || modes[0].attributes.get('content') !== 'demo' || elements.some(({ tag, attributes }) =>
+      tag === 'base' ||
+      (tag === 'meta' && attributes.get('http-equiv')?.trim().toLowerCase() === 'refresh') ||
+      (tag === 'link' && linkRelations(attributes).includes('canonical')) ||
+      (tag === 'a' && demoPrivateDestinations.has(URL.parse(attributes.get('href') ?? '', demoOrigin)?.pathname)))) {
+      throw new Error('The ' + path + ' page does not declare a public-only demo shell.');
+    }
+    if (route) publicPageFingerprint(html, route, path);
+  }
+}
+
 export function checkBuiltWebRevision(directory, env) {
   const revision = webBuildRevision(env);
   const pages = {};
@@ -676,7 +852,9 @@ export function checkBuiltWebRevision(directory, env) {
     })));
     if (route) publicPages[path] = publicPageFingerprint(html, route, file);
   }
-  return { revision, pages, stylesheets, publicPages };
+  const landingImages = requiredLandingImages.map(([path, integrity]) =>
+    [path, builtLandingImageIntegrity(directory, path, integrity)]);
+  return { revision, pages, stylesheets, publicPages, landingImages };
 }
 
 export async function checkPublishedWebRevision(revision, request = fetch, { manifest } = {}) {
@@ -684,27 +862,37 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
   if (manifest !== undefined && manifest?.revision !== revision) {
     throw new Error('The verified web entry manifest must match the approved revision.');
   }
+  const expectedImages = manifest?.landingImages;
+  if (manifest && (!Array.isArray(expectedImages) || expectedImages.length !== requiredLandingImages.length ||
+      requiredLandingImages.some(([path, integrity], index) => {
+        const entry = expectedImages[index];
+        return !Array.isArray(entry) || entry.length !== 2 || entry[0] !== path || entry[1] !== integrity;
+      }))) throw new Error('The verified web manifest must include the required landing images with their pinned SHA-256 digests.');
   const signal = AbortSignal.timeout(20_000);
   await Promise.all([canonicalMinteaOrigin, legacyMinteaOrigin].map(async (origin) => {
-    const byPage = await Promise.all(publishedRevisionPages.map(async ({ path, route, privateReturn }) => {
+    const homePages = new Map();
+    const byPage = await Promise.all(promotionPages.map(async ({ path, route, privateReturn }) => {
       const pageUrl = new URL(path, origin);
-      const page = pageUrl.host + path;
+      const pageKey = pageUrl.pathname;
+      const queryKeys = [...pageUrl.searchParams.keys()];
+      const page = pageUrl.host + pageKey + (queryKeys.length ? ` (${queryKeys.join(', ')})` : '');
       const { html, headers } = await readPublishedPage(pageUrl, page, request, signal);
       if (privateReturn && !privateReturnHeaders(headers)) {
         throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
       }
       const { scripts, styles } = checkedWebRevisionAssets(html, pageUrl, page, revision);
-      if (manifest && JSON.stringify(webEntryManifest(scripts)) !== JSON.stringify(manifest.pages?.[path])) {
+      if (manifest && JSON.stringify(webEntryManifest(scripts)) !== JSON.stringify(manifest.pages?.[pageKey])) {
         throw new Error(`The published ${page} page does not match the verified prebuilt entry manifest.`);
       }
       if (route) {
         const fingerprint = publicPageFingerprint(html, route, page);
-        if (manifest && fingerprint !== manifest.publicPages?.[path]) {
+        if (!manifest && route === 'home') homePages.set(path, fingerprint);
+        if (manifest && fingerprint !== manifest.publicPages?.[pageKey]) {
           throw new Error(`The published ${page} page does not match the verified public page content.`);
         }
       }
       if (!manifest) return [...scripts, ...styles];
-      const expectedStyles = manifest.stylesheets?.[path];
+      const expectedStyles = manifest.stylesheets?.[pageKey];
       const stylesheetMismatch = `The published ${page} page does not match the verified prebuilt stylesheet manifest.`;
       if (!Array.isArray(expectedStyles) || expectedStyles.length !== styles.length) throw new Error(stylesheetMismatch);
       const verifiedStyles = styles.map((entry, index) => {
@@ -717,9 +905,26 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
       });
       return [...scripts, ...verifiedStyles];
     }));
+    if (!manifest) {
+      const home = homePages.get('/');
+      for (const path of legacyHomeReturns) {
+        if (!home || homePages.get(path) !== home) {
+          const url = new URL(path, origin);
+          const key = url.searchParams.keys().next().value;
+          throw new Error(`The published ${url.host}/ (${key}) return does not match the public Home page.`);
+        }
+      }
+    }
     const entries = distinctPublishedAssets(byPage.flat(), new URL(origin).host + ' web client');
     const budgets = { script: { remaining: maximumEntryBytes }, style: { remaining: maximumEntryBytes } };
-    await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])));
+    const landingImages = requiredLandingImages.map(([path, integrity]) => ({
+      url: new URL(path, origin).href, kind: 'landingImage',
+      label: `The published ${new URL(origin).host} landing image ${path}`, integrity,
+    }));
+    await Promise.all([
+      ...entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])),
+      ...landingImages.map((entry) => checkPublishedAsset(entry, request, signal)),
+    ]);
   }));
 }
 
@@ -845,12 +1050,7 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
     if (privateReturn && !privateReturnHeaders(headers)) {
       throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
     }
-    if (information) {
-      const fallback = checkPublicPage(html, route, config);
-      if (route === 'delete-account' && !fallback?.deletionReview) {
-        throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
-      }
-    }
+    if (information) checkPublicPage(html, route, config);
     const document = parsePage(html);
     const { entries, hasScript, hasStylesheet } = publishedAppEntries(document, pageUrl, page);
     const checkedEntries = revision === undefined ? entries : entries.map((entry) =>
@@ -915,6 +1115,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (mode === 'web-styles' && directory) {
       checkWebStyles(directory);
       console.log('Verified the compiled styles linked from the web export.');
+    } else if (mode === 'demo-web' && directory) {
+      checkDemoWebExport(directory);
+      console.log('Verified the offline demo artifact and public routes.');
     } else if (mode === 'built-web-revision' && directory) {
       const manifest = checkBuiltWebRevision(directory, env);
       if (outputManifest) console.log(JSON.stringify(manifest));

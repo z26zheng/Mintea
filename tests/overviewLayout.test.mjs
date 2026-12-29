@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createOverviewPrivacy } from '../apps/mintea/lib/overviewPrivacy.ts';
 import {
@@ -23,8 +24,8 @@ test('short landscape can use a shallower chart at ordinary and enlarged text si
   assert.equal(isShortOverviewLandscape(390, 844, 2), false);
 });
 
-test('expanding a landscape chart reveals the plot and keeps the toggle in the actual scroll viewport', () => {
-  function open({ offset = 0, available = 310, retire = false, replace = false } = {}) {
+test('chart reveals keep the visible control in the actual scroll viewport', () => {
+  function open({ offset = 0, available = 310, controlTop = 255, retire = false, replace = false } = {}) {
     const moves = [];
     let active = true;
     const viewport = { measureInWindow: (done) => done(0, 37, 667, available) };
@@ -39,13 +40,14 @@ test('expanding a landscape chart reveals the plot and keeps the toggle in the a
       assert.equal(parent, content);
       done(0, y, 600, height);
     } });
-    revealOverviewChart(row(255, 44), row(376, 183), panel, content, () => active);
+    revealOverviewChart(row(controlTop, 44), row(376, 183), panel, content, () => active);
     return moves;
   }
   assert.deepEqual(open(), [{ y: 247, animated: false }]);
   assert.deepEqual(open({ available: 390, offset: 50 }), [{ y: 177, animated: false }]);
   assert.deepEqual(open({ available: 390, offset: 185 }), []);
   assert.deepEqual(open({ available: 0 }), []);
+  assert.deepEqual(open({ controlTop: 340 }), []);
   assert.deepEqual(open({ retire: true }), []);
   assert.deepEqual(open({ replace: true }), []);
 });
@@ -281,6 +283,23 @@ test('the default grid still fits when a wider sidebar replaces the navigation r
     assert.equal(fitsDefaultOverviewGrid(visible, window - sidebar - 72), true);
   }
   assert.equal(fitsDefaultOverviewGrid(visible, (1060 - 236 - 72) / 1.3), false);
+});
+
+test('wide Overview keeps visual grid placement in card reading order', () => {
+  const css = readFileSync(new URL('../apps/mintea/global.css', import.meta.url), 'utf8');
+  const gridStyles = css.match(/@supports \(display: grid\) and \(display: contents\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+  assert.match(gridStyles, /grid-auto-flow: row;/);
+  assert.doesNotMatch(gridStyles, /\border:|\bgrid-row-start:/);
+  assert.match(gridStyles, /data-overview-grid="summary"[^\n]*data-overview-card="spending"[\s\S]*?grid-column: 1 \/ -1;/);
+});
+
+test('the default desktop grid stacks Goal and Top spending below Cash flow and ends the right column with Bills', () => {
+  const css = readFileSync(new URL('../apps/mintea/global.css', import.meta.url), 'utf8');
+  const rightColumn = css.match(/([^{}]+)\{ grid-column: 2; \}/)?.[1] ?? '';
+  assert.match(rightColumn, /\[data-overview-grid\] :is\([^\n]*data-overview-card="bills"/);
+  assert.match(rightColumn, /\[data-overview-grid="summary"\] \[data-overview-card="goal"\]/);
+  assert.doesNotMatch(rightColumn, /(?:data-overview-grid\]|data-overview-grid="default"\])[^\n]*data-overview-card="(?:cash|goal|spending)"/);
+  assert.match(css, /\[data-overview-grid="default"\] :is\(\[data-overview-card="spending"\], \[data-overview-card="bills"\]\) \{ padding-block-end: 0; \}/);
 });
 
 test('only a complete default Overview uses the web grid', () => {

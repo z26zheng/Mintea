@@ -19,7 +19,8 @@ type BillProvider = {
   negotiate?: Guide;
 };
 
-// Verified public US help articles. Keep links independent of any bill or account.
+// Public help articles. Some providers localize their instructions by region.
+// Keep links independent of any bill or account.
 const providers: readonly BillProvider[] = [
   {
     id: 'apple', name: 'Apple App Store', group: 'stores', aliases: ['iTunes', 'Apple Account', 'apple.com/bill', 'iPhone', 'iPad'],
@@ -50,6 +51,27 @@ const providers: readonly BillProvider[] = [
     },
   },
   {
+    id: 'hulu', name: 'Hulu', group: 'streaming', aliases: ['Hulu Live TV', 'Disney Bundle'],
+    cancel: {
+      title: 'How to cancel Hulu', url: 'https://help.hulu.com/article/hulu-cancel-hulu-subscription',
+      detail: 'Check who bills you for Hulu. The guide covers Hulu billing, bundles and subscriptions managed by a third party.',
+    },
+  },
+  {
+    id: 'disney-plus', name: 'Disney+', group: 'streaming', aliases: ['Disney Plus', 'DisneyPlus', 'Disney Bundle'],
+    cancel: {
+      title: 'How to cancel Disney+', url: 'https://help.disneyplus.com/article/disneyplus-cancel',
+      detail: 'Follow the Disney+ steps for a direct subscription. If a partner bills you, contact that partner. Cancelling leaves your Disney+ account open.',
+    },
+  },
+  {
+    id: 'paramount-plus', name: 'Paramount+', group: 'streaming', aliases: ['Paramount Plus', 'ParamountPlus'],
+    cancel: {
+      title: 'How can I cancel my Paramount+ subscription?', url: 'https://help.paramountplus.com/s/article/PD-How-can-I-cancel-my-Paramount-subscription',
+      detail: 'Choose where you signed up. Paramount+ lists separate steps for direct billing, app stores, Roku and Prime Video Channels.',
+    },
+  },
+  {
     id: 'hbo-max', name: 'HBO Max', group: 'streaming', aliases: ['Max', 'MAX', 'HBO', 'Warner'],
     cancel: {
       title: 'How do I cancel HBO Max?', url: 'https://help.hbomax.com/us/Answer/Detail/000002526',
@@ -75,6 +97,27 @@ const providers: readonly BillProvider[] = [
     cancel: {
       title: 'Cancel YouTube Premium or YouTube Music Premium', url: 'https://support.google.com/youtube/answer/6308278',
       detail: 'Use YouTube’s cancellation guide for Premium or Music Premium. Check the biller if you subscribed through an app store.',
+    },
+  },
+  {
+    id: 'youtube-tv', name: 'YouTube TV', group: 'streaming',
+    cancel: {
+      title: 'Cancel or pause your YouTube TV membership', url: 'https://support.google.com/youtubetv/answer/7129668',
+      detail: 'Use this guide for YouTube TV. It explains how to cancel or pause a membership and how long access lasts afterward.',
+    },
+  },
+  {
+    id: 'fubo', name: 'Fubo', group: 'streaming', aliases: ['FuboTV', 'Fubo TV'],
+    cancel: {
+      title: 'How do I cancel my Fubo subscription?', url: 'https://support.fubo.tv/hc/en-us/articles/360021527991-How-do-I-Cancel-My-Fubo-Subscription',
+      detail: 'Check whether Fubo or Roku bills you. Fubo explains the steps for each and how to confirm that the subscription was canceled.',
+    },
+  },
+  {
+    id: 'siriusxm', name: 'SiriusXM', group: 'streaming', aliases: ['Sirius XM'],
+    cancel: {
+      title: 'Manage or cancel service', url: 'https://www.siriusxm.com/help/manage-or-cancel-service',
+      detail: 'Check who bills you. SiriusXM lists cancellation options for direct subscribers and explains how to cancel through a third-party biller.',
     },
   },
   {
@@ -122,6 +165,24 @@ const providers: readonly BillProvider[] = [
     negotiate: {
       title: 'Optimum Customer Service', url: 'https://www.optimum.net/support/',
       detail: 'Use the official account and billing resources to review charges and find Optimum’s support channels.',
+    },
+  },
+  {
+    id: 'centurylink', name: 'CenturyLink', group: 'internet', aliases: ['Century Link'],
+    cancel: {
+      title: 'How to cancel CenturyLink service', url: 'https://www.centurylink.com/home/help/account/how-to-cancel-your-centurylink-service.html',
+      detail: 'Use CenturyLink’s US cancellation guide. Check its instructions for returning leased equipment and what to expect on the final bill.',
+    },
+    negotiate: {
+      title: 'CenturyLink billing support', url: 'https://www.centurylink.com/home/help/account/billing.html',
+      detail: 'Use CenturyLink’s billing resources to review charges before asking what it would cost to keep your current service.',
+    },
+  },
+  {
+    id: 'astound', name: 'Astound Broadband', group: 'internet',
+    negotiate: {
+      title: 'Astound billing help and support', url: 'https://www.astound.com/support/billing/',
+      detail: 'Use Astound’s billing guide to understand your charges before asking about the total price of your service.',
     },
   },
   {
@@ -199,6 +260,34 @@ const providers: readonly BillProvider[] = [
       detail: 'The official guide explains subscription management on PlayStation consoles and when service ends after cancellation.',
     },
   },
+  {
+    id: 'microsoft-365', name: 'Microsoft 365', group: 'other', aliases: ['Microsoft365', 'Office 365'],
+    cancel: {
+      title: 'Cancel a Microsoft 365 subscription', url: 'https://support.microsoft.com/en-us/accounts-billing/subscriptions/cancel-a-microsoft-365-subscription',
+      detail: 'Use the personal Microsoft account that bought the subscription. For Apple App Store, Google Play, or other retailer billing, contact the original biller.',
+    },
+  },
+  {
+    id: 'google-one', name: 'Google One', group: 'other', aliases: ['GoogleOne'],
+    cancel: {
+      title: 'Cancel your Google One membership', url: 'https://support.google.com/googleone/answer/9056360',
+      detail: 'Google explains how to cancel and what happens to your storage. Choose the instructions for where you subscribed, including Apple billing and third-party plans.',
+    },
+  },
+  {
+    id: 'adobe', name: 'Adobe', group: 'other', aliases: ['Creative Cloud', 'Acrobat', 'Photoshop', 'Lightroom'],
+    cancel: {
+      title: 'Cancel your Adobe trial or subscription', url: 'https://helpx.adobe.com/account/individual/subscriptions-and-plans/renewals-and-cancellations/cancel-adobe-subscription.html',
+      detail: 'For a plan purchased from Adobe, choose Manage plan and check any fee before confirming. Each plan has its own cancellation. Use the original biller for third-party plans.',
+    },
+  },
+  {
+    id: 'nytimes', name: 'The New York Times', group: 'other', aliases: ['NYTimes'],
+    cancel: {
+      title: 'Cancel your New York Times subscription', url: 'https://help.nytimes.com/115003007668-Manage-Account/360003499613-Cancel-Your-Subscription',
+      detail: 'Use the Times guide for eligible digital or home delivery subscriptions billed by the Times. For app store or other third-party billing, contact that provider.',
+    },
+  },
 ];
 
 export function billProviderGuide(providerId: string, kind: AssistedBillKind): Guide | undefined {
@@ -206,7 +295,8 @@ export function billProviderGuide(providerId: string, kind: AssistedBillKind): G
 }
 
 function searchText(value: string) {
-  return value.toLowerCase().replace(/([a-z0-9])[-&]([a-z0-9])/g, '$1$2')
+  return value.toLowerCase().replace(/\b(disney|paramount)\+/g, '$1 plus ')
+    .replace(/([a-z0-9])[-&]([a-z0-9])/g, '$1$2')
     .replace(/[^a-z0-9]+/g, ' ').trim();
 }
 

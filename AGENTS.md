@@ -72,7 +72,9 @@ flow. Remove the worktree after the branch is no longer needed.
 
    **You almost certainly don't need Plaid or RentCast credentials.** The app
    never sees one — every Plaid call goes through an Edge Function that holds the
-   secret server-side, and those are already deployed. `supabase/.env.local`
+   secret server-side. The hosted workers can lag the development branch.
+   [Check the deployment](docs/RELEASE.md#inspect-the-deployed-integrations)
+   before testing behavior that depends on a particular version. `supabase/.env.local`
    feeds only `npm run fn:serve`, which runs the functions locally and needs
    Docker. So it matters just if you're editing an Edge Function locally, or
    deploying functions to your own Supabase project. Expect it to be empty.
@@ -96,8 +98,9 @@ flow. Remove the worktree after the branch is no longer needed.
    Supabase values, the exact loopback `EXPO_PUBLIC_MINTEA_WEB_ORIGIN`, and
    the matching callback and recovery rules on the hosted project. On an
    additional origin, the rule must match the submitted query as well as
-   the path. Use the literal `\?` and the `flow` and `attempt` patterns in the
-   [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist). Restart Expo
+   the path. Copy the [Auth return rules](docs/RELEASE.md#auth-return-allowlist)
+   for your origin. Keep `[?]` before `flow` and the full `attempt` pattern.
+   Supabase URL Configuration rejects backslashes. Restart Expo
    after changing `apps/mintea/.env.local`.
 
 ## Test accounts
@@ -110,10 +113,10 @@ create your own account through the app's **Sign up** screen — a plus-address 
 account gets its own household and cannot see another household's data, including the
 shared E2E fixture, because RLS keeps them isolated.
 
-The shared development project does have a disposable, passwordless E2E identity,
-`mintea-e2e@example.com`, for testing against the existing fixture dataset. A
-maintainer generates its one-time sign-in link; there is no password to request or
-store in the vault. See *E2E testing* below.
+The shared fixture `mintea-e2e@example.com` has no password. Use a
+[fresh Sandbox user](#fresh-disposable-sandbox-users) for a browser or
+mobile sign-in. A standalone admin link lacks the code verifier created by
+a Mintea sign-in attempt. The web client rejects unbound token returns.
 
 If the confirmation email doesn't arrive: on **your own** project, confirm the user
 yourself in the Supabase dashboard under **Authentication → Users**. On the **shared
@@ -225,6 +228,35 @@ Add `MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1` to the command above. The test
 checks both link orders, continued access after a refresh and the original
 account ID. Never print captured links or use a hosted mail service.
 
+For the native email-return rehearsal, require signup confirmation with
+email autoconfirm off, start with an empty SMTP capture queue, and set the
+fixture's minimum SMTP interval to one second or less. Add the two-slash
+native signup and recovery rules from the
+[Auth return allowlist](docs/RELEASE.md#auth-return-allowlist) to the
+disposable GoTrue instance. Run from the repository root with the
+existing Node workspace dependencies installed:
+
+```sh
+MINTEA_LOCAL_AUTH_QA=1 \
+  MINTEA_LOCAL_AUTH_NATIVE=1 \
+  MINTEA_LOCAL_AUTH_URL="$LOCAL_AUTH_ORIGIN" \
+  MINTEA_LOCAL_AUTH_MAIL_URL="$LOCAL_MAIL_CAPTURE_ENDPOINT" \
+  MINTEA_LOCAL_AUTH_ANON_KEY_FILE="$LOCAL_ANON_KEY_FILE" \
+  node --experimental-strip-types scripts/test-local-auth.mjs
+```
+
+The Node harness uses the real Supabase SDK, Expo's standalone URL builder
+and the native provider and session storage adapters. It supplies in-memory
+keystore and legacy storage and delivers the captured return URL through
+simulated iOS and Android launch and live-link events. It verifies signup,
+confirmation resend, signed-out and signed-in password recovery, rejection of
+stale and reused links, and continuation of a deletion review for the verified
+reader. The review check does not delete accounts. The harness verifies the
+application logic in Node.
+Use a simulator or emulator separately to exercise OS link dispatch and secure
+storage, and repeat on signed physical devices with the intended hosted Auth
+configuration before release.
+
 To verify a signup confirmation from a different device, switch off email
 autoconfirm **only in the disposable fixture**. Use the loopback signup and
 confirmation resend return rule, empty the local mail queue and set the
@@ -288,6 +320,19 @@ receipt before retrying. The same request must save only one purchase.
 Changing its format must fail. Verify that neither a Family member nor
 an unrelated account can read the private transaction.
 
+For plain and categorized CSV imports, move a matching posting to the other
+adjacent day while a separate save waits on the database lock. The row
+remains a possible match, but the old approval must add no transactions.
+After fresh review, discard the successful reply. A second client must find
+both imported rows through a read-only preview. Repeating the approval must
+leave the ledger unchanged.
+
+For a subscription cancellation, check the final charge before and after a
+save with a lost reply. A second attempt must find the exact one-time bill.
+Recheck after a duplicate, a changed cancellation, hiding each linked
+account and deleting the bill. A different reader must never receive its ID.
+The receipt table stays private.
+
 The same run drops replies after recording and acknowledging private savings
 contributions. It reopens the receipt with another client for the owner, checks
 that a Family member cannot see or acknowledge it, and races two equal
@@ -349,58 +394,51 @@ Choose the identity that matches the test:
 - **Fresh, isolated data:** sign in with your personal Mintea account, have its
   household confirmed as `sandbox`, then link with Plaid's `user_good` / `pass_good`.
   Plaid generates fake accounts and transactions for that household only.
-- **The existing E2E fixture:** ask the maintainer for a one-time link to the
-  passwordless `mintea-e2e@example.com` account, which they generate with
-  `python3 scripts/e2e_household.py login`. Treat the link as an authentication
-  credential and never paste it into a PR, issue, chat, screenshot, or log — this
-  repository is public, so anything committed or commented is world-readable
-  immediately, before anyone reviews it. Do not run `clone` or `teardown` merely to
-  sign in; those commands create or destroy the fixture.
+- **Shared fixture data:** use only a harness that supports an admin
+  link and follow the [private delivery procedure](#e2e-fixture-lifecycle-maintainers).
+  Never paste a link or token into the app, console, PR, issue, chat,
+  screenshot or log — this repository is public, so anything committed or
+  commented is world-readable immediately, before anyone reviews it. Creating or
+  destroying a fixture requires a separate maintenance decision.
 
-  **Only a maintainer can produce this link, and vault access is not enough.**
+  **Only a maintainer can produce an admin link, and vault access is not enough.**
   `scripts/e2e_household.py` reads the project's `service_role` key through
-  `supabase projects api-keys`, so it needs a linked project (`supabase link`) and a
-  Supabase CLI logged into an account that has access to the shared project itself.
-  If you have the vault but not the Supabase project, the command will fail at the
-  CLI, not at the script — that is expected, not a misconfiguration on your side.
+  `supabase projects api-keys`, so it needs a linked project (`supabase link`) and
+  a Supabase CLI logged into an account with access to the shared project itself.
+  If you have the vault but not the Supabase project, the command fails at the CLI
+  rather than in the script — that is expected, not a misconfiguration on your side.
 
-  If the maintainer runs `login` and it exits with `does not exist — run clone
-  first`, the fixture has been torn down. Re-creating it is a deliberate
-  fixture-maintenance decision for the maintainer (`clone` copies the real household
-  into the throwaway user), not something to run just to get a sign-in link.
-
-  **Delivering the link.** It signs the holder in, so it needs a channel the
-  maintainer would send a password through — a password manager's share feature, or
-  an end-to-end encrypted message. Not email, not a GitHub comment, not a chat
-  transcript an agent can read back. Agents must not generate it on their own: ask
-  the maintainer to run the command and deliver the link, unless the user has
-  explicitly named the destination to send it to.
+  If `login` exits with `does not exist — run clone first`, the fixture has been
+  torn down. Re-creating it is the separate maintenance decision referred to
+  above, not a step on the way to signing in.
 
 In both cases, `user_good` / `pass_good` belong inside Plaid Link. They are not
 Mintea sign-in credentials.
 
 ### E2E fixture lifecycle (maintainers)
 
-Browser testing needs to create, edit and delete records, which is not something to do
-against the real household. A hand-built fixture household is the usual answer, but it
-never resembles production closely enough to catch the bugs that matter — an empty
-filter menu, a query that only breaks past a few hundred rows, a split whose parent
-sits on another page.
-
-Instead, copy the real household into a throwaway user, test against the copy, and
-delete it afterwards:
+Use fictional data in a disposable development project. The legacy copy
+tool duplicates a household, including financial rows. Only run it for
+explicitly authorized fixture maintenance. Keep real household data out
+of the shared development project.
 
 ```bash
 python3 scripts/e2e_household.py clone      # create the test user and copy into it
-python3 scripts/e2e_household.py login      # print a one-time sign-in link
+python3 scripts/e2e_household.py login      # write an approved private link
 python3 scripts/e2e_household.py status     # what exists right now
 python3 scripts/e2e_household.py teardown   # remove the user and its household
 ```
 
-Authentication comes from the Supabase CLI (`supabase login`) — the same credential CI
-uses. Nothing is written to disk, and the test user never gets a password: sign-in is a
-one-time admin link. The link itself is a short-lived authentication credential, so
-capture and deliver it securely rather than pasting it into chat or logs.
+Only use `login` for a compatible test harness. It uses the linked
+Supabase project and CLI credentials. Get explicit approval for the
+secure delivery destination before generating a link. Set
+`E2E_LOGIN_LINK_FILE` to the canonical absolute path of a new file in
+a private local directory owned by you (mode 0700) outside repositories
+and synced folders. On macOS, resolve any directory symlinks first.
+The command writes the link once with owner-only permissions. Read it
+directly from the file in the approved harness and remove it after use.
+Keep links, token hashes and credentials out of commits, PRs, issues,
+chat, screenshots and logs.
 
 `plaid_item_secrets` is deliberately not copied. It holds Plaid access tokens under RLS
 with no policies, so copying it would let the test household drive real syncs against
@@ -416,7 +454,7 @@ from the source fixture.
 Run `teardown` when you are done. `clone` refuses to run while a test user already
 exists, and `teardown` refuses to touch a household shared with another user.
 
-### Fresh disposable Sandbox users (maintainers)
+### Fresh disposable Sandbox users
 
 Use a fresh Sandbox user when the test needs to exercise authentication, RLS,
 Plaid Link, account exchange, sync, or any flow that creates data. The clone

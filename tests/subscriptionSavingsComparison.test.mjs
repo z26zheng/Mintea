@@ -66,6 +66,51 @@ test('private estimates omit other owners, ending plans, overlaps and posted or 
   assert.equal(options[0].firstDate, '2028-03-31');
 });
 
+test('a confirmed, ambiguous or unusually high early debit removes only its own charge from potential savings', () => {
+  const scheduled = plan('music', { anchor_date: '2028-03-02', month_anchor_day: 2 });
+  const debit = { id: 'early', date: TODAY, accountId: 'checking', currency: 'USD', payee: 'music', normalizedName: 'music' };
+  const due = scheduled.anchor_date;
+  const next = '2028-04-02';
+  const before = subscriptionSavingsOptions(agenda([scheduled]), scope, TODAY);
+  const selection = new Map(before.map(({ id, fingerprint }) => [id, fingerprint]));
+  for (const [amountCents, evidence, possibleMatches] of [[1500, 'posted', 0], [2500, 'possible', 1], [3500, 'unusual', 1]]) {
+    const data = agenda([scheduled], { ledger: [{ ...debit, amountCents }] });
+    const [current, following] = data.upcoming;
+    if (evidence === 'posted') assert.equal(current.nominalDate, next);
+    else {
+      assert.equal(current.nominalDate, due);
+      assert.equal(Boolean(current.hasPossibleMatch), evidence === 'possible');
+      assert.equal(Boolean(current.hasPossibleUnusualCharge), evidence === 'unusual');
+      assert.equal(following.nominalDate, next);
+      assert.equal(following.hasPossibleUnusualCharge, undefined);
+    }
+    assert.equal(data.rows[0].unambiguousUpcoming, 11);
+    assert.equal(data.possiblePayments, possibleMatches);
+    const months = subscriptionCalendarMonths(data, TODAY, scope)[0].months;
+    assert.equal(months.find(({ month }) => month === '2028-03-01').possible, possibleMatches);
+    assert.equal(months.find(({ month }) => month === '2028-04-01').possible, 0);
+    const options = subscriptionSavingsOptions(data, scope, TODAY);
+    assert.deepEqual(options.map(({ cents, chargeCount, firstDate, possibleMatches: excluded }) =>
+      [cents, chargeCount, firstDate, excluded]), [[16500n, 11, next, possibleMatches]]);
+    assert.equal(selectedSubscriptionSavings(options, selection).changedCount, 1);
+  }
+
+  for (const ledger of [
+    [{ ...debit, amountCents: 3500, payee: 'other merchant', normalizedName: 'other merchant' }],
+    [{ ...debit, amountCents: 3500 }, { ...debit, id: 'second-debit', amountCents: 4000 }],
+  ]) {
+    const data = agenda([scheduled], { ledger });
+    assert.equal(data.upcoming[0].hasPossibleUnusualCharge, undefined);
+    assert.deepEqual(subscriptionSavingsOptions(data, scope, TODAY).map(({ cents, chargeCount, firstDate }) =>
+      [cents, chargeCount, firstDate]), [[18000n, 12, due]]);
+  }
+
+  const annual = { ...scheduled, cadence: 'annual' };
+  const annualWithDebit = agenda([annual], { ledger: [{ ...debit, amountCents: 3500 }] });
+  assert.equal(annualWithDebit.upcoming[0].hasPossibleUnusualCharge, true);
+  assert.deepEqual(subscriptionSavingsOptions(annualWithDebit, scope, TODAY), []);
+});
+
 test('calendar months reconcile with the exact 12-month schedule, including both partial months and moves', () => {
   const data = agenda([plan('music'), plan('annual-cad', { cadence: 'annual', currency: 'CAD', anchor_date: TODAY, amount_cents: 3099 })], {
     overrides: [override('music', TODAY, 'expected', '2028-03-31'), override('music', '2028-04-30', 'skipped'),
@@ -132,6 +177,7 @@ test('selecting a month exposes only its charge dates and opens the actual day o
   new Function('require', 'exports', outputText)((name) => modules[name], exports);
   const series = subscriptionCalendarMonths(agenda([plan('music'), plan('annual', { cadence: 'annual', anchor_date: TODAY, currency: 'CAD' })], {
     overrides: [override('music', TODAY, 'expected', '2028-03-04')],
+    adjust: (events) => events.map((event) => event.nominalDate === '2028-03-31' ? { ...event, hasPossibleUnusualCharge: true } : event),
   }), TODAY, scope);
   const opened = [];
   const chargeTrigger = {};
@@ -154,8 +200,9 @@ test('selecting a month exposes only its charge dates and opens the actual day o
   assert.equal(render()(/^Mar 2028,.*0 charges/)['aria-checked'], true);
   render()(/^USD$/).onPress();
   assert.equal(render()(/^Mar 2028, \$30\.00, 2 charges/)['aria-checked'], true);
-  render()(/^2 charges in Mar 2028/).onPress();
+  render()(/^2 charges · 1 possible match in Mar 2028/).onPress();
   assert.deepEqual(opened, []);
+  assert.ok(render()(/^Open music.*March 31, 2028.*Check an unusually high charge/));
   render()(/^Open music.*March 4, 2028.*Moved from February 29/).onPress();
   assert.deepEqual(opened, [['music', '2028-03-04', TODAY]]);
   render()(/^Feb 1–27, 2029/).onPress();
@@ -165,7 +212,7 @@ test('selecting a month exposes only its charge dates and opens the actual day o
   const restored = render(series.find(({ currency }) => currency === 'USD').months[1].charges[0]);
   assert.equal(restored(/^USD$/)['aria-checked'], true);
   assert.equal(restored(/^Mar 2028,/)['aria-checked'], true);
-  assert.equal(restored(/^2 charges in Mar 2028/)['aria-expanded'], true);
+  assert.equal(restored(/^2 charges · 1 possible match in Mar 2028/)['aria-expanded'], true);
   assert.equal(restored(/^Open music.*March 4, 2028/).ref, chargeTrigger);
   assert.equal(restored(/^Open music.*March 31, 2028/).ref, undefined);
 });

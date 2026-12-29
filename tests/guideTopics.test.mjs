@@ -3,7 +3,7 @@ import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { deletionSections, getPublicSupportContact, publicContactCopy } from '../apps/mintea/lib/publicResources.ts';
 import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
-import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
+import { searchWorkspaceCommands, submittedSearchResult, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
 test('help finds common tasks, including privacy questions, using only published text', () => {
   for (const [query, result] of [
@@ -12,7 +12,8 @@ test('help finds common tasks, including privacy questions, using only published
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
     ['sign out other devices', 'other-sessions'], ['shared computer', 'session'], ['sign out shared computer', 'session'],
-    ['sign out of this browser', 'session'], ['left shared computer', 'other-sessions'], ['logout everywhere', 'other-sessions'],
+    ['sign out of this browser', 'session'], ['sign out at this web address', 'session'],
+    ['left shared computer', 'other-sessions'], ['logout everywhere', 'other-sessions'],
     ['change sign-in email', 'sign-in-email'], ['update email address', 'sign-in-email'],
     ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
     ['find exact amount', 'find-amount'], ['record activity', 'manual'],
@@ -31,6 +32,154 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
+test('pricing searches open the free-use answer in Help on web and mobile', () => {
+  const href = { pathname: '/help', params: { topic: 'pricing' } };
+  const topic = guideTopic('help', href.params.topic);
+  assert.equal(topic.title, 'How much does Mintea cost?');
+  for (const query of ['pricing', 'Mintea pricing', 'what is free', 'What’s free in Mintea?',
+    'Is Mintea free to use?', topic.title, 'do I need to pay to use Mintea', 'Can I use Mintea without paying?',
+    'free tier', 'free features', 'What’s included for free?', "What's included for free?", 'is there a free version',
+    'How much is Mintea?', 'Is Mintea free or paid?', 'Does Mintea have a free plan?', 'Does Mintea charge?',
+    'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription', 'Mintea Free',
+    'What’s my Mintea plan?', 'Does Mintea renew automatically?', 'Am I paying for Mintea?',
+    'How do I cancel my Mintea subscription?', 'Mintea billing', 'How can I cancel my Mintea trial?',
+    'Billing', 'my billing details', 'billing settings', 'plan and billing', 'How do I manage billing?',
+    'Stop my Mintea subscription', 'End my Mintea subscription', 'cancel my Mintea membership']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+    assert.equal(guideResults('help', query, false)[0], topic, query);
+    for (const native of [false, true]) {
+      const search = (value) => searchWorkspaceCommands(value, native);
+      assert.deepEqual(search(query)[0]?.href, href, query);
+      assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
+      const result = searchSettings(query, native)[0];
+      assert.equal(result?.label, 'Mintea Free', query);
+      assert.equal(result?.section, 'profile', query);
+      assert.deepEqual(result?.path, href, query);
+    }
+  }
+  const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /no Mintea trial, recurring charge or subscription to cancel/);
+  assert.match(answer, /Family members can sign in separately and choose which accounts to share/);
+  assert.match(answer, /Manage that subscription directly with SimpleFIN/);
+  assert.match(answer, /free to use today.*When signups are open.*without a payment card/);
+  assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
+  assert.match(answer, /record transactions, add memos and tags, create categories, split purchases and track net worth for free/);
+  assert.match(answer, /In Overview, choose Import statements or Add manual account.*Download or Export transactions.*CSV, OFX, QFX, QBO or CAMT\.053.*review the entries before saving/);
+  assert.match(answer, /private manual cash, bank or credit card account.*Under Organize, choose Set up a rule.*matching manual entries and supported statement imports in that account/);
+  assert.match(answer, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
+});
+
+test('bank update help distinguishes a Plaid sync from reloading saved data', () => {
+  const answer = guideTopic('help', 'bank').paragraphs.join(' ');
+  assert.match(answer, /Refresh banks to sync transactions and check the latest balances available from Plaid/);
+  assert.match(answer, /pulling down on Overview or Accounts reloads the data already saved in Mintea/);
+  assert.match(answer, /Check your bank directly for current balances/);
+});
+
+test('plain split and purchase organization searches work in Help and the workspace', () => {
+  for (const [id, queries] of [
+    ['split-purchase', ['split transaction', 'How do I split a purchase?', 'Add split', 'edit transaction split']],
+    ['organize-purchase', ['add a note', 'add a memo to my purchase', 'add tags to a transaction', 'edit transaction memo']],
+  ]) {
+    const topic = guideTopic('help', id);
+    for (const query of [topic.title, ...queries]) {
+      assert.equal(guideResults('help', query)[0], topic, query);
+      for (const native of [false, true]) {
+        assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: id } }, query);
+      }
+    }
+  }
+  assert.equal(guideResults('help', 'split purchase using a receipt')[0]?.id, 'receipt-prices');
+  assert.equal(guideResults('help', 'create a custom category')[0]?.id, 'organize-purchase');
+  assert.equal(searchWorkspaceCommands('create a custom category')[0]?.href, '/categories');
+});
+
+test('no-bank and manual rule questions open the relevant Help on web and mobile', () => {
+  for (const [topicId, queries] of [
+    ['manual', ['no bank connection', 'Can I use Mintea without a bank?', 'How do I start without connecting a bank?',
+      'Do I have to connect my bank?', 'Do I have to link my bank account?', 'Is a bank connection required?',
+      'Is bank sync required?', 'Use without a bank account', 'Start without linking a bank account']],
+    ['manual-rules', ['manual rules', 'free rules', 'Can I use rules without connecting my bank?',
+      'Do manual rules work with statement imports?', 'free manual transaction rules', 'private manual account rules']],
+  ]) {
+    const topic = guideTopic('help', topicId);
+    const href = { pathname: '/help', params: { topic: topicId } };
+    for (const query of [...queries, topic.title]) {
+      assert.equal(guideResults('help', query)[0], topic, query);
+      assert.equal(guideResults('help', query, false)[0], topic, query);
+      for (const native of [false, true]) {
+        const search = (value) => searchWorkspaceCommands(value, native);
+        assert.deepEqual(search(query)[0]?.href, href, query);
+        assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
+      }
+    }
+  }
+
+  const manual = guideTopic('help', 'manual');
+  assert.match(manual.paragraphs.join(' '), /Add manual account.*Import statements.*add a manual account while your file is open/);
+  assert.equal(manual.command, 'add-account');
+  const rules = guideTopic('help', 'manual-rules');
+  assert.match(rules.paragraphs.join(' '), /In Activity, open a saved purchase or deposit.*account you own.*Under Organize, choose Set up a rule/);
+  assert.match(rules.paragraphs.join(' '), /future entries you record by hand or import from a supported statement file in that account.*chosen category takes priority.*existing transactions keep their saved details/);
+  assert.equal(workspaceCommands.find(({ id }) => id === rules.command)?.href, '/(tabs)/transactions');
+  assert.equal(guideResults('help', 'transaction rules')[0], rules);
+  for (const native of [false, true]) {
+    assert.equal(searchWorkspaceCommands('transaction rules', native)[0]?.href, '/rules');
+  }
+});
+
+test('requests to import a file or edit a saved rule lead to the action and its matching Help topic', () => {
+  for (const [topicId, route, queries] of [
+    ['import', '/import', ['Can I import without linking my bank?', 'Upload a CSV without a bank connection',
+      'Import statements without connecting a bank account', 'import transactions without bank sync']],
+    ['manual-rules', '/rules', ['edit manual rules', 'Manage saved rule', 'Pause manual account rule', 'edit manual transaction rules']],
+  ]) {
+    for (const query of queries) {
+      for (const available of [false, true]) assert.equal(guideResults('help', query, available)[0]?.id, topicId, query);
+      for (const native of [false, true]) assert.equal(searchWorkspaceCommands(query, native)[0]?.href, route, query);
+    }
+  }
+});
+
+test('the public import guide explains what a migration CSV brings over', () => {
+  const topic = guideTopic('help', 'import');
+  const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /Plan next import.*Monthly for 6 months.*Review the dates and import the calendar file yourself/);
+  assert.match(answer, /File imports are free and work without bank linking.*transaction CSV from your bank, Monarch Money or Rocket Money/);
+  assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
+});
+
+test('bill and bank cost searches keep their existing results', () => {
+  assert.equal(guideResults('help', 'subscription price')[0]?.id, 'subscriptions');
+  assert.equal(guideResults('help', 'compare prices')[0]?.id, 'negotiate-bills');
+  assert.equal(guideResults('help', 'bank charge')[0]?.id, 'wrong-charge');
+  assert.equal(guideResults('help', 'SimpleFIN fee')[0]?.id, 'simplefin');
+  for (const native of [false, true]) {
+    assert.equal(searchWorkspaceCommands('compare prices', native)[0]?.id, 'bill-negotiation');
+    assert.equal(searchWorkspaceCommands('bank fee', native)[0]?.id, 'import');
+    for (const query of ['tracked subscription prices', 'bank fees', 'Where can I get a free credit score without a credit card?',
+      'Get a free credit report', 'Do I need a credit card for SimpleFIN?', 'Can I connect my bank without Plaid?',
+      'Manage bank connections', 'transaction rules', 'billing error', 'billing cycle', 'cancel my subscription',
+      'Cancel my internet subscription', 'phone bill', 'SimpleFIN billing']) {
+      assert.ok(!guideResults('help', query).some(({ id }) => id === 'pricing'), query);
+      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'pricing-guide'), query);
+      assert.ok(!searchSettings(query, native).some(({ id }) => id === 'mintea-free'), query);
+    }
+  }
+});
+
+test('no-bank and manual rule guidance stays out of other workspace tasks', () => {
+  for (const query of ['Manage bank connections', 'bank connection interrupted', 'Can I connect my bank without Plaid?',
+    'statement import', 'pay my credit card', 'transfer between manual accounts', 'automatic savings rules']) {
+    assert.ok(!guideResults('help', query).some(({ id }) => id === 'manual-rules'), query);
+    for (const native of [false, true]) {
+      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'no-bank-guide' || id === 'manual-rules-guide'), query);
+    }
+  }
+});
+
 test('Wallet statement help explains Apple Card file review and where payments belong', () => {
   for (const query of ['Apple Card', 'Wallet monthly statement']) {
     assert.equal(guideResults('help', query)[0]?.id, 'import', query);
@@ -44,13 +193,26 @@ test('Wallet statement help explains Apple Card file review and where payments b
   assert.match(details, /payments count as transfers.*link each card payment.*Refunds and credits reduce spending.*does not update your balance/);
 });
 
-test('duplicate card payment help explains the review and reversible hide', () => {
+test('duplicate deposit and card payment help explains the review and reversible hide', () => {
   for (const query of ['pending refund', 'refund pending']) assert.equal(guideResults('help', query)[0].id, 'totals');
-  for (const query of ['duplicate card payment', 'duplicate refund', 'bank posted twice']) {
+  for (const query of ['duplicate card payment', 'duplicate refund', 'duplicate deposit', 'double counted deposit', 'bank posted twice']) {
     assert.equal(guideResults('help', query)[0].id, 'import');
   }
   const guide = guideResults('help', 'duplicate card payment')[0];
-  assert.match(guide.paragraphs.join(' '), /Review overlaps.*refunds and card payments.*bank entry stays visible.*undo a hide/);
+  assert.match(guide.paragraphs.join(' '), /Review overlaps.*refunds and card payments.*deposits and refunds in linked checking and savings.*check Activity.*bank entry stays visible.*undo a hide/);
+});
+
+test('SimpleFIN help explains already imported and changed transactions', () => {
+  const topic = guideTopic('help', 'simplefin');
+  for (const query of ['SimpleFIN already imported', 'SimpleFIN changed transaction', 'SimpleFIN duplicate transaction', 'SimpleFIN import receipt', 'check import receipt', 'SimpleFIN import interrupted']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+  }
+  const help = topic.paragraphs.join(' ');
+  assert.match(help, /today and the previous 29 days.*reporting time zone.*once an hour.*interrupted refresh still uses/);
+  assert.match(help, /private import receipt.*same posting comes back.*skips it.*edited, moved, split or deleted.*different destination/);
+  assert.match(help, /different date, amount, currency or description.*flags it as changed and skips it.*Compare SimpleFIN with Activity.*correction manually/);
+  assert.match(help, /stay in Import and choose Check import receipt.*originally saved without adding rows or contacting your bank.*check Activity before trying again/);
+  assert.match(help, /Forget SimpleFIN connection.*revoke access in SimpleFIN.*imported transactions and private import receipts stay/);
 });
 
 test('interrupted bank help points to the saved connections and distinguishes importing a statement', () => {
@@ -64,6 +226,9 @@ test('interrupted bank help points to the saved connections and distinguishes im
     { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } });
   const help = topic.paragraphs.join(' ');
   assert.match(help, /Check bank connections.*can still finish.*different bank.*different institution/);
+  assert.equal(guideResults('help', 'retry this bank connection')[0]?.id, 'bank-return');
+  assert.match(help, /If you see Retry this bank connection.*same sign-in.*twice within two minutes/);
+  assert.match(help, /unfinished sign-in.*bank limit.*leaving a Family or deleting your account.*contact support/);
   assert.match(help, /Import statements.*existing account.*manual account/);
   assert.equal(guideResults('help', 'missing new transactions')[0].id, 'bank');
   assert.equal(guideResults('help', 'SimpleFIN Bridge')[0].id, 'simplefin');
@@ -88,7 +253,24 @@ test('an unsupported bank leads to free statement import across Help and Search'
   }
 });
 
-test('Settings and Help distinguish one browser’s tabs from sign-out on other devices', () => {
+test('bank alternative searches show public guidance and explicit SimpleFIN searches find the matching help', () => {
+  for (const allowsActivity of [true, false]) {
+    for (const phrase of ['alternative to Plaid', 'Plaid alternative', 'other bank provider', 'another bank connection method',
+      'How can I link my bank without Plaid?']) {
+      const topic = guideResults('help', phrase, allowsActivity)[0];
+      assert.equal(topic?.id, 'unsupported-bank', phrase);
+      assert.match(topic.paragraphs.join(' '), /Download or Export transactions.*File imports are free.*only offers PDFs.*record transactions by hand in Activity/);
+      if (!allowsActivity) assert.doesNotMatch(topic.paragraphs.join(' '), /subscribe|setup token|preview with SimpleFIN/i);
+    }
+    for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'manage SimpleFIN connection']) {
+      const topic = guideResults('help', phrase, allowsActivity)[0];
+      assert.equal(topic?.id, 'simplefin', phrase);
+      if (!allowsActivity) assert.match(topic.paragraphs.join(' '), /Manage SimpleFIN connection/);
+    }
+  }
+});
+
+test('Settings and Help distinguish sign-out at one web address from sign-out on other devices', () => {
   for (const [topic, queries] of [
     ['session', [
       'log out of all tabs', 'How do I log out of all tabs in this browser?', 'log off all tabs', 'logout all browser tabs',
@@ -112,6 +294,8 @@ test('Settings and Help distinguish one browser’s tabs from sign-out on other 
       }
     }
   }
+  const help = guideTopic('help', 'session').paragraphs.join(' ');
+  assert.match(help, /all tabs at the same Mintea web address.*signed in at another Mintea web address, sign out there too/);
 });
 
 test('Help explains how to end both the other sessions and the current sign-in', () => {
@@ -137,6 +321,7 @@ test('sign-in recovery guidance names both Google recovery controls and keeps th
     assert.match(copy, /Enter the verified email address you used with Google and choose Send reset link.*newest link in the browser or on the device that requested it.*Mintea password for your existing account/);
     assert.match(copy, /If you enabled two-factor sign-in, use an enrolled authenticator/);
   }
+  assert.match(help, /If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
 });
 
@@ -174,13 +359,13 @@ test('everyday help follows current search, account and recovery controls', () =
 
 test('privacy search routes local sign-out and account switches to the session controls', () => {
   for (const query of ['sign out', 'log out', 'log off', 'logout', 'switch account', 'switch accounts',
-    'switch user', 'sign out of this browser', 'log out on my phone']) {
+    'switch user', 'sign out of this browser', 'sign out at this web address', 'log out on my phone']) {
     assert.equal(guideResults('privacy', query)[0]?.id, 'device-session', query);
   }
   const topic = guideTopic('privacy', 'device-session');
   const text = topic.paragraphs.join(' ');
   assert.match(text, /Profile or Settings → Access.*Sign out or Switch account.*check the current email address/);
-  assert.match(text, /every Mintea tab in this browser.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
+  assert.match(text, /all tabs at the same Mintea web address.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
   assert.deepEqual(workspaceCommands.find((command) => command.id === topic.command)?.href,
     { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
 });
@@ -204,7 +389,8 @@ test('public Help separates finding a score from getting an official report and 
 test('Help and Search separate scores, official reports and recorded dates in everyday questions', () => {
   for (const [topic, queries] of [
     ['credit-score', ['get my free credit score', 'What is my credit score?', 'check my credit score for free',
-      'where can I get my FICO score?', 'show me my VantageScore', 'how do I find my free Vantage Score?']],
+      'where can I get my FICO score?', 'show me my VantageScore', 'how do I find my free Vantage Score?',
+      'request my credit score', 'where can I request a free FICO score?']],
     ['free-credit-reports', ['review my credit report', 'show my free credit report', 'get my credit reports for free',
       'where can I view my credit reports?', 'get a copy of my credit report',
       'get a free copy of my credit report', 'request a copy of my free credit report',
@@ -233,7 +419,16 @@ test('credit report protections and card disputes lead to different instructions
   const protection = guideTopic('help', 'credit-protection');
   assert.equal(protection.command, 'credit');
   assert.match(protection.paragraphs.join(' '), /You do not need a Mintea account.*Dispute an error.*Freeze or unfreeze.*Fraud alert/);
-  for (const query of ['dispute a debit card charge', 'dispute credit card payment', 'dispute a transaction']) {
+  for (const query of ['dispute Experian credit report', 'dispute an error with Experian',
+    'dispute credit report with TransUnion', 'Equifax report dispute']) {
+    assert.equal(guideResults('help', query)[0], protection, query);
+    for (const native of [false, true]) {
+      assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: 'credit-protection' } }, query);
+    }
+  }
+  for (const query of ['dispute a debit card charge', 'dispute credit card payment', 'dispute a transaction',
+    'credit card dispute', 'debit card charge dispute', 'dispute a charge on my credit card',
+    'how do I dispute a payment on my debit card?', 'card transaction dispute']) {
     assert.equal(guideResults('help', query)[0]?.id, 'wrong-charge', query);
     assert.deepEqual(searchWorkspaceCommands(query)[0]?.href, { pathname: '/help', params: { topic: 'wrong-charge' } }, query);
   }
@@ -244,6 +439,7 @@ test('credit report protections and card disputes lead to different instructions
 
 test('bill status searches lead to history while starting a cancellation still opens provider steps', () => {
   for (const query of ['check my cancellation request', 'cancel subscription status', 'subscription cancellation history',
+    'check the status of my cancellation request', 'check the status of my negotiation request',
     'negotiation request status', 'what is the status of my bill negotiation request?', 'cancellation status',
     'cancellation request history', 'negotiation request history', 'my subscription cancellation requests']) {
     const help = guideResults('help', query)[0];
@@ -311,6 +507,7 @@ test('public Help explains where to get free credit reports without a Mintea acc
   const topic = guideTopic('help', 'free-credit-reports');
   assert.equal(guideResults('help', 'get my credit report')[0], topic);
   assert.equal(guideResults('help', 'AnnualCreditReport.com')[0], topic);
+  assert.equal(guideResults('help', 'Get a free US credit report')[0], topic);
   assert.equal(topic.creditReportLinkLabel, 'Open AnnualCreditReport.com');
   assert.equal(topic.command, undefined);
   assert.match(topic.paragraphs.join(' '), /free U\.S\. credit reports.*Equifax, Experian, and TransUnion each week.*Credit scores are separate.*do not need a Mintea account.*directly on AnnualCreditReport\.com/);
@@ -321,6 +518,7 @@ test('saved receipts can be scanned again without confusing a split with an uplo
   const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');
   assert.match(help, /open a saved JPEG or PNG.*Read item prices on this device/);
   assert.match(help, /Show more prices.*Save receipt during review.*without saving clears the selection/);
+  assert.match(help, /new attachments are paused.*open saved receipts and read prices on your device.*without uploading/);
   assert.match(help, /Review allocation.*one category.*Details.*Save split/);
   assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*does not upload another copy/);
 });
@@ -340,6 +538,7 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.equal(guideTopic('help', 'authenticator').command, undefined);
   assert.match(help('other-sessions'), /Settings → Access → Sign out other devices.*tabs sharing this login stay signed in.*cannot renew.*current access expires.*does not erase files/);
   assert.match(help('invitation'), /Switch account.*paste the link again.*never joins.*sign-in email/);
+  assert.match(help('invitation'), /accept the invitation before adding accounts.*empty signup household.*signup to reopen/);
   assert.match(help('leave-family'), /Signing out keeps your Family membership.*Separation review.*lose access/);
   assert.match(guideTopic('privacy', 'family').paragraphs.join(' '), /People shows your sign-in email.*does not hide your email/);
 });
@@ -348,6 +547,7 @@ test('public disclosures describe private scores, device-only receipt scans, and
   const text = (id) => guideTopic('privacy', id).paragraphs.join(' ');
   assert.match(text('credit'), /private Credit center.*excluded from shared reports.*eligible for removal in a cleanup run 30 days after provider cleanup/);
   assert.match(text('receipt-storage'), /iOS and Android.*stay on the device.*Save receipt separately.*private Supabase storage/);
+  assert.match(text('receipt-storage'), /uploads may pause when storage capacity is reached.*available to open, download or remove/);
   assert.match(text('device'), /temporary workspace.*secure storage.*Synced goals are stored online/);
   assert.match(text('bill-requests'), /time-limited.*confirm cancellation or accept a quote yourself/);
   assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
@@ -382,8 +582,12 @@ test('privacy search explains optional property providers and the SimpleFIN prev
   assert.equal(guideResults('privacy', 'SimpleFIN Bridge')[0], simplefin);
   const simplefinText = simplefin.paragraphs.join(' ');
   assert.match(simplefinText, /one-time setup token.*read-only access.*credential encrypted/);
-  assert.match(simplefinText, /preview temporarily.*leave Import or switch apps.*saved to the selected Mintea account/);
-  assert.match(simplefinText, /remove the saved credential from Mintea.*Revoke access separately in SimpleFIN/);
+  assert.match(simplefinText, /connection, account and transaction identifiers into comparison references.*raw identifiers stay out of the app preview and Mintea’s import receipts/);
+  assert.match(simplefinText, /clears the preview from the app.*leave Import, switch apps or change access.*authorize new imports for up to two hours.*Expired preview references can stay on the server until a newer preview replaces them or you remove the connection/);
+  assert.match(simplefinText, /saved to the selected Mintea account.*access to a shared account can see them/);
+  assert.match(simplefinText, /receipt stays after you delete the transaction or forget the connection.*removes the receipt when your membership in that household ends/);
+  assert.match(simplefinText, /request ID in memory.*Closing Import, switching users or changing households clears that ID.*original session and your access to the destination/);
+  assert.match(simplefinText, /remove the saved credential and preview references.*Revoke access separately in SimpleFIN.*Imported transactions stay in Activity/);
 });
 
 test('native management-only Help retains free imports and existing access controls without setup copy', () => {
@@ -394,22 +598,38 @@ test('native management-only Help retains free imports and existing access contr
   assert.equal(guideResults('privacy', 'SimpleFIN Bridge', false)[0], privacy);
   assert.equal(guideResults('help', 'OFX', false)[0].id, 'import');
   assert.equal(bank.command, 'import');
-  assert.match(bank.paragraphs.join(' '), /CSV, OFX, QFX, QBO or CAMT\.053.*File imports are free/);
-  assert.match(bank.paragraphs.join(' '), /support address is configured.*Prepare bank coverage email/);
-  assert.match(help.paragraphs.join(' '), /Manage SimpleFIN connection.*Forget SimpleFIN connection/);
+  const guidance = bank.paragraphs.join(' ');
+  assert.match(guidance, /CSV, OFX, QFX, QBO or CAMT\.053/);
+  assert.match(guidance, /File imports are free/);
+  assert.match(guidance, /only offers PDFs, record transactions by hand in Activity/);
+  assert.match(guidance, /support address is configured.*Prepare bank coverage email/);
+  assert.match(help.paragraphs.join(' '), /Manage SimpleFIN connection.*Forget SimpleFIN connection.*imported transactions and private import receipts stay/);
   assert.match(privacy.paragraphs.join(' '), /Previously imported transactions stay.*check or forget access/);
+  assert.match(privacy.paragraphs.join(' '), /receipt stays after you delete the transaction or forget the connection.*removes the receipt when your membership in that household ends/);
+  assert.match(privacy.paragraphs.join(' '), /Forget removes the saved credential and any server preview references.*Revoke access separately in SimpleFIN/);
   for (const entry of [bank, help, privacy]) {
     assert.doesNotMatch(entry.paragraphs.join(' '), /setup token|paid service|request a preview|subscribe|refresh once an hour/i);
   }
 });
 
 test('public account deletion explains support for lockouts and records that may remain', () => {
-  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*private support contact/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*request account deletion by email/);
   const retention = guideTopic('privacy', 'retention');
   assert.equal(guideResults('privacy', 'retention')[0], retention);
   assert.match(retention.paragraphs.join(' '), /Service logs and backups may retain information.*Copies you downloaded or shared/);
+  assert.match(retention.paragraphs.join(' '), /bank connection pilot.*provider charges.*after account deletion.*no bank passwords/);
+  assert.match(retention.paragraphs.join(' '), /expiry.*confirmation of cleanup.*resolving open requests.*billing period/);
+  assert.match(retention.paragraphs.join(' '), /in memory for up to two minutes.*does not save.*device storage/);
+  assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /bank sign-in was interrupted.*before deletion can finish.*contact support/);
+  assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /bank connection pilot.*after deletion.*provider charges/);
   assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /service logs, backups or records held by providers.*outside Mintea/);
-  assert.match(publicContactCopy['delete-account'].description, /private help with your deletion request if you can’t sign in/);
+  assert.match(publicContactCopy['delete-account'].description, /can’t sign in or finish the review.*email this address to request deletion/);
+});
+
+test('privacy describes the search text sent to Supabase and the searches handled on the device', () => {
+  const text = guideTopic('privacy', 'device').paragraphs.join(' ');
+  assert.match(text, /Ask Mintea.*answered on this device.*Help searches also run here/);
+  assert.match(text, /search Activity or Account activity while signed in.*sends your search text to Supabase.*Saving an Activity search stores its filters and search text/);
 });
 
 test('guide topics and task links are allowlisted and never execute a change', () => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as csv from '../packages/core/src/domain/csv.ts';
 
 import { browserFileHandoff } from './exportHandoffHarness.mjs';
@@ -9,6 +10,10 @@ import { browserFileHandoff } from './exportHandoffHarness.mjs';
 const source = new URL('../apps/mintea/app/export/index.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
   fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+const focusSource = new URL('../apps/mintea/lib/useInlineFocus.ts', import.meta.url);
+const { outputText: focusCode } = ts.transpileModule(readFileSync(focusSource, 'utf8'), {
+  fileName: focusSource.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
 });
 const jsx = (type, props, key) => ({ type, props, key });
 const first = { id: 'card', name: 'Household card', type: 'credit', visibility: 'family', household_id: 'home',
@@ -23,6 +28,9 @@ function exportScreen(platform) {
   const accountAccessReads = [];
   const copies = [];
   const handoffs = [];
+  const focus = [];
+  const body = {};
+  const document = { body, activeElement: body, visibilityState: 'visible' };
   const browser = browserFileHandoff();
   const { fileHandoff } = browser;
   const routeEvents = new EventTarget();
@@ -38,6 +46,7 @@ function exportScreen(platform) {
   let beforeRead;
   let shareSheet;
   let transactionRead;
+  let effects;
   function useState(initial) {
     const id = cursor++;
     if (!(id in slots)) slots[id] = initial;
@@ -45,12 +54,17 @@ function exportScreen(platform) {
   }
   const accountRows = (id) => (id ? rows.filter((entry) => entry.id === id) : rows).map((entry) => ({ ...entry }));
   const modules = {
-    react: { useState, useRef: (current) => useState({ current })[0], useLayoutEffect: (run) => {
+    react: { useState, useRef: (current) => useState({ current })[0],
+      useCallback: (callback) => useState(callback)[0], useEffect: (run) => effects.push(run), useLayoutEffect: (run) => {
       const slot = cursor++;
       if (!(slot in slots)) slots[slot] = run();
     } },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+      AccessibilityInfo: { sendAccessibilityEvent(node, event) {
+        assert.equal(event, 'focus');
+        focus.push(node.label);
+      } },
       AppState: { addEventListener(_, callback) {
         appStateEvents.add(callback);
         return { remove: () => appStateEvents.delete(callback) };
@@ -102,6 +116,7 @@ function exportScreen(platform) {
       const startingSession = session;
       return { ...session, isCurrentSession: () => startingSession === session };
     } },
+    '../../lib/choiceKeyboard': choiceKeyboard,
     '../../lib/fileHandoff': fileHandoff,
     '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, contents, mime, isCurrent, verify, handoff) => {
       assert.equal(mime, 'text/csv');
@@ -125,26 +140,39 @@ function exportScreen(platform) {
     } },
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useInlineFocus': {},
     '../../lib/useReportingDate': { useReportingDate: () => '2026-12-23' },
   };
+  new Function('require', 'exports', 'document', focusCode)((name) => modules[name], modules['../../lib/useInlineFocus'],
+    platform === 'web' ? document : undefined);
   const exports = {};
   new Function('require', 'exports', outputText)((name) => modules[name], exports);
   const Export = exports.default().props.children.type;
   function render() {
     cursor = 0;
+    effects = [];
     const nodes = [];
     function visit(node) {
       if (Array.isArray(node)) return node.forEach(visit);
       if (!node?.props) return;
       nodes.push(node);
+      const { ref, children } = node.props;
+      if (typeof ref === 'function') {
+        ref({ label: [children].flat().join(''), focus() {
+          document.activeElement = this;
+          focus.push(this.label);
+        } });
+      }
       visit(node.props.children);
     }
     visit(Export());
+    effects.forEach((run) => run());
     return (type, match = () => true) => nodes.find((node) => node.type === type && match(node))?.props;
   }
   const button = (label) => render()('Button', (node) => node.props.label === label);
   async function press(label) { button(label).onPress(); await pending; }
-  return { browser, copies, handoffs, previewReads, accountAccessReads, press, button, render, transactionRead: () => transactionRead,
+  return { browser, copies, handoffs, previewReads, accountAccessReads, press, button, render, document, focus,
+    transactionRead: () => transactionRead,
     routeBlur: () => routeEvents.dispatchEvent(new Event('blur')),
     changeAppState: (state) => appStateEvents.forEach((callback) => callback(state)),
     error: () => render()('ErrorNotice')?.message,
@@ -156,6 +184,49 @@ function exportScreen(platform) {
     waitForShare: (promise) => { shareSheet = promise; },
   };
 }
+
+test('an explicit CSV preview or refresh focuses the row summary once on web and native', async () => {
+  for (const [platform, save] of [['web', 'Download CSV'], ['ios', 'Save or share CSV'], ['android', 'Save or share CSV']]) {
+    const view = exportScreen(platform);
+    view.document.activeElement = { label: 'Preview CSV' };
+    await view.press('Preview CSV');
+    view.document.activeElement = view.document.body;
+    const summary = view.render()('Text', ({ props }) => props.accessibilityRole === 'header' && props['aria-level'] === 3);
+    assert.equal(summary?.accessible, true);
+    assert.equal(summary.tabIndex, platform === 'web' ? -1 : undefined);
+    assert.equal(view.button(save).disabled, false);
+    assert.deepEqual(view.focus, ['1 CSV row']);
+
+    view.document.activeElement = { label: 'Refresh preview' };
+    await view.press('Refresh preview');
+    view.render();
+    view.render();
+    assert.deepEqual(view.focus, ['1 CSV row', '1 CSV row']);
+  }
+});
+
+test('CSV focus stays where the reader moved it while the preview loaded', async () => {
+  const view = exportScreen('web');
+  const read = Promise.withResolvers();
+  view.waitForRead(read.promise);
+  view.document.activeElement = { label: 'Preview CSV' };
+  const preview = view.press('Preview CSV');
+  const close = { label: 'Close export' };
+  view.document.activeElement = close;
+  read.resolve();
+  await preview;
+  assert.equal(view.button('Download CSV').disabled, false);
+  assert.equal(view.document.activeElement, close);
+  assert.deepEqual(view.focus, []);
+});
+
+test('leaving before a prepared preview renders cancels the pending focus', async () => {
+  const view = exportScreen('ios');
+  await view.press('Preview CSV');
+  view.routeBlur();
+  assert.equal(view.button('Save or share CSV').disabled, false);
+  assert.deepEqual(view.focus, []);
+});
 
 test('a new visit can prepare a CSV while a previous fetch ignores its abort', async () => {
   for (const platform of ['web', 'ios', 'android']) {
@@ -180,9 +251,11 @@ test('a new visit can prepare a CSV while a previous fetch ignores its abort', a
     await abandoned;
     assert.equal(view.button('Preview CSV').loading, true);
     assert.equal(view.transactionRead().signal.aborted, false);
+    assert.deepEqual(view.focus, []);
     current.resolve();
     await next;
     assert.equal(view.button('Refresh preview').disabled, false);
+    assert.deepEqual(view.focus, ['1 CSV row']);
     assert.deepEqual(view.copies, []);
   }
 });

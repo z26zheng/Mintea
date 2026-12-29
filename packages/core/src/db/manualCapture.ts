@@ -20,6 +20,7 @@ export type ManualCaptureInput = {
   notes?: string;
   categoryId?: string;
   tagIds?: string[];
+  skipSavedRules?: boolean;
 };
 
 /** Records the entry, optional second leg, tags, and retry receipt together. */
@@ -39,6 +40,9 @@ export async function captureManualTransaction(client: MinteaClient, input: Manu
     p_tag_ids: input.tagIds,
     p_transfer_account_id: input.destinationAccountId,
     p_expected_transfer_visibility: input.destinationVisibility,
+    // Older servers can still record ordinary entries. They reject this
+    // parameter when they cannot honor the requested exception.
+    ...(input.skipSavedRules ? { p_skip_saved_rules: true } : {}),
   });
   return unwrap(await (signal ? request.abortSignal(signal) : request).single());
 }

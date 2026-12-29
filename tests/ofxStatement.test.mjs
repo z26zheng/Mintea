@@ -40,6 +40,40 @@ test('XML card statements retain local posting dates and original charge and ref
   ]);
 });
 
+test('explicit OFX transfers stay out of the import grid without changing other posting signs or line numbers', () => {
+  const transferOut = '<STMTTRN><TRNTYPE>XFER</TRNTYPE><DTPOSTED>20260302</DTPOSTED><TRNAMT>-120.50</TRNAMT><FITID>transfer-out</FITID><NAME>Checking to savings</NAME></STMTTRN>';
+  const transferIn = '<STMTTRN><TRNTYPE>xfer</TRNTYPE><DTPOSTED>20260303</DTPOSTED><TRNAMT>120.50</TRNAMT><FITID>transfer-in</FITID></STMTTRN>';
+  const mixed = credit.replace('    <STMTTRN><DTPOSTED>20260301', `    ${transferOut}\n    <STMTTRN><DTPOSTED>20260301`)
+    .replace('  </BANKTRANLIST>', `    ${transferIn}\n  </BANKTRANLIST>`);
+  const result = parseOfxStatement(mixed, 4);
+  assert.deepEqual(result.transferLines, [6, 8]);
+  assert.deepEqual(result.lines, [1, 5, 7]);
+  assert.deepEqual(result.grid.slice(1).map(([, , amount]) => amount), ['-12.75', '4.50']);
+  assert.doesNotMatch(JSON.stringify(result), /transfer-out|transfer-in|Checking to savings/);
+  assert.throws(() => parseOfxStatement(mixed, 3), /shorter date range/);
+  assert.throws(() => parseOfxStatement(mixed.replace('transfer-in', 'fixture-charge'), 4), /malformed/);
+
+  const onlyTransfers = credit.replace(/<BANKTRANLIST>[\s\S]*?<\/BANKTRANLIST>/,
+    `<BANKTRANLIST>${transferOut}\n${transferIn}</BANKTRANLIST>`);
+  const excluded = parseOfxStatement(onlyTransfers, 2);
+  assert.equal(excluded.grid.length, 1);
+  assert.deepEqual(excluded.transferLines, [4, 5]);
+  assert.throws(() => parseOfxStatement(onlyTransfers.replace('120.50', '120.501'), 2), /malformed/);
+});
+
+test('explicit OFX counteraccounts identify transfers even when the type says credit or payment', () => {
+  const deposit = '<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20260303</DTPOSTED><TRNAMT>50.00</TRNAMT><FITID>deposit</FITID><NAME>Fictional deposit</NAME></STMTTRN>';
+  const fromBank = deposit.replace('</STMTTRN>', '<BANKACCTTO><ACCTID>other-bank</ACCTID><ACCTTYPE>SAVINGS</ACCTTYPE></BANKACCTTO></STMTTRN>');
+  const cardPayment = deposit.replace('>CREDIT<', '>PAYMENT<').replace('>deposit<', '>payment<')
+    .replace('</STMTTRN>', '<CCACCTTO><ACCTID>other-card</ACCTID></CCACCTTO></STMTTRN>');
+  const text = credit.replace('  </BANKTRANLIST>', `    ${fromBank}\n    ${cardPayment}\n  </BANKTRANLIST>`);
+  const result = parseOfxStatement(text, 4);
+  assert.deepEqual(result.transferLines, [7, 8]);
+  assert.deepEqual(result.grid, parseOfxStatement(credit, 2).grid);
+  assert.doesNotMatch(JSON.stringify(result), /other-bank|other-card|Fictional deposit/);
+  assert.equal(parseOfxStatement(text.replace(/<BANKACCTTO>.*?<\/BANKACCTTO>/, ''), 4).grid.at(-1)?.[2], '50.00');
+});
+
 test('XML comments preserve the statement, leaf whitespace and physical posting lines', () => {
   const text = credit
     .replace('\n<?OFX', '\r\n<!-- Fake <OFX> and <STMTTRN> -->\r\n<?OFX')

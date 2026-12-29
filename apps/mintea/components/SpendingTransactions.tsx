@@ -26,11 +26,12 @@ export function SpendingEvidenceAccounts({ accounts, viewerId, householdId, chil
 }
 
 /** Show the exact entries that contribute to a spending subtotal. */
-export function SpendingTransactions({ transactions, openTransaction, showContext = false, currency, evidence }: {
+export function SpendingTransactions({ transactions, openTransaction, showContext = false, currency, evidence, returnFocusFallback }: {
   transactions: TransactionView[];
-  openTransaction?: (id: string, evidenceKey?: string) => void;
+  openTransaction?: (id: string, evidenceKey: string | undefined, opener: unknown) => void;
   showContext?: boolean;
   currency?: string;
+  returnFocusFallback?: () => unknown;
   evidence?: {
     scope: string;
     idFor: (key: string) => string;
@@ -85,8 +86,9 @@ export function SpendingTransactions({ transactions, openTransaction, showContex
               ...context].filter(Boolean).join(', ')}
             onPress={(event) => {
               const id = transaction.parent_id ?? transaction.id;
-              if (openTransaction) openTransaction(id, evidenceKey);
-              else openModal({ pathname: '/transaction/[id]', params: { id } }, event.currentTarget, () => firstRow.current);
+              if (openTransaction) openTransaction(id, evidenceKey, event.currentTarget);
+              else openModal({ pathname: '/transaction/[id]', params: { id } }, event.currentTarget,
+                () => firstRow.current ?? returnFocusFallback?.());
             }}
             className="min-h-12 flex-row items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500"
           >

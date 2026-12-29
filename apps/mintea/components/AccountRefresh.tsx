@@ -1,20 +1,35 @@
-import { useRouter } from 'expo-router';
+import { useEffect } from 'react';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import { plaidAccountRefreshFeedback, syncPlaidItem, type PlaidBalanceRefreshState, type PlaidSyncNotice } from '@mintea/core';
 import { useAuth } from '../lib/auth';
 
-const refreshKey = ['refresh-finances'] as const;
+const bankRefreshKey = ['refresh-finances', 'banks'] as const;
+const reloadKey = ['refresh-finances', 'saved'] as const;
 type RefreshFeedbackResult = PlaidBalanceRefreshState & { notice: PlaidSyncNotice | null };
-type RefreshAttempt = { sessionScope: object; householdId: string | null | undefined; previous?: PlaidBalanceRefreshState };
+type RefreshScope = { sessionScope: object; householdId: string | null | undefined };
+type RefreshAttempt = RefreshScope & { previous?: PlaidBalanceRefreshState };
 
-/** Manual-only households can simply refresh Mintea, without calling a bank. */
+/** Reload saved Mintea data separately from a requested bank sync. */
 export function useAccountRefresh(hasConnections: boolean, householdId: string | null | undefined) {
   const { client, sessionScope } = useAuth();
   const queries = useQueryClient();
-  const count = useIsMutating({ mutationKey: refreshKey });
+  const scope = { sessionScope, householdId };
+  const matchesScope = (attempt: RefreshScope | undefined) =>
+    attempt?.sessionScope === sessionScope && attempt.householdId === householdId;
+  const currentScope = ({ state }: { state: { variables: unknown } }) => matchesScope(state.variables as RefreshScope | undefined);
+  const bankFilter = { mutationKey: bankRefreshKey, predicate: currentScope };
+  const reloadFilter = { mutationKey: reloadKey, predicate: currentScope };
+  const syncingBanks = useIsMutating(bankFilter) > 0;
+  const reloading = useIsMutating(reloadFilter) > 0;
+  const reloadMutation = useMutation({
+    mutationKey: reloadKey,
+    meta: { shareChanges: false },
+    mutationFn: (_scope: RefreshScope) => queries.invalidateQueries(),
+  });
   const mutation = useMutation({
-    mutationKey: refreshKey,
+    mutationKey: bankRefreshKey,
     mutationFn: async ({ previous }: RefreshAttempt): Promise<RefreshFeedbackResult> => {
       if (!hasConnections) return { notice: null, balancesUnresolved: false };
       try {
@@ -23,6 +38,7 @@ export function useAccountRefresh(hasConnections: boolean, householdId: string |
         return {
           balancesUnresolved: previous?.balancesUnresolved ?? false,
           unsupportedBalancesUnresolved: previous?.unsupportedBalancesUnresolved,
+          balanceIssues: previous?.balanceIssues,
           connectionsAttempted: previous?.connectionsAttempted,
           notice: { kind: 'connections', severity: 'warning', message: 'Couldn’t refresh bank activity. Saved balances may be out of date.', action: 'refresh' },
         };
@@ -31,26 +47,39 @@ export function useAccountRefresh(hasConnections: boolean, householdId: string |
     // Other connections may have succeeded even after a partial failure.
     onSettled: () => queries.invalidateQueries(),
   });
-  const sameScope = mutation.variables?.sessionScope === sessionScope && mutation.variables?.householdId === householdId;
+  const sameScope = matchesScope(mutation.variables);
+  const reload = () => {
+    if (!queries.isMutating(reloadFilter)) reloadMutation.mutate(scope);
+  };
   const refresh = () => {
-    if (!queries.isMutating({ mutationKey: refreshKey })) {
-      mutation.mutate({ sessionScope, householdId, previous: sameScope && householdId ? mutation.data : undefined });
+    if (!hasConnections || !householdId) {
+      reload();
+      return;
+    }
+    if (!queries.isMutating(bankFilter)) {
+      mutation.mutate({ ...scope, previous: sameScope && householdId ? mutation.data : undefined });
     }
   };
   const notice = sameScope ? mutation.data?.notice ?? null : null;
-  return { refreshing: count > 0, refresh, notice, dismiss: mutation.reset };
+  return { refreshing: syncingBanks || reloading, syncingBanks, reloading, reload, refresh, notice, dismiss: mutation.reset };
 }
 
 export function RefreshFeedback({ state }: { state: ReturnType<typeof useAccountRefresh> }) {
   const router = useRouter();
-  const { notice } = state;
-  if (!notice) return null;
-  const warning = notice.severity === 'warning';
+  const focused = useIsFocused();
+  const { notice, syncingBanks } = state;
+  const message = syncingBanks ? 'Refreshing banks. You can keep using Mintea.' : notice?.message;
+  const warning = !syncingBanks && notice?.severity === 'warning';
+  useEffect(() => {
+    if (Platform.OS === 'ios' && focused && message) AccessibilityInfo.announceForAccessibility(message);
+  }, [focused, message]);
+  if (!focused || !message) return null;
   return (
     <View className={`mb-4 gap-1 rounded-2xl px-4 pb-2 pt-4 ${warning ? 'bg-amber-50 dark:bg-amber-950' : 'bg-ink-100 dark:bg-ink-800'}`}>
-      <Text accessibilityRole={warning ? 'alert' : undefined} accessibilityLiveRegion="polite"
-        className="text-sm leading-5 text-ink-800 dark:text-ink-100">{notice.message}</Text>
-      <View className="flex-row flex-wrap items-center gap-5">
+      <Text role={Platform.OS === 'web' && !warning ? 'status' : undefined}
+        accessibilityRole={warning ? 'alert' : undefined} accessibilityLiveRegion="polite"
+        className="text-sm leading-5 text-ink-800 dark:text-ink-100">{message}</Text>
+      {!syncingBanks && notice ? <View className="flex-row flex-wrap items-center gap-x-5">
         {notice.action ? (
           <Pressable accessibilityRole="button" className="min-h-11 justify-center"
             onPress={notice.action === 'connections' ? () => router.navigate({ pathname: '/(tabs)/settings', params: { section: 'banks' } }) : state.refresh}>
@@ -60,7 +89,7 @@ export function RefreshFeedback({ state }: { state: ReturnType<typeof useAccount
         <Pressable accessibilityRole="button" onPress={state.dismiss} className="min-h-11 justify-center">
           <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Dismiss</Text>
         </Pressable>
-      </View>
+      </View> : null}
     </View>
   );
 }

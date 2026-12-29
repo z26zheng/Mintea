@@ -127,44 +127,67 @@ function elements(node) {
   return node?.props ? [node, ...elements(node.props.children)] : [];
 }
 
-test('Weekly review keeps a quiet week compact and remembers the exact evidence control before opening it', () => {
+function reviewScreen(review, platform = 'web') {
   const node = (type, props) => ({ type, props });
   const routeActions = [];
   const remembered = [];
+  const window = new EventTarget();
   let findEvidence;
-  const current = { entries: [] };
-  const model = { kind: 'ready', current, duplicates: [], categories: [], compare: false };
-  const review = { currency: { chosen: 'USD', options: ['USD'] }, dates, accessReady: true, purchases: [],
-    activity: { model, comparison: 'ready' }, bills: { model: {} } };
+  let onFocus;
+  let cleanup;
+  let focused = false;
   const { default: Review } = load('../../app/review.tsx', {
     react: { useCallback: (value) => value, useRef: (current) => ({ current }), useState: (value) => [value] },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    'expo-router': { useLocalSearchParams: () => ({}), useRouter: () => ({
-      push: (route) => routeActions.push(route), navigate: (route) => routeActions.push(route),
-    }) },
+    'expo-router': {
+      useLocalSearchParams: () => ({}),
+      useFocusEffect: (effect) => { onFocus = effect; },
+      useNavigation: () => ({ isFocused: () => focused }),
+      useRouter: () => ({ push: (route) => routeActions.push(route), navigate: (route) => routeActions.push(route) }),
+    },
     '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../components/review/DuplicateCharges': { DuplicateCharges: 'DuplicateCharges' },
     '../components/review/PurchaseComparisons': { PurchaseComparisons: 'PurchaseComparisons' },
     '../components/review/WeeklyReviewCards': { CategoryChanges: 'CategoryChanges', MajorMovements: 'MajorMovements',
       UpcomingBills: 'UpcomingBills', WeeklyFlow: 'WeeklyFlow' },
     '../components/review/useWeeklyReview': { useWeeklyReview: () => review },
-    '../components/ui': { IconButton: 'IconButton' },
+    '../components/ui': { IconButton: 'IconButton', Skeleton: 'Skeleton' },
     '../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
-    '../lib/useDismiss': { useDismiss: () => () => {} },
+    '../lib/useDismiss': { useDismiss: () => () => routeActions.push('dismiss') },
     '../lib/useEvidenceFocus': { useEvidenceFocus: (_scope, _ready, _fallback, lookup) => {
       findEvidence = lookup;
       return { idFor: (key) => key, remember: (...args) => remembered.push(args) };
     } },
-  });
-  function render() {
-    const route = Review().props.children.type();
-    const nodes = elements(route.type(route.props));
-    assert.deepEqual(nodes.filter(({ props }) => props.accessibilityRole === 'header')
-      .map(({ props }) => [props['aria-level'], props.children]), [[1, 'Weekly review']]);
-    return (type) => nodes.find((item) => item.type === type)?.props;
-  }
+  }, { window });
+
+  return {
+    routeActions, remembered, findEvidence: (key) => findEvidence(key),
+    render() {
+      const route = Review().props.children.type();
+      const nodes = elements(route.type(route.props));
+      assert.deepEqual(nodes.filter(({ props }) => props.accessibilityRole === 'header')
+        .map(({ props }) => [props['aria-level'], props.children]), [[1, 'Weekly review']]);
+      return (type) => nodes.find((item) => item.type === type)?.props;
+    },
+    focus() { focused = true; cleanup = onFocus(); },
+    blur() { focused = false; cleanup?.(); },
+    key(type, { handled = false, ...props } = {}) {
+      const event = Object.assign(new Event(type, { cancelable: true }), { key: 'Escape', ...props });
+      if (handled) event.preventDefault();
+      window.dispatchEvent(event);
+      return event;
+    },
+  };
+}
+
+test('Weekly review keeps a quiet week compact and remembers the exact evidence control before opening it', () => {
+  const current = { entries: [] };
+  const model = { kind: 'ready', current, duplicates: [], categories: [], compare: false };
+  const review = { currency: { chosen: 'USD', options: ['USD'] }, dates, accessReady: true, purchases: [],
+    activity: { model, comparison: 'ready' }, bills: { model: {} } };
+  const { render, routeActions, remembered, findEvidence } = reviewScreen(review);
   let screen = render();
   assert.ok(screen('WeeklyFlow'));
   assert.ok(screen('UpcomingBills'));
@@ -193,6 +216,51 @@ test('Weekly review keeps a quiet week compact and remembers the exact evidence 
   assert.equal(findEvidence('earlier-entry'), control);
 });
 
+test('Weekly review dismisses on an unhandled web Escape started in the active visit, even while reading', () => {
+  const review = { currency: { chosen: null, options: [] }, dates, accessReady: false, checking: true,
+    activity: { loading: true }, bills: { loading: true } };
+  const screen = reviewScreen(review);
+  assert.ok(screen.render()('Skeleton'));
+  screen.focus();
+
+  for (const [press, release] of [
+    [{ key: 'Enter' }, { key: 'Enter' }],
+    [{ handled: true }, {}],
+    [{}, { handled: true }],
+    [{ isComposing: true }, {}],
+    [{}, { isComposing: true }],
+    [{ keyCode: 229 }, {}],
+    [{}, { keyCode: 229 }],
+    [{ repeat: true }, {}],
+  ]) {
+    screen.key('keydown', press);
+    screen.key('keyup', release);
+    assert.deepEqual(screen.routeActions, []);
+  }
+
+  screen.key('keydown');
+  screen.blur();
+  assert.equal(screen.key('keyup').defaultPrevented, false);
+  screen.focus();
+  assert.equal(screen.key('keyup').defaultPrevented, false);
+  assert.deepEqual(screen.routeActions, []);
+
+  assert.equal(screen.key('keydown').defaultPrevented, false);
+  assert.equal(screen.key('keyup').defaultPrevented, true);
+  assert.equal(screen.key('keyup').defaultPrevented, false);
+  assert.deepEqual(screen.routeActions, ['dismiss']);
+  screen.blur();
+
+  for (const platform of ['ios', 'android']) {
+    const native = reviewScreen(review, platform);
+    native.render();
+    native.focus();
+    native.key('keydown');
+    assert.equal(native.key('keyup').defaultPrevented, false);
+    assert.deepEqual(native.routeActions, []);
+  }
+});
+
 test('Weekly review puts the Reports action beside the current dates and keeps prior retry separate', () => {
   const node = (type, props) => ({ type, props });
   const { WeeklyFlow, reviewDateLabel } = load('WeeklyReviewCards.tsx', {
@@ -200,7 +268,7 @@ test('Weekly review puts the Reports action beside the current dates and keeps p
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value.slice(5),
       formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}` },
-    '../../lib/theme': {}, '../overview/MonthlyCards': { LeafContours: 'LeafContours' },
+    '../../lib/theme': {}, '../../lib/useInlineFocus': {}, '../overview/MonthlyCards': { LeafContours: 'LeafContours' },
     '../SpendingTransactions': {}, '../ui': { DecorativeIcon: 'DecorativeIcon' },
   });
   const invoked = [];
@@ -240,7 +308,7 @@ test('weekly bills labels unsettled charges separately and opens the chosen occu
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value,
       formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}` },
-    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/useInlineFocus': { useInlineFocus: () => ({ target() {} }) },
     '../overview/MonthlyCards': {},
     '../SpendingTransactions': {},
     '../ui': { Button: 'Button', Card: 'Card', IconBadge: 'IconBadge', Money: 'Money' },
@@ -254,6 +322,73 @@ test('weekly bills labels unsettled charges separately and opens the chosen occu
   assert.equal(charge.accessibilityLabel, 'Review Streaming on 2026-12-23, Possible payment, scheduled CAD 15.00');
   charge.onPress();
   assert.deepEqual(opened, [event]);
+});
+
+test('showing more weekly bills moves focus to the first added occurrence, including on the last page', () => {
+  for (const os of ['web', 'ios']) {
+    const events = Array.from({ length: 11 }, (_, index) => ({
+      bill: { id: `bill-${index + 1}`, name: `Bill ${index + 1}` },
+      date: '2026-12-23', nominalDate: '2026-12-23', amountCents: 1000,
+    }));
+    const slots = [];
+    let index = 0;
+    let effects = [];
+    const focused = [];
+    const opened = [];
+    const document = { body: {}, visibilityState: 'visible', activeElement: null };
+    const node = (type, props) => ({ type, props });
+    const react = {
+      useState(initial) {
+        const slot = index++;
+        slots[slot] ??= initial;
+        return [slots[slot], (next) => { slots[slot] = typeof next === 'function' ? next(slots[slot]) : next; }];
+      },
+      useRef: (current) => slots[index++] ??= { current },
+      useCallback: (callback) => callback,
+      useEffect: (effect) => effects.push(effect),
+    };
+    const native = {
+      Platform: { OS: os }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+      AccessibilityInfo: { sendAccessibilityEvent: (control, event) => focused.push([control.label, event]) },
+    };
+    const inlineFocus = load('../../lib/useInlineFocus.ts', { react, 'react-native': native }, { document });
+    const { UpcomingBills } = load('WeeklyReviewCards.tsx', {
+      react, 'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' }, 'react-native': native,
+      '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value, formatMoney: () => '$10.00' },
+      '../../lib/useInlineFocus': inlineFocus, '../../lib/theme': {}, '../overview/MonthlyCards': {}, '../SpendingTransactions': {},
+      '../ui': { Button: 'Button', Card: 'Card', IconBadge: 'IconBadge', Money: 'Money' },
+    });
+    function render() {
+      index = 0;
+      effects = [];
+      const nodes = elements(UpcomingBills({ model: { events, trackedCents: 0, possibleCents: 0, estimatedCents: 11000 },
+        range: dates.upcoming, currency: 'USD', openBills: (event) => opened.push(event) }));
+      const rows = nodes.filter(({ type }) => type === 'Pressable').map(({ props }) => {
+        const label = props.accessibilityLabel;
+        props.ref?.({ label, focus: () => focused.push([label, 'focus']) });
+        return props;
+      });
+      effects.forEach((effect) => effect());
+      return { rows, more: nodes.find(({ props }) => props.label?.startsWith('Show '))?.props };
+    }
+    let page = render();
+    assert.equal(page.rows.length, 5);
+    assert.deepEqual(focused, []);
+    document.activeElement = { label: page.more.label };
+    page.more.onPress();
+    page = render();
+    assert.equal(page.rows.length, 10);
+    assert.deepEqual(focused, [[page.rows[5].accessibilityLabel, 'focus']], os);
+    document.activeElement = { label: page.more.label };
+    page.more.onPress();
+    document.activeElement = document.body;
+    page = render();
+    assert.equal(page.rows.length, 11);
+    assert.equal(page.more, undefined);
+    assert.deepEqual(focused.at(-1), [page.rows[10].accessibilityLabel, 'focus'], os);
+    page.rows[10].onPress();
+    assert.deepEqual(opened, [events[10]]);
+  }
 });
 
 test('largest movements registers the exact split evidence row and a native fallback heading', () => {
@@ -275,7 +410,7 @@ test('largest movements registers the exact split evidence row and a native fall
   });
   const { MajorMovements } = load('WeeklyReviewCards.tsx', {
     ...modules,
-    '../../lib/theme': {},
+    '../../lib/theme': {}, '../../lib/useInlineFocus': {},
     '../overview/MonthlyCards': {},
     '../SpendingTransactions': { SpendingTransactions },
     '../ui': { Card: 'Card' },

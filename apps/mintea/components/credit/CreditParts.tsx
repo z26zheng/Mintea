@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Animated, Easing, Platform, Pressable, Text, View } from 'react-native';
 import { Link } from 'expo-router';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Rect, Stop } from 'react-native-svg';
@@ -34,27 +34,30 @@ export function OfficialLink({ url, label, primary = false, name }: {
       className={`min-h-11 max-w-full rounded-xl px-1.5 py-3 text-sm font-semibold leading-5 ${ring} ${primary
         ? 'bg-mint-600 px-4 text-center text-white hover:bg-mint-700'
         : 'text-mint-800 underline hover:bg-mint-50 dark:text-mint-300 dark:hover:bg-ink-800'}`}>
-      {label} ↗
+      {label + '\u00a0↗'}
     </Link>
   );
 }
 
-export function CreditOptions<T extends string>({ label, options, current, change, disabled }: {
+export function CreditOptions<T extends string>({ label, options, current, change, disabled, instructions }: {
   label: string; options: readonly { id: T; name: string; description?: string }[]; current: T | null;
-  change: (key: T) => void; disabled?: boolean;
+  change: (key: T) => void; disabled?: boolean; instructions?: string;
 }) {
+  const instructionsId = useId();
   return (
     <View className="gap-2">
       <Text className={emphasis}>{label}</Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel={label} className="flex-row flex-wrap gap-2"
-        {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+      {instructions ? <Text nativeID={instructionsId} className={detail}>{instructions}</Text> : null}
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} accessibilityHint={Platform.OS !== 'web' ? instructions : undefined}
+        className="flex-row flex-wrap gap-2"
+        {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio, 'aria-describedby': instructions ? instructionsId : undefined } : {})}>
         {options.map(({ id, name, description }, index) => {
           const checked = current === id;
           return (
             <Pressable key={id} onPress={() => change(id)} accessibilityRole="radio" aria-checked={checked}
               accessibilityLabel={description ? `${name}. ${description}` : name}
               accessibilityState={{ checked, disabled: !!disabled }} disabled={disabled}
-              tabIndex={Platform.OS === 'web' ? (checked || (!current && index === 0) ? 0 : -1) : undefined}
+              tabIndex={Platform.OS === 'web' ? (!disabled && (checked || (!current && index === 0)) ? 0 : -1) : undefined}
               className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 ${ring} ${checked
                 ? 'border-mint-600 bg-mint-50 dark:border-mint-400 dark:bg-mint-950'
                 : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>

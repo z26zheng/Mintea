@@ -9,7 +9,7 @@ import * as concierge from '../packages/core/src/domain/assistedBills.ts';
 import { formatFullDate, isValidIsoDate, tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { addBillDays, canRecordBillCancellation } from '../packages/core/src/domain/recurring.ts';
 
-const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading'].map((name) => [name, name]));
+const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading', 'SegmentedControl'].map((name) => [name, name]));
 const directory = new URL('../apps/mintea/components/', import.meta.url);
 const assistedBillDb = {};
 const { outputText: assistedBillDbJs } = ts.transpileModule(
@@ -35,14 +35,23 @@ const ready = {
 };
 const closedCancellation = {
   ...ready, id: 'closed-cancellation', kind: 'cancel', status: 'closed', revision: 5, authorized: false,
+  schedule_review_revision: 'original-schedule',
   result: { type: 'cancellation_steps', next_step: 'contact_support' },
   resolution: { action: 'confirmed_cancelled', date: '2026-12-24' },
   history: [{ revision: 5, action: 'confirmed_cancelled', occurred_at: time }],
 };
+const acceptedOffer = {
+  ...ready, status: 'closed', authorized: false, revision: 5, schedule_review_revision: 'original-schedule',
+  resolution: { action: 'confirmed_offer', date: '2026-12-24' },
+};
+const currentSchedules = (item, revision = item.schedule_review_revision) => ({
+  scope: 'private-user.home', billRevisions: new Map([[item.bill_id, revision]]),
+  renewableBillIds: new Set(item.kind === 'cancel' ? [item.bill_id] : []),
+});
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
   resolveOutcome, readRequest, prepareSave, openShare, configured = true, readHistory, historyState = {}, followUpState = {},
-  olderHistoryState = {}, submitOutcome, readOptions, intakeDeadline, now, timeZone = 'UTC' } = {}) {
+  olderHistoryState = {}, submitOutcome, readOptions, intakeDeadline, now, timeZone = 'UTC', calendarUUID = () => calendarUid } = {}) {
   const state = [];
   const refs = [];
   const effects = [];
@@ -92,6 +101,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   const detailCache = new Map();
   const node = (type, props) => ({ type, props });
   const refetch = async () => undefined;
+  let nativeChooserOpen = false;
   const modules = {
     react: {
       useState(initial) {
@@ -161,7 +171,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       }),
     },
     'expo-crypto': { randomUUID: () => {
-      if (file !== 'AssistedBillIntake') return file === 'BillFollowUpCalendar' ? calendarUid : 'fixture-request-id';
+      if (file === 'PersonalCheckInCalendar') return calendarUUID();
+      if (file !== 'AssistedBillIntake') return 'fixture-request-id';
       const id = calls.uuids.length ? `fixture-request-id-${calls.uuids.length + 1}` : 'fixture-request-id';
       calls.uuids.push(id);
       return id;
@@ -211,12 +222,19 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
+      if (nativeChooserOpen) throw new Error('Close the current share sheet and try again.');
       await prepareSave?.(handoff);
       if (current && !current()) return false;
+      if (nativeChooserOpen) throw new Error('Close the current share sheet and try again.');
+      nativeChooserOpen = platform !== 'web';
       handoff?.onHandoff();
       calls.saves.push([name, contents, mime]);
-      await openShare?.();
-      return true;
+      try {
+        await openShare?.();
+        return true;
+      } finally {
+        nativeChooserOpen = false;
+      }
     } },
     './BillFollowUpCalendar': { BillFollowUpCalendar: 'BillFollowUpCalendar' },
     './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
@@ -275,6 +293,9 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     appState.currentState = state;
     device.appState = state;
     appChanges.forEach(listener => listener(state));
+  }, cover() {
+    [...effects, ...layouts].forEach(effect => effect.clean?.());
+    effects.length = layouts.length = 0;
   }, unmount() { [...effects, ...layouts].forEach(effect => effect.clean?.()); }, remount() {
     [...effects, ...layouts].forEach(effect => effect.clean?.());
     for (const slots of [state, refs, effects, layouts, callbacks]) slots.length = 0;
@@ -379,7 +400,7 @@ test('an older provider-confirmed cancellation contributes to the Bills cue only
   const closed = Array.from({ length: 20 }, (_, index) => ({ ...ready, id: `closed-${index}`, status: 'closed' }));
   let candidates = [closedCancellation];
   const fixture = harness('AssistedBillHistory', { readHistory: (cursor) => cursor ? candidates : closed });
-  const current = { scope: 'private-user.home', renewableBillIds: new Set([closedCancellation.bill_id]) };
+  const current = currentSchedules(closedCancellation);
   const read = (schedules) => {
     fixture.followUp(true, schedules);
     return fixture.calls.queryOptions.at(-1);
@@ -388,7 +409,7 @@ test('an older provider-confirmed cancellation contributes to the Bills cue only
   const eligible = read(current);
   assert.equal(await eligible.queryFn({ signal }), true);
   const finished = read({ ...current, renewableBillIds: new Set() });
-  const otherHousehold = read({ scope: 'private-user.other', renewableBillIds: new Set() });
+  const otherHousehold = read({ scope: 'private-user.other', billRevisions: new Map(), renewableBillIds: new Set() });
   assert.notDeepEqual(eligible.queryKey, finished.queryKey);
   assert.notDeepEqual(finished.queryKey, otherHousehold.queryKey);
   for (const unavailable of [finished, otherHousehold, read(undefined)]) {
@@ -396,6 +417,8 @@ test('an older provider-confirmed cancellation contributes to the Bills cue only
   }
   for (const item of [
     { ...closedCancellation, bill_id: null },
+    { ...closedCancellation, schedule_review_revision: null },
+    { ...closedCancellation, schedule_review_revision: 'earlier-schedule' },
     { ...closedCancellation, status: 'withdrawn' },
     { ...closedCancellation, status: 'working', authorized: true },
     { ...closedCancellation, resolution: { ...closedCancellation.resolution, date: '2026-02-30' } },
@@ -425,13 +448,12 @@ test('only an active subscription with a verified renewal in the current househo
 test('request history keeps a closed cancellation actionable without recording a schedule outcome', () => {
   const historyState = { isFetching: false };
   const fixture = harness('AssistedBillHistory', { cases: [closedCancellation], historyState });
-  const scope = 'private-user.home';
-  let schedules = { scope, renewableBillIds: new Set([closedCancellation.bill_id]) };
+  let schedules = currentSchedules(closedCancellation);
   let refreshes = 0;
   const render = () => fixture.render('AssistedBillHistory', {
     initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => true,
     reviewSchedule: (item) => fixture.calls.view.push(item),
-    cancellationSchedules: schedules, refreshSchedules: () => refreshes++,
+    scheduleReviews: schedules, refreshSchedules: () => refreshes++,
   });
   const row = render().get('Pressable', 'button');
   assert.match(row.accessibilityLabel, /Closed.*Provider cancellation recorded. Review the Mintea schedule./);
@@ -455,18 +477,17 @@ test('request history keeps a closed cancellation actionable without recording a
   assert.equal(refreshes, 1);
   render().get('Button', 'Back to requests needing review').onPress();
   assert.doesNotMatch(render().text, /No requests currently need review/);
-  schedules = { scope, renewableBillIds: new Set() };
+  schedules = { ...currentSchedules(closedCancellation), renewableBillIds: new Set() };
   assert.match(render().text, /No requests currently need review/);
   assert.equal(render().get('Pressable', 'button'), undefined);
 });
 
 test('a verified closed negotiation enters accepted-offer review and stops exposing a stale handoff', () => {
   const historyState = { isFetching: false };
-  const closed = { ...ready, status: 'closed', authorized: false, revision: 5,
-    resolution: { action: 'confirmed_offer', date: '2026-12-24' } };
+  const closed = acceptedOffer;
   const fixture = harness('AssistedBillHistory', { cases: [closed], historyState });
   const render = () => fixture.render('AssistedBillHistory', { initialId: closed.id, close() {}, titleFor() {},
-    canReviewSchedule: () => true, reviewSchedule: (item) => fixture.calls.view.push(item) });
+    scheduleReviews: currentSchedules(closed), canReviewSchedule: () => true, reviewSchedule: (item) => fixture.calls.view.push(item) });
   const review = render().get('Button', 'Review accepted offer');
   review.onPress();
   assert.deepEqual(fixture.calls.view, [closed]);
@@ -475,6 +496,35 @@ test('a verified closed negotiation enters accepted-offer review and stops expos
   review.onPress();
   assert.equal(fixture.calls.view.length, 1);
   assert.deepEqual(fixture.calls.writes, []);
+});
+
+test('an accepted offer remains discoverable from Bills until its original schedule changes', async () => {
+  const fixture = harness('AssistedBillHistory', { cases: [acceptedOffer] });
+  let scheduleReviews = currentSchedules(acceptedOffer);
+  const checkCue = () => {
+    fixture.followUp(true, scheduleReviews);
+    return fixture.calls.queryOptions.at(-1).queryFn({ signal: new AbortController().signal });
+  };
+  const render = () => fixture.render('AssistedBillHistory', { initialFollowUp: true, close() {}, titleFor() {},
+    scheduleReviews, canReviewSchedule: () => true, reviewSchedule: (item) => fixture.calls.view.push(item) });
+  assert.equal(await checkCue(), true);
+  const row = render().get('Pressable', 'button');
+  assert.match(row.accessibilityLabel, /Offer acceptance recorded. Review the Mintea schedule./);
+  row.onPress();
+  const review = render().get('Button', 'Review accepted offer');
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.ok(render().get('Pressable', 'button'));
+  render().get('Pressable', 'button').onPress();
+  scheduleReviews = currentSchedules(acceptedOffer, 'revised-schedule');
+  assert.equal(await checkCue(), false);
+  assert.equal(render().get('Button', 'Review accepted offer'), undefined);
+  review.onPress();
+  assert.deepEqual(fixture.calls.view, []);
+  assert.match(render().text, /This provider outcome is in your history/);
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.match(render().text, /No requests currently need review/);
+  render().get('Button', 'Show all requests').onPress();
+  assert.ok(render().get('Pressable', 'button'));
 });
 
 test('accepted-offer review separates quote and schedule terms and requires a checked current revision', () => {
@@ -520,7 +570,7 @@ test('the filtered request history finds an older closed cancellation with a cur
   } });
   const render = () => fixture.render('AssistedBillHistory', {
     initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => true, reviewSchedule() {},
-    cancellationSchedules: { scope: 'private-user.home', renewableBillIds: new Set([closedCancellation.bill_id]) },
+    scheduleReviews: currentSchedules(closedCancellation),
   });
   assert.equal(render().get('Pressable', 'button'), undefined);
   const lookup = fixture.calls.queryOptions.at(-1);
@@ -1003,12 +1053,17 @@ test('each guide passes the current session to its calendar control and keeps pu
   }
 });
 
-function calendarView({ platform = 'web', signedIn = true, configured = true, ...options } = {}) {
-  const fixture = harness('BillFollowUpCalendar', { platform, configured, ...options });
-  const render = () => fixture.render('BillFollowUpCalendar', {
+function calendarView({ platform = 'web', signedIn = true, configured = true, purpose, ...options } = {}) {
+  const fixture = harness('PersonalCheckInCalendar', { platform, configured, ...options });
+  const nextImport = purpose === 'statement';
+  const trigger = nextImport ? 'Plan next import' : 'Plan a calendar follow-up';
+  const cancel = nextImport ? 'Cancel check-in' : 'Cancel follow-up';
+  let disabled = false;
+  const render = () => fixture.render('PersonalCheckInCalendar', {
     viewer: signedIn ? fixture.viewer.id : null,
     sessionScope: configured ? fixture.viewer.scope : undefined,
     isCurrentSession: signedIn ? () => fixture.viewer.current : undefined,
+    purpose, disabled,
   });
   const button = label => render().get('Button', label);
   const press = label => {
@@ -1017,20 +1072,22 @@ function calendarView({ platform = 'web', signedIn = true, configured = true, ..
     assert.equal(Boolean(control.disabled || control.loading), false, label);
     control.onPress();
   };
-  const date = () => render().get('DateInput', 'Follow-up date');
-  const open = () => press('Plan a calendar follow-up');
+  const date = () => render().get('DateInput', nextImport ? 'Next import date' : 'Follow-up date');
+  const open = () => press(trigger);
   const review = (day = '2027-01-03') => {
     open();
     date().onChange(day);
     press('Review check-in');
   };
   const action = platform === 'web' ? 'Download calendar file' : 'Save or share calendar file';
-  return { ...fixture, render, button, press, date, open, review, save: () => press(action), action };
+  return { ...fixture, render, button, press, date, open, review, save: () => press(action), action, trigger, cancel,
+    setDisabled(value) { disabled = value; render(); } };
 }
 
 test('a public calendar follow-up needs a future date, review, and explicit download', async () => {
   const screen = calendarView({ signedIn: false, configured: false });
   screen.open();
+  assert.equal(screen.render().get('SegmentedControl'), undefined);
   assert.equal(screen.date().min, '2026-12-25');
   assert.equal(screen.button('Review check-in').disabled, true);
   for (const invalid of ['2026-12-23', '2026-12-24', '2027-02-29', '2027-01-3']) {
@@ -1089,6 +1146,244 @@ test('a calendar draft can be changed or canceled and must still be in the futur
   await flush();
   assert.deepEqual(screen.calls.saves, []);
   screen.unmount();
+});
+
+test('the optional import check-in suggests next month and saves only one generic event after review', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = calendarView({ platform, purpose: 'statement' });
+    screen.clock.day = '2027-01-31';
+    assert.equal(screen.button(screen.trigger).variant, 'ghost');
+    assert.equal(screen.button(screen.trigger).expanded, false);
+    assert.equal(screen.date(), undefined);
+    assert.deepEqual(screen.calls.focus, []);
+    screen.open();
+    assert.equal(screen.date().min, '2027-02-01');
+    assert.equal(screen.date().value, '2027-02-28');
+    assert.equal(screen.render().get('SegmentedControl').value, 'once');
+    assert.equal(screen.button(screen.action), undefined);
+    screen.date().onChange('2027-03-01');
+    screen.press('Review check-in');
+    assert.match(screen.render().text, /Review calendar event.*Personal check-in.*All day on March 1, 2027/);
+    assert.deepEqual(screen.calls.saves, []);
+    screen.press(screen.cancel);
+    assert.deepEqual(screen.calls.focus, ['date', 'review', 'trigger']);
+    screen.open();
+    assert.equal(screen.date().value, '2027-02-28');
+    screen.press('Review check-in');
+    screen.save();
+    await flush();
+    const [[filename, contents, mime]] = screen.calls.saves;
+    assert.equal(screen.calls.saves.length, 1);
+    assert.equal(filename, 'mintea-personal-check-in.ics');
+    assert.equal(mime, 'text/calendar');
+    assert.deepEqual(contents.split('\r\n').filter((line) => !line.startsWith('DTSTAMP:')), [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mintea//Calendar//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+      `UID:${calendarUid}`, 'DTSTART;VALUE=DATE:20270228', 'SUMMARY:Personal check-in',
+      'CLASS:PRIVATE', 'TRANSP:TRANSPARENT', 'END:VEVENT', 'END:VCALENDAR', '',
+    ]);
+    screen.press('Done');
+    screen.unmount();
+  }
+});
+
+test('statement imports can review six exact all-day dates before exporting the same private file on repeat saves', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    let issued = 0;
+    const screen = calendarView({ platform, purpose: 'statement', now: '2026-12-24T12:00:00Z',
+      calendarUUID: () => `00000000-0000-4000-8000-${String(++issued).padStart(12, '0')}`,
+    });
+    screen.open();
+    const frequency = screen.render().get('SegmentedControl');
+    assert.equal(frequency.options.find(({ value }) => value === 'monthly').label, 'Monthly for 6 months');
+    frequency.onChange('monthly');
+    screen.date().onChange('2027-01-31');
+    screen.press('Review check-ins');
+    const review = screen.render();
+    assert.match(review.text, /Review six calendar check-ins.*Personal check-in · All day/);
+    assert.match(review.text, /avoid duplicates.*Download and import each statement yourself/);
+    const list = review.get('View', 'Check-in dates');
+    assert.equal(list.role, 'list');
+    const days = ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30'];
+    assert.deepEqual(list.children.map(({ props }) => [props.role, props.children.props.children]),
+      days.map((day) => ['listitem', formatFullDate(day)]));
+    assert.deepEqual(screen.calls.saves, []);
+    screen.save();
+    await flush();
+    assert.equal(screen.calls.saves.length, 1);
+    const [filename, contents, mime] = screen.calls.saves[0];
+    assert.equal(filename, 'mintea-personal-check-in.ics');
+    assert.equal(mime, 'text/calendar');
+    assert.deepEqual(contents.match(/^DTSTART;VALUE=DATE:\d{8}/gm), days.map((day) => `DTSTART;VALUE=DATE:${day.replaceAll('-', '')}`));
+    assert.equal(contents.match(/BEGIN:VEVENT/g).length, 6);
+    assert.equal(new Set(contents.match(/^UID:.+$/gm)).size, 6);
+    assert.equal(contents.match(/SUMMARY:Personal check-in\r\nCLASS:PRIVATE\r\nTRANSP:TRANSPARENT/g).length, 6);
+    assert.doesNotMatch(contents, /private-user|statement|account|LOCATION|DESCRIPTION|ATTENDEE|ORGANIZER|RRULE/i);
+    screen.clock.instant = '2026-12-24T12:30:00Z';
+    screen.save();
+    await flush();
+    assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+    assert.equal(issued, 6);
+    screen.press('Change date or frequency');
+    assert.equal(screen.date().value, '2027-01-31');
+    assert.equal(screen.render().get('SegmentedControl').value, 'monthly');
+    screen.press('Cancel check-in');
+    screen.open();
+    assert.equal(screen.render().get('SegmentedControl').value, 'once');
+    screen.unmount();
+  }
+});
+
+test('monthly statement check-ins stop at the calendar boundary and expire before file handoff', async () => {
+  const outOfRange = calendarView({ purpose: 'statement' });
+  outOfRange.open();
+  outOfRange.render().get('SegmentedControl').onChange('monthly');
+  outOfRange.date().onChange('9999-08-01');
+  assert.equal(outOfRange.button('Review check-ins').disabled, true);
+  outOfRange.date().onSubmitEditing();
+  assert.match(outOfRange.date().error, /all six check-ins fit/);
+  assert.equal(outOfRange.button(outOfRange.action), undefined);
+  outOfRange.unmount();
+
+  const preparation = Promise.withResolvers();
+  const expired = calendarView({ purpose: 'statement', prepareSave: () => preparation.promise,
+    calendarUUID: () => globalThis.crypto.randomUUID(),
+  });
+  expired.open();
+  expired.render().get('SegmentedControl').onChange('monthly');
+  expired.date().onChange('2027-01-31');
+  expired.press('Review check-ins');
+  expired.save();
+  expired.clock.day = '2027-01-31';
+  preparation.resolve();
+  await flush();
+  assert.deepEqual(expired.calls.saves, []);
+  assert.equal(expired.button(expired.action).disabled, true);
+  assert.match(expired.render().get('ErrorNotice').message, /Choose a date after today/);
+  expired.press('Change date or frequency');
+  assert.equal(expired.date().min, '2027-02-01');
+  assert.equal(expired.render().get('SegmentedControl').value, 'monthly');
+  expired.unmount();
+});
+
+test('saving the same calendar review again reuses its file, and a fresh review gets a new event', async () => {
+  const scenarios = [['statement', 'web'], ['statement', 'ios'], ['statement', 'android'], ['bill', 'web']];
+  for (const [purpose, platform] of scenarios) {
+    let issued = 0;
+    const screen = calendarView({ platform, purpose, now: '2026-12-24T12:00:00Z',
+      calendarUUID: () => `00000000-0000-4000-8000-${String(++issued).padStart(12, '0')}`,
+    });
+    const savedUid = () => screen.calls.saves.at(-1)[1].match(/^UID:[^\r\n]+/m)[0];
+    screen.review();
+    screen.save();
+    await flush();
+    const originalUid = savedUid();
+    screen.clock.instant = '2026-12-24T12:30:00Z';
+    screen.save();
+    await flush();
+    assert.equal(screen.calls.saves.length, 2);
+    assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+    assert.equal(issued, 1);
+
+    const staleSave = screen.button(screen.action).onPress;
+    screen.press('Change date');
+    screen.date().onChange('2027-01-05');
+    screen.press('Review check-in');
+    staleSave();
+    assert.equal(screen.calls.saves.length, 2);
+    screen.save();
+    await flush();
+    assert.match(screen.calls.saves[2][1], /DTSTART;VALUE=DATE:20270105/);
+    const changedUid = savedUid();
+    assert.notEqual(changedUid, originalUid);
+
+    screen.press('Done');
+    screen.review('2027-01-05');
+    screen.save();
+    await flush();
+    const reopenedUid = savedUid();
+    assert.notEqual(reopenedUid, changedUid);
+
+    const previousReaderSave = screen.button(screen.action).onPress;
+    screen.viewer.scope = {};
+    screen.viewer.id = 'next-reader';
+    screen.device.userId = screen.viewer.id;
+    screen.render();
+    previousReaderSave();
+    assert.equal(screen.button(screen.action), undefined);
+    assert.equal(screen.calls.saves.length, 4);
+    screen.review('2027-01-05');
+    screen.save();
+    await flush();
+    assert.equal(screen.calls.saves.length, 5);
+    assert.notEqual(savedUid(), reopenedUid);
+    assert.doesNotMatch(screen.calls.saves.at(-1)[1], /private-user|next-reader/);
+    screen.unmount();
+  }
+});
+
+test('an import check-in retires an unfinished handoff when the receipt becomes unavailable', async () => {
+  for (const platform of ['web', 'android']) {
+    const preparation = Promise.withResolvers();
+    let signal;
+    const screen = calendarView({ platform, purpose: 'statement', prepareSave: (options) => {
+      signal = options.signal;
+      return preparation.promise;
+    } });
+    screen.review();
+    screen.save();
+    screen.setDisabled(true);
+    assert.equal(signal.aborted, true);
+    preparation.resolve();
+    await flush();
+    assert.deepEqual(screen.calls.saves, []);
+    assert.equal(screen.button(screen.trigger).disabled, true);
+    assert.equal(screen.button(screen.action), undefined);
+    screen.unmount();
+  }
+});
+
+test('a covered native share preserves the review and retries the same event after the chooser closes', async () => {
+  for (const platform of ['ios', 'android']) {
+    for (const purpose of ['statement', 'bill']) {
+      const first = Promise.withResolvers();
+      const retry = Promise.withResolvers();
+      let shares = 0;
+      let issued = 0;
+      const screen = calendarView({ platform, purpose,
+        calendarUUID: () => `00000000-0000-4000-8000-${String(++issued).padStart(12, '0')}`,
+        openShare: () => (++shares === 1 ? first : retry).promise,
+      });
+      screen.review();
+      screen.save();
+      await flush();
+      assert.equal(screen.button(screen.cancel).disabled, true);
+      screen.cover();
+      assert.equal(screen.appChanges.size, 0);
+      assert.match(screen.render().text, /Review calendar event/);
+      assert.equal(screen.button(screen.cancel).disabled, false);
+      screen.save();
+      await flush();
+      assert.equal(issued, 1);
+      assert.equal(shares, 1);
+      assert.equal(screen.calls.saves.length, 1);
+      assert.match(screen.render().get('ErrorNotice').message, /share sheet/);
+      first.resolve();
+      await flush();
+      assert.doesNotMatch(screen.render().text, /If you saved a copy/);
+      assert.match(screen.render().text, /Review calendar event/);
+      screen.save();
+      await flush();
+      assert.equal(screen.render().get('ErrorNotice'), undefined);
+      assert.equal(issued, 1);
+      assert.equal(shares, 2);
+      assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+      assert.equal(screen.button(screen.cancel).disabled, true);
+      retry.resolve();
+      await flush();
+      screen.press('Done');
+      screen.unmount();
+    }
+  }
 });
 
 test('a canceled, blurred, backgrounded, locked, or stale calendar preparation cannot hand off', async () => {

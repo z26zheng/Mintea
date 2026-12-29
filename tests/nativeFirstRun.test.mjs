@@ -11,11 +11,13 @@ import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as homeShortcuts from '../apps/mintea/lib/homeShortcuts.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import * as requestDeadline from '../apps/mintea/lib/requestDeadline.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
+import { buildFinancialChartSeries } from '../packages/core/src/domain/financialCharts.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurring.ts';
@@ -23,11 +25,17 @@ import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurrin
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
 const empty = () => null;
-class AuthActionError extends Error {}
+class AuthActionError extends Error {
+  constructor(message, needsConfirmation = false, checkRegistration = false) {
+    super(message);
+    this.needsConfirmation = needsConfirmation;
+    this.checkRegistration = checkRegistration;
+  }
+}
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
-  deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox() } = {}) {
+  deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox(), readRegistration = async () => null } = {}) {
   const actions = new Map();
   const tapTargets = [];
   const fields = new Map();
@@ -93,7 +101,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       }
     };
   }
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState }) => {
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState, ref, loading }) => {
+    if (ref && label) ref.current = { focus: () => { if (!disabled && !loading) focus.push(label); } };
     actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityRole, accessibilityState });
     return children ?? label;
   };
@@ -232,6 +241,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../lib/authFlow': authFlow,
     '../../lib/homeShortcuts': { ...homeShortcuts, homeShortcutInbox: shortcutInbox },
     '../../lib/webSignInRecovery': webRecovery,
+    '../../lib/registrationAvailability': { readRegistrationAvailability: readRegistration },
     '../../components/auth/AuthFrame': {
       AuthFrame: pass, AuthButton: button, AuthTextButton: button, AuthDivider: empty, AuthNotice: pass,
       dismissNativeAuthKeyboard: empty, authKeyboardSubmit: {},
@@ -306,6 +316,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       module[`../${name}`] = module[`../../${name}`];
     }
     module['../lib/supabase'] = { isSupabaseConfigured: configured };
+    module['../lib/webAuthStartup'] = { canShowWelcomeWhileOpening: () => false };
+    module['../components/BrandMark'] = { MinteaMark: empty };
     module['../components/SetupScreen'] = { SetupScreen: empty };
     module['../components/landing/LandingPage'] = { LandingPage: () => 'Welcome to Mintea' };
   }
@@ -437,13 +449,13 @@ test('Expo Router selects the native sample route on iOS and Android and the cur
 
 test('native welcome puts a disclosed sample before account creation and reflows around the safe areas', () => {
   const phone = view('components/landing/LandingPage.tsx', { width: 320, height: 568, fontScale: 1.7 });
-  assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Create a free account/);
+  assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Check signup availability.*free for your household.*No payment card required.*paused during the pilot/);
   phone.actions.get('Explore a sample household').onPress();
-  phone.actions.get('Create a free account').onPress();
+  phone.actions.get('Check signup availability').onPress();
   assert.deepEqual(phone.calls, [['push', '/preview'], ['push', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }]]);
   assert.equal(phone.images[0].resizeMode, 'cover');
   assert.equal(phone.images[0].accessible, false);
-  assert.match(phone.render(), /Create a free account.*Sample net worth/);
+  assert.match(phone.render(), /Check signup availability.*Sample net worth/);
 
   const standard = view('components/landing/LandingPage.tsx');
   assert.match(standard.render(), /Your money,\s*in focus\./);
@@ -463,7 +475,7 @@ test('offline releases keep the native chart and sample without personal account
     const demo = view('components/landing/LandingPage.tsx', { configured: false, platform });
     const welcome = demo.render();
     assert.match(welcome, /Interactive demo.*Sample net worth.*fictional data.*Personal accounts are unavailable/s);
-    assert.doesNotMatch(welcome, /Sign in|Create a free account/);
+    assert.doesNotMatch(welcome, /Sign in|Check signup availability|free for your household/);
     demo.actions.get('Explore a sample household').onPress();
     demo.actions.get('Help').onPress();
     demo.actions.get('Privacy policy').onPress();
@@ -503,10 +515,15 @@ test('tapping the sample net worth chart opens the same dates and preserves a ch
   }
 });
 
-test('the shared landing plot uses actual balances at both ends of each sample range', () => {
+test('the shared landing plot keeps every daily balance and both extrema from the detailed demo', () => {
   const history = sample.sampleHistory();
-  for (const start of ['2025-06-20', '2025-12-20', '2026-05-20']) {
+  for (const preset of ['1M', '6M', '1Y', 'ALL']) {
+    const { start } = dates.resolveRange(preset, { todayIso: sample.sampleDate, earliest: sample.sampleStart });
+    const detail = buildFinancialChartSeries(history.filter(({ date }) => date >= start), 'netWorth', 'daily');
     const result = graph.sampleGraph(history, start);
+    assert.deepEqual(result.points.map(({ date, cents }) => ({ date, valueCents: cents })), detail);
+    assert.equal(result.points.find(({ y }) => y === 116).cents, Math.min(...detail.map(({ valueCents }) => valueCents)));
+    assert.equal(result.points.find(({ y }) => y === 14).cents, Math.max(...detail.map(({ valueCents }) => valueCents)));
     assert.equal(result.firstDate, start);
     assert.equal(result.lastDate, sample.sampleDate);
     assert.equal(result.last, sample.sampleSummary.netCents);
@@ -514,6 +531,18 @@ test('the shared landing plot uses actual balances at both ends of each sample r
     assert.ok(result.path.startsWith('M0,'));
     assert.ok(result.path.endsWith(`360,${+result.y.toFixed(3)}`));
   }
+});
+
+test('the shared landing plot leaves a calendar gap for a missing balance', () => {
+  const points = graph.sampleGraph([
+    { date: '2026-06-01', netCents: 20000 },
+    { date: '2026-06-02', netCents: 15000 },
+    { date: '2026-06-03', netCents: null },
+    { date: '2026-06-04', netCents: 30000 },
+  ], '2026-06-01').points;
+  assert.deepEqual(points.map(({ date, x }) => [date, x]), [
+    ['2026-06-01', 0], ['2026-06-02', 120], ['2026-06-04', 360],
+  ]);
 });
 
 test('categorizing a native sample purchase updates the local budget and can be reset', () => {
@@ -792,7 +821,7 @@ test('short switch screens compact the same visible sign-in form and keep recove
 });
 
 test('ordinary phone sign-in keeps email first and surfaces configured Google before account help', () => {
-  for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2]]) {
+  for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2], [390, 844, 2]]) {
     const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width, height, fontScale });
     screen.render();
     assert.ok(screen.classes.includes('mt-[12px] gap-[10px]'));
@@ -804,7 +833,7 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     ]);
     for (const label of ['Forgot your password?', 'Resend confirmation']) {
       const target = screen.tapTargets.find(({ children }) => children?.props?.children === label);
-      assert.match(target.className, /min-h-11.*web:basis-\[128px\] web:grow web:shrink/);
+      assert.match(target.className, /min-h-11.*web:basis-\[8rem\] web:grow web:shrink/);
     }
     assertAuthResources(screen);
     screen.fields.get('Email address').onChangeText('reader@example.test');
@@ -1175,16 +1204,75 @@ test('canceling a pending native provider return opens a signed-out welcome rout
   assert.deepEqual(home.calls, []);
 });
 
+test('web Cancel restores focus to Google and makes the email form available during a stalled launch', async () => {
+  for (const familySwitch of [false, true]) {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const replies = [first, second];
+    const requests = [];
+    let cancellations = 0;
+    const invite = 'd'.repeat(64);
+    const screen = view('app/(auth)/sign-in.tsx', {
+      platform: 'web', width: 320, height: 530,
+      params: familySwitch ? { resume: 'family-switch', status: 'switch-account' } : {},
+      auth: {
+        familySwitch: familySwitch ? { token: invite, pasted: true } : null,
+        cancelWebSignIn: () => { cancellations++; },
+        signInWithProvider: (provider, token, switching, review, signal) => {
+          requests.push({ provider, token, switching, review, signal });
+          return replies.shift().promise;
+        },
+      },
+    });
+    screen.render();
+    const label = familySwitch ? 'Choose a Google account' : 'Continue with Google';
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    const old = screen.actions.get(label).onPress();
+    assert.match(screen.render(), /Opening Google…/);
+    assert.equal(screen.actions.get('Forgot your password?').disabled, true);
+    const cancel = screen.actions.get('Cancel sign-in').onPress;
+    cancel();
+    assert.equal(requests[0].signal.aborted, true);
+    assert.equal(cancellations, 1);
+    assert.match(screen.render(), /Sign-in canceled/);
+    assert.deepEqual(screen.focus, [label]);
+    assert.equal(screen.actions.get('Cancel sign-in'), undefined);
+    assert.equal(screen.actions.get('Forgot your password?').disabled, false);
+    assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+    assert.equal(screen.fields.get('Email address').editable, true);
+    assert.deepEqual(screen.calls, []);
+
+    const retry = screen.actions.get(label).onPress();
+    cancel();
+    const { signal, ...request } = requests[1];
+    assert.deepEqual(request, { provider: 'google', token: null, switching: familySwitch, review: familySwitch ? true : undefined });
+    assert.equal(signal.aborted, false);
+    assert.equal(cancellations, 1);
+    first.reject(new AuthActionError('Abandoned provider response'));
+    await old;
+    assert.doesNotMatch(screen.render(), /Abandoned provider response/);
+    assert.equal(screen.fields.get('Email address').editable, false);
+    second.resolve(false);
+    await retry;
+    screen.render();
+    assert.equal(screen.actions.get('Sign in').disabled, false);
+  }
+});
+
 test('web sign-in cancels Google on blur and ignores a late result after refocus', async () => {
   const first = Promise.withResolvers();
   const second = Promise.withResolvers();
   const requests = [first, second];
   let cancellations = 0;
+  const signals = [];
   const screen = view('app/(auth)/sign-in.tsx', {
     platform: 'web',
     auth: {
       cancelWebSignIn: () => { cancellations++; },
-      signInWithProvider: () => requests.shift().promise,
+      signInWithProvider: (_provider, _invite, _switching, _review, signal) => {
+        signals.push(signal);
+        return requests.shift().promise;
+      },
     },
   });
   screen.render();
@@ -1195,10 +1283,12 @@ test('web sign-in cancels Google on blur and ignores a late result after refocus
 
   screen.blurCurrentRoute();
   assert.equal(cancellations, 1);
+  assert.equal(signals[0].aborted, true);
   screen.render();
   screen.focusCurrentRoute();
   assert.equal(screen.actions.get('Sign in').disabled, false);
   const newAction = screen.actions.get('Continue with Google').onPress();
+  assert.equal(signals[1].aborted, false);
 
   first.reject(new AuthActionError('Abandoned provider response'));
   await oldAction;
@@ -1209,6 +1299,26 @@ test('web sign-in cancels Google on blur and ignores a late result after refocus
   await newAction;
   screen.render();
   assert.equal(screen.actions.get('Sign in').disabled, false);
+});
+
+test('web sign-in becomes usable again when Back restores the Google launch page', async () => {
+  let signal;
+  let cancellations = 0;
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', auth: {
+    cancelWebSignIn: () => { cancellations++; },
+    signInWithProvider: async (_provider, _invite, _switching, _review, current) => { signal = current; },
+  } });
+  screen.render();
+  screen.focusCurrentRoute();
+  await screen.actions.get('Continue with Google').onPress();
+  assert.match(screen.render(), /Opening Google…/);
+  for (const hide of screen.browserListeners.get('pagehide')) hide({ persisted: true });
+  assert.equal(signal.aborted, true);
+  assert.equal(cancellations, 0);
+  for (const show of screen.browserListeners.get('pageshow')) show({ persisted: true });
+  assert.equal(cancellations, 1);
+  assert.doesNotMatch(screen.render(), /Opening Google…/);
+  assert.equal(screen.fields.get('Email address').editable, true);
 });
 
 test('leaving password sign-in clears the password and aborts the pending action', async () => {
@@ -1408,6 +1518,65 @@ test('native Home dismisses a failed account switch and its previous destination
   }
 });
 
+test('native Home exits a failed cold provider sign-in without discarding an invitation', () => {
+  for (const [platform, provider] of [['ios', 'Apple'], ['android', 'Google']]) {
+    const authTask = authFlow.createAuthTask();
+    authTask.receiveNative('mintea://bills', true);
+    const message = `Could not finish ${provider} sign-in. Try again.`;
+    const auth = {
+      authTask, linkError: message, authReturn: { flow: 'oauth', outcome: 'failed', invite: null },
+      clearLinkError: () => { auth.linkError = null; },
+    };
+    const options = { platform, auth, width: 320, height: 568, fontScale: 2 };
+    const home = view('app/index.tsx', options);
+    home.render();
+    assert.deepEqual(home.calls, [['redirect', { pathname: '/(auth)/sign-in' }]]);
+
+    const signIn = view('app/(auth)/sign-in.tsx', options);
+    assert.ok(signIn.render().includes(message));
+    assert.deepEqual(signIn.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
+    signIn.actions.get('Home').onPress();
+    assert.equal(authTask.peek(), null);
+    assert.equal(auth.linkError, null);
+    assert.match(home.render(), /Welcome to Mintea/);
+    assert.equal(home.calls.length, 1);
+
+    auth.linkError = message;
+    auth.authReturn.invite = 'a'.repeat(64);
+    const invited = view('app/(auth)/sign-in.tsx', { ...options, params: { resume: 'family' } });
+    invited.render();
+    assert.equal(invited.actions.has('Home'), false);
+    auth.authReturn = { flow: 'recovery', outcome: 'failed', invite: null };
+    const recovery = view('app/(auth)/sign-in.tsx', options);
+    recovery.render();
+    assert.equal(recovery.actions.has('Home'), false);
+  }
+});
+
+test('native Home stays available after a provider returns to a signed-out sign-in form', () => {
+  for (const [platform, provider] of [['ios', 'Apple'], ['android', 'Google']]) {
+    const authTask = authFlow.createAuthTask();
+    const auth = {
+      authTask, linkError: null, authReturn: null,
+      clearLinkError: () => { auth.linkError = null; },
+    };
+    const signIn = view('app/(auth)/sign-in.tsx', { platform, auth, params: { status: 'signed-out' } });
+    signIn.render();
+    assert.equal(signIn.actions.has('Home'), true);
+
+    const failure = `Could not finish ${provider} sign-in. Try again.`;
+    auth.linkError = failure;
+    auth.authReturn = { flow: 'oauth', outcome: 'failed', invite: null };
+    assert.ok(signIn.render().includes(failure));
+    assert.deepEqual(signIn.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
+    signIn.actions.get('Home').onPress();
+    assert.equal(auth.linkError, null);
+    const welcome = view('app/index.tsx', { platform, auth });
+    assert.match(welcome.render(), /Welcome to Mintea/);
+    assert.deepEqual(welcome.calls, []);
+  }
+});
+
 test('the web sign-in form keeps its retry marker for password corrections and retires it on an email edit', async () => {
   const attempts = [];
   const screen = view('app/(auth)/sign-in.tsx', { platform: 'web',
@@ -1457,10 +1626,10 @@ test('native Home is disabled while submitting signup and returns on email confi
 });
 
 test('stopping signup or leaving the form retires the request and clears the password', async () => {
-  for (const departure of ['stop', 'blur']) {
+  for (const [platform, departure] of [['ios', 'stop'], ['ios', 'blur'], ['web', 'stop'], ['web', 'blur']]) {
     const response = Promise.withResolvers();
     let signal;
-    const screen = view('app/(auth)/sign-in.tsx', { params: { mode: 'sign-up' }, auth: {
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' }, auth: {
       signUp: (_email, _password, _invite, _familyReview, current) => { signal = current; return response.promise; },
     } });
     screen.render();
@@ -1470,6 +1639,7 @@ test('stopping signup or leaving the form retires the request and clears the pas
     screen.render();
     const submission = screen.actions.get('Create account').onPress();
     screen.render();
+    screen.focus.length = 0;
     if (departure === 'stop') screen.actions.get('Stop waiting').onPress();
     else screen.blurCurrentRoute();
     assert.equal(signal.aborted, true, departure);
@@ -1477,10 +1647,154 @@ test('stopping signup or leaving the form retires the request and clears the pas
     assert.equal(screen.fields.get('Email address').value, 'new@example.test');
     assert.equal(screen.fields.get('Create password').value, '');
     assert.equal(screen.fields.get('Create password').editable, true);
+    assert.deepEqual(screen.focus, platform === 'web' && departure === 'stop' ? ['Create password'] : []);
     response.resolve({ status: 'confirmation-required' });
     await submission;
     assert.doesNotMatch(screen.render(), /Check your inbox/);
   }
+});
+
+test('a full pilot leaves returning and pending-confirmation users a clear path on each platform', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const provider = platform === 'ios' ? 'apple' : 'google';
+    let checks = 0;
+    const screen = view('app/(auth)/sign-in.tsx', { platform, width: 320, height: 568, fontScale: 2,
+      params: { mode: 'sign-up' }, readRegistration: async () => { checks++; return false; },
+      auth: { providers: [provider], resumeInvite: empty },
+    });
+    screen.render();
+    await Promise.resolve();
+    assert.match(screen.render(), /New accounts are paused/);
+    assert.ok(screen.headingLabels.some((label) => label.includes('New accounts are paused')));
+    assert.equal(screen.fields.has('Create password'), false);
+    assert.equal(screen.actions.has('Create account'), false);
+    assertAuthResources(screen);
+    screen.actions.get('Explore a sample household').onPress();
+    assert.deepEqual(screen.calls.at(-1), ['push', { pathname: '/preview', params: { from: 'sign-up' } }]);
+    screen.actions.get('Resend confirmation').onPress();
+    assert.match(screen.render(), /Send a new confirmation email/);
+    assert.equal(screen.fields.has('Email address'), true);
+    screen.actions.get('Back to sign in').onPress();
+    assert.match(screen.render(), /Sign in to Mintea/);
+    assert.ok(screen.actions.has(provider === 'apple' ? 'Sign in with Apple' : 'Continue with Google'));
+    assert.ok(screen.actions.has('Forgot your password?'));
+    assert.equal(checks, 1);
+  }
+});
+
+test('an unknown recheck keeps the paused signup form closed until availability is verified', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const results = [false, false, null, true];
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' },
+      readRegistration: async () => results.shift(),
+    });
+    screen.render();
+    await Promise.resolve();
+    screen.render();
+    const recheck = screen.actions.get('Check availability').onPress;
+    recheck();
+    recheck();
+    assert.match(screen.render(), /Checking signup availability/);
+    await Promise.resolve();
+    assert.match(screen.render(), /New signups are still paused/);
+    screen.actions.get('Check availability').onPress();
+    await Promise.resolve();
+    assert.match(screen.render(), /Couldn’t confirm that signup has reopened/);
+    assert.equal(screen.actions.has('Create account'), false);
+    for (const label of ['Sign in', 'Resend confirmation', 'Check availability']) assert.ok(screen.actions.has(label));
+    if (platform === 'ios') {
+      assert.ok(screen.accessibilityEvents.some(([kind, text]) => kind === 'announcement' && text === 'New signups are still paused.'));
+      assert.ok(screen.accessibilityEvents.some(([kind, text]) => kind === 'announcement' && text.includes('Couldn’t confirm that signup has reopened')));
+    }
+    screen.actions.get('Check availability').onPress();
+    assert.match(screen.render(), /Checking signup availability/);
+    await Promise.resolve();
+    assert.match(screen.render(), /Create your account/);
+    assert.equal(screen.actions.get('Create account').disabled, false);
+    assert.deepEqual(results, []);
+  }
+});
+
+test('a rejected signup uses a fresh capacity check while a successful signup keeps confirmation', async () => {
+  for (const scenario of ['last slot', 'unknown status', 'ordinary error', 'pending confirmation']) {
+    const initial = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    let checks = 0;
+    const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up' },
+      readRegistration: () => ++checks === 1 ? initial.promise : Promise.resolve(scenario === 'unknown status' ? null : false),
+      auth: { signUp: () => response.promise },
+    });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('example@example.test');
+    screen.fields.get('Create password').onChangeText('fictional password');
+    screen.render();
+    const submission = screen.actions.get('Create account').onPress();
+    initial.resolve(scenario !== 'pending confirmation');
+    if (scenario === 'pending confirmation') response.resolve({ status: 'confirmation-required' });
+    else if (scenario === 'ordinary error') response.reject(new Error('provider details must stay private'));
+    else response.reject(new AuthActionError('Could not create your account. Try again.', false, true));
+    await submission;
+    const markup = screen.render();
+    assert.doesNotMatch(markup, /provider details|already registered|already exists/);
+    if (scenario === 'last slot') assert.match(markup, /New accounts are paused/);
+    else if (scenario === 'pending confirmation') {
+      assert.match(markup, /Check your inbox/);
+      assert.ok(screen.actions.has('Resend confirmation email'));
+    } else assert.match(markup, /Could not create your account/);
+    assert.equal(checks, scenario === 'last slot' || scenario === 'unknown status' ? 2 : 1);
+  }
+});
+
+test('leaving signup retires an availability read and preserves the Family return', async () => {
+  const reply = Promise.withResolvers();
+  let signal;
+  const calls = [];
+  const invite = 'e3c8544ed83d4139b89b87307f0edc13'.repeat(2);
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up', invite },
+    readRegistration: (controller) => { signal = controller.signal; return reply.promise; },
+    auth: { signInWithProvider: (provider, token) => { calls.push([provider, token]); return false; } },
+  });
+  screen.render();
+  screen.actions.get('Sign in').onPress();
+  screen.render();
+  assert.equal(signal.aborted, true);
+  reply.resolve(false);
+  await Promise.resolve();
+  assert.match(screen.render(), /Sign in to Mintea/);
+  assert.doesNotMatch(screen.render(), /New accounts are paused/);
+  await screen.actions.get('Continue with Google').onPress();
+  assert.deepEqual(calls, [['google', invite]]);
+});
+
+test('the advisory registration RPC sends an anonymous empty request and ignores failures and non-booleans', async () => {
+  const file = new URL('../apps/mintea/lib/registrationAvailability.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const exports = {};
+  const client = { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'test-anon' } };
+  const requests = [];
+  let response;
+  new Function('require', 'exports', 'process', 'fetch', outputText)((name) => {
+    assert.equal(name, './requestDeadline');
+    return requestDeadline;
+  }, exports, client, async (...request) => { requests.push(request); return response(); });
+  for (const available of [true, false]) {
+    response = async () => ({ ok: true, json: async () => available });
+    const controller = new AbortController();
+    assert.equal(await exports.readRegistrationAvailability(controller), available);
+    assert.deepEqual(requests.at(-1), ['https://example.test/rest/v1/rpc/mintea_registration_available', {
+      method: 'POST', headers: { apikey: 'test-anon', Authorization: 'Bearer test-anon', 'Content-Type': 'application/json' },
+      body: '{}', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: controller.signal,
+    }]);
+  }
+  response = async () => ({ ok: false, json: async () => false });
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  response = async () => ({ ok: true, json: async () => 'false' });
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  response = async () => { throw new Error('network error'); };
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  client.env.EXPO_PUBLIC_SUPABASE_URL = '';
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  assert.equal(requests.length, 5);
 });
 
 for (const [platform, departure, returnsToSignIn] of [
@@ -1859,9 +2173,10 @@ test('a signed-out recovery retains email entry, invitation context, public guid
   const invite = 'f'.repeat(64);
   const calls = [];
   const route = view('app/(auth)/reset-password.tsx', { auth: {
-    authReturn: { flow: 'recovery', outcome: 'failed', invite }, resumeInvite: (token) => calls.push(token),
+    authReturn: { flow: 'recovery', outcome: 'failed', invite }, linkError: authFlow.authReturnFailureMessage('recovery'),
+    resumeInvite: (token) => calls.push(token),
   } });
-  route.render();
+  assert.match(route.render(), /Get a new reset link.*Request a new link and open it on this device/);
   assertAuthResources(route);
   route.actions.get('Request a reset link').onPress();
   assert.deepEqual(calls, [invite]);
@@ -2097,11 +2412,8 @@ test('returning from password help keeps account switching and the provider pick
     assert.equal(providerCalls.length, 1);
     const [provider, invite, switching, review, signal] = providerCalls[0];
     assert.deepEqual([provider, invite, switching, review], [platform === 'ios' ? 'apple' : 'google', invitation, true, undefined]);
-    if (platform === 'web') assert.equal(signal, undefined);
-    else {
-      assert.ok(signal instanceof AbortSignal);
-      assert.equal(signal.aborted, false);
-    }
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(signal.aborted, false);
   }
 });
 
@@ -2131,6 +2443,25 @@ test('native recovery and MFA still take priority over the sign-in form', () => 
     screen.render();
     assert.deepEqual(screen.calls, [['redirect', destination]]);
     assert.equal(screen.actions.has('Home'), false);
+  }
+});
+
+test('the sample budget shows a category overage separately from overall room on both phones', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, width: 320, fontScale: 2, params: { section: 'budget', basket: '1' },
+    });
+    screen.render();
+    [...screen.actions].find(([label]) => label?.startsWith('Groceries,'))[1].onPress();
+    screen.render();
+    screen.fields.get('Groceries limit (USD)').onChangeText('400.00');
+    screen.render();
+    screen.actions.get('Apply limit').onPress();
+    assert.match(screen.render(), /Room in planned categories\$631\.90.*1 category over its limit.*\$29\.58 over limit/);
+    screen.actions.get('Back to Sample household').onPress();
+    assert.match(screen.render(), /Adjust a budget limit.*\$631\.90 left in planned categories.*1 category over its limit/);
+    screen.actions.get('Reset sample').onPress();
+    assert.doesNotMatch(screen.render(), /category over its limit/);
   }
 });
 
@@ -2177,7 +2508,9 @@ test('native sample budget, bill, and savings controls recompute their fictional
   const savings = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'goal' } });
   assert.match(savings.render(), /4 months at this pace/);
   savings.actions.get('$800').onPress();
-  assert.match(savings.render(), /2 months at this pace/);
+  assert.match(savings.render(), /2 months at this pace\. 2 months sooner than at \$400 a month/);
+  savings.actions.get('$200').onPress();
+  assert.match(savings.render(), /February 28, 2027.*8 months at this pace\. 4 months later than at \$400 a month/);
 });
 
 test('native sample subpages offer a footer Back and keep edits when returning to the overview', () => {
@@ -2469,7 +2802,7 @@ test('the savings projection announces changed estimates only on VoiceOver along
     if (platform === 'ios') {
       assert.equal(announcements.length, 1);
       const [, text, options] = announcements[0];
-      assert.equal(text, 'Projected completion. August 31, 2026. 2 months at this pace.');
+      assert.equal(text, 'Projected completion. August 31, 2026. 2 months at this pace. 2 months sooner than at $400 a month.');
       assert.deepEqual(options, { queue: true });
     } else assert.deepEqual(announcements, []);
   }

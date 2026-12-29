@@ -12,7 +12,7 @@ import { LeafContours } from '../overview/MonthlyCards';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { SessionSettings } from './SessionSettings';
 import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
-import { familyLinks, settingsTopics } from './settingsCatalog';
+import { profileLinks, settingsTopics } from './settingsCatalog';
 import { sameSettingsProfile, type NameDraft, type TimeZoneDraft } from './settingsDrafts';
 
 function Identity({ name, email, inline, headingRef }: { name: string; email: string; inline: boolean; headingRef: Ref<Text> }) {
@@ -235,7 +235,10 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
           return (
             <Pressable key={key} accessibilityRole="button" accessibilityLabel={label + ' theme'} aria-pressed={active}
               accessibilityState={{ selected: active, busy: setMode.isPending }} aria-busy={setMode.isPending} disabled={!isReady || busy}
-              onPress={() => { if (!setMode.isPending && !active) setMode.mutate(key); }}
+              onPress={() => {
+                // Another tab may have saved a different choice before its storage event arrives here.
+                if (!setMode.isPending && (Platform.OS === 'web' || !active)) setMode.mutate(key);
+              }}
               className={`min-h-12 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 web:motion-safe:transition-colors web:motion-safe:duration-150 sm:flex-row sm:gap-2 ${active ? 'bg-white dark:bg-ink-700' : 'hover:bg-white/50 active:bg-white/75 dark:hover:bg-ink-700/50 dark:active:bg-ink-700'}`}>
               <Ionicons name={icon} color={active ? colors.accent : colors.textMuted} size={17} accessible={false} />
               <Text className="text-center text-sm font-medium text-ink-800 dark:text-ink-100">{label}</Text>
@@ -261,7 +264,9 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, iden
   const { width, height, fontScale } = useWindowDimensions();
   const identityHeading = useRef<Text>(null);
   const [identityWidth, setIdentityWidth] = useState(0);
-  const readableIdentity = (identityWidth || width - 64) / Math.max(1, fontScale);
+  const [webTextScale, setWebTextScale] = useState(1);
+  const textScale = Math.max(1, fontScale, webTextScale);
+  const readableIdentity = (identityWidth || width - 64) / textScale;
   const identityLayout = readableIdentity >= 540 ? 'inline' : readableIdentity >= 250 ? 'below' : 'stacked';
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const [notice, setNotice] = useState('');
@@ -274,13 +279,17 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, iden
     <View className="gap-4 sm:gap-5">
       <View ref={identityCardRef} testID="settings-identity-card"
         className="relative overflow-hidden rounded-[26px] border border-mint-200 bg-mint-50 px-4 py-4 dark:border-mint-800 dark:bg-mint-900 sm:px-6 sm:py-5">
+        {Platform.OS === 'web' ? (
+          <View testID="settings-identity-text-scale" pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+            onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+        ) : null}
         <View pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
           className="absolute inset-0">
           <LeafContours />
         </View>
         <View testID="settings-identity-content" onLayout={({ nativeEvent }) => setIdentityWidth(nativeEvent.layout.width)}>
           <SessionSettings profileLayout={identityLayout} hasDrafts={hasDrafts} revealSession={revealSession}
-            keepIdentity={identityLayout !== 'stacked' && height / Math.max(1, fontScale) >= 680}
+            keepIdentity={identityLayout !== 'stacked' && height / textScale >= 680}
             targetRef={topic === 'identity' ? targetRef : undefined} identityHeading={identityHeading} onStart={() => onTopic(null)}>
             <Identity name={name} email={session?.user.email || 'Signed in'} inline={identityLayout === 'inline'} headingRef={identityHeading} />
           </SessionSettings>
@@ -313,8 +322,8 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, iden
         {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-700 dark:text-mint-300">{notice}</Text> : null}
       </View>
       <View className="gap-2">
-        <SettingsHeading>Sharing and alerts</SettingsHeading>
-        <SettingsLinks items={familyLinks} disabled={busy} />
+        <SettingsHeading>Plan, sharing and alerts</SettingsHeading>
+        <SettingsLinks items={profileLinks} disabled={busy} />
       </View>
     </View>
   );

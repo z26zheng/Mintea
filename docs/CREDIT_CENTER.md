@@ -13,13 +13,20 @@ credit history. A credit score comes from a separate source.
 [AnnualCreditReport.com](https://www.annualcreditreport.com/)
 
 Choose **How to find your score** in Credit center, even if private history
-failed to load. Search for “check my credit score for free” or “free FICO
-score” to open the same Help article. “Review my credit report” opens the
-official report guide, while “record a credit report review date” opens
-your private journal. Both guides are also available when signed out.
+failed to load. Search for “request my credit score”, “check my credit score
+for free” or “free FICO score” to open the same Help article. “Request my
+credit report” or “review my credit report” opens the official report guide.
+“Record a credit report review date” opens your private journal. Both guides
+are also available when signed out.
 Search for “freeze my credit” or “dispute a credit report” for the bureau
 options in Credit center. “Dispute a card charge” opens the separate issuer
 guidance. Mintea does not submit disputes or place freezes.
+
+“Current credit score” opens Help with ways to obtain a score.
+“Latest saved score” opens your private history. Check the date, bureau
+and model on the entry. On a phone, **Free reports and disputes** jumps
+to the bureau section. Search for “dispute an error with Experian” to
+open the official bureau links in Help.
 
 Check your bank, credit card issuer or lender for a dated score. The
 [Consumer Financial Protection Bureau](https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/)
@@ -30,19 +37,42 @@ report access**. The check reads test eligibility and any pending cleanup.
 Your private scores and review dates use a separate service. Test controls
 appear only when the server confirms access.
 
-**Add a score** starts with an empty date, bureau and model. Use the date on
-the source, even when you received it later. Choose **Today** only for a score
-dated today. Editing an entry keeps its existing source and date.
+**Add a score** starts with an empty date, bureau and model. Once you have a
+history, **Add another score** starts with the bureau and model shown above
+the chart. Both are editable, and the score and date start blank. Choose
+**Add for another bureau or model** for a blank form. Scores from different
+lenders share a history when the bureau and scoring model match.
+
+Check the exact name and range before entering a score. The FICO choices
+are base scores on the 300–850 scale. For a Bankcard or Auto score, FICO
+Score 10 T, a different range or an unclear model, choose **Other or
+unknown**. Mintea keeps the other fields in the open form and pauses saving.
+Check the issuer’s score details before selecting a supported model. A
+number in range alone cannot identify the model.
+
+Use the score date printed by the source, even when you received it later.
+Choose **Today** only for a score
+dated today. Editing starts with that entry’s saved source and date. On iOS
+and Android, gather the score, bureau, model and date first. Switching apps
+clears unsaved score entries.
+
+If a score already uses the selected bureau, model and date, review the
+saved and entered scores together. Choose **Back to draft** to review
+what you entered, or **Edit saved score** to keep your entered value in
+the editor for the existing entry. Choose **Save changes** to confirm
+the correction. If the values match, **Done** closes the review without
+adding another score.
 
 ## Private score history and review dates
 
 Sign in and open **Credit center** from the sidebar, **More** on a phone, **Accounts**, or Search. Try “credit score” or “credit bureau”. Your manual scores and review dates are private to your Mintea identity, including in a shared household. The journal and official links work without a linked bank or provider enrollment.
 
 - **Refresh saved history** reloads the scores and report review dates you recorded in Mintea. Check your lender or bureau for a new score.
-- Copy a whole score from 300 to 850 that you already have from a lender or bureau. Use the date, bureau and model shown with that score. Supported models are VantageScore 3.0 and 4.0 and FICO Score 8, 9 and 10. If the source does not identify the model, ask before recording the score. Mintea compares consecutive entries from the same bureau and model. Edit an entry to correct it. Changing the date, bureau or model can move the entry to another history.
+- Copy a whole score from 300 to 850 that you already have from a lender or bureau. Use the date, bureau and model shown with that score. Supported models are VantageScore 3.0 and 4.0 and FICO Score 8, 9 and 10. If the source does not identify the model, ask before recording the score. Each row with an earlier score shows how many points you gained or lost, along with the earlier score and date. The comparison uses the same bureau and model, even when the earlier entry is on the next page. Equal scores show **No change**. Edit an entry to correct it. Changing the date, bureau or model can move the entry to another history.
 - The chart shows the score date and how old it is. When you record scores from several sources, use **Score history by bureau and model** beside the chart to see the latest score from each source and open its history.
+- **Compare scores** starts with the latest two dates in the selected bureau and model. With three or more entries, choose **Change earlier date** or **Change later date** to keep one score and replace the other. Use **Older scores** for earlier entries. Mintea puts the dates in chronological order and shows the point change from the earlier day. **Done** closes the comparison. Refreshing clears your selection. This uses saved scores only.
 - Download your manual scores and review dates from Credit center as `mintea-credit-history.json`. Mintea checks for changes before handing the file to the browser or system share sheet. If any export details changed, review the updated entries and export again. Keep that file private. Account and transaction exports are separate.
-- Open Equifax, Experian or TransUnion in Credit center for official dispute, freeze and fraud alert instructions. After reviewing a report, choose **Add review date** or **Edit review date**. Select the day you reviewed it, from January 1, 2000 through today in your reporting timezone. Review the proposed change and confirm **Save date**. To remove the date, choose **Clear review date** and confirm. If Mintea cannot confirm a change, **Check latest** reads the saved date. If it differs from your request, review the current date before confirming again.
+- After reviewing a report, choose **Add review date** or **Edit review date** beside the bureau in **Free U.S. reports**. Select the day you reviewed it, from January 1, 2000 through today in your reporting timezone. Review the proposed change and confirm **Save date**. Expand a bureau for its official dispute, freeze and fraud alert instructions or to **Clear review date**. If Mintea cannot confirm a change, **Check latest** reads the saved date. If it differs from your request, review the current date before confirming again.
 
 The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. Review dates come from your own checklist. The public Credit center keeps manual entries and links to official resources. It does not retrieve real reports, provide credit scores, send credit alerts or determine lending eligibility. [Review date rules](../supabase/migrations/20261224110000_credit_review_dates.sql)
 
@@ -53,10 +83,11 @@ reporting day changes, Mintea checks the new date with the server and keeps
 any date you entered for a score or report review. If your device reaches
 midnight before the server, the journal uses the last verified date and
 checks again about five minutes later. Check the date on the original
-document before saving. When the day changes between checks, saving
-the displayed **Today** pauses for review. The draft keeps the original
-score or review date. Review the date after checking the latest history.
-Explicit earlier dates remain available.
+document before saving. When you choose **Today**, Mintea checks the
+reporting day with the server before saving. A changed or unverified day
+pauses the save. The draft keeps the original date so you can check it
+against your source. If you explicitly enter an earlier date, Mintea
+keeps it even after the reporting day changes.
 
 If a save or removal loses its reply, check the latest entry before
 trying again. A temporary network error lets you keep editing in the
@@ -112,8 +143,48 @@ An approved tester can open the fictional report flow from Credit center. It sta
 | Consent | The Sandbox shows the provider’s standard authorization separately from the explanation of the fictional test. Consent applies to the reviewed test mode and bureau. Changing the bureau clears consent. If your test mode changes, review the new terms before continuing. The local simulation has no SMS action. |
 | Verify | A challenge lasts at most five minutes and allows up to five attempts. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
 | Request | The server reserves the pull before calling the provider. There is at most one request per 24 hours, including when the response is lost. Refresh reads the same request. It never initiates another pull. |
-| Review | A verified summary can include a score, report date, factors and aggregate counts. It stays separate from manually saved scores. Mintea can fetch a PDF when the verified provider profile lists exactly one full report and it matches the selected bureau. The PDF request allows 30 seconds for both provider calls. The 45-second action limit includes a final grant check and local access verification before download or sharing. Leaving the screen, locking the device or losing the session interrupts preparation. A remote change after the last server response can race the handoff. An exported copy survives withdrawal. |
-| Exit | Leaving the screen clears the visible file and codes. Choose **Revoke and close test access** to end the grant. If cleanup remains pending, use **Finish cleanup**. An open connection holds account deletion. |
+| Review | A verified summary can include a score, the provider’s file timestamp, factors and aggregate counts. It stays separate from manually saved scores. **Save available test PDF** requests the latest PDF for the test user. Check its bureau and date before relying on the file. |
+| Exit | Leaving the screen clears the visible file and codes. **Revoke and close test access** withdraws access. Report actions remain unavailable while provider cleanup is pending. Choose **Refresh session status** to check or **Finish cleanup** to retry. Account deletion waits for cleanup. An exported copy survives withdrawal. |
+
+If a test request loses its reply, choose **Refresh session status** and
+then **Read existing test report**. This checks the original request without
+starting a second pull. A [partial provider profile](https://docs.spinwheel.io/reference/get-user-profile)
+may contain an older score even when the file is frozen. Mintea withholds
+the score and PDF for a partial profile. A complete verified report can
+still show its summary if the score or its date is missing.
+
+Read and PDF operations use the existing request. The file’s created or
+updated date describes provider file activity. The separate **Score as of**
+date shows the date attached to the score. A complete profile can include
+an older file or score, and the PDF can reflect a provider update after
+you open the summary.
+
+The [Spinwheel PDF endpoint](https://docs.spinwheel.io/reference/get-credit-report-pdf)
+accepts a user ID without a bureau or file selector. The server issues
+an opaque revision for the reviewed file, login session and grant. Mintea
+requires the same revision and one complete matching report before and
+after the PDF request. A changed file requires another review. Choose
+**Read existing test report** to review it without a new pull. After a
+temporary download failure the summary can stay open only if Mintea verifies
+the same grant. Withdrawal, replacement, expiration or a failed access
+check clears the view.
+
+These checks cannot establish which file the PDF bytes represent or rule
+out a temporary change between reads. Only fictional Sandbox users may use
+this path. PDF download requires a server-only `MINTEA_CREDIT_REVIEW_SECRET`
+of 32 random bytes encoded as 64 lowercase hexadecimal characters. Generate
+it independently of provider, Supabase and cleanup credentials. With no
+valid key, testers can still read summaries. After a key rotation, read
+the existing report again before requesting its PDF. If a summary opened
+before PDF support was available, choose **Read existing test report** to
+check the file again. Older installed clients that cannot send a revision
+must upgrade before downloading.
+
+The three provider calls share 24 seconds of the 30-second download budget.
+The 45-second action limit includes a final grant check and local access
+verification before download or sharing. Leaving the screen, locking the
+device or losing the session interrupts preparation. A remote change after
+the last server response can race the handoff.
 
 The client clears a report if it cannot reverify access, including after a withdrawal on another tab. The server sends private, non-cacheable responses. It persists consent, workflow and temporary provider identifiers. It does not add full files, codes, account numbers or scores from a provider to the manual journal. See the [request handler](../supabase/functions/credit-report/run.ts) and [provider adapter](../supabase/functions/credit-report/spinwheel.ts).
 
@@ -134,6 +205,37 @@ Set `MINTEA_CREDIT_SIMULATOR_ENABLED=true` only on the local Edge server. Serve 
 
 For Spinwheel Sandbox, an authorized operator uses the `spinwheel-sandbox` tester mode and the server settings `MINTEA_SPINWHEEL_SANDBOX_ENABLED`, `MINTEA_SPINWHEEL_SANDBOX_KEY`, `MINTEA_SPINWHEEL_TESTER_ID` and `MINTEA_SPINWHEEL_TEST_PHONE`. The ID must match the single approved test user. Use only the provider's documented fictional identity and an authorized test phone. The UI has no field for an SSN, birth date or phone number. Keep the key available for cleanup when disabling new connections.
 
+### Check Spinwheel setup without sending a text
+
+An operator can check the deployed worker before opening Credit center.
+Use the server credentials described under [Cleanup and retention](#cleanup-and-retention).
+For the local Supabase CLI gateway run
+
+```sh
+deno run --no-lock --node-modules-dir=none \
+  --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_CREDIT_CLEANUP_SECRET \
+  --allow-net=127.0.0.1:54321 scripts/credit-cleanup.ts --check-spinwheel
+```
+
+This GET checks only the tester configured on the server. It returns
+cleanup counts and boolean results. No account ID, phone, provider key
+or report data appears in the response. It makes no call to Spinwheel
+and never falls back to a cleanup pass.
+
+| Result | What to check |
+| --- | --- |
+| `enabled`, `vendorKeyConfigured`, `phoneConfigured`, `testerConfigured` | Check the Sandbox flag, a separate vendor key, the approved U.S. phone format and the lowercase tester UUID. A format check cannot confirm credentials or phone ownership. |
+| `enrolled` | Confirm a current Spinwheel tester enrollment. A simulator entry or expired enrollment does not qualify. |
+| `eligibleHousehold` | After enrollment, check active Sandbox membership and confirm deletion is not pending. |
+| `verifiedFactor` | For an eligible tester, confirm a verified authenticator. A real test still requires a current second-factor session and consent. |
+| `pdfKeyConfigured` | Check the separate review key if you need a PDF. Summaries can work without it. |
+
+Exit 0 means the required settings and enrollment checks passed and the
+cleanup queue was empty. Exit 4 means a required setting or enrollment
+check failed. Cleanup codes 2 and 3 take precedence. Exit 1 includes older
+workers that cannot report these checks. Keep new connections off until
+authorized testing and cleanup operations are ready.
+
 ## Cleanup and retention
 
 Run the [one-pass operator command](../scripts/credit-cleanup.ts) from a trusted environment with the project URL, server key and separate cleanup secret already configured. The example restricts network access to a local Supabase CLI gateway. For an approved hosted test, scope network permissions to that project's verified origin.
@@ -144,8 +246,11 @@ deno run --no-lock --node-modules-dir=none \
   --allow-net=127.0.0.1:54321 scripts/credit-cleanup.ts
 ```
 
-- The command reports aggregate counts. One pass checks up to 20 eligible connections and honors retry delays. Arrange regular cleanup and monitor outstanding work before enabling any provider tests. A missed run delays deletion. No recurring infrastructure is created by the command.
-- Exit 1 means the pass could not be verified. Exit 2 means a case needs provider evidence. Decide from `open`, `retryScheduled` and `awaitingProviderEvidence` whether more work remains. A successful HTTP response alone does not clear the backlog.
+- The command reports aggregate counts. One pass checks up to 20 eligible connections and honors retry delays. The operator schedules each run.
+- The 15-minute expiry closes Mintea access. Remote removal still depends on successful cleanup. Account deletion remains on hold while the temporary connection is unresolved. Keep Sandbox disabled until a monitored cleanup schedule and an operator escalation path are in place.
+- Append `--check` after `scripts/credit-cleanup.ts` to read aggregate cleanup counts with the same two credentials. The check uses GET, queries the existing database summary, and works without provider credentials. It leaves provider connections, retention and the queue untouched. An older worker rejects the check without running a pass.
+- `open` counts cases that already need cleanup. `retryScheduled` counts cases waiting for a future retry. `awaitingProviderEvidence` counts unresolved cases that need confirmation from the provider. The latter two counts can overlap. The check omits active sessions that do not yet need cleanup and cannot identify exactly which cases are overdue, ready to run or leased. Verify credentials, provider availability and cleanup cadence separately before enabling tests.
+- Exit 1 means the check or pass could not be verified. Exit 2 means a case needs provider evidence. For `--check`, exit 3 means the queue still has open cases and exit 0 means it has none. A mutating pass can exit 0 with work remaining. Use the returned counts to decide whether to follow up.
 - An authorized operator can inspect `credit_report_cleanup_review()` privately. A lost creation response or an isolated 404 cannot prove a connection never existed. Obtain affirmative provider evidence that creation cannot complete later before using `confirm_credit_report_provider_absence` with the matching owner, consent and unique evidence reference. Keep original evidence in an approved private system. Never manually clear a deletion hold.
 - Resolved consent metadata becomes eligible for deletion in a cleanup run once removal is more than 30 days old. Expired, unresolved records become eligible for minimization once the authorization is more than 30 days old. Cleanup retains the information needed to resolve outstanding work and processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion. [Retention rules](../supabase/migrations/20261222120200_credit_report_recovery.sql)
 

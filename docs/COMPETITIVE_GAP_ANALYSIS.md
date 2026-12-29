@@ -1,32 +1,46 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 26, 2026. The local checks include the populated
-backend at `663448b1`, mobile Release builds at `1448b110`, browser
-workflows at `406ca907` and `fe9c4e46`, and local Supabase Auth at
+Updated December 27, 2026. The local checks include the populated
+backend at `3715deb3`, iOS simulator recovery at `2d326438`,
+Android emulator recovery at `e211f9bb`, mobile Release builds at `1448b110`,
+browser account switching at `da9ce506`, and local Supabase Auth at
 `a39557c8`.
-The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation
-and external approvals.
+The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
+The [integration review](PRODUCTION_INTEGRATIONS.md) records what each
+developer account can do and what must happen before customers get access.
 
 ## Method and findings
 
 We checked routes, query functions, migrations and a local synthetic household.
 [Monarch](https://www.monarch.com/) and [Rocket Money](https://www.rocketmoney.com/)
-were checked for their current feature claims. Older tier and pricing details
-below come from August research. Tier names do not imply that we tested a paid
+were checked for their current feature claims. The [December 27 pricing review](roadmap/P14-pricing.md#competitive-check)
+supersedes earlier prices and lists the specific Rocket Money free and paid
+features checked again. Other tier details below come from August research.
+Tier names do not imply that we tested a paid
 plan. A missing competitor feature here means it was absent from the reviewed
 evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 
+Three new developer checks separate access from customer availability.
+The [credit check](CREDIT_CENTER.md#check-spinwheel-setup-without-sending-a-text)
+reads setup and enrollment status without sending an SMS. The [Dwolla
+check](AUTOMATED_SAVINGS.md#verify-open-banking-access) verified a fictional
+customer. Open Banking access is disabled for both listed partners tested.
+No money moved. The [FinBank checks](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
+found one fictional USD checking account and seven posted credits in
+30 days. Live credit, transfers and additional bank coverage remain open.
+
 - **Everyday tasks come first.** In the development build a reader can
-  switch from Profile, recover a failed email confirmation, start a budget
+  switch from Profile, find the sign-out review for another device,
+  recover a failed email confirmation, start a budget
   before connecting a bank, correct a refund, review uncategorized money in,
   confirm a paused savings balance and check an interrupted save. Search
   opens the specific Income, Refund or Transfer form on an explicit request.
   A synced goal retains a receipt for a new, unacknowledged contribution.
   The statement preview checks posted bank purchase dates as well as
   posting dates. A reader can check a delayed import or payment update
-  before trying to save again. A detailed Rocket Money CSV leaves rows
-  with incomplete account details out of the selected source. Review the
-  exclusions before moving the rest of a ledger. A bank or card statement
+  before trying to save again. Detailed Rocket Money CSV imports allow
+  individual verification when two account fields identify one source.
+  Conflicting types or card details block that source. A bank or card statement
   with no matching account can start a [manual account](roadmap/P8-connectivity.md#review-a-bank-statement)
   in the file’s currency. Creating it still requires a separate destination
   review before any charge posts.
@@ -54,8 +68,14 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   Concierge intake starts disabled. Provider credit reports and automated
   transfers are restricted to enrolled test households. Live services require
   separate authorization and verification. [Release roadmap](PRODUCT_ROADMAP.md)
-- **The current Mintea product is free.** Earlier subscription designs are
-  deferred. Neither account access nor roadmap sequencing depends on them.
+- **The current Mintea product is free.** The [December pricing review](roadmap/P14-pricing.md#competitive-check)
+  compares Monarch Core at $99.99 annually and Rocket Money Premium typically
+  at $7–$14 monthly with a proposed $49.99 annual or $4.99 monthly household
+  plan. Monarch's direct 50% introductory offer brings the first year close
+  to Mintea's proposed annual renewal. Preserve manual entry, rules, tags,
+  notes, splits, custom budgets, net worth, Family and exports for free.
+  Rocket Money also offers free bank linking. Verify each claim
+  separately and keep the proposed prices out of purchase flows.
 
 ## The matrix
 
@@ -68,14 +88,14 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Bank aggregation | Implemented — Plaid with separate Sandbox and Production merge checks, owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
-| User-selectable data provider | Partial — free statement files and a gated, reviewed preview for existing subscribers to the separate paid SimpleFIN Bridge service. Plaid is the only automatic aggregator. Reconnect offers a free statement fallback for bank outages. The [catalog comparison](INSTITUTION_COVERAGE.md) uses fictional examples until approved provider data is available. [Connectivity roadmap](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) | Core — recommended default, alternates behind a `…` | Absent |
+| User-selectable data provider | Partial — Plaid is the only automatic aggregator. Free statement import and gated [SimpleFIN Bridge review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) remain alternatives. The [Finicity reader](roadmap/P8-connectivity.md#mastercard-open-finance-us) reached FinBank in Sandbox. [MX](MX_INTEGRATION.md) and Teller rehearsals use simulated responses. Confirm [institution and account coverage](INSTITUTION_COVERAGE.md) before offering a second automatic provider. | Core — recommended default, alternates behind a `…` | Absent |
 | Plain-language connection errors | Shipped. Candidate distinguishes pending bank setup, sign-in recovery, unsupported banks and balance-only warnings. Statement imports stay available. [Bank checks](roadmap/P8-connectivity.md) | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
-| On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
+| On-demand balance refresh | [Production uses cached balances](roadmap/P8-connectivity.md#when-some-balances-stay-the-same). Sandbox allows one live read per connection per hour. A paid live allowance remains a proposal. | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
-| CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, masked numbers and review of flagged descriptions, currency and debit checks, protected reviews, pending holds and [late purchase, refund and card payment review](roadmap/P8-connectivity.md#review-late-bank-postings), per-date manual balance imports and investment positions | Core | Absent |
-| OFX, QFX and QuickBooks Web Connect (QBO) import | Implemented — one bank or card statement, posted rows, matching type and currency, destination review and retry protection. CSV remains available. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) | Format coverage unverified | Format coverage unverified |
-| Apple Card monthly statements | Implemented for [reviewed Wallet CSVs](roadmap/P8-connectivity.md#apple-card-monthly-csv) with owner, credit type and USD checks. Payments count as transfers, and refunds reduce spending. Automatic Wallet sync remains open. | File coverage unverified | File coverage unverified |
+| CSV import | Choose a file before adding an account, review each source and choose matching categories. Check [similar postings](roadmap/P8-connectivity.md#reconcile-the-result) in Activity without losing row choices. Review [transfer labels](roadmap/P8-connectivity.md#review-transfer-labels-from-a-csv), pending holds and [late purchases, deposits, refunds and card payments](roadmap/P8-connectivity.md#review-late-bank-postings). Import dated balances and investment positions. | Core | Absent |
+| OFX, QFX and QuickBooks Web Connect (QBO) import | Implemented — one bank or card statement, posted rows, matching type and currency, destination review and retry protection. Explicit transfers appear under Skipped for manual review in Activity. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) | Format coverage unverified | Format coverage unverified |
+| Apple Card monthly statements | Implemented for [reviewed Wallet CSVs](roadmap/P8-connectivity.md#apple-card-monthly-csv) with owner, credit type and USD checks. Payments count as transfers, and refunds reduce spending. An optional [local Wallet review](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone) awaits signed iPhone testing. Automatic Wallet sync remains open. | File coverage unverified | File coverage unverified |
 | CAMT.053 bank files | Implemented for single-account UTF-8 versions .001.08 and .001.10. Review similar postings and wait for pending holds. [Supported files](roadmap/P8-connectivity.md#camt053-bank-files) | Format coverage unverified | Format coverage unverified |
 | CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints, import consistency checks and [dated balances for one account](roadmap/P2-reports.md#account-balance-history) | Core | Premium |
 
@@ -100,7 +120,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Tags | Shipped | Core | Premium |
 | Manual entry and removal | Implemented — single-account prefill, positive refund entry with an expense preview, session-bound lookup after an interrupted save, reviewed moves between eligible private manual accounts and ten-minute Undo for the latest eligible removal from Activity | Undo scope unverified | Undo scope unverified |
 | Transaction splits | Implemented — fixed, percentage and receipt items with revision checks. Allocations stay at the original purchase’s recorded time | Core | Premium |
-| Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
+| Categorization rules | Implemented — merchant, category, tag and review actions. [Free private account rules](roadmap/P1-smart-transactions.md#free-rules-for-manual-accounts) cover new manual entries and reviewed files. Eligible linked history has a separate preview. | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |
 | Transfer detection and pairing | Implemented — reviewed pairing, revision checks and recovery after an eligible exact bank repost | Core | Premium |
 | Bulk editing | Implemented — reviewed batches and selective undo, including tag behavior and eligible review assignments | Core | Premium |
@@ -175,8 +195,8 @@ subset. The comparison does not certify equivalent coverage or a public release.
 |---|---|---|---|
 | Subscription cancellation concierge | Self-service provider guides, plain-text requests, cancellation records, and an optional generic calendar follow-up on web and phones. Users import the file themselves and confirm changes with providers. Advisory concierge starts disabled. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
 | Planning the last charge | In development, [record a final payment as a one-time bill](roadmap/P4-recurring-bills.md#record-a-cancellation) after a confirmed cancellation | Not assessed | Not assessed |
-| Bill negotiation | Self-service price and fee comparison, a downloadable request, and the same optional calendar follow-up. Staffed negotiation remains disabled pending provider and operator approval. [Guide follow-up](ASSISTED_BILLS.md#choose-a-calendar-follow-up) | Absent | Free to start, 35–60% success fee |
-| Credit score | Official score-finding guidance, private manual histories with explicit dates grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
+| Bill negotiation | Self-service price and fee comparison, downloadable request, optional calendar follow-up and [first charge review](roadmap/P4-recurring-bills.md#track-a-confirmed-rate) for an agreed rate. Staffed negotiation remains disabled pending provider and operator approval. | Absent | Free to start, 35–60% success fee |
+| Credit score | Official score-finding guidance, private manual histories grouped by bureau and model, comparisons to any earlier entry, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
 | Full credit report | Official consumer report, dispute, freeze and fraud resources with private review dates and an optional calendar file for a future check-in. In-app reports are fictional and test-only. Live bureau access pending | Absent | Premium — FICO 2, Experian |
 
 ### J · Account security and portability
@@ -224,6 +244,9 @@ features easy to find and distinguish derived values from observed snapshots.
   are historical research.
 
 ## Sources
+
+- [December comparison and profitability review](roadmap/P14-pricing.md)
+- [Monarch prices](https://www.monarch.com/pricing)
 
 - [Monarch features](https://www.monarch.com/)
 - [Rocket Money free and premium comparison](https://www.rocketmoney.com/)

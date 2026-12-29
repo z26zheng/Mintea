@@ -23,7 +23,7 @@ import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { verifiedOutcomeAccount, type AccountOutcome } from '../../lib/accountAccess';
 import { useAccountOutcome } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
-import { accountCurrencies, activeCurrency } from '../../lib/overview';
+import { accountCurrencies, activeCurrency, overviewAccountsMatch } from '../../lib/overview';
 import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loading, Money, PageHeader, Row, Screen } from '../../components/ui';
 import { AccountRow } from '../../components/AccountRow';
 import { AccountOutcomeNotice } from '../../components/accounts/AccountOutcomeNotice';
@@ -33,6 +33,7 @@ import { FittedAccountBalance } from '../../components/accounts/FittedAccountBal
 import { PendingMergeDisconnects } from '../../components/PendingMergeDisconnects';
 import { RecentManualAccountRecovery } from '../../components/RecentManualAccountRecovery';
 import { PlaidConnectionFeedback, PlaidConnectOptions } from '../../components/PlaidConnectOptions';
+import { usePlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { Welcome } from '../../components/overview/Welcome';
 
@@ -50,6 +51,7 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
   const web = Platform.OS === 'web';
   const summary = summarizeNetWorth(accounts);
   const included = accounts.filter((account) => account.include_in_net_worth);
+  const includesBankBalances = included.some((account) => account.plaid_item_id || account.plaid_account_id);
   const excluded = accounts.length - included.length;
   const hidden = included.filter((account) => account.is_hidden).length;
   const disclosure = [
@@ -102,6 +104,9 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
       {disclosure ? (
         <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400 sm:text-sm">{disclosure}</Text>
       ) : null}
+      {includesBankBalances ? (
+        <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400 sm:text-sm">Uses the last available bank balances.</Text>
+      ) : null}
     </Card>
   );
 }
@@ -126,6 +131,9 @@ function CreditCenterLink({ link, onPress }: { link: RefObject<View | null>; onP
 
 function AddAccounts() {
   const openModal = useRouteModal();
+  const { enrollmentPaused, review, store } = usePlaidExchangeReview();
+  const pausedReview = enrollmentPaused && !!review;
+  const canAdd = () => !(store?.isEnrollmentPaused() && store.read());
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
@@ -134,8 +142,10 @@ function AddAccounts() {
     <Card className="gap-4 p-5">
       <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Add an account</Text>
       <View className="gap-2">
-        <Button ref={manual} label="Add manual account" onPress={() => openModal('/account/new', manual.current, () => heading.current)} />
-        <Button ref={csv} variant="secondary" label="Import statements" onPress={() => openModal('/import', csv.current, () => heading.current)} />
+        <Button ref={manual} label="Add manual account" disabled={pausedReview}
+          onPress={() => { if (canAdd()) openModal('/account/new', manual.current, () => heading.current); }} />
+        <Button ref={csv} variant="secondary" label="Import statements" disabled={pausedReview}
+          onPress={() => { if (canAdd()) openModal('/import', csv.current, () => heading.current); }} />
       </View>
       <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
         <PlaidConnectOptions primaryLabel="Connect a bank" primaryVariant="secondary" hasManualActions />
@@ -149,14 +159,14 @@ export default function Accounts() {
   const { client, session, mfaStatus } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
-  const navigation = useNavigation<{ setParams(next: { fromOverview?: string; reviewRemoved?: string }): void }>();
+  const navigation = useNavigation<{ setParams(next: { fromOverview?: string; reviewRemoved?: string; reviewHidden?: string }): void }>();
   const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const scroll = useRef<ScrollView>(null);
   const accountRows = useRef(new Map<string, View>());
-  const { currency: choice, fromOverview, reviewRemoved } = useLocalSearchParams<{
-    currency?: string; fromOverview?: string; reviewRemoved?: string;
+  const { currency: choice, fromOverview, reviewRemoved, reviewHidden } = useLocalSearchParams<{
+    currency?: string; fromOverview?: string; reviewRemoved?: string; reviewHidden?: string;
   }>();
   const { colors } = useTheme();
   const { width, isCompact } = useBreakpoint();
@@ -177,9 +187,10 @@ export default function Accounts() {
   const readerId = session?.user.id;
   const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
     ? profile.data?.household_id : undefined;
-  const sync = useAccountRefresh(connections.length > 0 ||
-    !!accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId), householdId);
-  const { refreshing, refresh } = sync;
+  const hasOwnedBanks = Boolean(householdId && (connections.length > 0 ||
+    accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId)));
+  const sync = useAccountRefresh(hasOwnedBanks, householdId);
+  const { refreshing, syncingBanks, reloading, reload, refresh } = sync;
   const creditLink = useRef<View>(null);
   const creditTarget = useCallback(() => creditLink.current ?? undefined, []);
   const creditFocus = useEvidenceFocus(readerId ?? '', accounts.isFetched, heading, creditTarget);
@@ -198,19 +209,23 @@ export default function Accounts() {
   } : undefined;
   const consumeReviewRoute = useCallback(() => navigation.setParams({ reviewRemoved: undefined }), [navigation]);
   const onOpenFromSearch = focused && reviewRemoved === '1' ? consumeReviewRoute : undefined;
+  const reviewHiddenAccounts = reviewHidden === '1';
+  const hiddenAccountsReady = reviewHiddenAccounts && Boolean(verifiedAccounts && !accounts.isFetching && householdId && profile.data &&
+    !profile.isFetching && mfaStatus === 'ready' && overviewAccountsMatch(readerId ?? null, profile.data, verifiedAccounts));
   const recentRemovals = !waitingForRecovery && readerId && householdId ? (
     <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId}
       returnFocusRef={heading} onOpenFromSearch={onOpenFromSearch} />
   ) : null;
 
   useLayoutEffect(() => {
-    if (!focused || fromOverview !== '1') return;
+    if (!focused || (fromOverview !== '1' && !reviewHiddenAccounts) || (reviewHiddenAccounts && !hiddenAccountsReady)) return;
     // A retained search can show results in other currencies. Start the
     // requested balance view at its summary and consume the one-time shortcut.
     setSearch('');
+    if (reviewHiddenAccounts) setShowHidden(true);
     scroll.current?.scrollTo({ y: 0, animated: false });
-    navigation.setParams({ fromOverview: undefined });
-  }, [focused, fromOverview, navigation]);
+    navigation.setParams(reviewHiddenAccounts ? { fromOverview: undefined, reviewHidden: undefined } : { fromOverview: undefined });
+  }, [focused, fromOverview, hiddenAccountsReady, navigation, reviewHiddenAccounts]);
 
   const profileLink = isCompact ? <ProfileShortcut placement="header" current="accounts" /> : null;
   const pendingAccounts = (contents: React.ReactNode) => (
@@ -287,7 +302,7 @@ export default function Accounts() {
   const searchRows = acrossCurrencies ? allAccounts.filter(canRead) : selected;
   const listed = filterAccountsForList(searchRows);
   const zeros = listed.filter((account) => account.current_balance_cents === 0).length;
-  const hidden = searchRows.filter((account) => account.is_hidden);
+  const hidden = searchRows.filter((account) => account.is_hidden && canRead(account));
   const matches = (account: AccountWithInstitution) => searchTerms.every((term) =>
     matchesAccountSearch(account, term, addresses.get(account.id)) ||
     accountQualifiers.get(account.id)?.toLocaleLowerCase('en-US').includes(term));
@@ -333,7 +348,9 @@ export default function Accounts() {
     <View className="max-w-full flex-row flex-wrap items-center gap-2">
       {!desktop ? <Button label="Add account" variant={isCompact ? 'primary' : 'secondary'} expanded={adding}
         className="px-3" onPress={() => setAdding((open) => !open)} /> : null}
-      <IconButton onPress={refresh} name="refresh" label="Refresh accounts" disabled={refreshing} />
+      {hasOwnedBanks ? <Button label={syncingBanks ? 'Refreshing banks…' : 'Refresh banks'}
+        variant="secondary" onPress={refresh} disabled={syncingBanks} />
+        : <IconButton onPress={reload} name="refresh" label="Refresh accounts" disabled={reloading} />}
     </View>
   );
   const creditTools = (
@@ -350,7 +367,7 @@ export default function Accounts() {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
+        refreshControl={<RefreshControl refreshing={reloading} onRefresh={reload} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
           <PageHeader title="Accounts" titleRef={heading} compact={isCompact}
             action={profileLink ?? accountActions} />

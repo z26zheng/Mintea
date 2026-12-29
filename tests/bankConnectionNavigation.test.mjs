@@ -7,6 +7,7 @@ import { bankConnectionLabels } from '../apps/mintea/lib/bankConnectionLabels.ts
 import { bankConnectionsHref, createBankConnectionIntent, simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import { settingsBankDisconnectKey } from '../apps/mintea/components/settings/settingsMutations.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import { deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 
 const reader = { userId: 'reader', householdId: 'current-home' };
 const source = readFileSync(new URL('../apps/mintea/components/settings/BankSettings.tsx', import.meta.url), 'utf8');
@@ -83,22 +84,25 @@ function bankPanel() {
     profile: { data: { id: reader.userId, household_id: reader.householdId }, isSuccess: true },
     userId: reader.userId, exchangeReview: null, latestExchangeReview: null,
   };
-  const exchange = { read: () => data.latestExchangeReview };
+  const exchange = { read: () => data.latestExchangeReview, isEnrollmentPaused: () => false };
   const modules = {
-    react: { Fragment: 'Fragment', useRef: () => ({ current: null }), useLayoutEffect: (effect) => { layout = effect; },
+    react: { Fragment: 'Fragment', useId: () => 'refresh-balance-guidance', useRef: () => ({ current: null }), useLayoutEffect: (effect) => { layout = effect; },
       useState(initial) {
         const slot = cursor++;
         if (!(slot in state)) state[slot] = initial;
         return [state[slot], (next) => { state[slot] = next; }];
       } },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Text: 'Text', View: 'View' },
+    'react-native': { Text: 'Text', View: 'View', Platform: { OS: 'web' } },
     'expo-router': { useIsFocused: () => data.focused, useNavigation: () => ({ isFocused: () => data.focused }) },
     '@tanstack/react-query': { useIsMutating: () => 0, useQuery: ({ queryKey }) =>
       queryKey[0] === 'items' ? data.items : queryKey[0] === 'profile' ? data.profile : {} },
     '@mintea/core': { queryKeys: { plaidItems: ['items'] }, profileQuery: () => ({ queryKey: ['profile'] }) },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } }, isCurrentSession: () => true }) },
     '../../lib/accountDisambiguation': { accountTypeLabels },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
+    '../../lib/deviceLock': { useDeviceLock: () => null },
+    '../../lib/deviceLockState': { deviceLockCoversSession },
     '../../lib/bankConnectionLabels': { bankConnectionLabels },
     '../../lib/bankConnectionNavigation': { bankConnectionIntent, simplefinAccessLabel, simplefinImportHref },
     '../../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
@@ -112,9 +116,12 @@ function bankPanel() {
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },
     '../PlaidLink': {}, '../PlaidLinkFailure': { BankCoverageRequest: 'BankCoverageRequest', SimplefinBankOption: 'SimplefinBankOption',
       statementAccountGuidance: 'Choose the matching account.' },
-    '../ConnectionHealth': {},
-    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: () => false,
-      usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange }) },
+    '../BankAvailability': { BankAvailability: 'BankAvailability' },
+    '../ConnectionHealth': {}, '../SimplefinConnection': { SimplefinConnection: 'SimplefinConnection' },
+    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
+      usePlaidConnect: () => ({ retryConfirmation: () => assert.fail('Navigation must not retry a bank exchange') }),
+      usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange,
+        checkAvailability: () => assert.fail('Navigation must not request another bank availability check') }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
   };
   const loaded = {};
@@ -136,7 +143,9 @@ function bankPanel() {
         if (child.type.name === 'Bank') rows.push(child.props);
         if (child.type === 'View' && child.props.ref === targetRef) headingTarget = true;
         if (child.type === 'Button') buttons.set(child.props.label, child.props);
+        if (child.type === 'BankAvailability') buttons.set('Check availability', child.props);
         if (child.type === 'SimplefinBankOption') buttons.set(simplefinAccessLabel, child.props);
+        if (child.type === 'SimplefinConnection') buttons.set('Manage SimpleFIN connection', child.props);
         visit(child.props.children);
       }
       visit(tree);
@@ -150,6 +159,7 @@ test('Bank settings opens the SimpleFIN status shortcut without overlooking an u
   const panel = bankPanel();
   panel.data.items.isFetchedAfterMount = true;
   const { buttons } = panel.render();
+  assert.equal(buttons.has('Check availability'), false);
   const shortcut = buttons.get(simplefinAccessLabel);
   assert.equal(shortcut.disabled, false);
   const opener = {};
@@ -164,10 +174,39 @@ test('Bank settings opens the SimpleFIN status shortcut without overlooking an u
   shortcut.onPress();
   assert.deepEqual(panel.modals, []);
   panel.data.exchangeReview = pending;
-  const blocked = panel.render().buttons.get(simplefinAccessLabel);
-  assert.equal(blocked.disabled, true);
-  blocked.onPress();
+  const review = panel.render().buttons;
+  assert.equal(review.has(simplefinAccessLabel), false);
+  assert.equal(review.get('Check availability').scope, pending);
+  assert.equal(review.get('Check availability').reviewRequired, true);
+  assert.ok(!review.get('Check availability').automatic);
+  assert.equal(review.get('Manage SimpleFIN connection').managementOnly, true);
+  assert.equal(review.get('Manage SimpleFIN connection').disabled, false);
   assert.deepEqual(panel.modals, []);
+});
+
+test('an unresolved Plaid decision or unavailable item list still allows scoped Bridge management', () => {
+  for (const phase of ['pending', 'unconfirmed', 'saved', 'awaiting-confirmation', 'exchanging', 'recovering']) {
+    const panel = bankPanel();
+    panel.data.exchangeReview = panel.data.latestExchangeReview = { phase, differentBank: 'pending' };
+    panel.data.items = { isError: true, isSuccess: false };
+    const buttons = panel.render().buttons;
+    assert.equal(buttons.has(simplefinAccessLabel), false);
+    const management = buttons.get('Manage SimpleFIN connection');
+    const working = ['exchanging', 'recovering'].includes(phase);
+    assert.equal(management.disabled, working);
+    assert.equal(management.isAccessCurrent(), !working);
+    assert.equal(management.onChoose(), false);
+    assert.equal(management.onAddDestination, undefined);
+    panel.data.focused = false;
+    assert.equal(management.isAccessCurrent(), false);
+    panel.data.focused = true;
+    panel.data.profile.isPlaceholderData = true;
+    assert.equal(panel.render().buttons.get('Manage SimpleFIN connection').disabled, true);
+    panel.data.profile.isPlaceholderData = false;
+    panel.data.userId = 'another-reader';
+    assert.equal(panel.render().buttons.get('Manage SimpleFIN connection').disabled, true);
+    assert.deepEqual(panel.modals, []);
+  }
 });
 
 test('a verified bank handoff opens and targets the selected row after a pending read', () => {

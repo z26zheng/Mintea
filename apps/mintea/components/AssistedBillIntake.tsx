@@ -246,7 +246,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
 
   return (
     <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : 'Optional concierge help'}
-      subtitle={name} close={closeIntake} visible={ready} focusKey={reviewingConsent ? 'authorization' : 'options'}
+      subtitle={name} close={closeIntake} visible={ready} focusKey={reviewingConsent ? 'authorization' : 'options'} avoidAndroidKeyboard
       focusTarget={!reviewingConsent && returnProvider ? providerTrigger : undefined}>
       {submission && working !== 'send' ? (
         <View className="gap-2">

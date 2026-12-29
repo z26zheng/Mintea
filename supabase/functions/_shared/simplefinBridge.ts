@@ -14,7 +14,7 @@ export type SimplefinWarning =
   | 'account' | 'account_failed' | 'account_incomplete'
   | 'unsupported_currency' | 'rate_limited' | 'unknown';
 
-export type SimplefinTransaction = { id: string; date: string; amountCents: number; description: string };
+export type SimplefinTransaction = { id: string; posted: number; date: string; amountCents: number; description: string };
 
 export type SimplefinAccount = {
   id: string;
@@ -370,7 +370,7 @@ function parseSnapshot(text: string, formatter: Intl.DateTimeFormat, window: { s
       existing.transactions.set(transactionId, signature);
       if (pending) skippedPendingCount++;
       else if (posted >= window.start && posted < window.end) {
-        existing.account.transactions.push({ id: transactionId, date: isoDate(formatter, posted), amountCents, description });
+        existing.account.transactions.push({ id: transactionId, posted, date: isoDate(formatter, posted), amountCents, description });
       }
     }
   }

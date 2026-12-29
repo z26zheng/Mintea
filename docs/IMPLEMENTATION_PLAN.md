@@ -7,9 +7,15 @@ Android), Supabase for data/auth, Plaid for bank aggregation, no separate backen
 
 > The architecture is current. Sections 2–4 retain the original milestone plan. Use the
 > [product roadmap](PRODUCT_ROADMAP.md) and [December audit](PRODUCT_REVIEW.md)
-> for current implementation status. The free release defers billing.
+> for current implementation status. Purchases remain off. Verify the
+> [pricing and profitability plan](roadmap/P14-pricing.md) before launch.
 
 ## December implementation notes
+
+Treat [production access](PRODUCTION_INTEGRATIONS.md) as a release dependency
+for each external service. First check the approved product and environment,
+then the server's configuration, then a consented end-to-end test. Track
+provider approval separately from deployment and store review.
 
 The browser and native clients share financial logic and typed reads. The
 database commits each multi-row edit with its dependent records. Retry and
@@ -172,10 +178,42 @@ and UTC review window again after waiting for a lock. A changed scope or
 lapsed approval ends existing staff access. Removing a goal must preserve
 [return monitoring](AUTOMATED_SAVINGS.md) while a Dwolla Sandbox check is pending.
 
-The release gate requires schema contract `20261226075000` with the matching
-Edge revision. Expect 263 migrations on a clean database or 266 records after
-[upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
-[balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
+A [final charge check](roadmap/P4-recurring-bills.md#record-a-cancellation)
+reopens the saved one-time bill after a cancellation. A lost reply still
+requires checking the original request. A confirmed duplicate can go
+directly to the existing charge.
+
+The [SimpleFIN posting review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
+compares each posted entry with a private receipt before allowing a save.
+Changing the destination or editing or deleting a transaction cannot reopen
+a saved posting. Changed provider details require manual comparison.
+[The migration](../supabase/migrations/20261226113000_review_simplefin_posting_receipts.sql)
+also closes the original statement import path for SimpleFIN.
+The [receipt lookup](../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql)
+lets the original session confirm the saved count after a preview clears.
+It requires current membership and the original destination visibility.
+The [session recheck](../supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql)
+keeps a preview or replay private if the session expires while another
+account change holds the lock.
+The [ledger review](../supabase/migrations/20261226160000_serialize_simplefin_ledger_review.sql)
+waits for edits to existing transactions before comparing an approved import.
+It checks the session and preview expiration again after the wait.
+
+Check the [required schema contract and migration counts](RELEASE.md)
+with the matching Edge revision. Include the three existing records when
+[upgrading the Family preview](RELEASE.md#family-preview-history).
+The [category suggestion check](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql)
+rechecks the private account and the exact purchases behind the suggested
+category before saving the edit.
+The [checking and savings review](../supabase/migrations/20261226212000_review_late_depository_credits.sql)
+compares a single posted bank credit with an earlier nonbank entry on
+the same account. It withholds ambiguous pairs. The owner must review
+the evidence before hiding an extra copy. The
+[follow-up check](../supabase/migrations/20261226225000_review_depository_transfer_evidence.sql)
+also rejects ambiguous pending credits and transfer or payment descriptions
+with separators.
+
+The service-only [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
 A retry gets the original counts. A legacy receipt with no expected count
 keeps that value unknown. Cached webhook writes keep their existing response.
@@ -286,7 +324,7 @@ delivery and provider operations separately. [Readiness probe](../scripts/verify
 |---|---|
 | `plaid-link-token` | Create `link_token` (also update-mode for re-auth) |
 | `plaid-exchange` | Exchange the public token, stage the access token and attach the Item. Return scoped status and accept an explicit review confirmation in the original live session. Normal Link success can start sync. Reviewed recovery leaves import to **Refresh banks**. [Recovery flow](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
-| `plaid-sync` | `/transactions/sync` + throttled real-time balances → Postgres |
+| `plaid-sync` | Transaction sync with cached Production balances. Live Sandbox reads have an hourly limit. |
 | `plaid-webhook` | Transactions + free cached balances on Plaid notifications |
 | `plaid-remove` | Revoke an Item, retain or archive history, and resume an interrupted disconnect |
 | `address-search` | Optional address lookup using Photon and the US Census Geocoder |

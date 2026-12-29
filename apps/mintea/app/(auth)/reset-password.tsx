@@ -112,7 +112,8 @@ function PasswordResetForm() {
     return (
       <AuthFrame
         title="Get a new reset link"
-        description={linkError ? undefined : 'Open the link in your reset email to choose a new password.'}
+        description={linkError ? `Request a new link and open it ${Platform.OS === 'web' ? 'in this browser' : 'on this device'}.`
+          : 'Open the link in your reset email to choose a new password.'}
         glyph="key-outline"
       >
         {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
@@ -207,7 +208,7 @@ function PasswordResetForm() {
         description={session.user.email}>
         <View className="gap-3" onAccessibilityEscape={cancelReview}>
           <AuthNotice>
-            {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out.' : 'You’ll sign out on this device.'}
+            {Platform.OS === 'web' ? 'You’ll sign out in all tabs at this Mintea web address.' : 'You’ll sign out on this device.'}
             {' Leaving will discard your password draft. Request a new reset link to start again.'}
             {switching ? ' You can then sign in to another Mintea account.' : ''}
           </AuthNotice>

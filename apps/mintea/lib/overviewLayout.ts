@@ -28,8 +28,8 @@ export function revealOverviewChart(
 ) {
   const viewport = panel.getNativeScrollRef();
   if (!viewport || !current()) return;
-  toggle.measureLayout(content, (_x, top) => {
-    if (!current()) return;
+  toggle.measureLayout(content, (_x, top, _width, controlHeight) => {
+    if (!current() || !(controlHeight > 0)) return;
     plot.measureLayout(content, (_x, y, _width, height) => {
       if (!current() || !(height > 0)) return;
       viewport.measureInWindow((_x, viewportTop, _width, available) => {
@@ -37,6 +37,7 @@ export function revealOverviewChart(
         content.measureInWindow((_x, contentTop) => {
           if (!current() || panel.getNativeScrollRef() !== viewport) return;
           const offset = viewportTop - contentTop;
+          if (top >= offset + available || top + controlHeight <= offset) return;
           const target = Math.min(top - 8, y + height + 8 - available);
           if (target > offset + 1 && target > 0) panel.scrollTo({ y: target, animated: false });
         });

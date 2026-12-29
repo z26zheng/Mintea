@@ -12,6 +12,7 @@ import {
 
 import { CsvNumberFormat } from '../CsvNumberFormat';
 import { SceneModal } from '../SceneModal';
+import { movePickerRadioFocus } from '../../lib/choiceKeyboard';
 import { pickCsvFile } from '../../lib/pickCsvFile';
 import { saveTextFile } from '../../lib/saveFile';
 import { useTheme } from '../../lib/theme';
@@ -42,9 +43,18 @@ function Mapping({ source, mapping, open, disabled, openerRef, onToggle, onChang
   onChange: (next: HoldingImportMapping) => void;
 }) {
   const { colors } = useTheme();
+  const web = Platform.OS === 'web';
+  const [focused, setFocused] = useState<number | null>();
   const header = source.grid[0] ?? [];
   const sample = source.grid[1] ?? [];
   const column = (index: number) => header[index]?.trim() ? `${index + 1}. ${header[index]!.trim()}` : `Column ${index + 1}`;
+  const usedColumns = new Set(Object.entries(mapping).filter(([key]) => key !== open).map(([, index]) => index));
+  const available: (number | null)[] = header.map((_, index) => index).filter((index) => !usedColumns.has(index));
+  available.push(null);
+  const selected = open === null ? null : mapping[open] ?? null;
+  const initialTabStop = available.includes(selected) ? selected : available[0];
+  const tabStop = focused !== undefined && available.includes(focused) ? focused : initialTabStop;
+
   function choose(key: HoldingImportField, index?: number) {
     const next = { ...mapping };
     if (index === undefined) delete next[key];
@@ -57,7 +67,10 @@ function Mapping({ source, mapping, open, disabled, openerRef, onToggle, onChang
         <View key={field.key} className="rounded-xl border border-ink-200 dark:border-ink-700">
           <Pressable ref={openerRef(field.key)} accessibilityRole="button" accessibilityState={{ expanded: open === field.key, disabled }}
             aria-expanded={open === field.key} disabled={disabled}
-            onPress={() => onToggle(field.key)}
+            onPress={() => {
+              setFocused(undefined);
+              onToggle(field.key);
+            }}
             className={`min-h-12 flex-row flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 ${focus} hover:bg-ink-50 dark:hover:bg-ink-800`}>
             <Text className={label}>{field.label}{field.required ? '' : ' (optional)'}</Text>
             <View className="min-w-[110px] flex-row items-center justify-end gap-2">
@@ -68,12 +81,15 @@ function Mapping({ source, mapping, open, disabled, openerRef, onToggle, onChang
             </View>
           </Pressable>
           {open === field.key ? (
-            <View accessibilityRole="radiogroup" accessibilityLabel={`${field.label} column`} className="gap-1 border-t border-ink-200 p-2 dark:border-ink-700">
+            <View accessibilityRole="radiogroup" accessibilityLabel={`${field.label} column`} className="gap-1 border-t border-ink-200 p-2 dark:border-ink-700"
+              {...(web ? { onKeyDown: movePickerRadioFocus } : {})}>
               {header.map((_, index) => {
-                const used = Object.entries(mapping).some(([key, selected]) => key !== field.key && selected === index);
+                const used = usedColumns.has(index);
                 return (
                   <Pressable key={index} accessibilityRole="radio" accessibilityState={{ checked: mapping[field.key] === index, disabled: used || disabled }}
-                    aria-checked={mapping[field.key] === index} disabled={used || disabled} onPress={() => choose(field.key, index)}
+                    aria-checked={mapping[field.key] === index}
+                    {...(web ? { tabIndex: !disabled && index === tabStop ? 0 : -1, onFocus: () => setFocused(index) } : {})}
+                    disabled={used || disabled} onPress={() => choose(field.key, index)}
                     className={`min-h-11 justify-center gap-0.5 rounded-lg px-3 py-2 ${focus} ${used ? 'opacity-50' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
                     <Text className={label}>{column(index)}</Text>
                     {sample[index]?.trim() ? <Text numberOfLines={1} className={body}>{sample[index]}</Text> : null}
@@ -81,7 +97,9 @@ function Mapping({ source, mapping, open, disabled, openerRef, onToggle, onChang
                 );
               })}
               <Pressable accessibilityRole="radio" accessibilityState={{ checked: mapping[field.key] === undefined, disabled }}
-                aria-checked={mapping[field.key] === undefined} disabled={disabled} onPress={() => choose(field.key)}
+                aria-checked={mapping[field.key] === undefined}
+                {...(web ? { tabIndex: !disabled && tabStop === null ? 0 : -1, onFocus: () => setFocused(null) } : {})}
+                disabled={disabled} onPress={() => choose(field.key)}
                 className={`min-h-11 justify-center rounded-lg px-3 ${focus} hover:bg-ink-50 dark:hover:bg-ink-800`}>
                 <Text className={body}>Leave unmapped</Text>
               </Pressable>
@@ -123,6 +141,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   onImported: (count: number, currency: string) => void;
 }) {
   const [accountId, setAccountId] = useState<string | null>(initialAccount);
+  const [focusedAccount, setFocusedAccount] = useState<string>();
   const [chooser, setChooser] = useState<Chooser | null>(null);
   const [discardAsked, setDiscardAsked] = useState(false);
   const [source, setSource] = useState<Source | null>(null);
@@ -139,6 +158,7 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   const stageHeading = useRef<Text>(null);
   const navigation = useInlineFocus<Chooser | 'keep'>();
   const current = accounts.find(({ id }) => id === accountId);
+  const accountTabStop = accounts.some(({ id }) => id === focusedAccount) ? focusedAccount : current?.id ?? accounts[0]?.id;
   const currency = current?.currency;
   const prepared = useMemo(() => source && currency ? prepareHoldingImport(source, mapping, currency, today, numberFormat) : null,
     [currency, mapping, source, today, numberFormat]);
@@ -175,7 +195,10 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
   function toggleChooser(next: Chooser) {
     if (action.current) return;
     if (chooser === next) dismissChooser();
-    else setChooser(next);
+    else {
+      if (next === 'account') setFocusedAccount(undefined);
+      setChooser(next);
+    }
   }
 
   function requestClose() {
@@ -289,9 +312,12 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                   {!accounts.length ? <Text className={body}>No eligible investment account is available.</Text> : null}
                   <Button ref={busy ? undefined : navigation.target('account')} label={current ? `${current.name} · ${current.currency}` : 'Choose an investment account'}
                     variant="secondary" disabled={Boolean(busy)} className="self-start" onPress={() => toggleChooser('account')} />
-                  {chooser === 'account' ? <View accessibilityRole="radiogroup" accessibilityLabel="Destination investment account" className="gap-1">
+                  {chooser === 'account' ? <View accessibilityRole="radiogroup" accessibilityLabel="Destination investment account" className="gap-1"
+                    {...(Platform.OS === 'web' ? { onKeyDown: movePickerRadioFocus } : {})}>
                     {accounts.map((account) => (
                       <Pressable key={account.id} accessibilityRole="radio" aria-checked={account.id === current?.id}
+                        {...(Platform.OS === 'web' ? { tabIndex: !busy && account.id === accountTabStop ? 0 : -1,
+                          onFocus: () => setFocusedAccount(account.id) } : {})}
                         accessibilityState={{ checked: account.id === current?.id, disabled: Boolean(busy) }} disabled={Boolean(busy)}
                         onPress={() => {
                           setAccountId(account.id);

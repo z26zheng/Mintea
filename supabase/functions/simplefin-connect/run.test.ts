@@ -126,6 +126,7 @@ Deno.test('An interrupted Bridge setup returns only its recovery state, even aft
 
 Deno.test('Bridge claims once, previews only on demand, and permits forget while disabled', async () => {
   const key = await requestKey();
+  const reviewId = crypto.randomUUID();
   const calls: Operation[] = [];
   let network = 0;
   const fetch = () => {
@@ -154,7 +155,8 @@ Deno.test('Bridge claims once, previews only on demand, and permits forget while
     return Promise.resolve({
       eligible: true,
       connectionId: operation.action === 'forget' ? null : connectionId,
-      refreshAfter: operation.action === 'verify' ? refreshAfter : null,
+      refreshAfter: operation.action === 'stage' ? refreshAfter : null,
+      ...(operation.action === 'stage' ? { reviewIds: [reviewId] } : {}),
       envelope: finish?.envelope, secret: 'unsafe-extra',
     });
   };
@@ -163,6 +165,7 @@ Deno.test('Bridge claims once, previews only on demand, and permits forget while
   const result = await execute(scope, read, store, key, { fetch, now });
   check('snapshot' in result && result.snapshot.accounts.length === 1);
   const account = result.snapshot.accounts[0];
+  check(account.reviewId === reviewId);
   check(account.transactions.length === 1 && account.transactions[0].amountCents === -49);
   check(account.balanceCents === 540 && result.snapshot.skippedPendingCount === 1);
   check(result.snapshot.warnings.join() === 'account_incomplete,unsupported_currency' && result.refreshAfter === refreshAfter);
@@ -175,11 +178,78 @@ Deno.test('Bridge claims once, previews only on demand, and permits forget while
   const status = await execute(scope, { action: 'status' }, store, blockedKey, { fetch, now });
   const forgotten = await execute(scope, { action: 'forget', connectionId }, store, blockedKey, { fetch, now });
   check(!status.enabled && status.connectionId === connectionId && forgotten.connectionId === null);
-  check(Number(network) === 2 && calls.map(({ action }) => action).join() === 'begin,finish,read,verify,status,forget');
+  check(Number(network) === 2 && calls.map(({ action }) => action).join() === 'begin,finish,read,stage,status,forget');
   check(!JSON.stringify(calls).includes('fixture-secret') && !JSON.stringify(calls).includes(token));
   const response = JSON.stringify([linked, status, result, forgotten]);
   check(!/unsafe-|123456789|envelope|fixture-secret|fixture-owner|Authorization|MINTEA_SIMPLEFIN/.test(response));
   check(!response.includes(scope.ownerId));
+});
+
+Deno.test('Bridge stages stable private identities and rejects an unbound preview response', async () => {
+  const key = await requestKey();
+  const envelope = await seal(key, scope, connectionId, grant);
+  const staged: Extract<Operation, { action: 'stage' }>[] = [];
+  let validReview = true;
+  let amount = '-4.00';
+  const fetch = () => Promise.resolve(Response.json({ errlist: [], accounts: [{
+    id: 'private-account', conn_id: 'private-connection', currency: 'USD', name: 'Fictional checking',
+    'balance-date': +now / 1000, balance: '50.00', transactions: [
+      { id: 'private-first', posted: +now / 1000, amount, description: 'Fictional bakery' },
+      { id: 'private-second', posted: +now / 1000, amount: '-4.00', description: 'Fictional bakery' },
+    ],
+  }] }));
+  const store: Store = (operation) => {
+    if (operation.action === 'read') return Promise.resolve({ envelope, calendar: 'UTC' });
+    if (operation.action !== 'stage') throw new Error('Unexpected operation');
+    staged.push(operation);
+    return Promise.resolve({ eligible: true, connectionId, refreshAfter, reviewIds: [validReview ? crypto.randomUUID() : null] });
+  };
+  const result = await execute(scope, read, store, key, { fetch, now });
+  check(!/private-|posting_digest|source_digest/.test(JSON.stringify(result)));
+  check(!/private-|fixture-secret/.test(JSON.stringify(staged)));
+  const before = staged[0].accounts[0];
+  check(before && before.postings[0].posting_digest !== before.postings[1].posting_digest);
+  amount = '-5.00';
+  await execute(scope, read, store, key, { fetch, now });
+  const after = staged[1].accounts[0];
+  check(after && before.source_digest === after.source_digest && before.postings[0].posting_digest === after.postings[0].posting_digest);
+  check(before.postings[0].amount_cents === -400 && after.postings[0].amount_cents === -500);
+  validReview = false;
+  await rejects(() => execute(scope, read, store, key, { fetch, now }), 409);
+});
+
+Deno.test('Bridge stages the same provider posting time in each reporting zone and returns only the local date', async () => {
+  const key = await requestKey();
+  const envelope = await seal(key, scope, connectionId, grant);
+  const posted = Date.parse('2026-11-05T01:15:00Z') / 1000;
+  const fetch = () => Promise.resolve(Response.json({ errlist: [], accounts: [{
+    id: 'private-account', conn_id: 'private-connection', currency: 'USD', name: 'Fictional checking',
+    'balance-date': +now / 1000, balance: '50.00', transactions: [
+      { id: 'private-posting', posted, amount: '-4.00', description: 'Fictional bakery' },
+    ],
+  }] }));
+  for (const [calendar, date] of [['America/Los_Angeles', '2026-11-04'], ['UTC', '2026-11-05']]) {
+    const reviewId = crypto.randomUUID();
+    const staged: Extract<Operation, { action: 'stage' }>[] = [];
+    const store: Store = (operation) => {
+      if (operation.action === 'read') return Promise.resolve({ envelope, calendar });
+      if (operation.action !== 'stage') throw new Error('Unexpected operation');
+      staged.push(operation);
+      return Promise.resolve({ eligible: true, connectionId, refreshAfter, reviewIds: [reviewId] });
+    };
+
+    const result = await execute(scope, read, store, key, { fetch, now });
+    check(staged.length === 1 && staged[0].calendar === calendar);
+    const account = staged[0].accounts[0];
+    check(account && account.postings.length === 1);
+    check(account.postings[0].posted === posted && account.postings[0].date === date);
+    check('snapshot' in result && result.snapshot.accounts[0].reviewId === reviewId);
+    check(JSON.stringify(result.snapshot.accounts[0].transactions) === JSON.stringify([
+      { date, amountCents: -400, description: 'Fictional bakery' },
+    ]));
+    const publicData = JSON.stringify(result);
+    check(!publicData.includes(String(posted)) && !/private-|posting_digest|source_digest/.test(publicData));
+  }
 });
 
 Deno.test('A forgotten connection or expired session suppresses an in-flight preview', async () => {

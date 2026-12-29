@@ -6,9 +6,11 @@ Plan in the development branch includes savings tracking and debt payoff estimat
 
 Automated savings schedules are test-only. Enrolled households use verified
 synthetic accounts in a simulator or separately gated Dwolla Sandbox. Keep
-ordinary savings on linked balances and recorded contributions. External
-Sandbox integration, processor approval and live transfer operations are
-pending. An activation waiting on another edit rechecks the review and
+ordinary savings on linked balances and recorded contributions. Dwolla
+verified a fictional customer. [Open Banking](../AUTOMATED_SAVINGS.md#verify-open-banking-access)
+is disabled, so the two test banks, available balance and transfer cycle
+still need external verification. Processor approval and live transfer
+operations are pending. An activation waiting on another edit rechecks the review and
 account verification deadlines before creating a schedule. Reopen the
 review after either expires. [Automated savings](../AUTOMATED_SAVINGS.md)
 
@@ -192,10 +194,21 @@ due review.
 History shows the original planned date alongside the time the addition was
 recorded. The plan keeps skipped dates and the original decision for an
 undone entry. Retrying that decision cannot restore its balance.
+The [updated contribution review](../../supabase/migrations/20261226170000_version_planned_contribution_undo.sql)
+checks the date and Undo eligibility together. A scheduled contribution
+requires its exact due date at confirmation. An older client can still
+show the entry. If Mintea cannot load the updated review, history stays
+read-only while you retry.
 Each confirmation resolves one date. Use **Review oldest due date** to
 record or skip each open date before changing the amount, frequency or first
 date. The database rechecks the reporting date when the edit arrives. After
 an interrupted change, use **Check current plan** before trying again.
+When a Record or Skip response is lost, keep the goal open. The
+[decision check](../../supabase/migrations/20261226173000_check_planned_contribution_outcome.sql)
+uses the original plan, due date and amount and the refreshed goal
+revision. It reports a recorded, skipped, undone or still open date
+without sending another decision. If the plan changed, review Goal
+activity before adding a deposit. A change of reader clears the check.
 Linking an account pauses reviews. Unlinking restores the open dates.
 **Stop plan** asks for confirmation before removing unreviewed and future
 dates. It preserves recorded contributions and past decisions.

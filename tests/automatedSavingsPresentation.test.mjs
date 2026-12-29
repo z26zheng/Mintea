@@ -42,7 +42,7 @@ function harness(file, width, fontScale, options = {}) {
         if (!same(memo[i]?.deps, deps)) memo[i] = { deps, value: create() };
         return memo[i].value;
       },
-      useSyncExternalStore: () => true,
+      useSyncExternalStore: () => options.online?.() ?? true,
       useRef(initial) { return refs[refIndex++] ?? (refs[refIndex - 1] = { current: initial }); },
       useState(initial) {
         const slot = stateIndex++;
@@ -53,18 +53,23 @@ function harness(file, width, fontScale, options = {}) {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Platform: { OS: 'web' }, useWindowDimensions: () => ({ width, fontScale }) },
     '@tanstack/react-query': {
-      onlineManager: { isOnline: () => true },
+      onlineManager: { isOnline: () => options.online?.() ?? true },
       useQueryClient: () => ({ invalidateQueries: options.invalidate ?? (async () => {}),
         cancelQueries: options.cancel ?? (async () => {}), getQueryData: () => data,
         setQueryData: (_key, update) => { data = update(data); } }),
-      useInfiniteQuery: () => ({}),
-      useQuery: ({ queryKey }) => queryKey[0] === 'profile'
-        ? { isSuccess: true, data: { id: auth().userId, household_id: auth().householdId } }
-        : { isSuccess: true, data, refetch: options.refetch ?? (async () => ({ isSuccess: true, data })) },
+      useInfiniteQuery: () => options.history?.() ?? ({}),
+      useQuery: ({ queryKey, ...config }) => {
+        if (queryKey[0] === 'profile') return { isSuccess: true, data: { id: auth().userId, household_id: auth().householdId } };
+        options.observeSnapshot?.(config);
+        const status = options.snapshotStatus?.() ?? 'success';
+        return { isSuccess: status === 'success', isError: status === 'error', data,
+          refetch: options.refetch ?? (async () => ({ isSuccess: true, data })) };
+      },
     },
     '@mintea/core': {
       profileQuery: () => ({ queryKey: ['profile'] }), isSavingsSyncUnavailable: () => false,
       formatMoney: String, formatFullDate: String, formatBudgetAmount: (cents) => (cents / 100).toFixed(2),
+      AUTOMATED_SAVINGS_HISTORY_PAGE: 20, reportingTimestampFormatter: () => String,
       isCashFlowDate: (date) => /^\d{4}-\d{2}-\d{2}$/.test(date),
       activateAutomatedSavings: options.activate, previewAutomatedSavings: options.preview,
       changeAutomatedSavings: options.change, readAutomatedSavings: options.read ?? (async () => data),
@@ -115,7 +120,8 @@ function harness(file, width, fontScale, options = {}) {
     visit(exports[component](props));
     commit?.();
     return (type, label) => elements.find((element) => element.type === type &&
-      (label === undefined || element.props.label === label || element.props.accessibilityLabel === label || element.props.children === label));
+      (label instanceof RegExp ? label.test([element.props.children].flat().join('')) :
+        label === undefined || element.props.label === label || element.props.accessibilityLabel === label || element.props.children === label));
   };
   render.exports = exports;
   return render;
@@ -317,6 +323,144 @@ test('revoked history explains eligibility and only offers a new review when set
   assert.equal(render()('SavingsGoalAction', 'Check transfer eligibility'), undefined);
   render()('SavingsGoalAction', 'Set up new schedule').props.onPress();
   assert.equal(render()('BudgetDialog').props.title, 'Schedule test transfers');
+});
+
+test('an older unresolved transfer stays visible on the goal and above the first activity page', () => {
+  const history = Array.from({ length: 21 }, (_, index) => ({
+    id: `skip-${index}`, date: '2026-02-01', amountCents: 5000, status: 'skipped', provider: 'simulator', reason: 'another-transfer',
+  }));
+  const data = { rule: { ...rule, sourceName: 'Replacement checking' }, history,
+    unresolvedTransfer: { date: '2026-01-02', amountCents: 830, status: 'unknown', requiresReview: true, sourceName: 'Original checking' } };
+  const activityPages = { isSuccess: true, isError: false, data: { pages: [{ ...data }] }, hasNextPage: true };
+  const screen = harness('AutomatedSavings', 390, 1, { data, history: () => activityPages });
+  const render = (active = true) => screen('AutomatedSavings', { goal: fixture, revision: 2, active, visible: true, disabled: false });
+  const notice = render()('Text', 'Provider review needed');
+  assert.deepEqual(notice.parent.props.children[1].props.children, ['2026-01-02', ' · ', '830']);
+  assert.match(notice.parent.props.children[2].props.children, /Contact support with the date and amount/);
+  assert.match(notice.parent.props.children[2].props.children, /from “Original checking” until the issue is resolved/);
+  assert.equal(render(false)('Text', 'Provider review needed'), undefined);
+  render()('SavingsGoalAction', 'Transfer activity').props.onPress();
+  const activity = render();
+  assert.equal(activity('BudgetDialog').props.title, 'Test transfer activity');
+  assert.deepEqual(activity('Text', 'Provider review needed').parent.props.children[1].props.children, ['2026-01-02', ' · ', '830']);
+  assert.match(activity('Text', 'Provider review needed').parent.props.children[2].props.children, /from “Original checking”/);
+  assert.ok(activity('Text', 'Scheduled transfers'));
+  assert.ok(activity('Button', 'Load older transfers'));
+
+  activityPages.data.pages.push({ history: [] });
+  activityPages.isSuccess = false;
+  activityPages.isError = true;
+  data.unresolvedTransfer = { date: '2026-01-02', amountCents: 830, status: 'pending', requiresReview: false, sourceName: null };
+  const interruptedActivity = render();
+  assert.equal(interruptedActivity('ErrorNotice').props.message, 'Couldn’t load transfer activity.');
+  assert.equal(interruptedActivity('Text', 'Provider review needed'), undefined);
+  assert.match(interruptedActivity('Text', 'Processing').parent.props.children[2].props.children, /from the original checking account while the provider confirms/);
+  assert.ok(interruptedActivity('Text', 'Details for the original checking account are unavailable.'));
+  data.unresolvedTransfer = null;
+  assert.equal(render()('Text', 'Processing'), undefined);
+});
+
+test('a visible owner goal checks for transfer changes while its dialogs are closed', () => {
+  const data = { rule: null, history: [], unresolvedTransfer: null };
+  let online = true;
+  let snapshotStatus = 'success';
+  let snapshot;
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, online: () => online, snapshotStatus: () => snapshotStatus, observeSnapshot: (config) => { snapshot = config; },
+  });
+  const render = (overrides) => screen('AutomatedSavings', {
+    goal: fixture, revision: 2, active: true, visible: true, disabled: false, ...overrides,
+  });
+  const interval = (status = snapshotStatus) => snapshot.refetchInterval({ state: { status, data } });
+
+  render();
+  assert.equal(interval(), false);
+  assert.equal(snapshot.refetchIntervalInBackground, false);
+  data.rule = { ...rule, ready: false };
+  const nextAttempt = /Next scheduled attempt 2027-01-07/;
+  assert.equal(render()('Text', nextAttempt), undefined);
+  assert.equal(interval(), 30_000);
+  assert.equal(interval('error'), 30_000);
+  data.rule = { ...rule, ready: true };
+  assert.ok(render()('Text', nextAttempt));
+  assert.equal(interval('pending'), false);
+  assert.equal(interval(), 30_000);
+  assert.equal(interval('error'), 30_000);
+
+  const transfer = { date: '2027-01-07', amountCents: 5_000, sourceName: 'Checking' };
+  data.unresolvedTransfer = { ...transfer, status: 'pending', requiresReview: false };
+  assert.ok(render()('Text', 'Processing'));
+  data.unresolvedTransfer = { ...transfer, status: 'unknown', requiresReview: true };
+  const review = render();
+  assert.ok(review('Text', 'Provider review needed'));
+  assert.equal(review('BudgetDialog'), undefined);
+  data.rule = { ...rule, status: 'revoked' };
+  render();
+  assert.equal(interval(), 30_000);
+
+  snapshotStatus = 'error';
+  const interrupted = render();
+  assert.equal(interrupted('ErrorNotice').props.message, 'Couldn’t check test savings transfers.');
+  assert.equal(interrupted('Text', 'Provider review needed'), undefined);
+  assert.equal(interval(), 30_000);
+  snapshotStatus = 'success';
+  assert.ok(render()('Text', 'Provider review needed'));
+
+  for (const overrides of [{ active: false }, { visible: false }]) {
+    assert.equal(render(overrides)('Text', 'Provider review needed'), undefined);
+    assert.equal(snapshot.enabled, false);
+    assert.equal(interval(), false);
+  }
+  online = false;
+  assert.equal(render()('Text', 'Provider review needed'), undefined);
+  assert.equal(interval(), false);
+  online = true;
+  assert.ok(render()('Text', 'Provider review needed'));
+  assert.equal(interval(), 30_000);
+
+  data.unresolvedTransfer = null;
+  assert.equal(render()('Text', 'Provider review needed'), undefined);
+  assert.equal(interval(), false);
+});
+
+test('a failed schedule refresh hides cached status and keeps history and a verified stop available', async () => {
+  const data = { rule, history: [] };
+  let status = 'success';
+  const requests = [];
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, snapshotStatus: () => status,
+    refetch: async () => { status = 'success'; data.rule = { ...rule, ready: false }; },
+    change: async (_client, _scope, reviewed, action) => {
+      requests.push([reviewed.id, reviewed.revision, action]);
+      return { ...reviewed, status: 'paused', revision: reviewed.revision + 1 };
+    },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  const nextAttempt = /Next scheduled attempt 2027-01-07/;
+  const activeSchedule = /Local simulation · Active|Active · Local simulation/;
+  assert.ok(render()('Text', nextAttempt));
+  status = 'error';
+  const stale = render();
+  assert.equal(stale('Text', nextAttempt), undefined);
+  assert.equal(stale('Text', activeSchedule), undefined);
+  assert.ok(stale('SavingsGoalAction', 'Transfer activity'));
+  stale('SavingsGoalAction', 'Manage transfers').props.onPress();
+  const manage = render();
+  assert.equal(manage('Text', activeSchedule), undefined);
+  assert.equal(manage('Button', 'Pause…').props.disabled, true);
+  assert.equal(manage('Button', 'Revoke…').props.disabled, true);
+  manage('ErrorNotice').props.onRetry();
+  await nextTurn();
+  const recovered = render();
+  assert.ok(recovered('Text', activeSchedule));
+  assert.equal(recovered('Text', nextAttempt), undefined);
+  assert.equal(recovered('Button', 'Pause…').props.disabled, false);
+  assert.equal(recovered('Button', 'Revoke…').props.disabled, false);
+  recovered('Button', 'Pause…').props.onPress();
+  render()('Button', 'Pause transfers').props.onPress();
+  await nextTurn();
+  assert.deepEqual(requests, [[rule.id, rule.revision, 'pause']]);
+  assert.ok(render()('Text', 'Future transfers paused.'));
 });
 
 test('replacement starts with editable prior settings and requires a new cap and checking choice', () => {
@@ -552,14 +696,21 @@ test('preview and activation release the dialog when their transports stall', as
 
 test('large text on a phone stacks dates and amounts, and Goals checking/frequency radios have one keyboard entry', () => {
   const screen = harness('AutomatedSavingsSchedule', 390, 1.8);
-  const render = screen('SavingsScheduleEditor', {
+  const props = {
     setup, draft: { sourceId: 'one', amount: '5.00', reserve: '25.00', cap: '10.00', cadence: 'weekly',
       startOn: '2027-01-02', endOn: '2027-02-02' },
     setDraft: empty, attempted: false, busy: false, disabled: false, submit: empty,
-  });
+  };
+  const render = screen('SavingsScheduleEditor', props);
   assert.equal(render('DateInput', 'First transfer').parent.props.className, 'min-w-0');
   assert.equal(render('DateInput', 'End date').parent.props.className, 'min-w-0');
   assert.equal(render('MoneyField', 'Amount per transfer').parent.props.className, 'gap-3');
   assert.equal(render('View', 'Checking account').props.onKeyDown.name, 'moveInlineRadio');
   assert.equal(render('View', 'Transfer frequency').props.onKeyDown.name, 'moveInlineRadio');
+  for (const group of ['Checking account', 'Transfer frequency']) {
+    const radios = (find) => find('View', group).props.children;
+    assert.equal(radios(render).filter(({ props }) => props.tabIndex === 0).length, 1);
+    const busy = screen('SavingsScheduleEditor', { ...props, busy: true });
+    assert.ok(radios(busy).every(({ props }) => props.tabIndex === -1 && props.disabled));
+  }
 });

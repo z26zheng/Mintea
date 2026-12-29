@@ -305,5 +305,13 @@ jobs:
                 inputs.recovery_revision || '' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
-          sh scripts/check-current-main.sh
-          node scripts/deploy-backend.mjs
+          if sh scripts/check-current-main.sh --report-superseded-push; then
+            node scripts/deploy-backend.mjs
+          else
+            status=$?
+            if [ "$status" -ne 3 ]; then
+              exit "$status"
+            fi
+            echo "::notice title=Backend deploy skipped::This push was superseded by a newer main revision before rollout."
+            echo 'deployed=false' >> "$GITHUB_OUTPUT"
+          fi

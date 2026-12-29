@@ -48,6 +48,7 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { stageBudgetPurchase } from '../../lib/budgetPurchaseHandoff';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, useRequireHouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useTheme } from '../../lib/theme';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
@@ -63,7 +64,7 @@ import { BudgetCopyPreview } from '../../components/budget/BudgetCopyPreview';
 import { BudgetHistoryReset } from '../../components/budget/BudgetHistoryReset';
 import { BudgetDialog } from '../../components/budget/BudgetDialog';
 import { BudgetLimitDialog, hasBudgetAmountDraft } from '../../components/budget/BudgetLimitDialog';
-import { movePickerRadioFocus } from '../../lib/choiceKeyboard';
+import { moveInlineRadio, movePickerRadioFocus } from '../../lib/choiceKeyboard';
 import { BudgetPlanToolbar } from '../../components/budget/BudgetPlanToolbar';
 import { BudgetMonthNavigation, budgetMonthLabel } from '../../components/budget/BudgetMonthNavigation';
 import { BudgetSummary } from '../../components/budget/BudgetSummary';
@@ -130,7 +131,7 @@ function BudgetCalendar() {
 
 function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Calendar }) {
   const requireCalendar = useRequireHouseholdCalendar();
-  const { client, session, mfaStatus, credentialScope, isCurrentSession } = useAuth();
+  const { client, session, sessionScope, mfaStatus, credentialScope, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const queryClient = useQueryClient();
@@ -186,6 +187,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const categoryLimitTrigger = useRef<View>(null);
   const savingsTrigger = useRef<View>(null);
   const outsideTrigger = useRef<View>(null);
+  const retrySpendingTrigger = useRef<View>(null);
+  const retrySpendingScope = useRef<object | null>(null);
+  const [retrySpendingFocus, setRetrySpendingFocus] = useState<object | null>(null);
   const budgetHeading = useRef<Text>(null);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
@@ -261,13 +265,18 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const currentMonthRefresh = focused && month === currentMonth ? {
     refetchOnMount: 'always', refetchOnReconnect: 'always', refetchOnWindowFocus: 'always',
   } as const : undefined;
-  const categories = useQuery({ ...categoryTreeQuery(client), ...currentMonthRefresh, enabled: calendarReady });
-  const monthCap = useQuery({ ...budgetMonthCapQuery(client, householdId, month), ...currentMonthRefresh, enabled: calendarReady });
-  const targets = useQuery({ ...budgetIrregularTargetsQuery(client, householdId), ...currentMonthRefresh, enabled: calendarReady });
+  const categoryOptions = categoryTreeQuery(client);
+  const capOptions = budgetMonthCapQuery(client, householdId, month);
+  const targetOptions = budgetIrregularTargetsQuery(client, householdId);
+  const planOptions = budgetPlansQuery(client, month, householdId);
+  const spendingKey = [...queryKeys.budgetSpending(month), today, householdId];
+  const categories = useQuery({ ...categoryOptions, ...currentMonthRefresh, enabled: calendarReady });
+  const monthCap = useQuery({ ...capOptions, ...currentMonthRefresh, enabled: calendarReady });
+  const targets = useQuery({ ...targetOptions, ...currentMonthRefresh, enabled: calendarReady });
   const targetAccessReady = focused && online && mfaStatus === 'ready' && !!viewerId && calendarReady && profile.data.id === viewerId;
-  const plans = useQuery({ ...budgetPlansQuery(client, month, householdId), ...currentMonthRefresh, enabled: calendarReady });
+  const plans = useQuery({ ...planOptions, ...currentMonthRefresh, enabled: calendarReady });
   const spending = useQuery({
-    queryKey: [...queryKeys.budgetSpending(month), today, householdId],
+    queryKey: spendingKey,
     queryFn: () => fetchBudgetSpending(client, month, today, 'personal', householdId),
     ...currentMonthRefresh,
     enabled: calendarReady,
@@ -329,10 +338,11 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     outsidePlan.some(({ id }) => id !== 'uncategorized') && 'activity in excluded categories',
   ].filter(Boolean).join(' and ');
   const legacyPlans = (plans.data ?? []).filter((plan) => !eligibleIds.has(plan.category_id));
+  const historicalSuggestions = spending.isError ? undefined : history.data;
   const availableCategories = eligibleGroups.map(({ id, name, categories: choices }) => ({
     id, name,
     choices: choices.map((category) => ({ category, limit: planByCategory.get(category.id)?.planned_cents,
-      suggestion: history.data?.get(category.id) })),
+      suggestion: historicalSuggestions?.get(category.id) })),
   }));
 
   const refreshPlans = (targetMonth: string) => queryClient.invalidateQueries({ queryKey: queryKeys.budgetPlans(targetMonth) });
@@ -567,9 +577,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const error = categories.error ?? plans.error ?? spending.error;
   const ready = !loading && !error;
   const overCount = plannedRows.filter((row) => row.progress.status === 'over').length;
-  const suggestion = editor ? history.data?.get(editor.category.id) : undefined;
+  const suggestion = editor ? historicalSuggestions?.get(editor.category.id) : undefined;
 
-  const partial = Boolean(spending.data?.truncated);
+  const partial = !spending.isError && Boolean(spending.data?.truncated);
   const cachedActivity = !online || spending.isPaused;
   const cachedCategories = !online || categories.isPaused;
   const categoryDataIncomplete = partial || cachedActivity || plans.isPaused || categories.isPaused;
@@ -587,12 +597,27 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const incomplete = !loadingRoom && (!flex || (!headline && (plannedRows.length > 0 || !!monthCap.data)));
   const budgetReads = [profile, categories, plans, spending, monthCap, targets];
   const checkingPurchaseBudget = budgetReads.some((query) => query.isFetching || query.isPending);
-  // The preview uses the screen's established read lifecycle. A stale
-  // value carried in by the cache cannot stand in for an observed read.
-  const purchaseBudget = month === currentMonth && targetAccessReady && summary?.room && spending.data?.truncated === false &&
-    budgetReads.every((query) => query.isSuccess && !query.isPlaceholderData && !query.isPaused && !query.isFetching &&
-      query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale))
-    ? { ...monthlyPlan, activity: spending.data.rows } : null;
+  const budgetReadSettled = (query: typeof budgetReads[number]) =>
+    query.isSuccess && !query.isPlaceholderData && !query.isPaused && !query.isFetching &&
+    query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale);
+  // The room explanation and purchase preview require an observed, settled read.
+  const verifiedBudgetActivity = targetAccessReady && spending.data?.truncated === false &&
+    budgetReads.every(budgetReadSettled)
+    ? spending.data.rows : null;
+  const purchaseBudget = month === currentMonth && summary?.room && verifiedBudgetActivity
+    ? { ...monthlyPlan, activity: verifiedBudgetActivity } : null;
+  let activityBreakdown;
+  if (headline && summary && verifiedBudgetActivity && month <= currentMonth) {
+    let withoutLimits = 0n;
+    for (const row of summary.rows.values()) {
+      if (row.bucket === 'flexible' && !row.plan) withoutLimits += BigInt(row.progress.spentCents);
+    }
+    const withoutLimitsCents = Number(withoutLimits);
+    activityBreakdown = {
+      uncategorizedCents: verifiedBudgetActivity.find((row) => row.id === 'uncategorized')?.amountCents ?? 0,
+      withoutLimitsCents: Number.isSafeInteger(withoutLimitsCents) ? withoutLimitsCents : null,
+    };
+  }
   function checkPurchaseCash(amountCents: number) {
     if (!purchaseBudget || !session || !credentialScope || !onlineManager.isOnline() ||
         tryToIsoDateInTimeZone(new Date(), profile.data.timezone) !== today) return;
@@ -614,6 +639,73 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     partialActivity: partial,
     hasLimits: Boolean(monthCap.data || plans.data?.length || summary?.active.size),
   });
+  // A settled plan can still be displayed and edited when only spending fails.
+  const planReads = [
+    [profileQuery(client).queryKey, profile], [categoryOptions.queryKey, categories], [planOptions.queryKey, plans],
+    [capOptions.queryKey, monthCap], [targetOptions.queryKey, targets],
+  ] as const;
+  function recoveryPlanIsCurrent() {
+    return planReads.every(([key, read]) => {
+      const current = queryClient.getQueryState(key);
+      return current?.status === 'success' && current.fetchStatus === 'idle' && !current.isInvalidated &&
+        current.data === read.data && current.dataUpdatedAt === read.dataUpdatedAt;
+    });
+  }
+  const spendingErrorCode = (spending.error as (Error & { code?: string }) | null)?.code;
+  const spendingAccessFailed = spendingErrorCode !== undefined &&
+    ['42501', 'insufficient_aal', 'PGRST301', 'PGRST302', 'PGRST303', 'PT401', 'PT403'].includes(spendingErrorCode);
+  const canPlanWithoutSpending = targetAccessReady && month === currentMonth &&
+    spending.isError && spending.isFetchedAfterMount && !spending.isFetching && !spending.isPaused &&
+    !spending.isPlaceholderData && !spendingAccessFailed && isCurrentSession() &&
+    planReads.every(([, read]) => budgetReadSettled(read)) && recoveryPlanIsCurrent();
+  const firstLimitWithoutSpending = canPlanWithoutSpending && monthCap.data === null && plans.data?.length === 0 && activeTargets.size === 0;
+  const savedCap = canPlanWithoutSpending && monthCap.data?.household_id === householdId && monthCap.data.month === month
+    ? monthCap.data : null;
+  const savedLimits = canPlanWithoutSpending ? (plans.data ?? []).flatMap((plan) => {
+    const category = budgetCategories.get(plan.category_id);
+    return category && plan.household_id === householdId && plan.month === month && Number.isSafeInteger(plan.planned_cents)
+      ? [{ plan, category }] : [];
+  }).sort((a, b) => a.category.name.localeCompare(b.category.name)) : [];
+  const recoveryScope = canPlanWithoutSpending && !budgetBusy ? `${savingsScope}:${month}:${today}` : null;
+  const latestRecoveryScope = useRef(recoveryScope);
+  latestRecoveryScope.current = recoveryScope;
+  const canOpenPlanWithoutSpending = useCallback(() => {
+    if (!recoveryScope || latestRecoveryScope.current !== recoveryScope || !readOnline() || !isCurrentSession() ||
+        tryToIsoDateInTimeZone(new Date(), profile.data.timezone) !== today) return false;
+    try { requireCalendar(); } catch { return false; }
+    const activity = queryClient.getQueryState(spendingKey);
+    return activity?.status === 'error' && activity.fetchStatus === 'idle' && activity.error === spending.error &&
+      recoveryPlanIsCurrent();
+  }, [isCurrentSession, profile.data.timezone, queryClient, recoveryPlanIsCurrent, recoveryScope, requireCalendar,
+    spending.error, spendingKey, today]);
+  // A retry can remove its focused button while React Query checks spending.
+  useLayoutEffect(() => {
+    retrySpendingScope.current = targetAccessReady ? {} : null;
+    return () => { retrySpendingScope.current = null; };
+  }, [month, savingsScope, sessionScope, targetAccessReady, today]);
+  useLayoutEffect(() => {
+    if (!retrySpendingFocus) return;
+    if (retrySpendingFocus !== retrySpendingScope.current || spendingAccessFailed || !isCurrentSession()) {
+      setRetrySpendingFocus(null);
+      return;
+    }
+    if (spending.isFetching || (spending.isPending && !spending.isPaused)) return;
+    setRetrySpendingFocus(null);
+    focusReturnedControl({ opener: retrySpendingTrigger.current, fallback: () => budgetHeading.current }, document);
+  }, [isCurrentSession, retrySpendingFocus, spending.isFetching, spending.isPaused, spending.isPending, spendingAccessFailed]);
+
+  async function retrySpending() {
+    if (!canOpenPlanWithoutSpending()) return;
+    const scope = retrySpendingScope.current;
+    const opener = retrySpendingTrigger.current;
+    const restoreFocus = opener !== null && Platform.OS === 'web' && typeof document !== 'undefined' &&
+      (opener as unknown) === document.activeElement;
+    await spending.refetch({ cancelRefetch: false });
+    if (scope && restoreFocus && scope === retrySpendingScope.current && isCurrentSession()) {
+      setRetrySpendingFocus(scope);
+    }
+  }
+
   const checkingStarter = openingStarter && online && budgetReads.some((read) => !read.isPaused && (read.isPending || read.isFetching));
   useEffect(() => {
     if (!openingOverview || !focused || !calendarReady || budgetBusy || checkingStarter) return;
@@ -621,8 +713,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     setSelectedTarget(undefined);
     resetMonthView();
     navigation.setParams({ fromOverview: undefined, month: undefined });
-    if (openingStarter && starter) setCapEditor({ month: currentMonth, cap: null });
-  }, [openingOverview, openingStarter, focused, calendarReady, budgetBusy, checkingStarter, starter, currentMonth, navigation, resetMonthView]);
+    if (openingStarter && (starter || (firstLimitWithoutSpending && canOpenPlanWithoutSpending()))) setCapEditor({ month: currentMonth, cap: null });
+  }, [openingOverview, openingStarter, focused, calendarReady, budgetBusy, checkingStarter, starter, firstLimitWithoutSpending, canOpenPlanWithoutSpending,
+    currentMonth, navigation, resetMonthView]);
   const currencyScope = targetAccessReady && spending.isSuccess && !spending.isFetching && !spending.isPaused
     ? spending.data : undefined;
   const reportCurrencies = [...new Set([...(currencyScope?.accountCurrencies ?? []), ...(currencyScope?.otherCurrencies ?? [])])]
@@ -681,6 +774,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       trigger={weeklyTrigger} openTarget={({ start, end }) => setWeeklyEditor({ month, start, end })} />
   );
   const categoryLimitDialog = editor !== null || (picker !== null && picker !== 'irregular');
+  const planNotice = notice?.month === month ? (
+    <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-medium text-mint-800 dark:text-mint-200">{notice.message}</Text>
+  ) : null;
   const dialogFocusFallback = inactiveRemoval ? outsideTrigger : openSavings ? savingsTrigger : weeklyEditor ? weeklyTrigger
     : capEditor ? capTrigger : categoryLimitDialog ? categoryLimitTrigger : undefined;
 
@@ -727,9 +823,46 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
 
           {waitingForConnection ? <ErrorNotice message="Waiting for a connection to load this month’s budget." />
             : loading ? <Skeleton className="h-52" rounded="2xl" /> : null}
-          {error ? <ErrorNotice message={error.message} onRetry={() => {
-            void Promise.all([profile.refetch(), categories.refetch(), plans.refetch(), spending.refetch()]);
+          {error && !canPlanWithoutSpending ? <ErrorNotice message={categories.error || plans.error
+            ? 'Could not load category limits.' : 'Could not load posted spending for this month.'} onRetry={() => {
+            void Promise.all(budgetReads.map((read) => read.refetch()));
           }} /> : null}
+          {canPlanWithoutSpending ? (
+            <>
+              {planNotice}
+              <Card className="gap-3 p-4 sm:p-5">
+                <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold text-ink-900 dark:text-ink-50">
+                  {firstLimitWithoutSpending ? 'Start with one limit' : 'This month’s limits'}
+                </Text>
+                <Text accessibilityLiveRegion="polite" aria-live="polite" className={muted}>
+                  {firstLimitWithoutSpending ? 'Posted spending couldn’t load. You can still set a limit for this month.'
+                    : 'Posted spending couldn’t load. Spending totals and remaining amounts are unavailable.'}
+                </Text>
+                {savedCap ? (
+                  <View className="flex-row flex-wrap items-center justify-between gap-2">
+                    <Text className="min-w-0 grow basis-36 font-medium text-ink-900 dark:text-ink-50">Monthly cap · {formatMoney(savedCap.cap_cents)}</Text>
+                    <Button ref={capTrigger} label="Edit monthly cap" variant="secondary" disabled={budgetBusy}
+                      onPress={() => { if (canOpenPlanWithoutSpending()) capAction(); }} />
+                  </View>
+                ) : null}
+                {savedLimits.map(({ plan, category }) => (
+                  <View key={plan.id} className="flex-row flex-wrap items-center justify-between gap-2">
+                    <Text className="min-w-0 grow basis-36 font-medium text-ink-900 dark:text-ink-50">{category.name} · {formatMoney(plan.planned_cents)}</Text>
+                    <Button label="Edit limit" accessibilityLabel={`Edit ${category.name} limit`} variant="secondary" disabled={budgetBusy}
+                      onPress={() => { if (canOpenPlanWithoutSpending()) editPlan(category, plan); }} />
+                  </View>
+                ))}
+                <View className="flex-row flex-wrap gap-2">
+                  {monthCap.data === null ? <Button ref={capTrigger} label="Set monthly cap" disabled={budgetBusy}
+                    onPress={() => { if (canOpenPlanWithoutSpending()) capAction(); }} /> : null}
+                  {eligibleIds.size > savedLimits.length ? <Button ref={categoryLimitTrigger} label="Add a category limit" variant="secondary" disabled={budgetBusy}
+                    onPress={() => { if (canOpenPlanWithoutSpending()) addLimit(); }} /> : null}
+                  <Button ref={retrySpendingTrigger} label="Retry spending" variant="ghost" disabled={budgetBusy}
+                    onPress={() => { void retrySpending(); }} />
+                </View>
+              </Card>
+            </>
+          ) : null}
           {ready && !summary ? (
             <Card className="items-start gap-3 p-4 sm:p-5">
               <ErrorNotice message="This month’s amounts exceed the supported budget range." />
@@ -740,14 +873,14 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             </Card>
           ) : null}
           {categories.isSuccess && ready && summary ? <BudgetSummary key={`summary:${month}`} summary={headline} room={flex ?? null} cap={summary.cap} limits={summary.total}
-            allowance={dailyAllowance}
+            allowance={dailyAllowance} activityBreakdown={activityBreakdown}
             unplannedCents={summary.unplannedCents} overCount={overCount}
             incomplete={incomplete} partialActivity={partial} cachedActivity={cachedActivity} loadingRoom={loadingRoom} capLoading={monthCap.isPending}
             capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}
             canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} categoryLimitTrigger={categoryLimitTrigger}
             transactions={postedTransactions} starter={starter}
             future={month > currentMonth} postedThrough={month === currentMonth && !cachedActivity ? formatShortDate(today) : undefined} /> : null}
-          {(isCompact ? ['plan', 'tools'] : ['tools', 'plan']).map((section) => section === 'tools' ? (
+          {!canPlanWithoutSpending && (isCompact ? ['plan', 'tools'] : ['tools', 'plan']).map((section) => section === 'tools' ? (
             <BudgetTools key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
               categories={purchaseCategories} budget={purchaseBudget} today={today} unavailable={purchaseUnavailable}
               onExpanded={(open) => setPurchaseMonth(open ? currentMonth : null)}
@@ -758,9 +891,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                 onLayout: ({ nativeEvent }) => { toolsOffset.current = nativeEvent.layout.y; } } : undefined} />
           ) : categories.isSuccess ? (
             <Fragment key="budget-plan">
-              {notice?.month === month ? (
-                <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-medium text-mint-800 dark:text-mint-200">{notice.message}</Text>
-              ) : null}
+              {planNotice}
               {partial ? <Text className={muted}>Posted activity is partial because this month reached the report limit.</Text> : null}
               {targets.isError && panel !== 'targets' ? <ErrorNotice message="Could not load irregular targets."
                 onRetry={() => { void targets.refetch(); }} /> : null}
@@ -1013,10 +1144,13 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             ) : null}
             <View className="gap-2">
               <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Limit type</Text>
-              <View accessibilityRole="radiogroup" accessibilityLabel="Limit type" className="flex-row gap-2">
+              <View accessibilityRole="radiogroup" accessibilityLabel="Limit type" className="flex-row gap-2"
+                {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
                 {(['flexible', 'fixed'] as const).map((bucket) => (
                   <Pressable key={bucket} accessibilityRole="radio" accessibilityState={{ checked: editor.bucket === bucket, disabled: limitBusy }}
-                    aria-checked={editor.bucket === bucket} disabled={limitBusy} onPress={() => setEditor({ ...editor, bucket })}
+                    aria-checked={editor.bucket === bucket} disabled={limitBusy}
+                    tabIndex={Platform.OS === 'web' ? (!limitBusy && editor.bucket === bucket ? 0 : -1) : undefined}
+                    onPress={() => setEditor({ ...editor, bucket })}
                     className={`min-h-11 flex-1 items-center justify-center rounded-xl border px-3 ${focus} ${editor.bucket === bucket
                       ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                       : 'border-ink-200 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800'}`}>

@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 26, 2026 for backend contract `20261226075000`. **Shipped** refers to the
+Updated December 27, 2026 for the [current backend contract](RELEASE.md). **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -11,15 +11,21 @@ also includes services that require outside partners.
 
 ## Release dependencies
 
+Use the [integration checklist](PRODUCTION_INTEGRATIONS.md) to verify
+business approval, server behavior and the customer journey separately.
+A Sandbox test qualifies only the tested flow.
+
 | Outcome | Prerequisites |
 |---|---|
+| Sustainable free access | [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) first, including new signups, commitments and early bills. Size the [first group](roadmap/P14-pricing.md#start-with-a-funded-group) and test bank limits, support and short months. Verify free access after a lapse and [two months of paid service, invoices and margins](PRICING_ACTUALS.md) before expanding a paid pilot. |
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226075000` and the matching Edge revision before publishing a client. Expect 263 migrations or 266 records with the [Family preview history](RELEASE.md#family-preview-history). |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify the [schema contract and migration counts](RELEASE.md) for the installed history and match the Edge revision before publishing a client. |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Eligible history for estimates, explicit assumptions for projections, separate posted subscription spending and reviewed controls for matching or removing a payment |
+| [Confirmed subscription rates](roadmap/P4-recurring-bills.md#track-a-confirmed-rate) | A provider-confirmed price, a private linked account, an explicitly selected debit and comparable terms for a per-charge difference. Staffed negotiation has separate prerequisites. |
 | Statement import | Check the source, account type, currency and destination scope before approval. Keep missing-reply checks tied to the original request. [File and SimpleFIN flows](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
 | Web receipts | Open a private PDF in the signed-in gallery. Verify the versioned reader, text fallback, page controls and account changes before release. [Private receipts](roadmap/P1-smart-transactions.md#private-receipts) |
@@ -36,7 +42,7 @@ The rest of the product depends on an accurate ledger.
 
 | # | Capability | Status |
 |---|---|---|
-| 1 | Bank aggregation | Implemented — paged Plaid sync, stable transfer categories after renames, per-source CSV review, a wait for matching pending charges, reviewed OFX, QFX, QBO and CAMT.053 files, gated on-demand SimpleFIN previews and reversible review of late purchases, refunds and card payments and recovery when the bank reverses a correction |
+| 1 | Bank aggregation | Implemented — paged Plaid sync, stable transfer categories after renames, per-source CSV review, safeguards for pending charges, reviewed OFX, QFX, QBO and CAMT.053 files, optional SimpleFIN previews with private posting receipts, [review of late purchases, deposits, refunds and card payments](roadmap/P8-connectivity.md#review-late-bank-postings) and recovery from bank corrections |
 | 2 | Manual accounts | Implemented — private-first creation, review of Family readers, safe retries, exact cents, reviewed confirmation of unchanged cash balances, snapshot history, eligible 30-day recovery and a read-only statement check for manual cash accounts |
 | 3 | Search and filters | Implemented — 20 private saved searches, exact amounts by transaction currency, automatic removal of stale results while typing, account-scoped search, split-aware filters, recorded-time paging within transaction dates and separate daily totals by posting state and currency |
 | 4 | Custom category tree | Shipped |
@@ -78,7 +84,7 @@ These features need regression coverage whenever the definition of posted activi
 |---|---|---|---|
 | 27 | Monthly budget accuracy | Implemented — posted spending, exclusions, splits, credits, weekly cap reviews, daily room through month end, exact dates, upcoming target timeline, private funding checks, upcoming expense reminders, private refill calculations and savings previews | Compare filtered breakdowns across month boundaries |
 | 28 | Notification delivery | Implemented — common connection checks, signed email feedback and independent push dispatch | Verify scheduled evaluation and delayed delivery on staging |
-| 29 | Native release | The iOS simulator and Android 16 emulator switched between fictional users and reopened signed out. [Eleven Android receipt tests](ANDROID_RECEIPTS.md#verification) passed offline on API 36, covering image recognition and PDF previews | Repeat saved-picture review on iOS. Physical devices, hosted provider redirects and store review remain pending |
+| 29 | Native release | The iOS simulator and Android 16 emulator switched between fictional users and reopened signed out. [Eleven Android receipt tests](ANDROID_RECEIPTS.md#verification) passed offline on API 36, covering image recognition and PDF previews | The iPhone simulator reopened and rescanned a saved receipt without another upload. Physical devices, hosted provider redirects and store review remain pending |
 | 30 | Family joining with existing data | Partial — invitation preview shows whether personal goals, reports and saved searches can move. Caps for deleted tags and open Family goals protect the original household | Review populated moves and ownership |
 
 ## Phase 3 — Reach the user · 31–35
@@ -142,9 +148,10 @@ These improvements simplify the tasks people repeat most often.
 | 57 | Learned auto-categorization | Partial — private corrections can suggest a category. Accepting it edits a draft and requires review | 42 |
 | 58 | Receipt capture and attachments | Implemented — multiple private JPEG, PNG or PDF attachments with descriptions and native photos. Split allocations open the original's gallery | Device verification under 29 |
 
-Explicit rules take precedence. Suggestions require consistent manual
-corrections on at least three dates in the same private account. They do
-not apply changes automatically or use accepted suggestions as new evidence.
+Explicit rules take precedence. A suggestion requires consistent manual
+corrections on at least three dates in the same private Plaid account.
+**Save** checks the exact purchases, category and account again. An
+accepted suggestion or its Undo never counts toward the next suggestion.
 
 ## Phase 8 — Extended coverage · 59–67
 
@@ -156,12 +163,12 @@ not apply changes automatically or use accepted suggestions as new evidence.
 | 62 | Business and rental tracking | Partial — tagged personal income and expense statements with monthly detail and reviewed CSV | Monarch Plus |
 | 63 | Item-level retail categorization | Partial — manual or pasted prices and reviewed on-device scans of new or saved pictures. An Android emulator saved a split with the original file intact | Physical camera and signed-build file checks. [Android verification](ANDROID_RECEIPTS.md) |
 | 64 | Natural-language assistant | Partial — local comparisons, ranked entries, gross movements, net cash flow, spending changes by merchant or category, named merchant frequency, days with no recorded purchases and supporting transactions | Extend deterministic coverage with traceable answers |
-| 65 | User-selectable data provider | Partial — an existing SimpleFIN Bridge customer can preview and review a statement import when the integration is enabled | Automatic aggregation by a second provider depends on coverage and measured demand. [Provider roadmap](roadmap/P8-connectivity.md#additional-providers) |
+| 65 | User-selectable data provider | Partial — existing SimpleFIN Bridge customers can review imports when enabled. The [FinBank check](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access) read a fictional checking account and seven posted credits. | Verify debits and pagination, obtain [MX access](MX_INTEGRATION.md) and compare real account types against verified Plaid gaps. [Provider roadmap](roadmap/P8-connectivity.md#additional-providers) |
 | 66 | Multi-currency | Partial — original currencies plus current and two-date estimates with source readings in Accounts | Hosted ECB monitoring, longer history and planning policy |
 | 67 | Advisor / professional access | Absent | **Explicit non-goal** in P6 |
 
 ### Self-service and restricted services
 
-- **Bills.** Users can find provider guides, compare quotes and record provider-confirmed results. The advisory concierge desk starts disabled. Live intake requires verified provider channels, trained staff and authorized handoff testing. Confirm any change with the provider. [Assisted bills](ASSISTED_BILLS.md)
+- **Bills.** Users can find provider guides, compare quotes and record provider-confirmed results. Staff can confirm a publication after a lost response without reopening an old assignment. The advisory concierge desk starts disabled. Live intake requires verified provider channels, trained staff and authorized handoff testing. Confirm any change with the provider. [Assisted bills](ASSISTED_BILLS.md)
 - **Credit.** Users can record manual scores by bureau and model and confirm private report-review dates for each bureau. Both are included in the separate credit export. Official U.S. services handle real reports, disputes and freezes. One-time fictional reports use an enrolled simulator or Spinwheel Sandbox session with consent and MFA. Live bureau data requires provider agreements, approval and verified operations. [Credit center](CREDIT_CENTER.md)
 - **Savings.** Users can track private or shared goals, record contributions and undo the latest eligible private addition. Automated schedules use verified synthetic accounts in the simulator or separately gated Dwolla Sandbox. Live money movement requires a processor relationship, approval and financial operations. [Automated savings](AUTOMATED_SAVINGS.md)

@@ -18,10 +18,14 @@ Household members can keep accounts private. Optional authenticator checks,
 private receipts, personal alerts, reviewed statement imports and scoped CSV
 and JSON exports are included in the development branch.
 
+The [household pricing plan](docs/roadmap/P14-pricing.md) explains what
+stays free, how to test the cost of bank updates and which evidence is
+needed before a paid pilot. The current app has no checkout.
+
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261225213500`
-after 251 migrations and the matching Edge revision before publication.
+Before publication, verify the [current schema contract and migration counts](docs/RELEASE.md)
+and the matching Edge revision.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -73,13 +77,18 @@ stored and accessed. It is the guide for people as well as agents;
 
 ## Worktree-first development
 
-All feature work and verification — code, documentation, tests, and browser E2E
-testing — must happen in a dedicated Git worktree. Treat the primary `main`
-checkout as read-only and keep it clean; use it only to inspect or synchronize
-branches.
+All feature work and verification — including code, documentation, tests, and
+browser E2E testing — must happen in a dedicated Git worktree. Treat the primary
+`main` checkout as read-only and keep it clean; use it only to inspect or
+synchronize branches. Start each task from the latest remote branch:
 
-The commands, and the rest of the workflow, are in
-[AGENTS.md](AGENTS.md#worktree-first-rule).
+```bash
+git fetch origin
+git worktree add ../mintea-<topic> -b codex/<topic> origin/main
+cd ../mintea-<topic>
+```
+
+Open the pull request from that worktree and merge through the normal PR flow.
 
 ---
 
@@ -146,8 +155,9 @@ Check [email delivery](#transactional-email) for your test inbox. Restart Expo
 after changing the local settings, and open confirmation and recovery links
 in the same browser profile and origin that started the request.
 
-Without the public Supabase settings, `npm run web` opens the welcome screen
-and an interactive demo with fictional records.
+Without the public Supabase settings, `npm run web` offers an interactive demo
+with fictional records on the developer setup screen. For the full web homepage,
+[serve the exported demo](#try-the-web-demo-locally).
 
 ### 5. Deploy the Edge Functions
 
@@ -157,9 +167,11 @@ supabase secrets set --env-file supabase/.env.local
 supabase functions deploy
 ```
 
-Only for your **own** project. If you're using the shared one, its functions are
-already deployed with these secrets and you never need them locally — the app
-talks to the functions, and only the functions talk to Plaid.
+Only for your **own** project. The shared project uses the
+[release procedure](docs/RELEASE.md). Check [production availability](docs/PRODUCTION_INTEGRATIONS.md)
+before testing an optional service. Keep private provider settings in the
+server environment. Address lookup and property estimates also require an
+explicit switch per provider in the [Edge template](supabase/.env.example).
 
 Optional at first — you can add manual accounts, transactions and properties
 without either key.
@@ -176,8 +188,10 @@ update households set plaid_environment = 'sandbox' where id = '…';
 ### Transactional email
 
 Mintea uses Supabase Auth to create confirmation, recovery, email-change and
-security-notification emails. Production delivery goes through Resend; the
-built-in Supabase sender is only suitable for local testing.
+security-notification emails. The production plan uses Resend. Custom Auth
+SMTP was still off at the December 27 check. Verify delivery to approved
+external addresses before opening signup to the public. Product alerts and
+[welcome mail](docs/WELCOME_EMAIL.md) have independent controls.
 
 1. Verify Mintea's sending domain in Resend (SPF and DKIM; add DMARC too).
 2. In **Supabase → Authentication → SMTP Settings**, enable custom SMTP and use
@@ -200,7 +214,10 @@ flags through the Supabase Management API. Published security notices use
 Local and self-hosted Auth instances that load the HTML directly use their
 configured Site URL.
 
-4. Use a controlled delivery to check that the inbox shows **Mintea**, the
+4. Run the [read-only production check](docs/AUTH_EMAIL.md) to compare all
+   six templates, security notices, sender, SMTP and Auth return rules with
+   the pinned project. Verify delivery separately. Use a controlled delivery
+   to check that the inbox shows **Mintea**, the
    sender address is verified and the action opens the approved origin.
    Check support replies separately. Inbound forwarding alone cannot send a
    reply from the public address. [Release checks](docs/STORE_SUBMISSION.md#sign-in-and-email-display-names)
@@ -309,15 +326,23 @@ every connected account. The following Deno functions handle the bank connection
 |---|---|
 | `plaid-link-token` | Creates the Link token (and update-mode tokens for re-auth) |
 | `plaid-exchange` | Exchanges the public token, stages the grant, saves the connection and handles reviewed recovery. A normal Link success also attempts initial sync. |
-| `plaid-sync` | `/transactions/sync` plus cooldown-guarded real-time balances |
+| `plaid-sync` | Syncs transactions and reads cached Production balances. Supports live Sandbox balances. |
 | `plaid-webhook` | Syncs transactions and free cached balance snapshots |
 | `plaid-remove` | Disconnects an Item |
 
 Reading transactions, editing categories and adding manual accounts go
 straight from the app to Postgres over PostgREST, protected by RLS.
 
-Plaid's real-time `/accounts/balance/get` endpoint is isolated to authenticated
-user refreshes and limited to once per Item per hour with an atomic database claim.
+New production connections start paused. The [pilot budget](docs/PLAID_PILOT_BUDGET.md)
+requires a specific reader, household and server allowance. The legacy hosted
+workers predate these safeguards. [Check the installation](docs/RELEASE.md#inspect-the-deployed-integrations)
+before relying on them.
+
+Ordinary refreshes use cached Production balances, including for a single
+bank. Reconnecting checks consent and syncs activity. The free client has
+no live Production balance action. A future request needs specific user
+confirmation and [household and service caps](docs/PLAID_BALANCE_COSTS.md)
+in addition to the per-Item hourly limit.
 Transaction webhooks use the free cached `/accounts/get` endpoint instead, preserving
 automatic balance history without turning Plaid's background polling into per-request
 Balance charges. If only some balances arrive, Mintea keeps the last recorded
@@ -327,7 +352,8 @@ For banks that open an external sign-in page, follow the
 [Plaid return checklist](docs/RELEASE.md#bank-connection-returns).
 The optional web handoff is limited to Sandbox test builds. iOS uses
 its own Universal Link and Android uses its registered package name.
-All three require provider setup before end-to-end verification.
+The December 27 Plaid review found the expected Android package and an
+empty redirect list. Verify both return hosts before registering links.
 
 ### Sandbox and production, side by side
 
@@ -423,6 +449,8 @@ supabase secrets set RENTCAST_API_KEY=…
 - The owner can request a single estimate or separately allow future monthly
   refreshes. Saving a manual value revokes that permission. Older estimates
   keep their RentCast label and require fresh consent for future refreshes.
+  Update older Mintea apps before requesting a new estimate for a saved property.
+  The current app lets you review the saved details before sending the address.
 - Property creation and valuation changes save the account, valuation details,
   and reporting-date snapshot together. Enter a purchase price and date to
   add an estimated monthly history between purchase and the current value.
@@ -500,6 +528,30 @@ and `MINTEA_APP_URL` in Edge Functions to the same approved HTTPS origin. For
 an independent deployment, set these values to that deployment's origin.
 Check sign-in, password recovery, email change, Family invitations and
 email links on that domain before promotion. [Release procedure](docs/RELEASE.md)
+
+## Try the web demo locally
+
+Download `web-dist` from a trusted Mintea pull request's **Typecheck and build
+web** CI job. Extract the artifact, then point the script at the directory that
+contains `index.html`, `_expo` and `static`. With Node 22.15 or later, the
+downloaded build can run without installing npm dependencies.
+
+```sh
+node scripts/serve-web-demo.mjs /path/to/extracted/web-dist
+```
+
+To build the demo yourself, start in your development worktree with the
+workspace dependencies installed.
+
+```sh
+sh scripts/build-web-demo.sh
+node scripts/serve-web-demo.mjs
+```
+
+Open the printed loopback URL for the homepage, or add `/preview` for the
+interactive sample. `/help`, `/privacy` and `/delete-account` also open directly.
+The demo uses fictional records and the purchase planner keeps inputs in the
+open page. Stop the server with Ctrl+C.
 
 ## Commands
 

@@ -47,13 +47,40 @@ class StoreSubmissionTest(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.directory = Path(directory.name)
+        self.directory = Path(directory.name).resolve()
         self.calls = []
+        self.mobile = self.directory / "approved mobile"
+        self.backend = self.directory / "approved backend"
         fixture = hashlib.sha256(f"{PUBLISHER}\n{SUPPORT}\n{ORIGIN}".encode()).hexdigest()
-        approved = patch.dict(SCRIPT["check_publisher"].__globals__,
-                              PUBLIC_IDENTITY={"origin": ORIGIN, "sha256": fixture})
+        self.sources = {
+            self.mobile: {"revision": MOBILE_REVISION, "files": SCRIPT["MOBILE_FILES"]},
+            self.backend: {"revision": REVISION, "files": (*SCRIPT["BACKEND_FILES"], "scripts/plaid-ios-association.mjs")},
+        }
+        identity = json.dumps({"origin": ORIGIN, "sha256": fixture})
+        for checkout, source in self.sources.items():
+            for name in source["files"]:
+                path = checkout / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(identity if name == SCRIPT["IDENTITY_FILE"] else "", encoding="utf-8")
+        (self.mobile / "apps/mintea/app.json").write_text(
+            json.dumps({"expo": {"android": {"package": ANDROID_PLAID_PACKAGE}, "version": "0.1.0"}}), encoding="utf-8")
+        (self.backend / "apps/mintea").mkdir(parents=True)
+        (self.backend / "apps/mintea/app.json").write_text(
+            json.dumps({"expo": {"android": {"package": "com.mintea.next"}, "version": "0.2.0"}}), encoding="utf-8")
+        approved = patch.dict(SCRIPT["approved_checkout"].__globals__, source_git=self.inspect_source)
         approved.start()
         self.addCleanup(approved.stop)
+
+    def inspect_source(self, checkout, *arguments):
+        source = self.sources.get(checkout)
+        if source is None or source.get("unavailable"):
+            raise subprocess.CalledProcessError(128, "git")
+        if arguments[0] == "rev-parse":
+            return os.fsencode(source.get("root", checkout)) + b"\n" + source["revision"].encode() + b"\n"
+        if arguments[0] == "status":
+            return source.get("status", b"")
+        self.assertEqual(arguments, ("ls-files", "-v", "-z"))
+        return source.get("index", b"".join(b"H " + os.fsencode(file) + b"\0" for file in source["files"]))
 
     def package(self, platform, embedded=PROJECT, extra=None, app_name="Mintea"):
         file = self.directory / ("mintea.aab" if platform == "android" else "mintea.ipa")
@@ -67,12 +94,14 @@ class StoreSubmissionTest(unittest.TestCase):
         return file
 
     def verify(self, platform, artifact, *, project=PROJECT, revision=REVISION, run=None, bundletool=True, env=None,
-               verified_publisher=PUBLISHER, build_id=BUILD_ID, mobile_revision=MOBILE_REVISION, digest=None):
-        def record(command, env, failure, timeout):
-            self.calls.append((command, env))
+               verified_publisher=PUBLISHER, build_id=BUILD_ID, mobile_revision=MOBILE_REVISION, digest=None,
+               mobile_checkout=None, backend_checkout=None):
+        def record(command, env, failure, timeout, *, cwd):
+            self.calls.append((command, env, cwd))
         args = argparse.Namespace(platform=platform, artifact=artifact, build_number="17",
                                   bundletool=self.directory / "bundletool.jar" if platform == "android" and bundletool else None,
                                   backend_revision=revision, eas_build_id=build_id, mobile_revision=mobile_revision,
+                                  mobile_checkout=mobile_checkout or self.mobile, backend_checkout=backend_checkout or self.backend,
                                   artifact_sha256=digest)
         settings = {"MINTEA_EAS_PROJECT_ID": project, **PUBLIC_PUBLISHER_ENV, **(env or {})}
         if verified_publisher is not None:
@@ -83,10 +112,13 @@ class StoreSubmissionTest(unittest.TestCase):
         parse = SCRIPT["parse_arguments"]
         args = ["android", "mintea.aab", "--build-number", "17", "--eas-build-id", BUILD_ID,
                 "--mobile-revision", MOBILE_REVISION, "--backend-revision", REVISION,
+                "--mobile-checkout", str(self.mobile), "--backend-checkout", str(self.backend),
                 "--bundletool", "bundletool.jar"]
         parsed = parse(args)
         self.assertEqual(parsed.backend_revision, REVISION)
         self.assertEqual(parsed.mobile_revision, MOBILE_REVISION)
+        self.assertEqual(parsed.mobile_checkout, self.mobile)
+        self.assertEqual(parsed.backend_checkout, self.backend)
         self.assertEqual(parsed.eas_build_id, BUILD_ID)
         self.assertIsNone(parsed.artifact_sha256)
         sha256 = "f" * 64
@@ -96,6 +128,8 @@ class StoreSubmissionTest(unittest.TestCase):
             [*args, "--bundletool", "other.jar"],
             [*args, "--eas-build-id", OTHER_PROJECT],
             [*args, "--mobile-revision", REVISION],
+            [*args, "--mobile-checkout", str(self.backend)],
+            [*args, "--backend-checkout=" + str(self.mobile)],
             [*args, "--artifact-sha256", sha256, "--artifact-sha256", sha256],
             ["--backend" if arg == "--backend-revision" else arg for arg in args],
         ):
@@ -143,8 +177,9 @@ class StoreSubmissionTest(unittest.TestCase):
                 digest = self.verify(platform, artifact)
                 self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
                 self.assertEqual(len(self.calls), 4)
-                (verify, _), (listings, _), (site, _), (backend, _) = self.calls
-                for _, child_env in self.calls:
+                (verify, _, _), (listings, _, _), (site, _, _), (backend, _, _) = self.calls
+                self.assertEqual([cwd for _, _, cwd in self.calls], [self.mobile, self.mobile, self.backend, self.backend])
+                for _, child_env, _ in self.calls:
                     self.assertEqual(child_env, {"MINTEA_EAS_PROJECT_ID": PROJECT, **PUBLIC_PUBLISHER_ENV})
                 self.assertEqual(verify[1:6], ["scripts/check-store-build.py", platform, str(artifact.resolve()), "--build-number", "17"])
                 self.assertEqual(verify[6:], ["--bundletool", str(self.directory.resolve() / "bundletool.jar")]
@@ -157,12 +192,87 @@ class StoreSubmissionTest(unittest.TestCase):
                 else:
                     self.assertEqual(backend[-1], REVISION)
 
+    def test_local_subprocesses_use_older_package_inputs_and_newer_backend_contract(self):
+        mobile_app = self.mobile / "apps/mintea/app.json"
+        mobile_app.write_text(json.dumps({"expo": {"android": {"package": "com.mintea.mobilefixture"}, "version": "0.1.0"}}),
+                              encoding="utf-8")
+        (self.mobile / "scripts/check-store-build.py").write_text("""
+import json
+from pathlib import Path
+assert json.loads(Path('apps/mintea/app.json').read_text())['expo']['version'] == '0.1.0'
+""", encoding="utf-8")
+        (self.mobile / "scripts/check-store-listings.mjs").write_text("""
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+assert.equal(JSON.parse(readFileSync('apps/mintea/app.json', 'utf8')).expo.version, '0.1.0');
+""", encoding="utf-8")
+        (self.backend / "scripts/check-client-export.mjs").write_text(f"""
+import assert from 'node:assert/strict';
+import {{ readFileSync }} from 'node:fs';
+assert.deepEqual(process.argv.slice(2), ['store-site', '--revision', '{REVISION}']);
+assert.equal(JSON.parse(readFileSync('apps/mintea/app.json', 'utf8')).expo.version, '0.2.0');
+""", encoding="utf-8")
+        (self.backend / "scripts/verify-production-readiness.mjs").write_text(f"""
+import assert from 'node:assert/strict';
+export async function ready(env, request, callbacks) {{
+  assert.equal(env.GITHUB_SHA, '{REVISION}');
+  assert.deepEqual(callbacks, {{ plaidAndroidPackage: 'com.mintea.mobilefixture' }});
+  assert.equal(request, undefined);
+  return true;
+}}
+""", encoding="utf-8")
+        artifact = self.package("android")
+        digest = self.verify("android", artifact, run=SCRIPT["run_check"],
+                             env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
+
     def test_app_name_and_verified_publisher_are_independent_on_both_platforms(self):
         for platform in ENTRIES:
             for name in (PUBLISHER, "Mintea Preview", None):
                 with self.subTest(platform=platform, name=name), self.assertRaisesRegex(ValueError, "embedded Expo app name"):
                     self.verify(platform, self.package(platform, app_name=name))
         self.assertEqual(self.calls, [])
+
+    def test_checkout_roles_reject_wrong_missing_dirty_or_ambiguous_sources_before_checks(self):
+        artifact = self.package("android")
+        with self.assertRaisesRegex(ValueError, "--mobile-checkout.*approved mobile revision"):
+            self.verify("android", artifact, mobile_checkout=self.backend)
+        with self.assertRaisesRegex(ValueError, "--backend-checkout.*approved backend revision"):
+            self.verify("android", artifact, backend_checkout=self.mobile)
+        with self.assertRaisesRegex(ValueError, "approved backend source checkout"):
+            self.verify("android", artifact, backend_checkout=self.directory / "missing")
+        for override, message in (
+            ({"root": self.directory}, "approved backend revision"),
+            ({"unavailable": True}, "approved backend source checkout"),
+            ({"status": b" M scripts/verify-production-readiness.mjs\0"}, "clean, complete checkout"),
+            ({"status": b"?? scripts/stale-release.mjs\0"}, "clean, complete checkout"),
+            ({"index": b"h scripts/verify-production-readiness.mjs\0"}, "hidden index changes"),
+            ({"index": b"S scripts/check-client-export.mjs\0"}, "hidden index changes"),
+        ):
+            with self.subTest(override=override), patch.dict(self.sources[self.backend], override):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.verify("android", artifact)
+        with patch.dict(self.sources[self.backend], files=tuple(file for file in self.sources[self.backend]["files"]
+                                                            if file != "scripts/verify-production-readiness.mjs")):
+            with self.assertRaisesRegex(ValueError, "--backend-checkout is missing required tracked release checks"):
+                self.verify("android", artifact)
+        (self.backend / "scripts/verify-production-readiness.mjs").unlink()
+        with self.assertRaisesRegex(ValueError, "--backend-checkout is missing required tracked release checks"):
+            self.verify("android", artifact)
+        self.assertFalse(self.calls)
+
+    def test_same_revision_can_reuse_the_verifier_checkout(self):
+        verify = SCRIPT["approved_checkout"]
+        with patch.dict(verify.__globals__, ROOT=self.mobile):
+            self.assertEqual(verify(None, MOBILE_REVISION, "mobile", SCRIPT["MOBILE_FILES"]), self.mobile)
+            with self.assertRaisesRegex(ValueError, "--backend-checkout.*approved backend revision"):
+                verify(None, REVISION, "backend", SCRIPT["BACKEND_FILES"])
+
+    def test_publisher_identity_is_required_at_both_pinned_revisions(self):
+        (self.backend / SCRIPT["IDENTITY_FILE"]).write_text(json.dumps({"origin": ORIGIN, "sha256": "a" * 64}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "approved Mintea release identity"):
+            self.verify("ios", self.package("ios"))
+        self.assertFalse(self.calls)
 
     def test_requires_the_verified_legal_publisher_before_running_any_checks(self):
         for platform in ENTRIES:
@@ -235,9 +345,10 @@ class StoreSubmissionTest(unittest.TestCase):
         artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
         self.assertEqual(self.verify("ios", artifact, env=IOS_PLAID_ENV), hashlib.sha256(artifact.read_bytes()).hexdigest())
         self.assertEqual(len(self.calls), 5)
-        site, _ = self.calls[2]
-        association, settings = self.calls[3]
-        backend, _ = self.calls[4]
+        site, _, site_dir = self.calls[2]
+        association, settings, association_dir = self.calls[3]
+        backend, _, backend_dir = self.calls[4]
+        self.assertEqual((site_dir, association_dir, backend_dir), (self.backend,) * 3)
         self.assertEqual(site, IOS_STORE_SITE_CHECK)
         self.assertEqual(association, ["node", "scripts/plaid-ios-association.mjs"])
         self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **PUBLIC_PUBLISHER_ENV, **IOS_PLAID_ENV})
@@ -250,7 +361,7 @@ class StoreSubmissionTest(unittest.TestCase):
         self.assertEqual(self.calls[2][0], STORE_SITE_CHECK)
         self.assertEqual(self.calls[3][0][-2], REVISION)
         self.assertEqual(json.loads(self.calls[3][0][-1]), {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE})
-        self.assertNotIn(association, [command for command, _ in self.calls])
+        self.assertNotIn(association, [command for command, _, _ in self.calls])
 
     def test_rejects_mismatched_ios_opt_in_before_running_any_checks(self):
         for extra, env in ((IOS_PLAID_EXTRA, None), (None, IOS_PLAID_ENV), (IOS_PLAID_EXTRA, {"MINTEA_PLAID_IOS_TEAM_ID": ""})):
@@ -259,7 +370,7 @@ class StoreSubmissionTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_failed_published_association_stops_before_probing_the_backend(self):
-        def fail_association(command, env, failure, timeout):
+        def fail_association(command, env, failure, timeout, *, cwd):
             self.calls.append(command)
             if command == ["node", "scripts/plaid-ios-association.mjs"]:
                 raise ValueError(failure)
@@ -271,7 +382,7 @@ class StoreSubmissionTest(unittest.TestCase):
         self.assertEqual(self.calls[-1], ["node", "scripts/plaid-ios-association.mjs"])
 
     def test_failed_published_site_stops_before_other_remote_checks(self):
-        def fail_site(command, env, failure, timeout):
+        def fail_site(command, env, failure, timeout, *, cwd):
             self.calls.append(command)
             if command == IOS_STORE_SITE_CHECK:
                 raise ValueError(failure)
@@ -285,7 +396,7 @@ class StoreSubmissionTest(unittest.TestCase):
     def test_local_validation_failure_stops_checks_and_artifact_changes_are_rejected(self):
         artifact = self.package("ios")
 
-        def failing(command, *_):
+        def failing(command, *_, cwd):
             self.calls.append(command)
             raise ValueError("signed verifier failed")
 
@@ -293,7 +404,7 @@ class StoreSubmissionTest(unittest.TestCase):
             self.verify("ios", artifact, run=failing)
         self.assertEqual(len(self.calls), 1)
 
-        def replace_during_backend(command, *_):
+        def replace_during_backend(command, *_, cwd):
             if command[0] == "node" and "-e" in command:
                 self.package("ios", OTHER_PROJECT)
 
@@ -301,7 +412,7 @@ class StoreSubmissionTest(unittest.TestCase):
             self.verify("ios", artifact, run=replace_during_backend)
 
     def test_mutated_upload_file_never_reaches_published_checks(self):
-        def replace_during_local_validation(command, *_):
+        def replace_during_local_validation(command, *_, cwd):
             self.calls.append(command)
             if "scripts/check-store-build.py" in command:
                 self.package("ios", OTHER_PROJECT, extra=IOS_PLAID_EXTRA)
@@ -311,6 +422,17 @@ class StoreSubmissionTest(unittest.TestCase):
             self.verify("ios", artifact, env=IOS_PLAID_ENV, run=replace_during_local_validation)
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.calls[-1], ["node", "scripts/check-store-listings.mjs"])
+
+    def test_checkout_change_stops_before_using_the_wrong_backend_contract(self):
+        def advance_during_site_check(command, *_, cwd):
+            self.calls.append(command)
+            if command == STORE_SITE_CHECK:
+                self.sources[cwd]["revision"] = "e" * 40
+
+        with self.assertRaisesRegex(ValueError, "--backend-checkout.*approved backend revision"):
+            self.verify("ios", self.package("ios"), run=advance_during_site_check)
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.calls[-1], STORE_SITE_CHECK)
 
     def test_backend_probe_checks_native_bank_returns_and_revision_on_the_plaid_worker(self):
         fixture = """

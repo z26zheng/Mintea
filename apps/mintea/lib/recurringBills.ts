@@ -1,5 +1,5 @@
 import { reportingProfileRefresh, useReportingDate } from './useReportingDate';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   addBillMonths,
@@ -8,6 +8,7 @@ import {
   calendarReminders,
   buildRecurringWorkspace,
   canCompareBill,
+  checkReviewedFinalBillChargeRequest,
   fetchAccounts,
   fetchActiveAccountsForExport,
   fetchBillPlan,
@@ -23,6 +24,7 @@ import {
   movedBillDatesOutsideCalendar,
   profileQuery,
   queryKeys,
+  readReviewedFinalBillCharge,
   recurringBillsQuery,
   removeBillPlan,
   reviewMissedPaychecks,
@@ -50,8 +52,10 @@ import {
 import { billHistoryStatus, billWorkspaceNeedsProfile } from '../components/billCalendarView';
 import { useAuth } from './auth';
 import { verifyBillCalendar } from './billCalendarExport';
+import type { BillCreationKind } from './billCreationStore';
 import { reviewedBillSource, sameBillEstimate } from './billEstimateReview';
 import { withQueryDeadline, withRequestDeadline } from './requestDeadline';
+import { subscriptionRateReviewsKey, useSubscriptionRateReviews } from './subscriptionRates';
 
 type BillChange =
   | { change: 'save'; id?: string; editedAt?: string; creationId?: string; input: BillPlanInput; estimate?: VisibleBill;
@@ -95,9 +99,10 @@ export function billInputFromEstimate(bill: VisibleBill, state: 'tracked' | 'dis
 export type BillSavingsTarget = { scope: string; billId: string; revision: string };
 
 export function useRecurringBills(
-  review = false, savings?: BillSavingsTarget, verifyHistoryOnFocus = false, focused = false, includeSubscriptionHistory = false,
+  review = false, savings?: BillSavingsTarget, verifyHistoryOnFocus = false, focused = false,
+  subscriptions: 'off' | 'rates' | 'history' = 'off',
 ) {
-  const { client, session } = useAuth();
+  const { client, session, isCurrentSession } = useAuth();
   const queryClient = useQueryClient();
   const profile = useQuery({ ...profileQuery(client), ...(focused ? reportingProfileRefresh(true) : {}) });
   const userId = session?.user.id ?? '';
@@ -107,6 +112,15 @@ export function useRecurringBills(
   const today = useReportingDate(timezone);
   const enabled = Boolean(userId && householdId);
   const hasScope = !billWorkspaceNeedsProfile(enabled, profile.isError, profile.isPaused);
+  const reviewScope = `${userId}.${householdId}`;
+  const includeSubscriptionHistory = subscriptions === 'history';
+  const readRates = focused && subscriptions !== 'off' && hasScope && isCurrentSession();
+  const activeRateScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeRateScope.current = readRates ? reviewScope : null;
+    return () => { activeRateScope.current = null; };
+  }, [readRates, reviewScope]);
+  const subscriptionRates = useSubscriptionRateReviews(hasScope ? scope : undefined, readRates, true);
   const historyQuery = recurringBillsQuery(client, { ...scope, today });
   const history = useQuery({ ...historyQuery, enabled: hasScope });
   const reviewKey = ['transactions', 'bill-review', userId, householdId, timezone, today] as const;
@@ -122,7 +136,6 @@ export function useRecurringBills(
     queryFn: ({ signal }) => withQueryDeadline(signal, (requestSignal) => fetchBillTracking(client, scope, requestSignal),
       'Could not load your bill schedules.'),
   });
-  const reviewScope = `${userId}.${householdId}`;
   const historyScope = verifyHistoryOnFocus && focused && hasScope ? `${reviewScope}.${timezone}.${today}` : null;
   const [checkedHistoryScope, setCheckedHistoryScope] = useState<string | null>(null);
   const historyRequest = useRef(0);
@@ -220,17 +233,51 @@ export function useRecurringBills(
     }, unavailable);
   }
 
-  async function checkManualBill(creationId: string) {
+  async function visibleFinalCharge(id: string, signal: AbortSignal, unavailable: string) {
+    if (signal.aborted) throw new Error(unavailable);
+    const plan = await fetchBillPlan(client, scope, id, signal);
+    if (signal.aborted || !plan || plan.id !== id || plan.user_id !== userId || plan.household_id !== householdId ||
+        plan.state !== 'tracked' || plan.card_account_id) throw new Error(unavailable);
+    const cutoff = plan.final_charge_on_or_after;
+    if (!cutoff || !isValidIsoDate(cutoff) || cutoff < '1900-01-01') throw new Error(unavailable);
+    if (plan.account_id) {
+      const accounts = await fetchAccounts(client, signal);
+      if (!accounts.some((account) => account.id === plan.account_id && account.household_id === householdId &&
+          isActiveBillAccount(account))) throw new Error(unavailable);
+    }
+    return plan;
+  }
+
+  async function checkManualBill(creationId: string, kind: BillCreationKind = 'manual') {
     const changed = 'Could not verify your Bills workspace. Try again.';
     if (!hasScope) throw new Error(changed);
-    return withRequestDeadline(async (signal) => {
-      await verifyWorkspaceScope(changed);
-      if (signal.aborted) throw new Error(changed);
+    return withRequestDeadline<BillPlanRow | 'deleted' | null>(async (signal) => {
+      await verifyWorkspaceScope(changed, signal);
+      if (kind === 'final-charge') {
+        // A private account can hide a committed plan from the ordinary row lookup.
+        const status = await checkReviewedFinalBillChargeRequest(client, scope, creationId, signal);
+        const plan = status === 'saved' ? await visibleFinalCharge(creationId, signal, changed) : null;
+        await verifyWorkspaceScope(changed, signal);
+        return status === 'deleted' ? 'deleted' : plan;
+      }
       const plan = await fetchBillPlan(client, scope, creationId, signal);
       if (signal.aborted) throw new Error(changed);
-      await verifyWorkspaceScope(changed);
+      await verifyWorkspaceScope(changed, signal);
       return plan;
     }, 'Could not check the latest bill schedule. Try again.');
+  }
+
+  async function checkFinalCharge(reviewed: FinalBillReview, signal: AbortSignal) {
+    const unavailable = 'Could not check the final charge. Refresh Bills and try again.';
+    if (!hasScope) throw new Error(unavailable);
+    return withQueryDeadline(signal, async (requestSignal) => {
+      await verifyWorkspaceScope(unavailable, requestSignal);
+      const id = await readReviewedFinalBillCharge(client, scope, reviewed, requestSignal);
+      const plan = id === null ? null : await visibleFinalCharge(id, requestSignal, unavailable);
+      if (plan && plan.final_charge_on_or_after !== reviewed.cancellationDate) throw new Error(unavailable);
+      await verifyWorkspaceScope(unavailable, requestSignal);
+      return plan;
+    }, unavailable);
   }
 
   async function checkPaymentStatus(target: { billId: string; nominalDate: string }) {
@@ -352,6 +399,7 @@ export function useRecurringBills(
       }
     },
     onSuccess: async (_data, input) => {
+      void queryClient.invalidateQueries({ queryKey: subscriptionRateReviewsKey(scope) });
       if (input.change === 'occurrence') {
         void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
         await withRequestDeadline(() => queryClient.invalidateQueries({ queryKey: query.queryKey }, { throwOnError: true }),
@@ -366,6 +414,7 @@ export function useRecurringBills(
       else await refresh;
     },
     onError: (_error, input) => {
+      void queryClient.invalidateQueries({ queryKey: subscriptionRateReviewsKey(scope) });
       const refresh = Promise.all([
         queryClient.invalidateQueries({ queryKey: query.queryKey }),
         ...(input.change === 'subscription' && input.evidence || input.change === 'save' && input.estimate ? [
@@ -402,6 +451,7 @@ export function useRecurringBills(
     } finally {
       // Keep this editor recoverable even if a list refresh stalls.
       void queryClient.invalidateQueries({ queryKey: query.queryKey });
+      void queryClient.invalidateQueries({ queryKey: subscriptionRateReviewsKey(scope) });
       if (saved) void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
     }
   }
@@ -436,10 +486,23 @@ export function useRecurringBills(
 
   const trackingReady = tracking.isSuccess && tracking.fetchStatus === 'idle' &&
     queryClient.getQueryState(query.queryKey)?.isInvalidated === false && !profile.isFetching && !update.isPending;
-  const subscriptionHistory = useMemo(() => includeSubscriptionHistory && focused && hasScope && trackingReady && tracking.data && currentHistory
+  const ratesReady = readRates && subscriptionRates.isSuccess && subscriptionRates.isFetchedAfterMount && subscriptionRates.fetchStatus === 'idle' &&
+    !subscriptionRates.isPlaceholderData && queryClient.getQueryState(subscriptionRateReviewsKey(scope))?.isInvalidated === false;
+  const spendingRates = ratesReady && history.isSuccess && history.fetchStatus === 'idle' && !history.isPlaceholderData &&
+    queryClient.getQueryState(historyQuery.queryKey)?.isInvalidated === false ? subscriptionRates.data : undefined;
+  const subscriptionRateEvidence = useMemo(() => spendingRates && trackingReady && tracking.data && data?.reviewedPaymentMatches &&
+    currentHistory && !currentHistory.truncated
+    ? { rates: spendingRates, scope, accounts: currentHistory.accounts, ledger: currentHistory.payments,
+      plans: tracking.data.plans, reviewedPaymentMatches: data.reviewedPaymentMatches,
+      paymentRevisions: currentHistory.paymentRevisions } : undefined,
+  [spendingRates, trackingReady, tracking.data, data?.reviewedPaymentMatches, currentHistory, scope]);
+  const subscriptionHistory = useMemo(() => includeSubscriptionHistory && focused && hasScope && isCurrentSession() &&
+    trackingReady && tracking.data && currentHistory
     ? subscriptionSpendingHistory({ ...tracking.data, reviewedPaymentMatches: data?.reviewedPaymentMatches, scope: { userId, householdId }, today,
-      ledger: currentHistory.payments, accounts: currentHistory.accounts, truncated: currentHistory.truncated })
-    : undefined, [includeSubscriptionHistory, focused, hasScope, trackingReady, tracking.data, data, currentHistory, userId, householdId, today]);
+      ledger: currentHistory.payments, paymentRevisions: currentHistory.paymentRevisions, accounts: currentHistory.accounts,
+      truncated: currentHistory.truncated, rateReviews: spendingRates })
+    : undefined, [includeSubscriptionHistory, focused, hasScope, isCurrentSession, trackingReady, tracking.data, data, currentHistory,
+      userId, householdId, today, spendingRates]);
 
   function prepareCalendar(signal: AbortSignal) {
     if (!hasScope) throw new Error('Your household could not load. Refresh and try again.');
@@ -486,14 +549,21 @@ export function useRecurringBills(
     offline,
     historyStatus,
     historyError: historyStatus === 'unavailable',
+    trackingUpdatedAt: tracking.dataUpdatedAt,
     hasSavedBillSchedules: trackingReady && tracking.data
       ? tracking.data.plans.some(({ state }) => state === 'tracked' || state === 'hidden') : undefined,
     subscriptionSavingsReady: historyStatus === 'ready' && trackingReady,
     subscriptionHistory,
-    isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching,
+    subscriptionRates,
+    subscriptionRateEvidence,
+    currentSubscriptionRates: ratesReady ? subscriptionRates.data : undefined,
+    isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching ||
+      (readRates && subscriptionRates.fetchStatus === 'fetching'),
     refetch: hasScope ? () => Promise.all([
       refreshHistory(true), tracking.refetch(), ...(review ? [reviewQuery.refetch()] : []),
       ...(focused ? [profile.refetch()] : []),
+      // TanStack can refetch a disabled observer. A queued press must still belong to the active rate scope.
+      ...(readRates && activeRateScope.current === reviewScope && isCurrentSession() ? [subscriptionRates.refetch()] : []),
     ]) : profile.refetch,
     refetchTracking: hasScope ? tracking.refetch : undefined,
     isSaving: update.isPending,
@@ -502,6 +572,7 @@ export function useRecurringBills(
     checkManualBill,
     checkPaymentStatus,
     checkCancellationStatus,
+    checkFinalCharge,
     resetSave: update.reset,
     prepareCalendar,
   };

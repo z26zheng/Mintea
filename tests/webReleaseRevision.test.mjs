@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkBuiltWebRevision, checkPublishedWebRevision, stampWebRelease } from '../scripts/check-client-export.mjs';
+import { checkBuiltWebRevision, checkPublishedWebRevision as checkPublishedRelease, stampWebRelease } from '../scripts/check-client-export.mjs';
 import { verifyPublishedWeb } from '../scripts/verify-published-web.mjs';
 
 const revision = 'a'.repeat(40);
@@ -23,6 +23,11 @@ const index = `<!doctype html><html><head>${bootstrap}${stylesheetLink}</head><b
 const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
+const landingImages = new Map(['glass-mint-v1.webp', 'tea-still-v1.webp'].map((file) => {
+  const path = `/static/landing/${file}`;
+  return [path, readFileSync(new URL(`../apps/mintea/public${path}`, import.meta.url))];
+}));
+const [heroImage, teaImage] = landingImages.keys();
 const publicRoutes = {
   '/': ['home', 'Mintea — Free budgeting and personal finance'],
   '/help': ['help', 'Help · Mintea'],
@@ -32,6 +37,24 @@ const publicRoutes = {
 const returns = ['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
   '/family/accept', '/link/oauth', '/link/ios'];
 const pages = [...Object.keys(publicRoutes), ...returns, '/security/delete-account'];
+const homeReturns = ['/?code=mintea-static-check', '/?error=access_denied', '/?error_code=otp_expired',
+  '/?error_description=mintea-static-check',
+  '/?access_token=mintea-static-check',
+  '/?refresh_token=mintea-static-check',
+  '/?provider_token=mintea-static-check',
+  '/?provider_refresh_token=mintea-static-check',
+];
+const attempt = '00000000-0000-4000-8000-000000000000';
+const queryReturns = [
+  `/auth/callback?flow=signup&attempt=mail.${attempt}`,
+  `/auth/callback?flow=oauth&attempt=${attempt}`,
+  `/reset-password?flow=recovery&attempt=mail.${attempt}`,
+  `/reset-password?flow=recovery&attempt=signed-in.${attempt}`,
+].flatMap((path) => [path, `${path}&code=mintea-static-check`, `${path}&error=access_denied`]).concat([
+  '/auth/email-change?code=mintea-static-check',
+  '/auth/email-change?error=access_denied',
+  '/link/oauth?oauth_state_id=mintea-static-check',
+]);
 
 function pageDocument(path, template = stamped, contact = false) {
   const resource = publicRoutes[path];
@@ -49,7 +72,7 @@ function pageDocument(path, template = stamped, contact = false) {
 }
 
 function writeAssets(directory) {
-  for (const [path, data] of [[entryPath, entry], [stylesheetPath, css]]) {
+  for (const [path, data] of [[entryPath, entry], [stylesheetPath, css], ...landingImages]) {
     const file = join(directory, path.slice(1));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data);
@@ -81,6 +104,56 @@ function javascript(body) {
 
 function stylesheet(body = css) {
   return new Response(body, { headers: { 'content-type': 'text/css' } });
+}
+
+function webp(body, headers = {}) {
+  return new Response(body, { headers: { 'content-type': 'image/webp', ...headers } });
+}
+
+// RIFF lengths and padding are correct. These are malformed image frames,
+// including a container that has valid VP8X dimensions but no usable pixels.
+function invalidLandingImages() {
+  function container(...chunks) {
+    const body = Buffer.concat(chunks.map(([tag, payload]) => {
+      const bytes = Buffer.from(payload);
+      const chunk = Buffer.alloc(8 + bytes.length + bytes.length % 2);
+      chunk.write(tag, 0, 'latin1');
+      chunk.writeUInt32LE(bytes.length, 4);
+      bytes.copy(chunk, 8);
+      return chunk;
+    }));
+    const header = Buffer.from('RIFF....WEBP', 'latin1');
+    header.writeUInt32LE(4 + body.length, 4);
+    return Buffer.concat([header, body]);
+  }
+  const vp8 = landingImages.get(heroImage).subarray(20);
+  const corruptFrame = (start, values) => {
+    const frame = Buffer.from(vp8);
+    frame.set(values, start);
+    return container(['VP8 ', frame]);
+  };
+  return [
+    container(['VP8L', [0x2f]]),
+    container(['VP8L', [0x2f, 0, 0, 0, 0]]),
+    // Valid dimensions and version, but the lossless bitstream is truncated.
+    container(['VP8L', [0x2f, 0, 0, 0, 0, 0]]),
+    container(['VP8L', [0x2f, 0, 0, 0, 0x20, 1]]),
+    container(['VP8 ', vp8.subarray(0, 11)]),
+    corruptFrame(3, [0, 0, 0]),
+    corruptFrame(6, [0, 0]),
+    corruptFrame(0, [vp8[0] | 1]),
+    container(['VP8X', Buffer.alloc(10)], ['VP8 ', vp8]),
+    container(['VP8 ', vp8], ['VP8 ', vp8]),
+    container(['ANIM', Buffer.alloc(6)], ['VP8 ', vp8]),
+  ];
+}
+
+function checkPublishedWebRevision(expected, request, options) {
+  return checkPublishedRelease(expected, (url, init) => {
+    const { origin, pathname } = new URL(url);
+    const image = origins.includes(origin) && landingImages.get(pathname);
+    return image ? webp(image) : request(url, init);
+  }, options);
 }
 
 test('production stamps the executing entry and verifies both build environments agree', (t) => {
@@ -158,12 +231,12 @@ test('the build checker can emit a manifest and keeps its original standalone ou
     checkBuiltWebRevision(directory, options.env));
 });
 
-test('the public probe checks public and SPA pages and downloads each entry and stylesheet once per host', async (t) => {
+test('the public probe checks public and SPA pages and downloads each required asset once per host', async (t) => {
   const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
-  const pageUrls = origins.flatMap((origin) => pages.map((path) => origin + path));
-  const assetUrls = origins.flatMap((origin) => [origin + entryPath, origin + stylesheetPath]);
+  const pageUrls = origins.flatMap((origin) => [...pages, ...homeReturns, ...queryReturns].map((path) => origin + path));
+  const assetUrls = origins.flatMap((origin) => [entryPath, stylesheetPath, ...landingImages.keys()].map((path) => origin + path));
   const calls = [];
-  await checkPublishedWebRevision(revision, async (url, options) => {
+  await checkPublishedRelease(revision, async (url, options) => {
     calls.push(url);
     assert.equal(options.credentials, 'omit');
     assert.equal(options.cache, 'no-store');
@@ -175,9 +248,83 @@ test('the public probe checks public and SPA pages and downloads each entry and 
     }
     assert.ok(assetUrls.includes(url));
     assert.equal(options.redirect, 'manual');
+    const image = landingImages.get(new URL(url).pathname);
+    if (image) {
+      assert.equal(options.headers.Accept, 'image/webp');
+      return webp(image);
+    }
     return url.endsWith(stylesheetPath) ? stylesheet() : javascript(entry);
   }, { manifest: verifiedManifest });
   assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls].toSorted());
+});
+
+test('the prebuilt manifest verifies the pinned WebP for each immutable URL', (t) => {
+  const directory = writeExport(t);
+  const env = { GITHUB_SHA: revision };
+  const referenced = ['LandingPage.web.tsx', 'FinalTeaScene.web.tsx'].flatMap((file) => {
+    const source = readFileSync(new URL(`../apps/mintea/components/landing/${file}`, import.meta.url), 'utf8');
+    return [...source.matchAll(/<img\b[^>]*\bsrc="(\/static\/landing\/[^"\s]+\.webp)"/g)].map((match) => match[1]);
+  });
+  assert.deepEqual(referenced, [...landingImages.keys()]);
+  assert.deepEqual(checkBuiltWebRevision(directory, env).landingImages, [...landingImages].map(([path, bytes]) =>
+    [path, `sha256-${createHash('sha256').update(bytes).digest('base64')}`]));
+  const file = join(directory, teaImage.slice(1));
+  const rejected = () => assert.throws(() => checkBuiltWebRevision(directory, env), /tea-still-v1\.webp.*static WebP/);
+  rmSync(file);
+  rejected();
+  writeFileSync(file, landingImages.get(teaImage).subarray(0, 20));
+  rejected();
+  writeFileSync(file, Buffer.alloc(512 * 1024 + 1));
+  rejected();
+  writeFileSync(file, landingImages.get(heroImage));
+  rejected();
+  for (const bytes of invalidLandingImages()) {
+    writeFileSync(file, bytes);
+    rejected();
+  }
+});
+
+test('promotion rejects stale, redirected, mislabeled, and unbounded landing image responses', async (t) => {
+  const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  const target = origins[1] + teaImage;
+  const get = (changed) => async (url) => {
+    if (url === target) return changed();
+    const path = new URL(url).pathname;
+    if (landingImages.has(path)) return webp(landingImages.get(path));
+    if (path === entryPath) return javascript(entry);
+    if (path === stylesheetPath) return stylesheet();
+    return html(pageDocument(path));
+  };
+  const cases = [
+    [() => new Response('Not found', { status: 404 }), /landing image.*HTTP 404/],
+    [() => Response.redirect('https://untrusted.example/art.webp'), /landing image.*redirected away/],
+    [() => html('<!doctype html><title>Fallback</title>'), /landing image.*fallback HTML/],
+    [() => webp('<!doctype html><title>Fallback</title>'), /landing image.*complete static WebP/],
+    [() => webp(landingImages.get(teaImage), { 'content-type': 'image/png' }), /landing image.*content type/],
+    [() => webp(landingImages.get(heroImage)), /landing image.*does not match the pinned, complete static WebP/],
+    [() => webp(landingImages.get(teaImage), { 'content-length': '524289' }), /landing image.*size limit/],
+    [() => webp(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(524289)); } })),
+      /landing image.*size limit/],
+  ];
+  for (const [response, expected] of cases) {
+    await assert.rejects(checkPublishedRelease(revision, get(response), { manifest }), expected);
+  }
+  await checkPublishedRelease(revision, get(() => webp(landingImages.get(teaImage))));
+  for (const bytes of invalidLandingImages()) {
+    const hash = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+    const forged = { ...manifest, landingImages: [manifest.landingImages[0], [teaImage, hash]] };
+    const fetchImage = get(() => webp(bytes));
+    await assert.rejects(checkPublishedRelease(revision, fetchImage),
+      /landing image.*complete static WebP/);
+    await assert.rejects(checkPublishedRelease(revision, assert.fail, { manifest: forged }),
+      /manifest.*required landing images.*pinned SHA-256/);
+  }
+  await assert.rejects(checkPublishedRelease(revision, get(cases[3][0])), /landing image.*complete static WebP/);
+  await assert.rejects(checkPublishedRelease(revision, get(() => webp(landingImages.get(heroImage)))),
+    /landing image.*pinned, complete static WebP/);
+  await assert.rejects(checkPublishedRelease(revision, assert.fail, { manifest: {
+    ...manifest, landingImages: [['https://untrusted.example/art.webp', manifest.landingImages[0][1]], manifest.landingImages[1]],
+  } }), /manifest must include the required landing images/);
 });
 
 test('both aliases keep sign-in, recovery and bank returns private after promotion', async () => {
@@ -192,6 +339,77 @@ test('both aliases keep sign-in, recovery and bank returns private after promoti
       if (url === host + path) response.headers.delete(missing);
       return response;
     }), { message: `The published ${new URL(host).host + path} return page must set Cache-Control no-store and Referrer-Policy no-referrer.` });
+  }
+});
+
+test('promotion checks privacy, redirects and the built app entry on query-bearing returns', async (t) => {
+  const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  for (const origin of origins) {
+    const target = origin + queryReturns[1];
+    const alternateEntry = '/_expo/static/js/web/alternate-entry.js';
+    const serve = (altered) => async (url) => {
+      if (url === target) return altered();
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return stylesheet();
+      return html(pageDocument(new URL(url).pathname));
+    };
+    for (const header of ['cache-control', 'referrer-policy']) {
+      await assert.rejects(checkPublishedWebRevision(revision, serve(() => {
+        const response = html(stamped);
+        response.headers.delete(header);
+        return response;
+      }), { manifest }), /must set Cache-Control no-store and Referrer-Policy no-referrer/);
+    }
+    await assert.rejects(checkPublishedWebRevision(revision,
+      serve(() => Response.redirect(origin + '/auth/callback')), { manifest }), /must return HTTP 200 HTML directly/);
+    await assert.rejects(checkPublishedWebRevision(revision,
+      serve(() => html(stamped.replace(entryPath, alternateEntry))), { manifest }), /does not match the verified prebuilt entry manifest/);
+  }
+});
+
+test('legacy Home return queries on both hosts retain private headers and the verified Home page', async (t) => {
+  const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  for (const origin of origins) {
+    for (const path of homeReturns) {
+      const key = new URL(path, origin).searchParams.keys().next().value;
+      for (const missing of ['cache-control', 'referrer-policy']) {
+        await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+          if (url.endsWith(entryPath)) return javascript(entry);
+          if (url.endsWith(stylesheetPath)) return stylesheet();
+          const response = html(pageDocument(new URL(url).pathname));
+          if (url === origin + path) response.headers.delete(missing);
+          return response;
+        }, { manifest }), { message: `The published ${new URL(origin).host}/ (${key}) return page must set Cache-Control no-store and Referrer-Policy no-referrer.` });
+      }
+    }
+    await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return stylesheet();
+      const path = new URL(url).pathname;
+      return html(pageDocument(path, stamped, url === origin + homeReturns[0]));
+    }, { manifest }), /does not match the verified public page content/);
+  }
+});
+
+test('standalone revision checks compare legacy returns with bare Home on the same host', async () => {
+  for (const changedHost of origins) {
+    for (const changedPath of homeReturns) {
+      const serve = (change) => async (url) => {
+        if (url.endsWith(entryPath)) return javascript(entry);
+        if (url.endsWith(stylesheetPath)) return stylesheet();
+        const { origin, pathname } = new URL(url);
+        // Host-specific contact text is allowed in a check without a build manifest.
+        const contact = (origin === origins[1]) !== (change && url === changedHost + changedPath);
+        return html(pageDocument(pathname, stamped, contact));
+      };
+      await assert.rejects(checkPublishedWebRevision(revision, serve(true)), (error) => {
+        assert.match(error.message, /does not match the public Home page/);
+        assert.ok(error.message.includes(new URL(changedHost).host));
+        assert.doesNotMatch(error.message, /mintea-static-check|access_denied|otp_expired|@/);
+        return true;
+      });
+      if (changedPath === homeReturns[0]) await checkPublishedWebRevision(revision, serve(false));
+    }
   }
 });
 

@@ -10,6 +10,7 @@ export * from './types/database';
 
 export * from './domain/money';
 export * from './domain/manualAccounts';
+export * from './domain/manualAccountRule';
 export * from './domain/statementReconciliation';
 export * from './domain/balanceHistory';
 export * from './domain/splits';
@@ -100,6 +101,7 @@ export * from './plaid';
 export * from './property';
 
 export * from './db/recurring';
+export * from './db/subscriptionRates';
 export * from './domain/assistedBills';
 export * from './domain/billProviderGuides';
 export * from './db/assistedBills';

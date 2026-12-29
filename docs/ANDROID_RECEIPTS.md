@@ -15,6 +15,8 @@ another upload. A PDF can be attached but cannot be scanned.
    the category under **Details**.
 3. Choose **Review allocation** and check the category amounts. **Show item
    adjustments** shows how tax or any remainder changes each item’s price.
+   If tax or another shared charge explains the difference, select
+   **Apply proportional adjustment**. Otherwise correct the items.
    **Save split** stores the category totals.
 
 While a file is being prepared, **Cancel selection** returns to the picker
@@ -112,7 +114,9 @@ The scanner runs offline and starts only when you tap the reader button. Scan
 input and recognized text stay on the device during OCR. Saving a split sends
 the reviewed category totals through the transaction split flow. Saving a
 receipt separately sends the selected file to Mintea's private receipt storage
-in Supabase.
+in Supabase. Have the picture on the device and open the verified
+account before starting. If a periodic access check fails while you are
+offline, Mintea hides the private view until it can confirm access again.
 
 [ML Kit offers a bundled text recognizer][mlkit] that can recognize text without
 fetching a model. Google also documents diagnostic and usage collection by
@@ -165,6 +169,16 @@ a lost reply after activation in PostgreSQL. Retrying returned one attachment.
 The draft held $3.49, $4.75 and $2.25 in the three price fields. This check
 used local storage metadata and a test HTTP endpoint. It did not upload to
 a hosted bucket or commit a split.
+
+At `89ac1b18`, an Android 16 emulator opened a fictional PNG through
+the system file picker in a locally signed Release build. During price
+recognition the test server refused requests. It saw zero upload attempts.
+The reader selected apples ($3.49), oat milk ($4.75) and bread ($2.25).
+Tax and the $11.32 total stayed outside the items. The server committed
+the first explicit save and replaced its response with an HTTP 503. A
+second **Save receipt** reused the same request. One available receipt
+and one matching object remained. This test ran the receipt handler with
+local Auth and Storage substitutes. It did not change the device radios.
 
 The earlier `196755fb` run passed ten tests. The `f013fd17` run passed
 seven tests, four for OCR and three for PDF.

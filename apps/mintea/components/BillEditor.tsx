@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import {
   SUBSCRIPTION_REVIEW_DAYS,
   formatCompactDate,
@@ -15,6 +15,7 @@ import {
   type BillPlanInput,
   type BillPlanRow,
 } from '@mintea/core';
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { useWebDraftReloadGuard } from '../lib/useWebDraftReloadGuard';
 import { AccountPicker } from './AccountPicker';
@@ -27,7 +28,9 @@ import { Button, ErrorNotice, Field } from './ui';
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 const BUTTON_SURFACE = 'min-h-11 justify-center rounded-lg border border-ink-300 bg-white px-3 dark:border-ink-700 dark:bg-ink-900';
 
-export function BillDialog({ title, onClose, children, visible = true, busy = false, focusKey, focusTarget, footer }: {
+export function BillDialog({
+  title, onClose, children, visible = true, busy = false, focusKey, focusTarget, footer, avoidAndroidKeyboard,
+}: {
   title: string;
   onClose: () => void;
   children: ReactNode;
@@ -36,14 +39,15 @@ export function BillDialog({ title, onClose, children, visible = true, busy = fa
   focusKey?: string | undefined;
   focusTarget?: RefObject<View | null> | undefined;
   footer?: ReactNode;
+  avoidAndroidKeyboard?: boolean | undefined;
 }) {
   return <BudgetDialog title={title} close={onClose} visible={visible} busy={busy} focusKey={focusKey}
-    focusTarget={focusTarget} footer={footer} headingLevel={2}>{children}</BudgetDialog>;
+    focusTarget={focusTarget} footer={footer} headingLevel={2} avoidAndroidKeyboard={avoidAndroidKeyboard}>{children}</BudgetDialog>;
 }
 
 export type BillCreationCheck =
-  | { status: 'unconfirmed'; error?: boolean }
-  | { status: 'checking' | 'missing' }
+  | { status: 'unconfirmed'; error?: boolean | 'final-charge' }
+  | { status: 'checking' | 'missing' | 'deleted' }
   | { status: 'found'; plan: BillPlanRow };
 
 export function BillEditor({
@@ -91,7 +95,10 @@ export function BillEditor({
   onClose: () => void;
   onSave: (input: BillPlanInput) => void;
 }) {
-  const [draft, setDraft] = useState(initial);
+  const startingDraft: BillPlanInput = finalChargeOnOrAfter
+    ? { ...initial, cadence: 'once', classification: 'bill', month_anchor_day: null }
+    : initial;
+  const [draft, setDraft] = useState(startingDraft);
   const initialAmount = initial.amount_cents ? (initial.amount_cents / 100).toFixed(2) : '';
   const [amount, setAmount] = useState(initialAmount);
   const [attempted, setAttempted] = useState(false);
@@ -122,10 +129,10 @@ export function BillEditor({
   const savedMonthDay = initial.month_anchor_day;
   const monthChoices = [{ value: null, label: 'Same day as first payment' }, { value: 31, label: 'Last day of the month' }];
   if (savedMonthDay && savedMonthDay !== 31) monthChoices.splice(1, 0, { value: savedMonthDay, label: `Day ${savedMonthDay}` });
-  const dirty = optIn || draft.name !== initial.name || amount !== initialAmount || draft.currency !== initial.currency ||
-    draft.anchor_date !== initial.anchor_date || draft.cadence !== initial.cadence || draft.account_id !== initial.account_id ||
-    (draft.month_anchor_day ?? null) !== (initial.month_anchor_day ?? null) ||
-    (draft.classification ?? 'bill') !== (initial.classification ?? 'bill');
+  const dirty = optIn || draft.name !== startingDraft.name || amount !== initialAmount || draft.currency !== startingDraft.currency ||
+    draft.anchor_date !== startingDraft.anchor_date || draft.cadence !== startingDraft.cadence || draft.account_id !== startingDraft.account_id ||
+    (draft.month_anchor_day ?? null) !== (startingDraft.month_anchor_day ?? null) ||
+    (draft.classification ?? 'bill') !== (startingDraft.classification ?? 'bill');
   const checkingCreation = creationCheck?.status === 'checking';
   const mustCheckCreation = creationCheck?.status === 'unconfirmed' || checkingCreation;
   const savedPlan = creationCheck?.status === 'found' ? creationCheck.plan : undefined;
@@ -149,6 +156,15 @@ export function BillEditor({
       month_anchor_day: isCalendarBillCadence(draft.cadence) ? draft.month_anchor_day ?? null : null });
   }
 
+  if (creationCheck?.status === 'deleted') return (
+    <BillDialog title="Final charge deleted" onClose={onClose} visible={visible} focusKey="deleted">
+      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+        This charge was saved and later deleted. Review the cancellation again before adding another charge.
+      </Text>
+      <Button label={backLabel ?? 'Close'} onPress={onClose} />
+    </BillDialog>
+  );
+
   if (discardAsked) return (
     <BillDialog title="Discard this draft?" onClose={() => setDiscardAsked(false)} visible={visible}>
       <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">Your draft changes will be lost.</Text>
@@ -163,11 +179,13 @@ export function BillEditor({
   );
 
   return (
-    <BillDialog title={title} onClose={close} visible={visible} busy={saving || checkingCreation}
+    <BillDialog title={title} onClose={close} visible={visible} busy={saving || checkingCreation} avoidAndroidKeyboard
       focusKey={creationCheck?.status}>
       {finalChargeOnOrAfter ? (
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Enter the confirmed amount and due date for this one-time bill.
+          {initial.cadence !== 'once' || initial.classification === 'subscription'
+            ? 'Review the confirmed amount and due date. Saving this final charge restores it to a one-time bill.'
+            : 'Enter the confirmed amount and due date for this one-time bill.'}
         </Text>
       ) : null}
       {reviewingAcceptedOffer ? (
@@ -177,9 +195,11 @@ export function BillEditor({
       ) : null}
       {mustCheckCreation ? (
         <View className="gap-2">
-          <ErrorNotice message={creationCheck.status === 'unconfirmed' && creationCheck.error
-            ? 'Could not check the latest schedule. Try again.'
-            : 'The save could not be confirmed. Check whether the schedule was created before saving again.'} />
+          <ErrorNotice message={creationCheck.status === 'unconfirmed' && creationCheck.error === 'final-charge'
+            ? 'Could not verify the final charge. Check your account access and refresh Bills before checking again.'
+            : creationCheck.status === 'unconfirmed' && creationCheck.error
+              ? 'Could not check the latest schedule. Try again.'
+              : 'The save could not be confirmed. Check whether the schedule was created before saving again.'} />
           {creationRecoveryTemporary ? <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
             Recovery may be lost if you reload or restart. Check the schedule here first.
           </Text> : null}
@@ -283,13 +303,15 @@ export function BillEditor({
 
       {!finalChargeOnOrAfter ? <View className="gap-2">
         <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Frequency</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Frequency" className="flex-row flex-wrap gap-2">
+        <View accessibilityRole="radiogroup" accessibilityLabel="Frequency" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
           {(Object.entries(BILL_CADENCE_LABELS) as [BillCadence, string][]).map(([value, label]) => (
             <Pressable
               accessibilityRole="radio"
               accessibilityState={{ checked: draft.cadence === value, disabled: saving }}
               disabled={saving}
               aria-checked={draft.cadence === value}
+              tabIndex={Platform.OS === 'web' ? (draft.cadence === value && !saving ? 0 : -1) : undefined}
               key={value}
               onPress={() => {
                 if (value === 'once') setFlagRenewals(false);
@@ -311,11 +333,13 @@ export function BillEditor({
       {isCalendarBillCadence(draft.cadence) ? (
         <View className="gap-2">
           <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Repeat on</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Repeat on" className="flex-row flex-wrap gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Repeat on" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             {monthChoices.map(({ value, label }) => {
               const checked = (draft.month_anchor_day ?? null) === value;
               return (
                 <Pressable key={label} accessibilityRole="radio" aria-checked={checked} accessibilityState={{ checked, disabled: saving }}
+                  tabIndex={Platform.OS === 'web' ? (checked && !saving ? 0 : -1) : undefined}
                   disabled={saving} onPress={() => setDraft((state) => ({ ...state, month_anchor_day: value }))}
                   className={`${BUTTON_SURFACE} ${FOCUS} ${checked ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
                     : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
@@ -333,13 +357,15 @@ export function BillEditor({
       {draft.cadence !== 'once' ? (
         <View className="gap-2">
           <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Payment type</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Payment type" className="flex-row flex-wrap gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Payment type" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             {(['bill', 'subscription'] as const).map((classification) => {
               const selected = (draft.classification ?? 'bill') === classification;
               return (
                 <Pressable key={classification} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: saving }}
                   disabled={saving}
                   aria-checked={selected}
+                  tabIndex={Platform.OS === 'web' ? (selected && !saving ? 0 : -1) : undefined}
                   className={`${BUTTON_SURFACE} ${FOCUS} ${selected ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950' : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
                   onPress={() => {
                     if (classification === 'bill') setFlagRenewals(false);

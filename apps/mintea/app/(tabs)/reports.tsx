@@ -25,6 +25,7 @@ import {
   fetchReportCurrencies,
   fetchReportPeriod,
   filterReportTransactions,
+  manualActivityAccounts,
   queryKeys,
   reportActivityTrend,
   reportCurrencyCode,
@@ -511,6 +512,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const filtered = filterCount > 0;
   const lastActiveRange = comparison && comparison.countedTransactions > 0 && !unavailableAccountCount
     ? bounds.previous : null;
+  const canStartManualActivity = personal && !filtered && !lastActiveRange && current.data?.transactions.length === 0 &&
+    manualActivityAccounts(visibleAccounts, householdId, userId).eligible.some((account) =>
+      account.is_manual && reportCurrencyCode(account.currency) === currency);
   const native = Platform.OS !== 'web';
   const sideBySide = reportWidth >= 960;
   const compact = width < 460;
@@ -550,6 +554,13 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     && !dateOpener && !showSaved && unavailableAccountCount === 0 && current.isSuccess && current.data && !current.data.truncated
     ? { range: bounds.current, data: current.data, queryKey: currentKey } : null;
   const askKey = JSON.stringify([userId, householdId, visibilityKey, period, bounds.current, bounds.previous, currency, filters]);
+  const askProps = askCurrent ? {
+    accessSources: [{ queryKey: profileKey, data: profile }, { queryKey: scopeKey, data: scope.data }],
+    period: period.preset, today, householdId, currency, availableCurrencies: currencyChoices,
+    filters, visibleIds, accountLabels: accountCatalog?.labels, filterCount, current: askCurrent, previous: askPrevious,
+  } : null;
+  const spendingExplanation = askProps?.previous && comparison && (report?.activity.spending.length || comparison.countedTransactions)
+    ? <AskMintea key={askKey} {...askProps} entry="spending-change" /> : null;
   const canShareImage = personal && (analysis === 'flow' || analysis === 'trend') && canSaveView &&
     !dateOpener && !showSaved && !current.isPlaceholderData;
   const compactTools = isCompact && compact && !viewingFamily;
@@ -684,13 +695,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                       options={currencyChoices.map((code) => ({ value: code, label: code }))}
                       onChange={(code) => { router.setParams({ currency: code }); setSelectedCurrency(code); setNotice(null); }} />
                   ) : null}
-                  {askCurrent ? (
-                    <AskMintea key={askKey}
-                      accessSources={[{ queryKey: profileKey, data: profile }, { queryKey: scopeKey, data: scope.data }]}
-                      period={period.preset} today={today} householdId={householdId} currency={currency} availableCurrencies={currencyChoices}
-                      filters={filters} visibleIds={visibleIds} accountLabels={accountCatalog?.labels} filterCount={filterCount}
-                      current={askCurrent} previous={askPrevious} />
-                  ) : null}
+                  {askProps ? <AskMintea key={askKey} {...askProps} /> : null}
                 </>
               ) : null}
             </View> : null}
@@ -768,12 +773,14 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                 title={!visibleAccounts.length ? 'Start with an account'
                   : filtered ? 'No posted activity matches these filters' : `No posted activity in ${currency}`}
                 message={viewingFamily ? 'This Family view has no matching posted activity in its selected accounts for these dates.'
-                  : !visibleAccounts.length ? 'Add a manual account or connect a bank to see your income and spending.'
+                  : !visibleAccounts.length ? 'Add a manual account, then record or import activity to see your income and spending.'
                   : lastActiveRange && comparison ? `${comparison.countedTransactions.toLocaleString()} posted ${comparison.countedTransactions === 1 ? 'entry' : 'entries'} in the previous period, ${reportRangeLabel(lastActiveRange)}.`
                     : filtered ? 'Clear the filters to see all posted income and spending in this period.'
-                      : 'Try another date range. Pending transactions and transfers stay out of these totals.'}
+                      : canStartManualActivity ? 'Record a purchase or deposit, or import a statement for these dates. Your account balance is tracked separately.'
+                        : 'Try another date range. Pending transactions and transfers stay out of these totals.'}
                 action={viewingFamily ? undefined : !visibleAccounts.length ? <Button label="Open Accounts" onPress={() => router.navigate('/(tabs)/accounts')} /> : (
                   <View className="flex-row flex-wrap items-center justify-center gap-2">
+                    {canStartManualActivity ? <Button label="Open Activity" onPress={() => router.navigate('/(tabs)/transactions')} /> : null}
                     {lastActiveRange ? (
                       <Button label="View previous period" variant="secondary"
                         onPress={() => changePeriod({ preset: 'custom', ...lastActiveRange })} />
@@ -782,11 +789,12 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                       <Button label="Clear filters" variant={lastActiveRange ? 'ghost' : 'secondary'}
                         onPress={() => { setFilters(EMPTY_REPORT_FILTERS); setNotice(null); }} />
                     ) : (
-                      <Button ref={suggestedDatesAction} label="Choose dates" variant={lastActiveRange ? 'ghost' : 'secondary'} onPress={() => setDateOpener(suggestedDatesAction)} />
+                      <Button ref={suggestedDatesAction} label="Choose dates" variant={lastActiveRange || canStartManualActivity ? 'ghost' : 'secondary'} onPress={() => setDateOpener(suggestedDatesAction)} />
                     )}
                   </View>
                 )}
               />
+              {spendingExplanation}
             </Card>
           ) : null}
 
@@ -812,6 +820,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                     currency={currency}
                     comparisonStatus={comparisonStatus}
                     retryComparison={() => { void previous.refetch(); }}
+                    spendingExplanation={spendingExplanation}
                     savingsInReview={savingsRateNeedsReview(report.summary, report.inflows)}
                     incomeReview={<UncategorizedIncomeReview evidence={report.inflows} currency={currency}
                       range={bounds.current} period={report.summary} className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-5" />}

@@ -16,10 +16,12 @@ import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen } from '../..
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { watchBrowserFileHandoff } from '../../lib/fileHandoff';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useReportingDate } from '../../lib/useReportingDate';
 
 type DataSet = 'transactions' | 'accounts';
@@ -93,18 +95,23 @@ function Export() {
   const [loaded, setLoaded] = useState(0);
   const [handingOff, setHandingOff] = useState(false);
   const [downloadCanceled, setDownloadCanceled] = useState(false);
+  const { captureOrigin, request: requestPreviewFocus, target: previewFocusTarget, cancel: cancelPreviewFocus } = useInlineFocus<'preview'>();
   const activeRead = useRef<AbortController | null>(null);
   const fileHandoff = useRef<AbortSignal | null>(null);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
     const retire = () => {
+      cancelPreviewFocus();
       const pending = activeRead.current;
       if (pending && fileHandoff.current !== pending.signal) pending.abort();
     };
     const stop = navigation.addListener('blur', () => {
       const pending = activeRead.current;
-      if (!pending || fileHandoff.current === pending.signal) return;
+      if (!pending || fileHandoff.current === pending.signal) {
+        cancelPreviewFocus();
+        return;
+      }
       // Detach both observers now. An offline or abort-ignoring read may
       // outlive this visit and must never block or repopulate the next one.
       resetPreview();
@@ -118,7 +125,7 @@ function Export() {
       stop();
       appState?.remove();
     };
-  }, [navigation]);
+  }, [navigation, cancelPreviewFocus]);
   const account = accountChoices?.find(({ id }) => id === accountId);
   const accountScope = account ? `${accountChoiceLabel(account, accountQualifiers)} · ${account.currency}` : undefined;
   const custom = dataSet === 'transactions' && period === 'custom';
@@ -144,7 +151,7 @@ function Export() {
 
   const prepare = useMutation({
     meta: { shareChanges: false },
-    mutationFn: async (signal: AbortSignal): Promise<PreparedExport> => {
+    mutationFn: async ({ signal }: { signal: AbortSignal; origin: Element | null }): Promise<PreparedExport> => {
       if (signal.aborted || activeRead.current?.signal !== signal) throw new Error('CSV preparation canceled.');
       const preparingReader = reader.current;
       const accountFilter = accountId ?? undefined;
@@ -182,7 +189,10 @@ function Export() {
         csv: toCsv(rows, transactionExportColumns()),
       };
     },
-    onSettled: (_result, _error, signal) => finishRead(signal),
+    onSettled: (result, _error, { signal, origin }) => {
+      if (result && activeRead.current?.signal === signal && !signal.aborted) requestPreviewFocus('preview', origin);
+      finishRead(signal);
+    },
     gcTime: 0,
   });
   const save = useMutation({
@@ -250,6 +260,7 @@ function Export() {
     ? prepare.data : undefined;
 
   function resetPreview() {
+    cancelPreviewFocus();
     activeRead.current?.abort();
     activeRead.current = null;
     prepare.reset();
@@ -260,11 +271,12 @@ function Export() {
 
   function previewFile() {
     if (activeRead.current || !canPrepare) return;
+    const origin = captureOrigin();
     if (Platform.OS !== 'web') Keyboard.dismiss();
     save.reset();
     setDownloadCanceled(false);
     setLoaded(0);
-    prepare.mutate(startRead().signal);
+    prepare.mutate({ signal: startRead().signal, origin });
   }
 
   function download() {
@@ -300,11 +312,13 @@ function Export() {
               </View>
               <Button label="Open data archive" variant="secondary" disabled={busy} onPress={() => router.push('/export/archive')} />
             </Card>
-            <View accessibilityRole="radiogroup" accessibilityLabel="Records to export" className="gap-3 sm:flex-row">
+            <View accessibilityRole="radiogroup" accessibilityLabel="Records to export" className="gap-3 sm:flex-row"
+              {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
               {(['transactions', 'accounts'] as const).map((option) => {
                 const selected = option === dataSet;
                 return (
                   <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: busy }} aria-checked={selected} disabled={busy}
+                    tabIndex={Platform.OS === 'web' ? (!busy && selected ? 0 : -1) : undefined}
                     onPress={() => { setDataSet(option); resetPreview(); }}
                     className={`min-w-0 flex-row items-center gap-3 rounded-2xl border p-4 sm:flex-1 ${focus} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900'}`}>
                     <IconBadge name={option === 'transactions' ? 'swap-horizontal-outline' : 'wallet-outline'} size={38} />
@@ -336,9 +350,11 @@ function Export() {
                 {dataSet === 'transactions' ? (
                   <View className="gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
                     <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Transaction dates</Text>
-                    <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Transaction dates">
+                    <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Transaction dates"
+                      {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
                       {periods.map(({ value, label }) => (
                         <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: period === value, disabled: busy }} aria-checked={period === value} disabled={busy}
+                          tabIndex={Platform.OS === 'web' ? (!busy && period === value ? 0 : -1) : undefined}
                           onPress={() => { setPeriod(value); resetPreview(); }}
                           className={`min-h-11 justify-center rounded-xl border px-3 ${focus} ${period === value ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
                           <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
@@ -375,7 +391,10 @@ function Export() {
                 {preview ? (
                   <>
                     <View accessibilityLiveRegion="polite" className="gap-2 rounded-xl bg-mint-50 p-4 dark:bg-mint-950">
-                      <Text className="text-2xl font-semibold text-ink-900 dark:text-ink-50">{preview.count.toLocaleString()} CSV rows</Text>
+                      <Text ref={previewFocusTarget('preview')} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+                        accessible accessibilityRole="header" aria-level={3} className="text-2xl font-semibold text-ink-900 dark:text-ink-50">
+                        {preview.count.toLocaleString()} CSV {preview.count === 1 ? 'row' : 'rows'}
+                      </Text>
                       <Text className={`${muted} web:[overflow-wrap:anywhere]`}>{preview.scope}</Text>
                       {preview.activity ? <Text className={muted}>{preview.range ? `${preview.range.start} through ${preview.range.end}` : 'All transaction dates'}</Text> : null}
                       {preview.activity && preview.count > 0 ? (

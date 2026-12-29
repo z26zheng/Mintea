@@ -123,7 +123,7 @@ function recoveryStorage() {
 }
 
 function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency,
-  width = 1280, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded, inlineSetup } = {}) {
+  width = 1280, fontScale = 1, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded, inlineSetup } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -218,7 +218,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     'react-native': {
       AccessibilityInfo: { sendAccessibilityEvent: (target) => focus.push(target.name) }, Keyboard: { dismiss: noop }, Platform: { OS: platform },
       Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', TextInput: 'TextInput', View: 'View',
-      useWindowDimensions: () => ({ width, fontScale: 1 }),
+      useWindowDimensions: () => ({ width, fontScale }),
     },
     'expo-router': {
       Link: 'Link', useIsFocused: () => focused, useLocalSearchParams: () => ({ transferSetup, recordActivity, activityReturn, fromStatement }),
@@ -287,7 +287,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'viewer' } }, queryViewer: 'viewer', sessionScope,
       isCurrentSession: () => currentSession }) },
-    '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
+    '../../lib/breakpoints': { BREAKPOINTS: { md: 768 }, useBreakpoint: () => ({ isLarge: width >= 1024 }) },
     '../../lib/choiceKeyboard': {},
     '../../lib/formKeyboard': formKeyboard,
     '../../lib/manualAccountEntry': { accountTypeColumns, normalizeOpeningBalance },
@@ -316,7 +316,9 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       if (node.props.selectedRef) node.props.selectedRef.current = { name: 'visibility', focus: () => focus.push('visibility') };
       const target = node.props.titleRef ? node.props.title : node.props.ref &&
         (node.props.accessibilityLabel?.startsWith('Review type and currency') ? 'Review type and currency'
-          : ['Record activity', 'Retry account verification', 'Add account', 'Add without recovery'].includes(node.props.label) ? node.props.label : undefined);
+          : node.props.accessibilityRole === 'radio' ? node.props.accessibilityLabel
+            : node.type === 'Field' || ['Record activity', 'Retry account verification', 'Add account', 'Add without recovery'].includes(node.props.label)
+              ? node.props.label : undefined);
       if (target) {
         if (!controls.has(target)) controls.set(target, new Control(target));
         const ref = node.props.titleRef ?? node.props.ref;
@@ -334,7 +336,8 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       },
     }) : Route());
     effects.splice(0).forEach((effect) => effect());
-    return (label) => nodes.find(({ type, props }) => [props.label, props.accessibilityLabel, props.nativeID, props.children, type].includes(label) ||
+    return (label) => nodes.find(({ type, props }) => typeof label === 'function' ? label(props) :
+      [props.label, props.accessibilityLabel, props.nativeID, props.children, type].includes(label) ||
       props.options?.some((option) => option.label === label))?.props;
   }
   return {
@@ -395,6 +398,150 @@ const createdAccount = {
   id: 'created', name: 'Checking', owner_user_id: 'viewer', household_id: 'home', type: 'depository',
   currency: 'USD', is_manual: true, is_asset: true, visibility: 'private', current_balance_cents: 0,
 };
+
+test('compact first-account setup keeps its defaults visible and follows the expanded keyboard order', () => {
+  for (const [platform, width, fontScale] of [['web', 320, 1], ['android', 390, 1.25], ['ios', 1024, 1.6]]) {
+    const entry = accountEntry(platform, { recordActivity: '1', width, fontScale });
+    const summary = 'Review type and currency, Cash or bank · USD';
+    const initial = entry.render();
+    assert.equal(initial(summary)['aria-expanded'], false);
+    assert.equal(initial('Credit card'), undefined);
+    assert.equal(initial('ManualCurrencyPicker'), undefined);
+    assert.equal(initial('Balance held (USD)').compact, true);
+    assert.equal(initial('Only me').value, 'private');
+    initial('Account name').onSubmitEditing();
+    assert.equal(entry.focus.length, 0);
+    assert.equal(entry.render()('Account name').error, 'Enter an account name.');
+
+    initial('Account name').onChangeText('Main account');
+    entry.render()('Account name').onSubmitEditing();
+    assert.equal(entry.focus.at(-1), 'Balance held (USD)');
+    entry.render()(summary).onPress();
+    const expanded = entry.render();
+    assert.equal(expanded(summary)['aria-expanded'], true);
+    assert.ok(expanded(summary)['aria-controls']);
+    assert.equal(expanded('Cash or bank').accessibilityState.checked, true);
+    assert.equal(expanded('ManualCurrencyPicker').value, 'USD');
+    expanded('Account name').onSubmitEditing();
+    assert.equal(entry.focus.at(-1), 'Cash or bank');
+    expanded(summary).onPress();
+    const collapsed = entry.render();
+    assert.equal(collapsed(summary)['aria-expanded'], false);
+    assert.equal(collapsed('Credit card'), undefined);
+    assert.equal(collapsed('Account name').value, 'Main account');
+  }
+  const wide = accountEntry('web', { recordActivity: '1', width: 1280 });
+  wide.render()('Account name').onChangeText('Main account');
+  const wideFirst = wide.render();
+  assert.equal(wideFirst('Review type and currency, Cash or bank · USD'), undefined);
+  assert.ok(wideFirst('ManualCurrencyPicker'));
+  wideFirst('Account name').onSubmitEditing();
+  assert.equal(wide.focus.at(-1), 'Cash or bank');
+
+  const regular = accountEntry('web', { width: 320 }).render();
+  assert.equal(regular('Review type and currency, Cash or bank · USD'), undefined);
+  assert.ok(regular('ManualCurrencyPicker'));
+});
+
+test('an unsuggested import destination keeps all type choices readable at large text sizes', () => {
+  const layout = width => ({ nativeEvent: { layout: { width } } });
+  for (const platform of ['web', 'ios', 'android']) {
+    const entry = accountEntry(platform, { width: 320, fontScale: platform === 'web' ? 1 : 2 });
+    const form = entry.render();
+    form('Account name').onChangeText('Travel');
+    if (platform === 'web') form(props => props['aria-hidden'] && props.onLayout).onLayout(layout(32));
+    entry.render()(props => props.accessibilityRole === 'radiogroup').onLayout(layout(262));
+    const narrow = entry.render();
+    assert.equal(narrow('Account name').compact, true);
+    assert.equal(narrow('Balance held (USD)').compact, true);
+    assert.equal(narrow('Account name').value, 'Travel');
+    assert.equal(narrow('Only me').value, 'private');
+    for (const label of ['Investment', 'Credit card', 'Cash or bank', 'Loan', 'Other debt', 'Other asset']) {
+      const radio = narrow(props => props.accessibilityRole === 'radio' && props.accessibilityLabel === label);
+      assert.equal(radio.style.flexBasis, '100%');
+      assert.match(radio.className, /p-\[10px\]/);
+    }
+    narrow('Credit card').onPress();
+    const card = entry.render();
+    assert.equal(card('Credit card')['aria-checked'], true);
+    assert.equal(card('Amount owed (USD)').compact, true);
+    assert.equal(card('Account name').value, 'Travel');
+    assert.deepEqual(entry.writes, []);
+  }
+});
+
+test('opening balance choices reflow with the actual form and text size without resetting the draft', () => {
+  const layout = (width) => ({ nativeEvent: { layout: { width } } });
+  for (const platform of ['web', 'ios', 'android']) {
+    const entry = accountEntry(platform, { recordActivity: '1', width: 320, fontScale: platform === 'web' ? 1 : 2 });
+    const start = entry.render();
+    start('Balance held (USD)').onChangeText('82.50');
+    start('Overdrawn balance').onChange('reverse');
+    if (platform === 'web') {
+      assert.notEqual(start('Overdrawn balance').columns, 1);
+      start((props) => props['aria-hidden'] && props.onLayout).onLayout(layout(32));
+    }
+    const narrow = entry.render();
+    assert.equal(narrow('Overdrawn balance').columns, 1);
+    const field = narrow((props) => Array.isArray(props.children) &&
+      props.children.some((child) => child?.props?.children === 'Opening balance'));
+    field.onLayout(layout(220));
+    assert.equal(entry.render()('Family').columns, 1);
+    field.onLayout(layout(360));
+    const medium = entry.render();
+    assert.equal(medium('Overdrawn balance').columns, 1);
+    assert.notEqual(medium('Family').columns, 1);
+    field.onLayout(layout(508));
+    const wide = entry.render();
+    assert.notEqual(wide('Overdrawn balance').columns, 1);
+    assert.equal(wide('Overdrawn balance').value, 'reverse');
+    assert.equal(wide('Overdrawn balance (USD)').value, '82.50');
+    assert.equal(wide('Only me').value, 'private');
+    assert.ok(wide(formatMoney(-8250, { currency: 'USD' })));
+    assert.deepEqual(entry.writes, []);
+  }
+});
+
+test('compact first-account setup retains chosen credit card currency and audience through the exact activity handoff', async () => {
+  const entry = accountEntry('web', { recordActivity: '1', width: 390 });
+  entry.render()('Account name').onChangeText('Travel card');
+  entry.render()('Review type and currency, Cash or bank · USD').onPress();
+  entry.render()('Credit card').onPress();
+  entry.render()('ManualCurrencyPicker').onSelect('CAD');
+  const expanded = entry.render();
+  const summary = 'Review type and currency, Credit card · CAD';
+  assert.equal(expanded('Credit card').accessibilityState.checked, true);
+  expanded('Account name').onSubmitEditing();
+  assert.equal(entry.focus.at(-1), 'Credit card');
+  assert.match(expanded('Amount owed (CAD)').description, /amount you owe as a positive number/);
+  expanded(summary).onPress();
+  const compact = entry.render();
+  assert.equal(compact('ManualCurrencyPicker'), undefined);
+  compact('Account name').onSubmitEditing();
+  assert.equal(entry.focus.at(-1), 'Amount owed (CAD)');
+  compact('Amount owed (CAD)').onChangeText('23.45');
+  const filled = entry.render();
+  filled('Amount owed (CAD)').onSubmitEditing();
+  assert.equal(entry.focus.at(-1), 'visibility');
+  filled('Family').onChange('family');
+  const reviewed = entry.render();
+  assert.ok(reviewed(formatMoney(-2345, { currency: 'CAD' })));
+  reviewed('Add account').onPress();
+  assert.deepEqual(entry.writes.map(({ type, isAsset, currency, balanceCents, visibility, expectedReaders }) =>
+    ({ type, isAsset, currency, balanceCents, visibility, expectedReaders })), [
+    { type: 'credit', isAsset: false, currency: 'CAD', balanceCents: 2345, visibility: 'family', expectedReaders: ['member'] },
+  ]);
+  await entry.complete();
+  entry.accounts.data = [{ ...createdAccount, id: 'other' }, {
+    ...createdAccount, name: 'Travel card', type: 'credit', is_asset: false, currency: 'CAD', visibility: 'family', current_balance_cents: -2345,
+  }];
+  const saved = entry.render();
+  assert.equal(saved('SaveSummary').title, 'Travel card');
+  assert.equal(saved('SaveSummary').amount, formatExactMoney(-2345, 'CAD'));
+  assert.deepEqual(saved('SaveSummary').details, [['Account type', 'Credit card'], ['Visibility', 'Shared with family']]);
+  saved('Record activity').onPress();
+  assert.deepEqual(entry.routes, [{ pathname: '/transaction/new', params: { accountId: 'created' } }]);
+});
 
 test('first-account setup offers Record activity for the exact confirmed account after cache rotation', async () => {
   const accessRead = Promise.withResolvers();
@@ -698,6 +845,8 @@ test('a card statement starts compact and can review or restore the matching typ
   assert.ok(screen('CAD credit card'));
   assert.equal(screen('Account name').placeholder, 'Travel card');
   assert.equal(screen('Amount owed (CAD)').compact, true);
+  assert.ok(screen('Current balance'));
+  assert.match(screen('Amount owed (CAD)').description, /today’s balance.*Importing transactions won’t change it/);
   assert.equal(screen('ManualCurrencyPicker'), undefined);
   assert.equal(screen('Credit card'), undefined);
   const review = 'Review type and currency, CAD credit card';
@@ -1156,7 +1305,7 @@ test('a direction-only draft stays dirty across currencies without becoming a bl
   const usd = entry.render();
   assert.equal(usd('Overdrawn balance (USD)').value, '');
   usd('Overdrawn balance (USD)').onSubmitEditing();
-  assert.deepEqual(entry.focus, []);
+  assert.deepEqual(entry.focus, ['Overdrawn balance (USD)']);
   assert.match(entry.render()('Overdrawn balance (USD)').error, /Enter 0 or a positive amount/);
   entry.render()('Balance held').onChange('usual');
   entry.render();
