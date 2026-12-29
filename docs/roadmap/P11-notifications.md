@@ -43,9 +43,11 @@ push remain release checks.
 
 ## Customer email release plan
 
-The [19 previews](../AUTH_EMAIL.md) include three delivery choices for
-the same sample week, Auth templates, both address-change inboxes and
-Family access notices. In the local PostgreSQL and PostgREST rehearsal,
+The [19 previews](../AUTH_EMAIL.md) include Auth templates, both
+address-change inboxes and Family access notices. The sample week starts
+with product mail paused. Only the requested reset link reaches the
+fictional inbox. Three comparison views assume Family access mail is
+available and vary the optional topics. In the local PostgreSQL and PostgREST rehearsal,
 two dispatchers shared one allowance for a 25-alert queue. A second member
 had a separate allowance. After both an optional and a Family provider
 response were lost, signed feedback three days later matched the original

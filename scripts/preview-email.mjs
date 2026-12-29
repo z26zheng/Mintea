@@ -54,13 +54,13 @@ const proposedSenders = {
   credit_provider: 'Licensed credit provider', service_desk: 'Authorized support team',
 };
 
-// A fixed example, never the source of delivery decisions. Each plan uses
-// the same week. The two account messages stay visible in every view.
+// Compare the same fictional events. These examples never control delivery.
 function exampleWeek() {
   const profiles = [
-    ['off', 'Optional off', 0],
-    ['weekly', 'Weekly only', 1],
-    ['all', 'All four topics', 3],
+    ['held', 'Product mail paused'],
+    ['off', 'Optional off'],
+    ['weekly', 'Weekly only'],
+    ['all', 'All four topics'],
   ];
   const events = [
     ['Mon · 9 AM', 'Weekly review', 'weekly', 'Review reminder'],
@@ -71,24 +71,33 @@ function exampleWeek() {
     ['Thu · 7:15 AM', 'The bank still needs attention', 'alert', 'Connection alert'],
     ['Fri · 10 AM', 'A new budget warning', 'alert', 'Budget alert'],
     ['Sat · 3 PM', 'A Family member leaves', 'limit', 'Already sent three alerts within seven days'],
-    ['Sun · 6 PM', 'Your Family role changes', 'account', 'Essential access notice'],
+    ['Sun · 6 PM', 'Your Family role changes', 'access', 'Essential access notice'],
   ];
-  const controls = profiles.map(([key, label, count], i) =>
-    `<label><input type="radio" name="cadence" value="${key}"${i ? '' : ' checked'} aria-label="${label}, ${count + 2} emails in this example"> ${label}</label>`).join('\n');
-  const examples = profiles.map(([key, , count]) => {
-    const items = events.map(([time, label, type, explanation]) => {
-      const selected = type === 'account' || type === 'app' || key === 'all' || (key === 'weekly' && type === 'weekly');
-      const mail = selected && ['account', 'weekly', 'alert'].includes(type);
-      return `<li class="${mail ? 'sent' : 'skipped'}"><span>${time}</span><strong>${label}</strong>
-        <span>${mail ? 'Email' : 'No email'} · ${selected ? explanation : 'Topic off'}</span></li>`;
-    }).join('\n');
-    return `<section class="week ${key}"><h3>${count + 2} emails this week</h3>
-      <p>${count} optional · 1 reset link · 1 Family access notice</p><ol>${items}</ol></section>`;
-  }).join('\n');
+  const views = profiles.map(([key, label]) => {
+    const rows = events.map(([time, event, type, explanation]) => {
+      const held = key === 'held' && type !== 'account' && type !== 'app';
+      const selected = ['account', 'access', 'app'].includes(type) || key === 'all' || (key === 'weekly' && type === 'weekly');
+      const mail = !held && selected && ['account', 'access', 'weekly', 'alert'].includes(type);
+      const reason = held ? (type === 'access' ? 'See the change in Alerts' : 'Optional delivery paused')
+        : selected ? explanation : 'Topic off';
+      return { type, mail, item: `<li class="${mail ? 'sent' : 'skipped'}"><span>${time}</span><strong>${event}</strong>
+        <span>${mail ? 'Email' : 'No email'} · ${reason}</span></li>` };
+    });
+    const sent = rows.filter(row => row.mail);
+    const total = sent.length === 1 ? '1 email' : sent.length + ' emails';
+    const optional = sent.filter(row => row.type === 'weekly' || row.type === 'alert').length;
+    const family = key === 'held' ? 'Family changes in Alerts' : '1 Family access notice';
+    return {
+      control: `<label><input type="radio" name="cadence" value="${key}"${key === 'held' ? ' checked' : ''} aria-label="${label}, ${total} in this example"> ${label}</label>`,
+      panel: `<section class="week ${key}"><h3>${total} this week</h3>
+        <p>${optional} optional · 1 reset link · ${family}</p><ol>${rows.map(row => row.item).join('\n')}</ol></section>`,
+    };
+  });
   return `<details id="cadence"><summary>Compare a week of email</summary>
-    <p>Try three settings for the same fictional week. Each optional alert is checked at the time shown. Quiet hours run from 10 PM to 7 AM. The example starts with no optional emails in the previous seven days.</p>
-    <fieldset><legend>Optional alert emails</legend>${controls}</fieldset>
-    ${examples}
+    <p>With product mail paused, the only email in this example is the reset link you requested. You don’t finish the reset. Changing the password would trigger a separate security notice.</p>
+    <p>The other three views assume Family access email is available. Each optional alert is checked at the time shown. Quiet hours run from 10 PM to 7 AM. The example starts with no optional emails in the previous seven days.</p>
+    <fieldset><legend>Delivery in this example</legend>${views.map(view => view.control).join('\n')}</fieldset>
+    ${views.map(view => view.panel).join('\n')}
     <p>Mintea checks the previous 24 hours and seven days before each optional email. When a check hits a limit, that alert stays in the app if its in-app topic is on.</p>
   </details>`;
 }
@@ -223,7 +232,7 @@ export async function renderEmailGallery() {
   #cadence label { display: inline-flex; gap: .35rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
   #cadence input { accent-color: #006342; margin: 0; }
   .week { display: none; }
-  #cadence:has([value=off]:checked) .off, #cadence:has([value=weekly]:checked) .weekly, #cadence:has([value=all]:checked) .all { display: block; }
+  #cadence:has([value=held]:checked) .held, #cadence:has([value=off]:checked) .off, #cadence:has([value=weekly]:checked) .weekly, #cadence:has([value=all]:checked) .all { display: block; }
   .week h3 { color: #006342; font-size: 1.5rem; }
   .week ol { margin: 1rem 0; padding: 0; list-style: none; }
   .week li { display: grid; grid-template-columns: 10rem 1fr 1.2fr; gap: .6rem; border-top: 1px solid #dfe6e2; padding: .75rem 0; }
@@ -268,7 +277,7 @@ export async function renderEmailGallery() {
   <h1>Mintea email previews</h1>
   <p>These messages use fictional data. Email links are inactive. This review sends nothing.</p>
   <section class="policy" aria-label="When Mintea emails you">
-    <p><strong>Account and security</strong>Existing readers can request a password link or confirm an address change. Account security and Family access changes have separate notices. New signups, account invitations and Family invitations are paused. The signup and invitation previews show how those messages look when available.</p>
+    <p><strong>Account and security</strong>Existing readers can request a password link or confirm an address change. Security notices are separate. Family access changes appear in Alerts while Family email is paused. New signups, account invitations and Family invitations are paused.</p>
     <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in any 24 hours and three in any seven days. You can get one weekly reminder per household week, starting Monday at 9 AM in your household’s time zone. Turn off optional email for free without signing in. Live optional sends require sender and delivery approval.</p>
     <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
   </section>

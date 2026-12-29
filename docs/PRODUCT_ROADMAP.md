@@ -63,12 +63,17 @@ address returns. Verify the [actual send window](OPTIONAL_EMAIL_WITHDRAWAL.md#ti
 sender identity, monitored contact, consent evidence and real inbox results
 before enabling delivery.
 
-In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requested a
-password reset and their Family role changed. With optional mail off,
-those two messages were the entire week. Weekly review added one. Turning
-on all four topics produced five messages total, including one bank alert
-and one budget alert. The other budget warning and a routine membership
-change stayed in the app. Actual volume depends on events and preferences.
+In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requests
+a password reset and their Family role changes. **With both product senders
+paused, the only email in this example is the requested link.** The role
+change appears in Alerts. Completing the reset would add a security notice.
+
+After Family email is verified and enabled, the same week would have two
+messages with optional topics off, three with weekly review alone, or five
+with all four topics selected. The last case adds one bank alert and one
+budget alert to the weekly reminder. Another budget warning and a routine
+membership change stay in the app. Requested links and account security
+notices have separate safeguards and do not count toward the optional limit.
 
 | When | Engineering work | Exit check |
 |---|---|---|

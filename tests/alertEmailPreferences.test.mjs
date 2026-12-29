@@ -483,7 +483,7 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.match(copy, /When delivery is available, quiet hours pause optional alert emails, including urgent bank alerts.*Afterward, Mintea checks which alerts are still eligible/);
   assert.match(copy, /Security emails and messages you request are separate/);
   assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
-  assert.match(copy, /email your verified address even when optional alert emails are off/);
+  assert.match(copy, /When Family access email is available.*email your verified address even when optional alert emails are off/);
   assert.match(copy, /Family access notices are outside the optional email limits/);
   const all = find(initial, 'Button', bulkEmailLabel);
   all.onPress();
@@ -514,6 +514,7 @@ test('saved topics stay withdrawable during a verified pause or unavailable disc
       screen.setOffer(state);
       const initial = screen.render();
       assert.match(copy(initial), /2 of 4 saved/);
+      assert.match(copy(initial), /When Family access email is available.*Check Alerts for every change/);
       assert.doesNotMatch(copy(initial), /2 of 4 on|next delivery check/);
       assert.match(copy(initial), /Phone notifications use these choices when available/);
       if (state === 'paused') assert.match(copy(initial), /Optional email delivery is paused.*turn off saved topics/);

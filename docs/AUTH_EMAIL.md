@@ -8,10 +8,12 @@ Switch between desktop and phone widths or expand a plain text version.
 The gallery follows the system appearance. Each email uses the same mint
 action color in dark mode and keeps a light layout for inboxes that
 remove embedded styles.
-In **Compare a week of email**, try the same nine events with optional mail
-off, weekly review only and all four topics. The example includes a requested
-reset link and an essential access notice in every view. Compare which
-alerts wait for quiet hours or stay in the app when a limit is reached.
+In **Compare a week of email**, start with product mail paused. The only
+email in this example is a requested reset link. The reader does not finish
+the reset. The Family role change stays in Alerts. Compare the same nine
+events with Family email available and optional mail off, weekly review
+only or all four topics. See which alerts wait for quiet hours or stay in
+the app when a limit is reached.
 Expand **Financial notices** to review proposed timing, recipient, sender
 and copy for 52 events across six delivery channels. These are drafts pending
 [delivery verification](FINANCIAL_NOTICES.md). The sample links are inert.
@@ -31,8 +33,10 @@ The December 28 UTC candidate rendered all 19 examples in WebKit. The
 doubled text and embedded stylesheets removed. All 39 message links
 were reachable in keyboard order in each appearance. Text contrast was
 at least 4.5:1 and primary actions were at least 44 pixels tall.
-The same week showed two messages with optional
-topics off, three with the weekly review and five with all four topics.
+The original sample assumed Family email was available. It showed two
+messages with optional topics off, three with weekly review and five with
+all four topics. The December 29 comparison adds a one-message view with
+both product senders paused. No live messages are sent by the preview.
 
 Use an installed Playwright Core and its WebKit browser to repeat the
 [offline layout checks](../tests/emailPreviewBrowser.test.mjs). Set

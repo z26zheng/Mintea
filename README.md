@@ -196,8 +196,9 @@ external addresses before opening signup to the public. Product alerts and
 2. In **Supabase → Authentication → SMTP Settings**, enable custom SMTP and use
    Resend's SMTP credentials (`smtp.resend.com`, port `465`, username `resend`,
    and a Resend API key as the password). Set the sender name to **Mintea**
-   and use a verified address on the sending domain. Template sync leaves
-   these settings unchanged.
+   and the production sender address to `support@mintea-ai.app`. Verify the
+   [sender settings and current recovery flow](docs/AUTH_EMAIL.md#production-configuration)
+   before changing templates. Template sync leaves SMTP unchanged.
 3. Publish the [protected confirmation page](docs/AUTH_EMAIL.md#protect-one-time-links)
    before syncing production templates. A normal mail preview cannot consume
    the action. The page waits for a deliberate confirmation. Local Supabase
@@ -231,15 +232,18 @@ EMAIL_DELIVERY_MODE=log
 This is the default and records delivery metadata without contacting Resend.
 The disposable fixture identity `mintea-e2e@example.com` is intentionally
 undeliverable by design; log-only mode is not a bounce or suppression list.
-Set `EMAIL_DELIVERY_MODE=send` only in a controlled environment that has a
-verified sender domain, then add the server-side secrets:
+Keep both product dispatchers and their schedules paused. Set the production
+sender and reply address on the server exactly as shown below.
 
-```bash
-supabase secrets set EMAIL_DELIVERY_MODE=send
-supabase secrets set RESEND_API_KEY=…
-supabase secrets set EMAIL_FROM="Mintea <notifications@YOUR_DOMAIN>"
-supabase secrets set EMAIL_REPLY_TO="support@YOUR_DOMAIN"
+```dotenv
+EMAIL_FROM="Mintea <support@mintea-ai.app>"
+EMAIL_REPLY_TO="support@mintea-ai.app"
 ```
+
+Use a private server-side `RESEND_API_KEY`. Verify the public inbox and a
+reply from that address. Enable `EMAIL_DELIVERY_MODE=send` only for an
+authorized delivery check after [reviewing the separate controls](docs/RELEASE.md#delivery-settings).
+Local fixtures use fictional recipients and senders.
 
 Never put the Resend key in `apps/mintea/.env.local` or an `EXPO_PUBLIC_*`
 variable. Application emails use `supabase/functions/_shared/email.ts`, which

@@ -480,7 +480,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         <View className={narrow ? 'gap-1' : 'min-w-0 flex-1 gap-1'}>
           <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Family access notices</Text>
           <Text className={detail}>In-app notices are always on when your Family role changes or a new member gains access to accounts you share.</Text>
-          <Text className={detail}>Mintea may also email your verified address even when optional alert emails are off. Family access notices are outside the optional email limits.</Text>
+          <Text className={detail}>When Family access email is available, Mintea may email your verified address even when optional alert emails are off. Family access notices are outside the optional email limits. Check Alerts for every change.</Text>
         </View>
       </View>
       {preferences.data ? <>
