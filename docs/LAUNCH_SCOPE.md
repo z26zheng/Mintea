@@ -52,7 +52,8 @@ actual installed version and current operators separately.
   at the release revision before distribution and after any restore. An
   unverified result is a stop. Reconcile newer withdrawals and suppressions
   before sending.
-- **Engineering** verifies catalog checks, exact worker versions and both
+- **Engineering** [stages the reviewed backend](RELEASE.md#stage-the-exact-backend-before-merging)
+  with synthetic records and verifies catalog checks, exact worker versions and both
   status endpoints. The final revision write checks the holds again.
   Signup status alone can hide an open switch when capacity runs out.
   The final distribution check reads all database holds and the published

@@ -123,6 +123,49 @@ name. Do not print, export or copy the earlier token through a workflow.
 Until the repository copy is removed and the old token revoked, the move is
 incomplete. Verify the configured scope in GitHub as well as the job result.
 
+## Stage the exact backend before merging
+
+Use the **CI** manual workflow on the reviewed branch. Set **only**
+`staging_revision` to its full commit SHA, or the full SHA of a reviewed
+parent in the same stack. The selected workflow must contain the staging
+job. Run once per candidate and repeat after bringing main forward.
+
+```sh
+gh workflow run ci.yml --ref "$REVIEWED_BRANCH" -f staging_revision="$CANDIDATE_SHA"
+```
+
+Verify **Disposable backend staging** ran and passed for the intended
+commit in the job log. GitHub labels the run with the workflow commit,
+which may differ from the staged parent. Record both revisions and the run
+URL. Check the three ordinary required jobs separately on the actual PR.
+Staging has its own concurrency group and skips production jobs, builds
+and uploads. A skipped job is never staging evidence.
+
+The runner installs PostgreSQL 17, PostgREST 16.8, GoTrue 2.200.0 and Deno
+2.8.2. It deploys the selected migrations to disposable databases with
+fictional households, rehearses the historical Family upgrade and exercises
+the matching client, SQL and worker tests. The current release also checks
+session continuity across the signup pause and migration, captured SMTP,
+all packaged worker versions, maintenance responses and the final distribution
+check. Older parents run the suites available at their contract. No hosted
+project secret, public web promotion, upload of fixture logs or customer
+delivery is needed. A failure, skip or missing suite stops the check.
+
+To reproduce locally, use a clean checkout of the candidate, install its
+dependencies, cache the matching worker imports and set
+`MINTEA_LOCAL_LEDGER_PG_BIN`, `MINTEA_LOCAL_LEDGER_POSTGREST` and
+`MINTEA_LOCAL_AUTH_GOTRUE`. Keep the GoTrue migrations next to the executable.
+Run `node scripts/staging/verify.mjs "$(git rev-parse HEAD)"` from that
+checkout, using the newer workflow's absolute script path for an older
+parent. The runner reports the failing file. Rerun that file with the
+same local fixture flags for private diagnostics. Keep action URLs and
+credentials out of public logs.
+
+This deployment verifies isolated services. It cannot establish managed
+gateway configuration, regional propagation, production permissions, real
+OAuth providers, inbox delivery, store signing or the live website. Keep
+those checks separate. Do not switch a hosted client to the test runner.
+
 ## Before the first upgrade
 
 The repository owner can select **Check the hosted database and recovery
