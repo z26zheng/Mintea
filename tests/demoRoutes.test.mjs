@@ -77,6 +77,7 @@ test('the account scene retains the originating transfer while Device app lock d
   const effects = [];
   const access = { managed: true, monitor: {}, transferSetup: setup, revision: 0, status: 'ready' };
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    './authFlow': authFlow,
     react: {
       ...require('react'), useContext: () => access, useCallback: (cb) => cb,
       useMemo: (create) => create(), useEffect: (run) => { effects.push(run); },
@@ -2055,6 +2056,7 @@ function moveAccessBoundary() {
   const hooks = [];
   const makeQueryClient = () => new QueryClient();
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    './authFlow': authFlow,
     react: {
       ...require('react'),
       useMemo(create, deps) {
@@ -2196,6 +2198,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   const status = { cache: {}, revision: 0, status: 'ready' };
   const ui = { Button: ({ label }) => label, ErrorNotice: ({ message }) => message, Loading: ({ label }) => label };
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    './authFlow': authFlow,
     'expo-router': expo, 'react-native': { Platform: { OS: 'web' }, View: pass, Text: pass, ScrollView: pass },
     '@tanstack/react-query': { QueryClientProvider: pass }, '../components/ui': ui,
     '../components/PublicResources': recoveryResources, './useInlineFocus': {},
@@ -2362,6 +2365,7 @@ test('slow and failed account access offer public help and review safe exits bef
       effects.push(() => { previous?.cleanup?.(); state[index] = { deps, cleanup: effect() }; });
     }
     const { AccountAccessScene } = loadRoute('lib/accountAccessBoundary.tsx', {
+      './authFlow': authFlow,
       react: {
         Activity: pass, createContext: () => ({ Provider: pass }), useCallback: (callback) => callback,
         useContext: readContext, useMemo: (make) => make(),
@@ -2481,6 +2485,8 @@ test('slow and failed account access offer public help and review safe exits bef
 
     controls.get(opener).onPress();
     const reviewed = render();
+    assert.match(reviewed, /unsaved drafts.*savings goals or scenarios kept only for this session.*You’ll keep synced goals/);
+    assert.equal(reviewed.includes('plans saved on this device'), platform !== 'web');
     assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);
     assert.match(reviewed, platform === 'web' ? /You’ll sign out in all tabs at this Mintea web address/ : /You’ll sign out on this device/);
     if (status === 'switch-account') assert.match(reviewed, /Connect to the internet to sign in with another account/);

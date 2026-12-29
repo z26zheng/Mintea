@@ -1577,6 +1577,7 @@ test('the password reset exit review describes the scope of browser and device s
       authTask: flow.createAuthTask(),
     };
     route(context).switchAccount();
+    assert.match(route(context).notice, /lose your password draft.*savings goals or scenarios kept only for this session.*Request a new reset link/);
     assert.match(route(context).notice, platform === 'web'
       ? /You’ll sign out in all tabs at this Mintea web address/
       : /You’ll sign out on this device/);

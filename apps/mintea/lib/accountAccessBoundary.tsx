@@ -6,7 +6,7 @@ import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/
 import { Button, ErrorNotice, Loading } from '../components/ui';
 import { PublicResourceLink } from '../components/PublicResources';
 import { useAuth } from './auth';
-import type { SignInStatus } from './authFlow';
+import { sessionExitCopy, type SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
@@ -248,6 +248,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   const decision = access.recoveryExit?.scope === sessionScope ? access.recoveryExit : null;
   const action = decision?.action ?? null;
   const switching = action === 'switch-account';
+  const exitCopy = sessionExitCopy(Platform.OS);
   const pending = decision?.phase === 'pending';
 
   const cancel = useCallback(() => {
@@ -323,8 +324,8 @@ function AccessRecovery({ access }: { access: AccessContext }) {
         </Text>
         <Text className="mb-2 text-base leading-6 text-ink-600 dark:text-ink-300">
           {action ? <>
-            {web ? 'You’ll sign out in all tabs at this Mintea web address. ' : 'You’ll sign out on this device. '}
-            Unsaved changes will close. Other devices stay signed in. Banks stay connected.
+            {`${exitCopy.scope} ${exitCopy.warning} ${exitCopy.retained} `}
+            Other devices stay signed in. Banks stay connected.
             {switching ? ' You can sign out offline. Connect to the internet to sign in with another account.' : ' You can sign out offline.'}
           </> : retrying || slow ? <>
             Your financial details are hidden while Mintea checks access. You can still switch accounts or sign out.

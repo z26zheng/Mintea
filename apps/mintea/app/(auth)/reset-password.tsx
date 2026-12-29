@@ -10,7 +10,7 @@ import { FinishSignIn } from '../../components/auth/FinishSignIn';
 import { Loading } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { PendingVerification } from '../../components/auth/VerificationExit';
-import { completedPasswordReset, MIN_PASSWORD_LENGTH, validateAuthPassword, type PasswordResetCompletion, type SignInStatus } from '../../lib/authFlow';
+import { completedPasswordReset, MIN_PASSWORD_LENGTH, sessionExitCopy, validateAuthPassword, type PasswordResetCompletion, type SignInStatus } from '../../lib/authFlow';
 
 function validateConfirmation(password: string, confirmation: string): string | undefined {
   if (!confirmation) return 'Confirm your new password.';
@@ -203,13 +203,13 @@ function PasswordResetForm() {
 
   if (review) {
     const switching = review.status === 'switch-account';
+    const exitCopy = sessionExitCopy(Platform.OS, 'password');
     return (
       <AuthFrame title={switching ? 'Switch accounts?' : 'Sign out of Mintea?'} glyph="log-out-outline"
         description={session.user.email}>
         <View className="gap-3" onAccessibilityEscape={cancelReview}>
           <AuthNotice>
-            {Platform.OS === 'web' ? 'You’ll sign out in all tabs at this Mintea web address.' : 'You’ll sign out on this device.'}
-            {' Leaving will discard your password draft. Request a new reset link to start again.'}
+            {`${exitCopy.scope} ${exitCopy.warning} ${exitCopy.retained} Request a new reset link to start again.`}
             {switching ? ' You can then sign in to another Mintea account.' : ''}
           </AuthNotice>
           {error ? <AuthNotice error>{error}</AuthNotice> : null}
