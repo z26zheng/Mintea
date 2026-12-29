@@ -89,6 +89,7 @@
       ],
       "expo-sharing",
       "./plugins/withAndroidBundle.cjs",
+      "./plugins/withStatementRequests.cjs",
       "./plugins/withIosStoreSigning.cjs",
       "./plugins/withAndroidLauncherIcon.cjs",
       "./plugins/withRecentsPrivacy.cjs",

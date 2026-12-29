@@ -217,6 +217,42 @@ resources. Seven check the Plaid provider's compiled XML, including an
 alternate resource and a platform-specific override. Run the signed package
 checks below on the actual production file.
 
+**Android statement requests.** Use the release build’s OkHttp, Okio JVM
+and Kotlin standard library JARs as the classpath below. Use the resolved
+versions in the Android release dependency report. The December 29
+rehearsal used 4.12.0, 3.16.0 and 2.3.10 respectively. Run from the repo
+root after prebuild. The test listens only on loopback and uses fake rows.
+
+```sh
+(
+  set -eu
+  classes=$(mktemp -d)
+  trap 'find "$classes" -type f -name "*.class" -delete && find "$classes" -depth -type d -empty -delete' EXIT
+  source_dir=apps/mintea/android/app/src/main/java/com/mintea/app
+  cmp apps/mintea/plugins/MinteaStatementRequests.java "$source_dir/MinteaStatementRequests.java"
+  javac -proc:none -cp "$MINTEA_ANDROID_HTTP_CLASSPATH" -d "$classes" \
+    "$source_dir/MinteaStatementRequests.java" scripts/release/TestStatementRequests.java
+  java -cp "$classes:$MINTEA_ANDROID_HTTP_CLASSPATH" com.mintea.app.TestStatementRequests
+)
+```
+
+Check that the generated application installs the factory before React
+Native starts. Expo fetch and React Native networking share this hook. The
+factory keeps React Native’s cookie container and timeout defaults. It uses
+the builder without an HTTP disk cache across those clients, including
+clients that previously used the context’s default cache. Check cold and
+offline behavior, sign-in, file access and ordinary reads after an upgrade.
+This does not remove prior cache files or change the app’s session storage.
+
+Only the four reviewed statement POST paths mark their bodies single-use.
+The test checks 24 cases across fresh and reused connections with dropped
+replies and HTTP 408 and 503 responses. Twelve controls retain ordinary
+transport behavior. Recheck the installed build with the
+[interrupted import](IOS_ANDROID_PLAN.md#current-state) exercise. Verify
+one complete request per action and no automatic second approval after a
+lost reply. Keep the server’s duplicate checks for other clients, concurrent
+reviews and separately submitted requests.
+
 Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
 publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build
 in the local verification environment. Match the exact spelling, including any
