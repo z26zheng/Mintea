@@ -559,14 +559,17 @@ test('only a verified iOS import start offers a separate Wallet review without p
 });
 
 const filePreviewNotice = /Preview sends the destination account and currency, plus each included row’s dates, amount, descriptions \(including original statement text\), and any hidden, transfer or card payment flags to Mintea’s server for matching\. Only transactions you approve are added to Activity\./;
+const fileCheckNotice = /This check sends every row from your preview to Mintea’s server again for matching\. It adds no transactions\. Mintea receives the destination account and currency, plus each included row’s dates, amount, descriptions \(including original statement text\), and any hidden, transfer or card payment flags\./;
 
 function assertFilePreviewDescription(view, label, os) {
   const button = view.button(label);
+  const notice = label === 'Check for imported rows' ? fileCheckNotice : filePreviewNotice;
+  assert.match(view.text, notice, label);
   if (os === 'web') {
     assert.ok(button.describedBy, label);
-    assert.match(view.describedText(button.describedBy), filePreviewNotice, label);
+    assert.match(view.describedText(button.describedBy), notice, label);
   } else {
-    assert.match(button.accessibilityHint, filePreviewNotice, `${label} on ${os}`);
+    assert.match(button.accessibilityHint, notice, `${label} on ${os}`);
   }
 }
 
@@ -1484,7 +1487,8 @@ test('SimpleFIN can recover a saved receipt when the cross-account check is unav
   };
   view.show().button('Import 1 transaction').onPress();
   await view.runRequest();
-  assert.equal(view.show().error.message, 'Mintea couldn’t confirm the import. Check for imported rows before trying again.');
+  assert.equal(view.show().error.message, 'Mintea couldn’t confirm the import. The rows may already be in Activity.');
+  assert.doesNotMatch(view.show().text, fileCheckNotice);
   view.backend.simplefinMatches = async () => { throw new Error('Cross-account lookup unavailable'); };
   view.show().button('Check for imported rows').onPress();
   await view.runRequest();
@@ -2537,6 +2541,7 @@ test('legacy Web Connect bank statements use the OFX receipt and keep account re
   view.backend.import = async () => { throw new Error('Reply lost'); };
   await view.runRequest();
   assert.match(view.show().error.message, /Reply lost/);
+  assert.match(view.show().text, fileCheckNotice);
   view.show().button('Check for imported rows').onPress();
   assert.equal(view.requests.at(-1).input, input);
   assert.equal(view.requests.at(-1).approval, undefined);
@@ -4980,6 +4985,8 @@ test('exact and pending-only previews can close without a discard prompt', async
     const { view } = await previewExitFile('web', outcome);
     const reviewed = view.show();
     assert.equal(reviewed.preview.activityAction, null);
+    assert.equal(reviewed.button('Check account activity'), undefined);
+    assert.doesNotMatch(reviewed.text, /selected rows? now|This check added no transactions/);
     assert.equal(view.guarded, false);
     assert.equal(view.reload(), true);
     reviewed.close.onClose();
@@ -5486,14 +5493,139 @@ test('a stalled CSV preview releases the editor and preserves the original file 
   assert.equal(view.show().close.closeDisabled, true);
 });
 
+async function openReviewCsv(os, file = readFileSync(new URL('../docs/store/apple-review-statement.csv', import.meta.url), 'utf8')) {
+  const view = workflow([account], file, undefined, os);
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  return view;
+}
+
+test('a repeated CSV approval can find every selected row without proving who saved it', async () => {
+  for (const os of ['android', 'ios', 'web']) {
+    const view = await openReviewCsv(os);
+    const calls = [];
+    // The transport delivers only the second response. No extra tap or application retry.
+    view.backend.import = (_, input, approval) => prepareCsvImport({ rpc(name, args) {
+      assert.equal(name, 'import_reviewed_csv_transactions_v5');
+      calls.push(args);
+      const lines = args.p_rows.map(row => row.line);
+      return { single: async () => ({ data: {
+        new_lines: approval ? [] : lines, exact_match_lines: approval ? lines : [],
+        possible_match_lines: [], pending_match_lines: [], possible_match_evidence: {},
+        inserted_count: 0, preview_changed: Boolean(approval),
+      } }) };
+    } }, input, approval);
+    view.show().button('Preview import').onPress();
+    await view.runRequest();
+    const preview = view.show();
+    assert.equal(preview.button('Check account activity'), undefined);
+    const approve = preview.button('Import 2 transactions');
+    approve.onPress();
+    await view.runRequest();
+    const checked = view.show();
+    assert.equal(checked.error, undefined, os);
+    assert.match(checked.text, /2 of 2 selected rows now have an exact match in this account/);
+    assert.doesNotMatch(checked.text, /saved|successfully|already imported|added no transactions|importing again/i);
+    assert.equal(checked.section('Review the import').headingRef.key, 'response');
+    for (const label of ['Import 2 transactions', 'Check for imported rows', 'Done', 'Update balance']) {
+      assert.equal(checked.button(label), undefined);
+    }
+    assert.equal(checked.buttonLabels.filter(label => label === 'Check account activity').length, 1);
+    const action = checked.button('Check account activity');
+    action.onPress({ currentTarget: {} });
+    assert.deepEqual(view.modalOpeners.map(modal => modal.href), [{ pathname: '/account/activity/[id]', params: { id: account.id } }]);
+    approve.onPress();
+    assert.deepEqual(calls.map(call => call.p_approved_lines), [undefined, [2, 3]]);
+    assert.deepEqual(calls[1].p_rows.map(row => row.amount_cents), [-1875, -425]);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('a changed amount stays reviewable and only a new approval can import it', async () => {
+  const { view, plan } = await previewExitFile('android', rows => ({ toImport: rows }));
+  const [first, second] = plan.rows;
+  const updated = csv.planImport(plan.rows, [first, { ...second, amountCents: second.amountCents + 1 }]);
+  view.show().button('Import 2 transactions').onPress();
+  await view.complete({ plan: updated, imported: 0, changed: true });
+  const result = view.show();
+  assert.match(result.text, /1 of 2 selected rows now has an exact match/);
+  assert.deepEqual(result.preview.approvedRows.map(row => row.amountCents), [second.amountCents]);
+  assert.equal(view.requests.length, 2);
+  result.button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.approved, [second.line]);
+  await view.complete({ plan: updated, imported: 1, changed: false });
+  const receipt = view.show();
+  assert.ok(receipt.button('Review account in Activity'));
+  assert.doesNotMatch(receipt.text, /selected rows now/);
+});
+
+test('older exact matches cannot confirm a selected row that now has a bank hold', async () => {
+  const { view, plan } = await previewExitFile('ios', ([prior, selected]) => ({ duplicates: [prior], toImport: [selected] }));
+  view.show().button('Import 1 transaction').onPress();
+  await view.complete({ plan: { ...plan, toImport: [], pendingMatches: plan.toImport }, imported: 0, changed: true });
+  const result = view.show();
+  assert.match(result.error.message, /ledger changed.*Check account activity/);
+  assert.doesNotMatch(result.text, /selected row now|already imported/);
+  assert.ok(result.button('Check account activity'));
+  assert.equal(result.button('Import 1 transaction'), undefined);
+  assert.equal(view.requests.length, 2);
+});
+
+test('a partial CSV match counts only approved lines and requires fresh category and override choices', async () => {
+  const { view, plan } = await previewCategoryFile();
+  const { categories } = view.show();
+  categories.onToggle(categories.suggestions[0]);
+  view.show().preview.onOverride(5);
+  const approve = view.show().button('Import 3 transactions');
+  approve.onPress();
+  assert.equal(view.requests.at(-1).approval.categoryReview.assignments.length, 2);
+  // Line 4 was an older duplicate. Line 5 is still only a possible match.
+  await view.complete({ plan: { ...plan, toImport: [plan.rows[1]], duplicates: [plan.rows[0], plan.rows[2]] },
+    imported: 0, changed: true });
+  const refreshed = view.show();
+  assert.match(refreshed.text, /1 of 3 selected rows now has an exact match.*categor/i);
+  assert.equal(refreshed.buttonLabels.filter(label => label === 'Check account activity').length, 1);
+  assert.equal(refreshed.preview.activityAction, undefined);
+  assert.deepEqual(refreshed.preview.overrides, []);
+  assert.equal(refreshed.categories.choices.size, 0);
+  assert.equal(refreshed.button('Import 3 transactions'), undefined);
+  approve.onPress();
+  assert.equal(view.requests.length, 2);
+  refreshed.button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval, { approved: [3], reviewedPossible: [5], reviewedPending: [], overrides: [] });
+});
+
+test('an exact match can be hidden and the Activity action stays bound to the reviewed account and reader', async () => {
+  const view = await openReviewCsv('android', 'Date,Description,Amount,Hidden\n2026-12-13,Tea,-4.25,yes');
+  view.show().button('Preview import').onPress();
+  const { rows } = view.requests[0].input;
+  assert.equal(rows[0].hidden, true);
+  const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, changed: false, imported: 0 });
+  view.show().button('Import 1 transaction').onPress();
+  await view.complete({ plan: { ...plan, toImport: [], duplicates: rows }, changed: true, imported: 0 });
+  const result = view.show();
+  assert.match(result.text, /Your selected row now has an exact match.*Hidden/);
+  const check = () => result.button('Check account activity').onPress({ currentTarget: {} });
+  view.setAccessStatus('checking');
+  check();
+  view.setAccessStatus('ready');
+  view.accountRead.data = [{ ...account, is_hidden: true }];
+  check();
+  assert.doesNotMatch(view.show().text, /selected row now has an exact match/);
+  view.accountRead.data = [account];
+  view.replaceReader('other');
+  check();
+  assert.equal(view.show().button('Check account activity'), undefined);
+  assert.deepEqual(view.modalOpeners, []);
+  assert.equal(view.requests.length, 2);
+});
+
 test('the App Review file can recover a lost save and check both rows without repeating the import', async () => {
-  const file = readFileSync(new URL('../docs/store/apple-review-statement.csv', import.meta.url), 'utf8');
   for (const os of ['web', 'ios', 'android']) {
-    const view = workflow([account], file, undefined, os);
-    await view.show().button('Choose statement file').onPress();
-    view.show().accountPicker.onSelect(account);
-    view.show().singleAccount.onPress();
-    view.show().control('positive-inflow').onChange('positive-inflow');
+    const view = await openReviewCsv(os);
     const first = view.show().button('Preview import');
     assert.equal(first.disabled, false);
     first.onPress();
@@ -5508,12 +5640,16 @@ test('the App Review file can recover a lost save and check both rows without re
     view.show().button('Import 2 transactions').onPress();
     await view.runRequest();
     const lost = view.show();
-    assert.equal(lost.error.message, 'Mintea couldn’t confirm the import. Check for imported rows before trying again.');
+    assert.match(lost.error.message, /couldn’t confirm the import.*may already be in Activity/);
+    assertFilePreviewDescription(lost, 'Check for imported rows', os);
+    assert.equal(lost.button('Preview import'), undefined);
+    assert.doesNotMatch(lost.text, /Select Preview import/);
     assert.equal(lost.button('Import 2 transactions'), undefined);
     lost.button('Check for imported rows').onPress();
     await view.runRequest();
     const interrupted = view.show();
     assert.match(interrupted.error.message, /^Mintea couldn’t check for imported rows/);
+    assertFilePreviewDescription(interrupted, 'Check for imported rows', os);
     assert.equal(interrupted.button('Import 2 transactions'), undefined);
     view.backend.import = async () => ({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false });
     interrupted.button('Check for imported rows').onPress();
@@ -5521,6 +5657,7 @@ test('the App Review file can recover a lost save and check both rows without re
     assert.match(view.show().text, /2 of 2 selected rows now have an exact match.*This check added no transactions/);
     assert.equal(view.show().button('Import 2 transactions'), undefined);
     assert.deepEqual(view.requests.map(({ approval }) => Boolean(approval)), [false, true, false, false]);
+    for (const request of view.requests.slice(2)) assert.deepEqual(request.input, view.requests[0].input);
   }
 });
 
@@ -5636,6 +5773,8 @@ test('a post-check separates older duplicates from the selected rows and retains
   view.backend.import = async () => { throw new Error('Connection interrupted.'); };
   view.show().button('Import 1 transaction').onPress();
   await view.runRequest();
+  assert.deepEqual(view.requests[1].approval.approved, [plan.toImport[0].line]);
+  assertFilePreviewDescription(view.show(), 'Check for imported rows', 'ios');
   view.show().button('Check for imported rows').onPress();
   await view.runRequest();
   const retry = view.show();
@@ -5647,6 +5786,8 @@ test('a post-check separates older duplicates from the selected rows and retains
   assert.match(result.text, /No exact match was found for your selected row.*Check Activity before importing again/);
   assert.ok(result.button('Import 1 transaction'));
   assert.deepEqual(view.requests.map(({ approval }) => Boolean(approval)), [false, true, false, false]);
+  // Both checks compare the full preview, including the older unapproved row.
+  for (const check of view.requests.slice(2)) assert.deepEqual(check.input, view.requests[0].input);
   result.control('dmy').onChange('dmy');
   assert.doesNotMatch(view.show().text, /exact match was found/);
 });

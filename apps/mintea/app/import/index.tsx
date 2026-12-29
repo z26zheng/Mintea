@@ -84,7 +84,9 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
 const formatGroupGap = 16;
 const noRocketConfirmations: ReadonlySet<number> = new Set();
 const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
-const fileMatchNotice = 'Preview sends the destination account and currency, plus each included row’s dates, amount, descriptions (including original statement text), and any hidden, transfer or card payment flags to Mintea’s server for matching. Only transactions you approve are added to Activity.';
+const fileMatchDetails = 'the destination account and currency, plus each included row’s dates, amount, descriptions (including original statement text), and any hidden, transfer or card payment flags';
+const fileMatchNotice = `Preview sends ${fileMatchDetails} to Mintea’s server for matching. Only transactions you approve are added to Activity.`;
+const fileCheckNotice = `This check sends every row from your preview to Mintea’s server again for matching. It adds no transactions. Mintea receives ${fileMatchDetails}.`;
 const csvTransferReview = 'For a single transfer entry, choose a transfer category in Activity. To link both entries, open either one and choose Match transfer in Actions when a match is available.';
 const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
@@ -118,7 +120,25 @@ type SimplefinMatchInput = Pick<CsvImportInput, 'accountId' | 'currency' | 'rows
 type SimplefinMatchAccount = SimplefinMatches[number] & { label: string };
 const simplefinMatchQuery = 'simplefin-destination-matches';
 const simplefinMatchError = 'Could not check for matches in your other accounts.';
-const checkImportMessage = 'Mintea couldn’t confirm the import. Check for imported rows before trying again.';
+const checkImportMessage = 'Mintea couldn’t confirm the import. The rows may already be in Activity.';
+
+function fileMatchCount(matches: number, selected: number) {
+  if (selected === 1) return matches
+    ? 'Your selected row now has an exact match in this account.' : 'No exact match was found for your selected row.';
+  return `${matches.toLocaleString()} of ${selected.toLocaleString()} selected rows now ${matches === 1 ? 'has' : 'have'} an exact match in this account.`;
+}
+
+// A concurrent edit and a repeated request after a lost reply can look identical.
+// Report matches without attributing the entries to this save.
+function changedCsvMatches(plan: ImportPlan, approval: CsvImportApproval) {
+  const selected = new Set(approval.approved);
+  const matches = plan.duplicates.filter(({ line }) => selected.has(line)).length;
+  if (!matches) return;
+  const check = approval.categoryReview ? 'Check the entries and categories in Activity.' : 'Check the entries in Activity.';
+  const remaining = plan.toImport.length > 0 || plan.possibleMatches.length > 0;
+  return `${fileMatchCount(matches, selected.size)} ${check} If an entry is missing, look under Hidden.` +
+    (remaining ? ' Review the remaining rows and any category choices before importing.' : '');
+}
 
 function importFailureMessage(error: Error, approval: boolean, pending: boolean) {
   // Destination reads can also fail before the matcher receives any rows.
@@ -131,7 +151,7 @@ function importFailureMessage(error: Error, approval: boolean, pending: boolean)
     return 'Mintea couldn’t load the preview. Check your connection and try again.';
   }
   if (error.name === 'RequestDeadlineError' && pending) {
-    return approval ? 'Mintea couldn’t confirm the import. The rows may already be in Activity. Check for imported rows before trying again.'
+    return approval ? checkImportMessage
       : 'The check took too long. Check for imported rows again before retrying the import.';
   }
   return error.message;
@@ -771,6 +791,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [numberChoice, setupKey]);
   const activeReview = review?.key === reviewKey ? review : null;
   const plan = activeReview?.plan ?? null;
+  const pendingImportCheck = unconfirmed.current?.key === reviewKey;
+  const recheckingFile = !bridge && pendingImportCheck && !plan;
   const approvedRows = useMemo(() => {
     if (!plan) return [];
     const chosen = new Set(overrides);
@@ -875,7 +897,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
     : null;
   let statementNextStep: string | undefined;
-  if (source && !bridge && !plan && !profileUnavailable && !transfersOnly && !rocketNoVerifiedSource) {
+  if (source && !bridge && !plan && !pendingImportCheck && !profileUnavailable && !transfersOnly && !rocketNoVerifiedSource) {
     if (multiSource && !sourceConfirmed) {
       statementNextStep = 'Choose a source account from this file to continue.';
     } else if (!selected && canChooseDestination) {
@@ -1038,10 +1060,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (statement?.input === input && (result.statementSaved || (approval && !result.changed))) statement.saved = true;
       if (result.changed) {
         recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
-        setReview({ plan: result.plan, key: scope.key, input });
+        const verifyInActivity = !!approval && !input.bankStatement && result.imported === 0;
+        const verification = verifyInActivity ? changedCsvMatches(result.plan, approval) : undefined;
+        setReview({ plan: result.plan, key: scope.key, input, verification, verifyInActivity });
         setOverrides([]);
         setReviewRevision((revision) => revision + 1);
-        setError('The ledger changed since your preview. Review the updated rows and any category choices before importing again.');
+        if (!verification) setError(verifyInActivity
+          ? 'The ledger changed since your preview. Check account activity, then review the updated rows and any category choices.'
+          : 'The ledger changed since your preview. Review the updated rows and any category choices before importing again.');
         void queryClient.invalidateQueries();
       } else if (approval) {
         receipt.clearStatement();
@@ -1070,9 +1096,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             ? checked.size === 1
               ? matches ? 'Your selected row was already imported.' : 'No matching import was confirmed for your selected row.'
               : `${matches.toLocaleString()} of ${checked.size.toLocaleString()} selected rows were already imported.`
-            : checked.size === 1
-              ? matches ? 'Your selected row now has an exact match in this account.' : 'No exact match was found for your selected row.'
-              : `${matches.toLocaleString()} of ${checked.size.toLocaleString()} selected rows now have an exact match in this account.`;
+            : fileMatchCount(matches, checked.size);
           verification = count + ' This check added no transactions.' +
             (matches < checked.size ? ' Check Activity before importing again.' : '');
           verifyInActivity = !bridge && matches < checked.size;
@@ -1112,6 +1136,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     ((!multiSource || !currentMapping) && (!!accountChoice || formats.has(resolvedSourceValue)));
   const hasReviewChoices = !done && Boolean(appleExcluded?.size || confirmedRocketLines?.size || descriptionChoice || (plan && (overrides.length || choices.size)));
   const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0);
+  const exactCsvReview = !bankStatement && !!activeReview?.verification && !reviewEditable && !plan?.pendingMatches.length;
   // A receipt only completes the current source. Ignore untouched sources and
   // previews whose remaining rows were already matched or deferred by the bank.
   const otherDraftCount = sourceAccounts && multiSource ? sourceAccounts.groups.filter(({ value, ambiguous }) => {
@@ -1121,7 +1146,6 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }).length : 0;
   const currentMappingUnfinished = multiSource && currentMapping && csvMappingUnfinished(currentMapping);
   const importUncertain = !bridge && unconfirmed.current !== null;
-  const pendingImportCheck = unconfirmed.current?.key === reviewKey;
   const ownDraft = !done && (importUncertain || hasReviewChoices || (plan ? reviewEditable : mappingEdited || currentMappingUnfinished));
   const otherDraftNotice = otherDraftCount === 1
     ? 'Another source in this file has unfinished mapping work.'
@@ -1844,9 +1868,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       accessibilityLabel={`Check activity in ${selectedLabel}`} accessibilityHint="Go back to keep reviewing this file."
       disabled={accountActionDisabled} onPress={(event) => openImportAccount('activity', event.currentTarget)} />
   ) : null;
-  const previewNotice = bridge ? null : <Text nativeID={previewNoticeId} className={detailText}>{fileMatchNotice}</Text>;
+  const matchNotice = recheckingFile ? fileCheckNotice : fileMatchNotice;
+  const previewNotice = bridge ? null : <Text nativeID={previewNoticeId} className={detailText}>{matchNotice}</Text>;
   const previewAccessibility = bridge ? {} : Platform.OS === 'web'
-    ? { describedBy: previewNoticeId } : { accessibilityHint: fileMatchNotice };
+    ? { describedBy: previewNoticeId } : { accessibilityHint: matchNotice };
   const showPreviewRetry = error && canPreview && !busy && !plan && !done &&
     (pendingImportCheck || (run.isError && run.variables?.scope.key === reviewKey));
   const showReceiptPreview = done && (!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0);
@@ -2315,12 +2340,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     </Text>
                   ) : null}
                   {!pendingImportCheck && activeReview?.verifyInActivity ? activityAction : null}
-                  {plan && selected?.is_manual ? (
+                  {plan && !exactCsvReview && selected?.is_manual ? (
                     <Text className={detailText}>{offerBalanceReview
                       ? 'Your balance stays unchanged. After importing, choose Update balance to record the current amount separately.'
                       : 'Importing transactions won’t change your balance. Update it separately in Accounts.'}</Text>
                   ) : null}
-                  {plan && bankStatement?.format !== 'simplefin' && selected?.is_manual &&
+                  {plan && !exactCsvReview && bankStatement?.format !== 'simplefin' && selected?.is_manual &&
                     selected.visibility === 'private' && selected.owner_user_id === readerId &&
                     !selected.plaid_item_id && !selected.plaid_account_id &&
                     (selected.type === 'depository' || selected.type === 'credit') ? (
@@ -2328,7 +2353,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       ? 'Saved rules can fill in missing details on new transactions.'
                       : 'Saved rules can fill in missing details on new transactions. Categories you choose here take priority.'}</Text>
                   ) : null}
-                  {selected?.visibility === 'family' ? (
+                  {!exactCsvReview && selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
                   ) : null}
                   {parsed.sourceScope ? (
@@ -2497,7 +2522,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         disabled={!canPreview || busy || categoryCheckBlocked || (!!bridge && !simplefinConfirmed)} />
                     ) : (
                       <View className="gap-2">
-                        {plan.possibleMatches.length > 0 || plan.pendingMatches.length === 0 ? (
+                        {!exactCsvReview && (plan.possibleMatches.length > 0 || plan.pendingMatches.length === 0) ? (
                           <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-mint-800 dark:text-mint-300">
                             {plan.possibleMatches.length ? 'No transactions selected. Review possible matches to include a row.'
                               : plan.changedPostings?.length ? 'No new transactions to import. Review the bank’s changes below.'
@@ -2508,7 +2533,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         {multiSource ? <Button label="Choose another source" variant="secondary" disabled={busy} onPress={anotherSource} /> : null}
                       </View>
                     )
-                  ) : (
+                  ) : recheckingFile && showPreviewRetry ? null : (
                     <>
                       {previewHelp ? (
                         <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>{previewHelp}</Text>
@@ -2517,7 +2542,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         To leave out individual rows, use a narrower export or remove those rows from a copy of your CSV.
                       </Text> : null}
                       {showPreviewRetry ? null : previewNotice}
-                      <Button label="Preview import" {...previewAccessibility} onPress={() => submit(false)}
+                      <Button label={recheckingFile ? 'Check for imported rows' : 'Preview import'} {...previewAccessibility} onPress={() => submit(false)}
                         loading={run.isPending && run.variables?.approval === undefined} disabled={!canPreview || busy} />
                     </>
                   )}
