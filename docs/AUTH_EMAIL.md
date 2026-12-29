@@ -39,6 +39,14 @@ messages with optional topics off, three with weekly review and five with
 all four topics. The December 29 comparison adds a one-message view with
 both product senders paused. No live messages are sent by the preview.
 
+The separate gallery check expands all six proposed channels and all
+eight plain text views. It switches among the four delivery choices at
+five widths, three text sizes up to 200% and both appearances. It checks
+that the expected messages stay visible and that long headings, sender
+labels and controls fit without horizontal scrolling. In both preview widths
+it checks that the full message, including the contact and opt-out details,
+fits inside each sample inbox.
+
 Use an installed Playwright Core and its WebKit browser to repeat the
 [offline layout checks](../tests/emailPreviewBrowser.test.mjs). Set
 `MINTEA_EMAIL_PLAYWRIGHT_CORE` to the package directory if it is outside

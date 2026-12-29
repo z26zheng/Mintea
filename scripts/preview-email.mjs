@@ -163,6 +163,7 @@ export async function sampleEmailMessages() {
   const patch = await authEmailTemplatePatch(fixtureOrigin);
   const messages = authMessages.map(([name, label]) => ({
     label,
+    layout: name === 'recovery' ? 'recovery' : 'standard',
     subject: patch[`mailer_subjects_${name}`],
     html: fillAuthPreview(patch[`mailer_templates_${name}_content`]),
   }));
@@ -181,6 +182,7 @@ export async function sampleEmailMessages() {
   ];
   return messages.concat(optionalMessages.map(message => ({
     ...message,
+    layout: 'optional',
     from: `Mintea <${optionalFooter.contactEmail}>`,
   })));
 }
@@ -188,7 +190,7 @@ export async function sampleEmailMessages() {
 export async function renderEmailGallery() {
   const messages = await sampleEmailMessages();
   const navigation = messages.map(({ label }, index) => `<a href="#email-${index + 1}">${escapeHtml(label)}</a>`).join('\n');
-  const previews = messages.map(({ label, subject, from, html, text }, index) => {
+  const previews = messages.map(({ label, subject, from, html, text, layout = 'standard' }, index) => {
     const frame = framePreview(html);
     const id = `email-${index + 1}`;
     const sender = from ? `<dt>From</dt><dd>${escapeHtml(from)}</dd>` : '';
@@ -200,7 +202,9 @@ export async function renderEmailGallery() {
     <article id="${id}" aria-labelledby="${id}-title">
       <h2 id="${id}-title">${escapeHtml(label)}</h2>
       <dl><dt>Subject</dt><dd>${escapeHtml(subject)}</dd>${sender}<dt>Preview text</dt><dd>${frame.preheader}</dd></dl>
-      <iframe class="message" title="${escapeHtml(label)} email" sandbox loading="lazy" srcdoc="${escapeHtml(frame.html)}"></iframe>${plainText}
+      <div class="inbox">
+        <iframe class="message ${layout}" title="${escapeHtml(label)} email" sandbox loading="lazy" srcdoc="${escapeHtml(frame.html)}"></iframe>
+      </div>${plainText}
     </article>`;
   }).join('\n');
 
@@ -213,24 +217,24 @@ export async function renderEmailGallery() {
 <title>Mintea email previews</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; background: #f5f7f6; color: #17221e; font: 16px/1.5 system-ui, sans-serif; }
-  main { width: min(100% - 2rem, 64rem); margin: 2rem auto; }
+  body { margin: 0; background: #f5f7f6; color: #17221e; font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
+  main { width: min(100% - min(2rem, 8vw), 64rem); margin: 2rem auto; }
   h1, h2, p { margin: 0 0 .75rem; }
   a { color: #006342; }
   a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #006342; outline-offset: 3px; }
   nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 1rem 0; }
   .policy { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: .75rem; }
-  .policy p, #financial, #cadence, .notices li { padding: 1rem; background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; }
+  .policy p, #financial, #cadence, .notices li { padding: min(1rem, 4vw); background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; }
   .policy p { margin: 0; }
   .policy strong, .notices strong { display: block; color: #006342; margin-bottom: .25rem; }
   #financial { margin: .75rem 0 1.5rem; }
   #cadence { margin-top: .75rem; }
   #financial summary, #cadence summary { font-weight: 650; }
   details[open] > summary { margin-bottom: .75rem; }
-  #cadence fieldset { border: 0; padding: 0; width: 100%; margin-bottom: .5rem; min-width: 0; }
+  #cadence fieldset { border: 0; padding: 0; width: 100%; margin-bottom: .5rem; }
   #cadence legend { font-weight: 600; padding: 0; }
-  #cadence label { display: inline-flex; gap: .35rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
-  #cadence input { accent-color: #006342; margin: 0; }
+  label { display: inline-flex; gap: .35rem; align-items: center; min-height: 2.75rem; max-width: 100%; cursor: pointer; padding-right: .75rem; }
+  input { flex: none; accent-color: #006342; margin: 0; }
   .week { display: none; }
   #cadence:has([value=held]:checked) .held, #cadence:has([value=off]:checked) .off, #cadence:has([value=weekly]:checked) .weekly, #cadence:has([value=all]:checked) .all { display: block; }
   .week h3 { color: #006342; font-size: 1.5rem; }
@@ -241,25 +245,35 @@ export async function renderEmailGallery() {
   @media (max-width: 720px) { .week li { grid-template-columns: 1fr; gap: .1rem; } }
   .channel { border-top: 1px solid #dfe6e2; padding-top: .75rem; }
   .notices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap: .75rem; list-style: none; padding: 0; }
-  .notices li { background: #f5f7f6; overflow-wrap: anywhere; }
+  .notices li { background: #f5f7f6; }
   .eyebrow { font-size: .8rem; color: #006342; letter-spacing: .035em; text-transform: uppercase; font-weight: 650; }
   h3 { font-size: 1.2rem; line-height: 1.3; margin: .6rem 0 .3rem; }
   .snippet { font-size: .9rem; color: #495851; border-bottom: 1px solid #dfe6e2; padding-bottom: .8rem; }
-  @media (max-width: 480px) { .channel dl { display: block; } .channel dd { margin-bottom: .4rem; } }
-  fieldset { width: fit-content; margin: 0 0 1.25rem; border: 1px solid #abb9b2; border-radius: .5rem; }
-  label { padding-right: .75rem; }
+  fieldset { width: fit-content; min-width: 0; max-width: 100%; margin: 0 0 1.25rem; border: 1px solid #abb9b2; border-radius: .5rem; }
+  legend { max-width: 100%; }
   article { background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; padding: clamp(.75rem, 2vw, 1.5rem); margin-bottom: 1.25rem; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .75rem; margin: 0 0 1rem; }
   dt { font-weight: 600; }
-  dd { margin: 0; overflow-wrap: anywhere; }
-  .message { display: block; width: 100%; height: 35rem; margin: 0 auto; border: 1px solid #dfe6e2; border-radius: .5rem; background: #f5f7f6; }
-  main:has(#phone:checked) .message { max-width: 390px; height: 40rem; }
+  dd { margin: 0; }
+  .inbox { container-type: inline-size; margin: 0 auto; }
+  main:has(#phone:checked) .inbox { max-width: 390px; }
+  /* Sandboxed samples use pixel-based inbox type. Leave room for wrapping
+     and the full footer without scripting the frame or hiding scrollbars. */
+  .message { display: block; width: 100%; height: calc(var(--base, 520px) + var(--wrap, 0px)); border: 1px solid #dfe6e2; border-radius: .5rem; background: #f5f7f6; }
+  .message.recovery { --base: 600px; }
+  .message.optional { --base: 792px; }
+  @container (max-width: 480px) { .message { --wrap: 120px; } }
+  @container (max-width: 360px) { .message { --wrap: 210px; } }
+  @container (max-width: 300px) { .message { --wrap: 325px; } }
+  @container (max-width: 255px) { .message { --wrap: 470px; } }
+  @container (max-width: 230px) { .message { --wrap: 620px; } }
   @media (max-width: 480px) {
-    main .message, main:has(#phone:checked) .message { height: 44rem; }
+    dl { display: block; }
+    dd { margin-bottom: .4rem; }
   }
   details { margin-top: 1rem; }
   summary { cursor: pointer; color: #006342; }
-  pre { padding: .75rem; background: #f5f7f6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre { padding: .75rem; background: #f5f7f6; white-space: pre-wrap; }
   @media (prefers-color-scheme:dark) {
     :root { color-scheme: dark; }
     body, .message, .notices li, pre { background: #0d1713; color: #f3faf6; }
@@ -268,7 +282,7 @@ export async function renderEmailGallery() {
     .snippet, .week li span { color: #c8dbd0; }
     a, summary, .policy strong, .notices strong, .eyebrow, .week h3, .week li.sent span:last-child { color: #8ce6bc; }
     a:focus-visible, input:focus-visible, summary:focus-visible { outline-color: #8ce6bc; }
-    #cadence input { accent-color: #8ce6bc; }
+    input { accent-color: #8ce6bc; }
   }
 </style>
 </head>
