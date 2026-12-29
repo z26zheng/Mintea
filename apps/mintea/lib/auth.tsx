@@ -1189,7 +1189,33 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const expectedCallback = callbackEpoch.current;
     if (isNativeOAuthPath(url)) {
       const callback = readNativeOAuthReturn(url);
-      if (!callback || !PROVIDERS.length || !authSessionKey) return;
+      if (!callback || !authSessionKey) return;
+      if (!PROVIDERS.length) {
+        if (!callback.code) return;
+        const { scope } = boundary.snapshot();
+        const taskEpoch = authTask.getEpoch();
+        return nativeReturns.run(callback.attempt, (signal) => runAuthCommand(async () => {
+          const current = () => {
+            const live = boundary.snapshot();
+            return !signal.aborted && !live.session && live.scope === scope &&
+              expectedCallback === callbackEpoch.current && authTask.getEpoch() === taskEpoch;
+          };
+          if (!current()) return;
+          const saved = await sessionStorage.getItem(NATIVE_OAUTH_KEY);
+          const attempt = readNativeOAuthAttempt(saved);
+          if (!attempt || attempt.id !== callback.attempt || attempt.expiresAt <= Date.now()) return;
+          const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+          if (!verifier) return;
+          const fresh = () => current() && attempt.expiresAt > Date.now();
+          // Retire only the disabled provider's local attempt. Never ask Auth
+          // to exchange this code or clear a newer email flow's verifier.
+          const retired = await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && fresh(),
+            [[NATIVE_VERIFIER_KEY, null], [NATIVE_OAUTH_KEY, null]], [[NATIVE_OAUTH_KEY, saved], [NATIVE_VERIFIER_KEY, verifier]]);
+          if (!retired || !current()) return;
+          await finishLink({ flow: 'oauth', attempt: attempt.id, hasCode: true, hasTokens: false, hasError: false },
+            null, taskEpoch, expectedCallback, { ...attempt, invite: null, destination: null });
+        })).catch(() => {});
+      }
       return nativeReturns.run(callback.attempt, async (signal) => {
         const canceled = () => signal.aborted || canceledNativeOAuth.current.has(callback.attempt) ||
           expectedCallback !== callbackEpoch.current ||
@@ -1289,6 +1315,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const epoch = callbackEpoch.current;
     const pending = handleNativeLink(url);
     if (!pending) return;
+    if (!PROVIDERS.length && isNativeOAuthPath(url)) return pending;
     setPendingNativeLinks((current) => ({ epoch, count: current?.epoch === epoch ? current.count + 1 : 1 }));
     const settled = pending.finally(() => setPendingNativeLinks((current) => {
       if (current?.epoch !== epoch) return current;
@@ -1690,7 +1717,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const url = await initialNativeUrl(Platform.OS, Linking);
           if (!active) return;
           const scheme = Array.isArray(APP_SCHEME) ? APP_SCHEME[0] : APP_SCHEME;
-          nativeReturn = Boolean(url && (isNativeOAuthPath(url) || scheme && parseAuthLink(url, { scheme }).kind !== 'none'));
+          // A disabled provider return cannot exchange a credential. Keep the
+          // ordinary startup checks for an existing login and its recovery.
+          nativeReturn = Boolean(url && (isNativeOAuthPath(url) ? PROVIDERS.length > 0
+            : scheme && parseAuthLink(url, { scheme }).kind !== 'none'));
           if (!signedOut && authTask.getEpoch() === taskEpoch) {
             authTask.receiveNative(url, true);
             // Router and Auth can both see the native launch intent.

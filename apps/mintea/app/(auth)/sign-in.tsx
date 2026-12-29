@@ -346,7 +346,7 @@ export default function SignIn() {
     !authReturn.invite && !resumedInvite && !familySwitch && params.resume !== 'family';
   const passwordSetupLabel = googlePasswordSetupLabel(Platform.OS);
   const linkNotice = linkError && failedNativeOAuth && providers.length === 0
-    ? `Provider sign-in didn’t finish. If you used Google, choose “${passwordSetupLabel}” to set a password for your existing Mintea account.`
+    ? 'Provider sign-in didn’t finish. Sign in with the email address on your existing Mintea account. If you need a password, choose “Forgot your password?” to get a reset link.'
     : linkError;
   const canLeaveFailedOAuth = failedNativeOAuth && (authReturn.retryAccountSwitch
     ? statusKey === 'switch-account'

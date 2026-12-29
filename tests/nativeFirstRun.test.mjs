@@ -2315,9 +2315,10 @@ for (const platform of ['web', 'android', 'ios']) {
     const signInCopy = signIn.render();
     assert.doesNotMatch(signInCopy, /Continue with Google|Choose a Google account|Try again/);
     if (platform !== 'web') {
-      assert.ok(signInCopy.includes(`Provider sign-in didn’t finish. If you used Google, choose “${label}”`));
+      assert.match(signInCopy, /Provider sign-in didn’t finish.*email address on your existing Mintea account.*Forgot your password\?/);
     }
     assert.ok(signIn.actions.has('Sign in'));
+    assert.ok(signIn.actions.has('Forgot your password?'));
     assert.equal(signIn.fields.get('Email address').value, '');
     assertAuthResources(signIn);
 
