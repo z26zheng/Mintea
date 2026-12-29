@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -56,6 +57,13 @@ IOS_SDK_REASONS = {
     },
     LINKKIT_PRIVACY: {"NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"]},
     SDWEBIMAGE_PRIVACY: {"NSPrivacyAccessedAPICategoryFileTimestamp": ["C617.1"]},
+}
+# SHA-256 of the upstream LICENSE or COPYING text at the three image Pod
+# pins, with whitespace collapsed to allow for plist serialization.
+IOS_IMAGE_LICENSE_DIGESTS = {
+    "SDWebImage": "99458126ececeb6fa9bc956904b0bcd2a1e8309766f89a088ee0828ca708f1af",
+    "SDWebImageWebPCoder": "1bddc1ce524cc7ea924cb8db6d58ce20ea636f35a4461edb242ad4e04e28a9a0",
+    "libwebp": "652429988d8b219a15988e0e453a5824bc27dd658be2b332330409a5c69e4468",
 }
 POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 PLAY_BILLING_PERMISSION = "com.android.vending.BILLING"
@@ -547,6 +555,40 @@ def check_ios_privacy_manifests(app, *, push):
         require((app / source) in manifests, f"The Mintea iOS build must include {source}.")
 
 
+def check_ios_acknowledgements(app):
+    settings = app / "Settings.bundle"
+    require(settings in app.iterdir() and settings.is_dir() and not settings.is_symlink(),
+            "Missing iOS Settings.bundle.")
+
+    def entries(filename):
+        source = settings / filename
+        require(source in settings.iterdir() and source.is_file() and not source.is_symlink(),
+                f"Missing regular iOS Settings resource {filename}.")
+        try:
+            contents = plistlib.loads(source.read_bytes())
+        except (OSError, ValueError, ExpatError):
+            raise SystemExit(f"Could not read iOS Settings resource {filename}.") from None
+        items = contents.get("PreferenceSpecifiers") if isinstance(contents, dict) else None
+        require(isinstance(items, list) and all(isinstance(item, dict) for item in items),
+                f"Expected iOS Settings entries in {filename}.")
+        require(not re.search(r"/(?:Users|Volumes|private/var|var/folders|home|tmp)/|@mintea-ai\.app\b",
+                              str(contents), re.I),
+                f"Remove build paths or Mintea contacts from {filename}.")
+        return items
+
+    panes = [item for item in entries("Root.plist") if item.get("File") in ("MinteaPods", "MinteaPods.plist")]
+    require(panes == [{"Type": "PSChildPaneSpecifier", "Title": "Acknowledgements", "File": "MinteaPods"}],
+            "Expected one link to the iOS Acknowledgements pane.")
+    notices = entries("MinteaPods.plist")
+    require(all(item.get("Type") == "PSGroupSpecifier" for item in notices),
+            "The iOS Acknowledgements pane must contain only read-only groups.")
+    for name, digest in IOS_IMAGE_LICENSE_DIGESTS.items():
+        texts = [item.get("FooterText") for item in notices if item.get("Title") == name]
+        require(len(texts) == 1 and isinstance(texts[0], str)
+                and sha256(" ".join(texts[0].split()).encode()).hexdigest() == digest,
+                f"Missing or changed iOS acknowledgement for {name}. Review the pinned upstream license.")
+
+
 def check_financekit_entitlements(entitlements, wallet_picker, source):
     financekit = {key for key in entitlements
                   if key == FINANCEKIT_ENTITLEMENT or key.startswith(FINANCEKIT_ENTITLEMENT + ".")}
@@ -672,6 +714,7 @@ def check_ios_app(app, build_number, url, key):
     check_native_simplefin(config, os.environ)
     push = check_native_push_config(config, os.environ)
     check_ios_privacy_manifests(app, push=push)
+    check_ios_acknowledgements(app)
     check_bundle((app / "main.jsbundle").read_bytes(), url, key, "ios")
 
 

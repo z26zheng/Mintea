@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -92,6 +92,63 @@ test('Expo embeds the iOS privacy manifest in the main app and preserves require
   const host = project.getFirstTarget();
   const resources = project.pbxResourcesBuildPhaseObj(host.uuid);
   assert.equal(resources.files.filter(({ comment }) => comment === 'PrivacyInfo.xcprivacy in Resources').length, 1);
+});
+
+test('iOS Settings links the CocoaPods notices once and preserves existing preferences', async (t) => {
+  const plugin = './plugins/withIosAcknowledgements.cjs';
+  assert.ok(expo.plugins.includes(plugin));
+  const config = createRequire(configFile)(plugin)(structuredClone(expo));
+  const projectRoot = await mkdtemp(join(tmpdir(), 'mintea-ios-notices-'));
+  t.after(() => rm(projectRoot, { recursive: true, force: true }));
+  const platformProjectRoot = join(projectRoot, 'ios');
+  const projectFile = 'ios/HelloWorld.xcodeproj/project.pbxproj';
+  execFileSync('tar', [
+    '-xf', require.resolve('expo/template.tgz'), '--strip-components', '1',
+    `package/${projectFile}`, 'package/ios/HelloWorld/AppDelegate.swift', 'package/ios/Podfile',
+  ], { cwd: projectRoot });
+  const modRequest = { projectRoot, platformProjectRoot };
+  const project = xcode.project(join(projectRoot, projectFile)).parseSync();
+  const apply = (introspect = false) => config.mods.ios.xcodeproj({
+    ...config, modRequest: { ...modRequest, introspect }, modResults: project,
+  });
+  const settings = join(platformProjectRoot, 'HelloWorld/Settings.bundle');
+  const root = join(settings, 'Root.plist');
+  await apply(true);
+  await assert.rejects(readFile(root), { code: 'ENOENT' });
+  await mkdir(settings);
+  const original = { Type: 'PSToggleSwitchSpecifier', Key: 'example', Title: 'Existing', DefaultValue: true };
+  await writeFile(root, plist.build({ PreferenceSpecifiers: [original], StringsTable: 'Example' }));
+  const child = join(settings, 'MinteaPods.plist');
+  await writeFile(child, 'existing pane');
+  await assert.rejects(apply(), /existing MinteaPods pane/);
+  assert.equal(await readFile(child, 'utf8'), 'existing pane');
+  await rm(child);
+  await apply();
+  const projectText = project.writeSync();
+  await apply();
+  assert.equal(project.writeSync(), projectText);
+  const entry = { Type: 'PSChildPaneSpecifier', Title: 'Acknowledgements', File: 'MinteaPods' };
+  assert.deepEqual(structuredClone(plist.parse(await readFile(root, 'utf8'))), {
+    PreferenceSpecifiers: [original, entry], StringsTable: 'Example',
+  });
+  const resources = project.pbxResourcesBuildPhaseObj(project.getFirstTarget().uuid);
+  assert.equal(resources.files.filter(({ comment }) => comment === 'Settings.bundle in Resources').length, 1);
+  assert.ok(project.hasFile('HelloWorld/Settings.bundle'));
+  assert.doesNotMatch(projectText.split('\n').find((line) =>
+    line.includes('PBXFileReference') && line.includes('Settings.bundle')), /undefined/);
+  await writeFile(root, plist.build({ PreferenceSpecifiers: [entry, entry] }));
+  await assert.rejects(apply(), /existing MinteaPods pane/);
+  project.hasFile('HelloWorld/Settings.bundle').path = 'Other/Settings.bundle';
+  await assert.rejects(apply(), /existing iOS Settings bundle/);
+
+  const update = async (contents) => (await config.mods.ios.podfile({
+    ...config, modRequest, modResults: { contents },
+  })).modResults.contents;
+  const podfile = await update(await readFile(join(platformProjectRoot, 'Podfile'), 'utf8'));
+  assert.equal(await update(podfile), podfile);
+  assert.ok(podfile.includes('Pods-HelloWorld/Pods-HelloWorld-acknowledgements.plist'));
+  assert.ok(podfile.includes('HelloWorld/Settings.bundle/MinteaPods.plist'));
+  await assert.rejects(update('post_integrate do |installer|\nend'), /Merge the CocoaPods/);
 });
 
 test('the App Review CSV previews two fictional USD purchases without column changes', async () => {

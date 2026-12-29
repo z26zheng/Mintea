@@ -96,6 +96,7 @@
       "./plugins/withAndroidBundle.cjs",
       "./plugins/withStatementRequests.cjs",
       "./plugins/withIosStoreSigning.cjs",
+      "./plugins/withIosAcknowledgements.cjs",
       "./plugins/withAndroidLauncherIcon.cjs",
       "./plugins/withRecentsPrivacy.cjs",
       "./plugins/withHomeShortcuts.cjs",

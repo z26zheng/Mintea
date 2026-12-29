@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -151,6 +152,18 @@ def write_ios_sdk_manifests(app):
     ):
         (app / source).parent.mkdir(parents=True, exist_ok=True)
         (app / source).write_bytes(plistlib.dumps(contents, fmt=plistlib.FMT_BINARY))
+
+
+def write_ios_acknowledgements(app):
+    folder = app / "Settings.bundle"
+    folder.mkdir(exist_ok=True)
+    pane = {"Type": "PSChildPaneSpecifier", "Title": "Acknowledgements", "File": "MinteaPods"}
+    root = {"PreferenceSpecifiers": [{"Type": "PSGroupSpecifier", "Title": "Other settings"}, pane]}
+    (folder / "Root.plist").write_bytes(plistlib.dumps(root))
+    titles = ["SDWebImage", "SDWebImageWebPCoder", "libwebp"]
+    notices = [{"Type": "PSGroupSpecifier", "Title": name, "FooterText": f"Fixture\n  {name}"} for name in titles]
+    (folder / "MinteaPods.plist").write_bytes(plistlib.dumps({"PreferenceSpecifiers": notices}, fmt=plistlib.FMT_BINARY))
+    return {name: sha256(f"Fixture {name}".encode()).hexdigest() for name in titles}
 
 
 class TestStoreBuild(unittest.TestCase):
@@ -689,6 +702,52 @@ class TestStoreBuild(unittest.TestCase):
                 framework.rmdir()
             check(app, push=False)
 
+    def test_ios_acknowledgements_require_the_link_and_complete_read_only_notices(self):
+        check = script["check_ios_acknowledgements"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory)
+            digests = write_ios_acknowledgements(app)
+            self.assertEqual(digests.keys(), script["IOS_IMAGE_LICENSE_DIGESTS"].keys())
+            root = app / "Settings.bundle/Root.plist"
+            child = root.with_name("MinteaPods.plist")
+            with patch.dict(check.__globals__, {"IOS_IMAGE_LICENSE_DIGESTS": digests}):
+                check(app)
+                for file in (root, child):
+                    data = file.read_bytes()
+                    file.unlink()
+                    with self.assertRaisesRegex(SystemExit, "Missing regular"):
+                        check(app)
+                    file.symlink_to(child if file == root else root)
+                    with self.assertRaisesRegex(SystemExit, "Missing regular"):
+                        check(app)
+                    file.unlink()
+                    file.write_bytes(b"broken")
+                    with self.assertRaisesRegex(SystemExit, "Could not read"):
+                        check(app)
+                    file.write_bytes(plistlib.dumps({"PreferenceSpecifiers": {}}))
+                    with self.assertRaisesRegex(SystemExit, "Expected iOS Settings entries"):
+                        check(app)
+                    file.write_bytes(data)
+                pane = plistlib.loads(root.read_bytes())["PreferenceSpecifiers"][-1]
+                for entries in ([], [pane, pane], [{**pane, "File": "MinteaPods.plist"}]):
+                    root.write_bytes(plistlib.dumps({"PreferenceSpecifiers": entries}))
+                    with self.assertRaisesRegex(SystemExit, "one link"):
+                        check(app)
+                write_ios_acknowledgements(app)
+                notices = plistlib.loads(child.read_bytes())["PreferenceSpecifiers"]
+                for notice in notices:
+                    rest = [other for other in notices if other != notice]
+                    for entries in (rest, [notice, *notices], [*rest, {**notice, "FooterText": "Truncated"}]):
+                        child.write_bytes(plistlib.dumps({"PreferenceSpecifiers": entries}))
+                        with self.subTest(name=notice["Title"]), self.assertRaisesRegex(SystemExit, notice["Title"]):
+                            check(app)
+                for extra, problem in (({"Type": "PSToggleSwitchSpecifier"}, "read-only"),
+                                       ({"Title": "/Users/fixture/Build"}, "build paths"),
+                                       ({"FooterText": "fixture@mintea-ai.app"}, "Mintea contacts")):
+                    child.write_bytes(plistlib.dumps({"PreferenceSpecifiers": [*notices, extra]}))
+                    with self.assertRaisesRegex(SystemExit, problem):
+                        check(app)
+
     def test_ios_privacy_rejects_changed_sdk_reasons_and_data_practices(self):
         check = script["check_ios_privacy_manifests"]
         with TemporaryDirectory() as directory:
@@ -951,6 +1010,7 @@ class TestStoreBuild(unittest.TestCase):
             env = {"PATH": os.environ.get("PATH", os.defpath), "MINTEA_IOS_TEAM_ID": TEAM}
             with patch.dict(os.environ, env, clear=True), patch.dict(check.__globals__, {
                 "expected_ios_plaid_link": lambda team: link,
+                "IOS_IMAGE_LICENSE_DIGESTS": write_ios_acknowledgements(app),
                 "check_ios_product": lambda *args, **kwargs: calls.append((args, kwargs)),
                 "check_bundle": lambda *_: None,
             }):
@@ -1000,7 +1060,8 @@ class TestStoreBuild(unittest.TestCase):
             base_env = {"PATH": os.environ.get("PATH", os.defpath), "MINTEA_IOS_TEAM_ID": TEAM}
             push_env = {**base_env, "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true", "EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID": PUSH_PROJECT}
             push_config = {"nativePushProjectId": PUSH_PROJECT, "eas": {"projectId": PUSH_PROJECT}}
-            with patch.dict(check.__globals__, {"check_ios_product": lambda *args, **kwargs: None,
+            with patch.dict(check.__globals__, {"IOS_IMAGE_LICENSE_DIGESTS": write_ios_acknowledgements(app),
+                                                "check_ios_product": lambda *args, **kwargs: None,
                                                 "check_bundle": lambda *_: None}):
                 for enabled, extra, env in ((False, {}, base_env), (True, push_config, push_env)):
                     config.write_text(json.dumps({"scheme": APP["scheme"], "extra": extra}))

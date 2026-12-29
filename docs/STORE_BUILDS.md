@@ -378,6 +378,17 @@ iOS 16.4 minimum and the receipt checks below. The archive checker rejects
 leftover ExpoImageManipulator, SDWebImage or SDWebImageWebPCoder frameworks
 even if the new bundle is present.
 
+During `pod install`, the Mintea post-integration hook copies the complete
+CocoaPods notices into `Settings.bundle/MinteaPods.plist`. Verify that
+**Settings → Apps → Mintea → Acknowledgements** opens the read-only list
+on the installed app. The package checker verifies the link and compares the
+three image notices to [SDWebImage](https://github.com/SDWebImage/SDWebImage/blob/5.21.1/LICENSE),
+[SDWebImageWebPCoder](https://github.com/SDWebImage/SDWebImageWebPCoder/blob/0.14.6/LICENSE)
+and [libwebp](https://github.com/webmproject/libwebp/blob/v1.6.0/COPYING).
+When upgrading a pin, review its upstream text before updating the UTF-8
+SHA-256 digest. Collapse whitespace runs to one space and trim both ends.
+Check the other distributed dependencies separately.
+
 Keep the vendor's signed LinkKit intact.
 The [Plaid 13.7.0 package](https://github.com/plaid/react-native-plaid-link-sdk/blob/v13.7.0/CHANGELOG.md)
 includes LinkKit 7.5.0 with the corrected purpose and Android SDK 6.4.0.
