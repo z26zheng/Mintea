@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import plistlib
 import runpy
+import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
@@ -33,16 +34,24 @@ PLAID_PROVIDER = (
 )
 PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
 PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
+FILESYSTEM_MANIFEST = Path("ExpoFileSystem_privacy.bundle") / PRIVACY_MANIFEST
+LINKKIT_MANIFEST = Path("Frameworks/LinkKit.framework") / PRIVACY_MANIFEST
 PRIVACY_API_ENTRY = {
-    "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFixture",
-    "NSPrivacyAccessedAPITypeReasons": ["ABCD.1"],
+    "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+    "NSPrivacyAccessedAPITypeReasons": ["CA92.1"],
 }
 PRIVACY_DATA_ENTRY = {
-    "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeFixture",
+    "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeUserID",
     "NSPrivacyCollectedDataTypeLinked": True,
     "NSPrivacyCollectedDataTypeTracking": False,
-    "NSPrivacyCollectedDataTypePurposes": ["Fixture purpose"],
+    "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
 }
+FILESYSTEM_APIS = [
+    {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+     "NSPrivacyAccessedAPITypeReasons": ["0A2A.1", "3B52.1"]},
+    {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+     "NSPrivacyAccessedAPITypeReasons": ["E174.1", "85F4.1"]},
+]
 ANDROID_PUSH_SETTINGS = {
     "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true",
     "EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID": PUSH_PROJECT,
@@ -124,6 +133,17 @@ def ios_profile(identifier=IPHONE):
 
 def ios_privacy_manifest(*, push=False, reasons=()):
     return {**script["expected_ios_store_privacy"](push), "NSPrivacyAccessedAPITypes": list(reasons)}
+
+
+def write_ios_sdk_manifests(app):
+    for source, contents in (
+        (FILESYSTEM_MANIFEST, {"NSPrivacyAccessedAPITypes": FILESYSTEM_APIS, "NSPrivacyTracking": False,
+                               "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": []}),
+        (LINKKIT_MANIFEST, {"NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY],
+                            "NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY]}),
+    ):
+        (app / source).parent.mkdir(parents=True, exist_ok=True)
+        (app / source).write_bytes(plistlib.dumps(contents, fmt=plistlib.FMT_BINARY))
 
 
 class TestStoreBuild(unittest.TestCase):
@@ -578,22 +598,123 @@ class TestStoreBuild(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "localized iOS app name must match Mintea .*CFBundleName"):
                 check(app)
 
-    def test_ios_privacy_manifests_require_packaged_required_reason_declarations(self):
+    def test_ios_autolinked_sdks_supply_the_reviewed_privacy_manifests(self):
+        # Exercise the installed packages on CI without requiring Xcode or a signed archive.
+        workspace = Path(__file__).resolve().parents[1] / "apps/mintea"
+        result = json.loads(subprocess.check_output([
+            "node", "--eval", "require('expo/bin/autolinking')", "expo-modules-autolinking",
+            "resolve", "--platform", "apple", "--json",
+        ], cwd=workspace, timeout=30))
+        self.assertIn("expo-file-system", result["configuration"]["buildFromSource"])
+        pods = {pod["podName"]: Path(pod["podspecDir"]) for module in result["modules"] for pod in module["pods"]}
+        files = pods["ExpoFileSystem"] / PRIVACY_MANIFEST
+        kit = pods["ReactNativePlaidLinkSdk"] / "Frameworks/LinkKit.xcframework"
+        slices = plistlib.loads((kit / "Info.plist").read_bytes())["AvailableLibraries"]
+        self.assertEqual({lib.get("SupportedPlatformVariant", "device") for lib in slices}, {"device", "simulator"})
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            (app / FILESYSTEM_MANIFEST).parent.mkdir(parents=True)
+            (app / LINKKIT_MANIFEST).parent.mkdir(parents=True)
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(ios_privacy_manifest()))
+            (app / FILESYSTEM_MANIFEST).write_bytes(files.read_bytes())
+            for lib in slices:
+                with self.subTest(library=lib["LibraryIdentifier"]):
+                    source = kit / lib["LibraryIdentifier"] / lib["LibraryPath"] / PRIVACY_MANIFEST
+                    (app / LINKKIT_MANIFEST).write_bytes(source.read_bytes())
+                    script["check_ios_privacy_manifests"](app, push=False)
+
+    def test_ios_privacy_requires_both_sdk_manifests_in_their_own_bundles(self):
+        check = script["check_ios_privacy_manifests"]
+        for source in (FILESYSTEM_MANIFEST, LINKKIT_MANIFEST):
+            with self.subTest(source=source), TemporaryDirectory() as directory:
+                app = Path(directory) / "Mintea.app"
+                write_ios_sdk_manifests(app)
+                # CocoaPods merges these reasons into the app too.
+                main = ios_privacy_manifest(reasons=[*FILESYSTEM_APIS, PRIVACY_API_ENTRY])
+                (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(main))
+                check(app, push=False)
+
+                sdk = app / source
+                other = app / "Other.bundle" / PRIVACY_MANIFEST
+                other.parent.mkdir()
+                sdk.rename(other)
+                with self.assertRaisesRegex(SystemExit, "must include") as error:
+                    check(app, push=False)
+                self.assertIn(str(source), str(error.exception))
+                sdk.symlink_to(other)
+                with self.assertRaisesRegex(SystemExit, "regular iOS privacy manifest"):
+                    check(app, push=False)
+                sdk.unlink()
+                sdk.parent.rmdir()
+                with self.assertRaisesRegex(SystemExit, "must include"):
+                    check(app, push=False)
+                sdk.parent.symlink_to(other.parent, target_is_directory=True)
+                with self.assertRaisesRegex(SystemExit, "must include"):
+                    check(app, push=False)
+
+                sdk.parent.unlink()
+                sdk.parent.mkdir()
+                for data, problem in ((b"", "Could not read"), (plistlib.dumps({}), "required-reason API declarations")):
+                    sdk.write_bytes(data)
+                    with self.assertRaisesRegex(SystemExit, problem):
+                        check(app, push=False)
+
+    def test_ios_privacy_rejects_changed_sdk_reasons_and_data_practices(self):
         check = script["check_ios_privacy_manifests"]
         with TemporaryDirectory() as directory:
             app = Path(directory) / "Mintea.app"
-            framework = app / "Frameworks" / "Vendor.framework"
-            framework.mkdir(parents=True)
+            write_ios_sdk_manifests(app)
             (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(ios_privacy_manifest()))
-            with self.assertRaisesRegex(SystemExit, "must include required-reason API declarations"):
-                check(app, push=False)
+            timestamp, disk = FILESYSTEM_APIS
+            for source, overrides, message in (
+                (FILESYSTEM_MANIFEST, {"NSPrivacyAccessedAPITypes": []}, "required-reason API declarations"),
+                (FILESYSTEM_MANIFEST, {"NSPrivacyAccessedAPITypes": [disk]}, "required-reason API declarations"),
+                (FILESYSTEM_MANIFEST, {"NSPrivacyAccessedAPITypes": [
+                    timestamp, {**disk, "NSPrivacyAccessedAPITypeReasons": ["E174.1"]},
+                ]}, "required-reason API declarations"),
+                (FILESYSTEM_MANIFEST, {"NSPrivacyAccessedAPITypes": [timestamp, disk, disk]}, "required-reason API declarations"),
+                (FILESYSTEM_MANIFEST, {"NSPrivacyTracking": True}, "SDK tracking"),
+                (FILESYSTEM_MANIFEST, {"NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY]}, "SDK tracking"),
+                (LINKKIT_MANIFEST, {"NSPrivacyAccessedAPITypes": [disk]}, "required-reason API declarations"),
+                (LINKKIT_MANIFEST, {"NSPrivacyCollectedDataTypes": []}, "SDK tracking"),
+                (LINKKIT_MANIFEST, {"NSPrivacyTrackingDomains": ["tracker.example.test"]}, "SDK tracking"),
+                (LINKKIT_MANIFEST, {"NSPrivacyCollectedDataTypes": [
+                    {**PRIVACY_DATA_ENTRY, "NSPrivacyCollectedDataTypePurposes": ["User Identifier"]},
+                ]}, "missing valid purposes"),
+            ):
+                write_ios_sdk_manifests(app)
+                sdk = app / source
+                sdk.write_bytes(plistlib.dumps({**plistlib.loads(sdk.read_bytes()), **overrides}))
+                with self.subTest(source=source, overrides=overrides), self.assertRaisesRegex(SystemExit, message) as error:
+                    check(app, push=False)
+                self.assertIn(str(source), str(error.exception))
 
-            manifest = {
-                "NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY],
-                "NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY],
-            }
-            (framework / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(manifest, fmt=plistlib.FMT_BINARY))
+    def test_ios_privacy_purposes_use_exact_apple_identifiers_in_nested_manifests(self):
+        check = script["check_ios_privacy_manifests"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            write_ios_sdk_manifests(app)
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(ios_privacy_manifest()))
+            vendor = app / "Frameworks" / "Vendor.framework" / PRIVACY_MANIFEST
+            vendor.parent.mkdir()
+            approved = ["NSPrivacyCollectedDataTypePurpose" + name for name in (
+                "Analytics", "AppFunctionality", "DeveloperAdvertising", "Other",
+                "ProductPersonalization", "ThirdPartyAdvertising",
+            )]
+
+            def declare(purposes):
+                vendor.write_bytes(plistlib.dumps({"NSPrivacyCollectedDataTypes": [
+                    {**PRIVACY_DATA_ENTRY, "NSPrivacyCollectedDataTypePurposes": purposes},
+                ]}, fmt=plistlib.FMT_BINARY))
+
+            declare(approved)
             check(app, push=False)
+            for value in ("User Identifier", "App Functionality", "NSPrivacyCollectedDataTypePurposeFixture",
+                          approved[0].lower(), approved[0] + " ", {}, 1):
+                declare([approved[0], value])
+                with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "missing valid purposes") as error:
+                    check(app, push=False)
+                self.assertIn("Vendor.framework", str(error.exception))
 
     def test_ios_privacy_requires_matching_collection_in_the_main_bundle(self):
         check = script["check_ios_privacy_manifests"]
@@ -601,12 +722,18 @@ class TestStoreBuild(unittest.TestCase):
             app = Path(directory) / "Mintea.app"
             sdk = app / "Frameworks" / "Vendor.framework" / PRIVACY_MANIFEST
             sdk.parent.mkdir(parents=True)
+            write_ios_sdk_manifests(app)
             valid = ios_privacy_manifest(reasons=[PRIVACY_API_ENTRY])
             sdk.write_bytes(plistlib.dumps(valid, fmt=plistlib.FMT_BINARY))
             with self.assertRaisesRegex(SystemExit, "main iOS app bundle must contain its own PrivacyInfo"):
                 check(app, push=False)
 
             main = app / PRIVACY_MANIFEST
+            misplaced = app / "privacyinfo.xcprivacy"
+            misplaced.write_bytes(plistlib.dumps(valid))
+            with self.assertRaisesRegex(SystemExit, "main iOS app bundle must contain its own PrivacyInfo"):
+                check(app, push=False)
+            misplaced.unlink()
             main.symlink_to(sdk.relative_to(app))
             with self.assertRaisesRegex(SystemExit, "main iOS app bundle must contain its own PrivacyInfo"):
                 check(app, push=False)
@@ -630,7 +757,8 @@ class TestStoreBuild(unittest.TestCase):
                 ([{**first, "NSPrivacyCollectedDataTypeLinked": 1}, *types[1:]], "Malformed collected data"),
                 ([{**first, "NSPrivacyCollectedDataTypeLinked": False}, *types[1:]], mismatch),
                 ([{**first, "NSPrivacyCollectedDataTypeTracking": True}, *types[1:]], mismatch),
-                ([{**first, "NSPrivacyCollectedDataTypePurposes": ["Unapproved purpose"]}, *types[1:]], mismatch),
+                ([{**first, "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeOther"]},
+                  *types[1:]], mismatch),
                 (types[1:], mismatch),
                 (without_phone, mismatch),
                 ([*types, first], mismatch),
@@ -657,6 +785,7 @@ class TestStoreBuild(unittest.TestCase):
             app = Path(directory) / "Mintea.app"
             widget = app / "PlugIns" / "MinteaWidget.appex"
             widget.mkdir(parents=True)
+            write_ios_sdk_manifests(app)
             (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(ios_privacy_manifest(reasons=[PRIVACY_API_ENTRY])))
             manifest = widget / PRIVACY_MANIFEST
             for data, problem in (
@@ -780,6 +909,7 @@ class TestStoreBuild(unittest.TestCase):
             config = constants / "app.config"
             (app / "main.jsbundle").write_bytes(b"fixture")
             manifest = app / PRIVACY_MANIFEST
+            write_ios_sdk_manifests(app)
             manifest.write_bytes(plistlib.dumps(ios_privacy_manifest(reasons=[PRIVACY_API_ENTRY])))
             link = {"associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT}
             plaid_config = {"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}
@@ -827,6 +957,7 @@ class TestStoreBuild(unittest.TestCase):
             config = constants / "app.config"
             (app / "main.jsbundle").write_bytes(b"fixture")
             manifest = app / PRIVACY_MANIFEST
+            write_ios_sdk_manifests(app)
             off = ios_privacy_manifest(reasons=[PRIVACY_API_ENTRY])
             on = ios_privacy_manifest(push=True, reasons=[PRIVACY_API_ENTRY])
             device_ids = [entry for entry in on["NSPrivacyCollectedDataTypes"]

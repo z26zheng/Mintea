@@ -33,6 +33,28 @@ FINANCEKIT_ENTITLEMENT = "com.apple.developer.financekit"
 WALLET_PICKER_ENTITLEMENT = f"{FINANCEKIT_ENTITLEMENT}.transaction-picker"
 WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 IOS_PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
+# Xcode's NSPrivacyCollectedDataTypePurposesClass uses the raw identifiers,
+# even for a vendor's embedded manifest. Display labels are not valid here.
+IOS_PRIVACY_PURPOSES = {
+    "NSPrivacyCollectedDataTypePurposeAnalytics",
+    "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+    "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising",
+    "NSPrivacyCollectedDataTypePurposeOther",
+    "NSPrivacyCollectedDataTypePurposeProductPersonalization",
+    "NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising",
+}
+# The locked SDKs ship in every iOS build, including existing-account-only
+# builds. Neither the app's aggregated reasons nor another bundle can replace
+# their own declarations. Review these expectations on dependency changes.
+EXPO_FILESYSTEM_PRIVACY = Path("ExpoFileSystem_privacy.bundle") / IOS_PRIVACY_MANIFEST
+LINKKIT_PRIVACY = Path("Frameworks/LinkKit.framework") / IOS_PRIVACY_MANIFEST
+IOS_SDK_REASONS = {
+    EXPO_FILESYSTEM_PRIVACY: {
+        "NSPrivacyAccessedAPICategoryFileTimestamp": ["0A2A.1", "3B52.1"],
+        "NSPrivacyAccessedAPICategoryDiskSpace": ["85F4.1", "E174.1"],
+    },
+    LINKKIT_PRIVACY: {"NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"]},
+}
 POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 PLAY_BILLING_PERMISSION = "com.android.vending.BILLING"
 
@@ -441,14 +463,17 @@ def check_ios_privacy_manifests(app, *, push):
         return isinstance(value, str) and bool(value) and value == value.strip()
 
     main_manifest = app / IOS_PRIVACY_MANIFEST
-    require(main_manifest.is_file() and not main_manifest.is_symlink(),
+    # A literal glob can return the requested spelling on case-insensitive
+    # volumes. Inspect the actual resource names that will be archived.
+    manifests = sorted(path for path in app.rglob("*.xcprivacy") if path.name == IOS_PRIVACY_MANIFEST)
+    require(main_manifest in manifests and main_manifest.is_file() and not main_manifest.is_symlink(),
             "The main iOS app bundle must contain its own PrivacyInfo.xcprivacy manifest.")
     expected = expected_ios_store_privacy(push)
     type_key = "NSPrivacyCollectedDataType"
-    manifests = sorted(app.rglob(IOS_PRIVACY_MANIFEST))
-    has_required_reasons = False
     for path in manifests:
         source = path.relative_to(app)
+        require(path.is_file() and not path.is_symlink(),
+                f"Expected a regular iOS privacy manifest file at {source}.")
         try:
             manifest = plistlib.loads(path.read_bytes())
         except (OSError, ValueError, ExpatError):
@@ -469,8 +494,9 @@ def check_ios_privacy_manifests(app, *, push):
                     and isinstance(entry.get("NSPrivacyCollectedDataTypeTracking"), bool),
                     f"Malformed collected data declaration in {source}.")
             purposes = entry.get("NSPrivacyCollectedDataTypePurposes")
-            require(isinstance(purposes, list) and purposes and all(nonblank_string(purpose) for purpose in purposes),
-                    f"A collected data declaration is missing valid purposes in {source}.")
+            require(isinstance(purposes, list) and purposes and all(
+                isinstance(purpose, str) and purpose in IOS_PRIVACY_PURPOSES for purpose in purposes
+            ), f"A collected data declaration is missing valid purposes in {source}.")
 
         if path == main_manifest:
             require(manifest.get("NSPrivacyTracking") is expected["NSPrivacyTracking"]
@@ -491,8 +517,26 @@ def check_ios_privacy_manifests(app, *, push):
             require(isinstance(reasons, list) and reasons and all(
                 isinstance(reason, str) and re.fullmatch(r"[A-Z0-9]{4}\.[0-9]+", reason) for reason in reasons
             ), f"Missing or malformed required-reason API codes in {source}.")
-            has_required_reasons = True
-    require(has_required_reasons, "The Mintea iOS build must include required-reason API declarations.")
+
+        if source in IOS_SDK_REASONS:
+            approved = IOS_SDK_REASONS[source]
+            declared = {
+                entry["NSPrivacyAccessedAPIType"]: sorted(entry["NSPrivacyAccessedAPITypeReasons"])
+                for entry in apis
+            }
+            require(len(apis) == len(approved) and declared == approved,
+                    f"Missing or changed required-reason API declarations in {source}.")
+            collected = [{
+                "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeUserID",
+                "NSPrivacyCollectedDataTypeLinked": True,
+                "NSPrivacyCollectedDataTypeTracking": False,
+                "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+            }] if source == LINKKIT_PRIVACY else []
+            require(not manifest.get("NSPrivacyTracking", False) and not domains and data_types == collected,
+                    f"Unexpected SDK tracking or collected data declarations in {source}.")
+
+    for source in IOS_SDK_REASONS:
+        require((app / source) in manifests, f"The Mintea iOS build must include {source}.")
 
 
 def check_financekit_entitlements(entitlements, wallet_picker, source):

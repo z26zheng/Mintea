@@ -299,10 +299,28 @@ The iOS package check requires `PrivacyInfo.xcprivacy` at the root of the
 main app bundle. It compares Mintea’s tracking and collected-data declarations
 with the same source used by iOS store prebuild. The signed app must include
 the device identifier declaration when the push entitlement and embedded push
-project match the enabled configuration. The checker also reads every nested
-widget, framework, and resource manifest. It checks their structure and the
-format of required-reason API declarations. The Mintea package must include
-at least one declared API reason.
+project match the enabled configuration. The checker also reads each nested
+widget, framework and resource manifest. Collected data purposes must use
+Apple's exact identifiers, including in third-party manifests.
+
+Inspect both of these files in the app inside the archive. The checker
+requires each SDK's own file even when CocoaPods also aggregates its reasons
+into the main manifest.
+
+| File in the app | Reviewed declarations |
+| --- | --- |
+| `ExpoFileSystem_privacy.bundle/PrivacyInfo.xcprivacy` | File timestamps `0A2A.1` and `3B52.1`, disk space `E174.1` and `85F4.1`. No collected data or tracking. |
+| `Frameworks/LinkKit.framework/PrivacyInfo.xcprivacy` | User defaults `CA92.1`, linked User ID for App Functionality, no tracking. |
+
+Use a clean prebuild after changing native dependencies. Apple autolinking
+builds `expo-file-system` from source because its 57.0.7 precompiled pod
+produced an empty privacy bundle. Keep the vendor's signed LinkKit intact.
+The [Plaid 13.7.0 package](https://github.com/plaid/react-native-plaid-link-sdk/blob/v13.7.0/CHANGELOG.md)
+includes LinkKit 7.5.0 with the corrected purpose and Android SDK 6.4.0.
+Before upgrading again, review both native packages, the Android merged
+manifest and the declarations above. Test that new live connections stay
+paused and returning owners can still review saved history, reconnect an
+eligible account and disconnect. The SDK update grants no new access.
 
 Before submission, generate the Xcode privacy report from the corresponding
 release archive. Review which required-reason APIs the app, widget, and
@@ -312,8 +330,10 @@ declarations against the App Privacy answers. Check Apple's SDK list against
 the build's dependency inventory and verify vendor signatures where required.
 [Privacy worksheet](store/privacy-worksheet.md) · [Apple privacy manifests](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) · [Apple third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)
 
-Run `python3 -m unittest discover -s tests -p test_store_build.py` after
-changing the artifact checks.
+Run `npm ci` and then `python3 -m unittest discover -s tests -p test_store_build.py`
+after changing the artifact checks. The tests inspect the autolinked Expo
+source and both LinkKit slices. Repeat the package check on the exact signed
+build to catch missing resources during packaging.
 
 The [submission check](STORE_SUBMISSION.md) also requests the account
 deletion review URL on the approved public host without a session. It checks
