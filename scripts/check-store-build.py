@@ -48,12 +48,14 @@ IOS_PRIVACY_PURPOSES = {
 # their own declarations. Review these expectations on dependency changes.
 EXPO_FILESYSTEM_PRIVACY = Path("ExpoFileSystem_privacy.bundle") / IOS_PRIVACY_MANIFEST
 LINKKIT_PRIVACY = Path("Frameworks/LinkKit.framework") / IOS_PRIVACY_MANIFEST
+SDWEBIMAGE_PRIVACY = Path("SDWebImage.bundle") / IOS_PRIVACY_MANIFEST
 IOS_SDK_REASONS = {
     EXPO_FILESYSTEM_PRIVACY: {
         "NSPrivacyAccessedAPICategoryFileTimestamp": ["0A2A.1", "3B52.1"],
         "NSPrivacyAccessedAPICategoryDiskSpace": ["85F4.1", "E174.1"],
     },
     LINKKIT_PRIVACY: {"NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"]},
+    SDWEBIMAGE_PRIVACY: {"NSPrivacyAccessedAPICategoryFileTimestamp": ["C617.1"]},
 }
 POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 PLAY_BILLING_PERMISSION = "com.android.vending.BILLING"
@@ -461,6 +463,12 @@ process.stdout.write(JSON.stringify(manifest));
 def check_ios_privacy_manifests(app, *, push):
     def nonblank_string(value):
         return isinstance(value, str) and bool(value) and value == value.strip()
+
+    # The reviewed CocoaPods route links these from source. An old Expo
+    # framework can survive a stale build alongside the new resource bundle.
+    for framework in app.rglob("*.framework"):
+        require(framework.stem not in {"ExpoImageManipulator", "SDWebImage", "SDWebImageWebPCoder"},
+                f"Unexpected precompiled image framework {framework.relative_to(app)}. Use a clean iOS prebuild.")
 
     main_manifest = app / IOS_PRIVACY_MANIFEST
     # A literal glob can return the requested spelling on case-insensitive

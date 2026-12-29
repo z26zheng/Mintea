@@ -20,7 +20,8 @@
     "autolinking": {
       "apple": {
         "buildFromSource": [
-          "expo-file-system"
+          "expo-file-system",
+          "expo-image-manipulator"
         ]
       }
     },

@@ -351,7 +351,7 @@ project match the enabled configuration. The checker also reads each nested
 widget, framework and resource manifest. Collected data purposes must use
 Apple's exact identifiers, including in third-party manifests.
 
-Inspect both of these files in the app inside the archive. The checker
+Inspect these three files in the app inside the archive. The checker
 requires each SDK's own file even when CocoaPods also aggregates its reasons
 into the main manifest.
 
@@ -359,10 +359,26 @@ into the main manifest.
 | --- | --- |
 | `ExpoFileSystem_privacy.bundle/PrivacyInfo.xcprivacy` | File timestamps `0A2A.1` and `3B52.1`, disk space `E174.1` and `85F4.1`. No collected data or tracking. |
 | `Frameworks/LinkKit.framework/PrivacyInfo.xcprivacy` | User defaults `CA92.1`, linked User ID for App Functionality, no tracking. |
+| `SDWebImage.bundle/PrivacyInfo.xcprivacy` | File timestamps `C617.1`. No collected data or tracking. |
 
 Use a clean prebuild after changing native dependencies. Apple autolinking
 builds `expo-file-system` from source because its 57.0.7 precompiled pod
-produced an empty privacy bundle. Keep the vendor's signed LinkKit intact.
+produced an empty privacy bundle. It also builds `expo-image-manipulator`
+57.0.23 from source. Its precompiled frameworks omitted the
+[SDWebImage manifest](https://github.com/SDWebImage/SDWebImage/blob/5.21.1/WebImage/PrivacyInfo.xcprivacy).
+The [upstream Core pod](https://github.com/SDWebImage/SDWebImage/blob/5.21.1/SDWebImage.podspec)
+packages that file in its own resource bundle.
+
+Compare the generated `Podfile.lock` and `Pods/Manifest.lock` with the iOS
+pins in `app.json`. SDWebImage 5.21.1 and SDWebImageWebPCoder 0.14.6 match
+Expo's `spm.config.json`. The [coder pod](https://github.com/SDWebImage/SDWebImageWebPCoder/blob/0.14.6/SDWebImageWebPCoder.podspec)
+uses libwebp 1.x. The reviewed CocoaPods build pins 1.6.0. The older
+precompiled iOS coder reported 1.1.0. Verify static linkage, an unchanged
+iOS 16.4 minimum and the receipt checks below. The archive checker rejects
+leftover ExpoImageManipulator, SDWebImage or SDWebImageWebPCoder frameworks
+even if the new bundle is present.
+
+Keep the vendor's signed LinkKit intact.
 The [Plaid 13.7.0 package](https://github.com/plaid/react-native-plaid-link-sdk/blob/v13.7.0/CHANGELOG.md)
 includes LinkKit 7.5.0 with the corrected purpose and Android SDK 6.4.0.
 Before upgrading again, review both native packages, the Android merged
@@ -377,12 +393,18 @@ dependencies use, verify that the correct bundles declare them with
 applicable Apple-approved reasons, and confirm the collected-data and tracking
 declarations against the App Privacy answers. Check Apple's SDK list against
 the build's dependency inventory and verify vendor signatures where required.
+Identify libraries by origin. React Native's `hermes-engine` comes from
+Meta (`com/facebook/hermes/hermes-ios`). The [upstream report of Apple's
+clarification](https://github.com/meta/hermes/issues/1216#issuecomment-2044092710)
+identifies Imgur's Hermes as the listed SDK. Include Meta's actual API use
+in the required-reason review.
 [Privacy worksheet](store/privacy-worksheet.md) · [Apple privacy manifests](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) · [Apple third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)
 
 Run `npm ci` and then `python3 -m unittest discover -s tests -p test_store_build.py`
-after changing the artifact checks. The tests inspect the autolinked Expo
-source and both LinkKit slices. Repeat the package check on the exact signed
-build to catch missing resources during packaging.
+after changing the artifact checks. The tests inspect Expo source selection,
+the image library pins, Expo FileSystem and both LinkKit slices. CocoaPods
+supplies the actual SDWebImage resource during native preparation. Repeat
+the package check on the exact signed build to catch missing resources.
 
 The [submission check](STORE_SUBMISSION.md) also requests the account
 deletion review URL on the approved public host without a session. It checks

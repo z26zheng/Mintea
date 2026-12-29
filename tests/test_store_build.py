@@ -36,6 +36,11 @@ PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
 PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
 FILESYSTEM_MANIFEST = Path("ExpoFileSystem_privacy.bundle") / PRIVACY_MANIFEST
 LINKKIT_MANIFEST = Path("Frameworks/LinkKit.framework") / PRIVACY_MANIFEST
+SDWEBIMAGE_MANIFEST = Path("SDWebImage.bundle") / PRIVACY_MANIFEST
+SDWEBIMAGE_API = {
+    "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+    "NSPrivacyAccessedAPITypeReasons": ["C617.1"],
+}
 PRIVACY_API_ENTRY = {
     "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
     "NSPrivacyAccessedAPITypeReasons": ["CA92.1"],
@@ -141,6 +146,8 @@ def write_ios_sdk_manifests(app):
                                "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": []}),
         (LINKKIT_MANIFEST, {"NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY],
                             "NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY]}),
+        (SDWEBIMAGE_MANIFEST, {"NSPrivacyAccessedAPITypes": [SDWEBIMAGE_API], "NSPrivacyTracking": False,
+                               "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": []}),
     ):
         (app / source).parent.mkdir(parents=True, exist_ok=True)
         (app / source).write_bytes(plistlib.dumps(contents, fmt=plistlib.FMT_BINARY))
@@ -606,15 +613,24 @@ class TestStoreBuild(unittest.TestCase):
             "resolve", "--platform", "apple", "--json",
         ], cwd=workspace, timeout=30))
         self.assertIn("expo-file-system", result["configuration"]["buildFromSource"])
+        self.assertIn("expo-image-manipulator", result["configuration"]["buildFromSource"])
         pods = {pod["podName"]: Path(pod["podspecDir"]) for module in result["modules"] for pod in module["pods"]}
+        # Match the two Expo pins, and keep CocoaPods' transitive codec
+        # reproducible. The real SDWebImage resource arrives during pod install.
+        spm = json.loads((pods["ExpoImageManipulator"].parent / "spm.config.json").read_text())
+        product = next(p for p in spm["products"] if p["podName"] == "ExpoImageManipulator")
+        versions = {p["productName"]: p["version"]["exact"] for p in product["spmPackages"]}
+        self.assertEqual(versions, {"SDWebImage": "5.21.1", "SDWebImageWebPCoder": "0.14.6"})
+        pins = {**versions, "libwebp": "1.6.0"}
+        self.assertCountEqual([p for p in SDK["ios"]["extraPods"] if p["name"] in pins],
+                              [{"name": name, "version": version} for name, version in pins.items()])
         files = pods["ExpoFileSystem"] / PRIVACY_MANIFEST
         kit = pods["ReactNativePlaidLinkSdk"] / "Frameworks/LinkKit.xcframework"
         slices = plistlib.loads((kit / "Info.plist").read_bytes())["AvailableLibraries"]
         self.assertEqual({lib.get("SupportedPlatformVariant", "device") for lib in slices}, {"device", "simulator"})
         with TemporaryDirectory() as directory:
             app = Path(directory) / "Mintea.app"
-            (app / FILESYSTEM_MANIFEST).parent.mkdir(parents=True)
-            (app / LINKKIT_MANIFEST).parent.mkdir(parents=True)
+            write_ios_sdk_manifests(app)
             (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(ios_privacy_manifest()))
             (app / FILESYSTEM_MANIFEST).write_bytes(files.read_bytes())
             for lib in slices:
@@ -623,14 +639,14 @@ class TestStoreBuild(unittest.TestCase):
                     (app / LINKKIT_MANIFEST).write_bytes(source.read_bytes())
                     script["check_ios_privacy_manifests"](app, push=False)
 
-    def test_ios_privacy_requires_both_sdk_manifests_in_their_own_bundles(self):
+    def test_ios_privacy_requires_each_sdk_manifest_in_its_own_bundle(self):
         check = script["check_ios_privacy_manifests"]
-        for source in (FILESYSTEM_MANIFEST, LINKKIT_MANIFEST):
+        for source in (FILESYSTEM_MANIFEST, LINKKIT_MANIFEST, SDWEBIMAGE_MANIFEST):
             with self.subTest(source=source), TemporaryDirectory() as directory:
                 app = Path(directory) / "Mintea.app"
                 write_ios_sdk_manifests(app)
                 # CocoaPods merges these reasons into the app too.
-                main = ios_privacy_manifest(reasons=[*FILESYSTEM_APIS, PRIVACY_API_ENTRY])
+                main = ios_privacy_manifest(reasons=[*FILESYSTEM_APIS, PRIVACY_API_ENTRY, SDWEBIMAGE_API])
                 (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(main))
                 check(app, push=False)
 
@@ -659,6 +675,20 @@ class TestStoreBuild(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, problem):
                         check(app, push=False)
 
+    def test_ios_privacy_rejects_stale_image_frameworks_even_with_the_source_resource(self):
+        check = script["check_ios_privacy_manifests"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            write_ios_sdk_manifests(app)
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(ios_privacy_manifest()))
+            for name in ("ExpoImageManipulator", "SDWebImage", "SDWebImageWebPCoder"):
+                framework = app / "Frameworks" / f"{name}.framework"
+                framework.mkdir()
+                with self.subTest(framework=name), self.assertRaisesRegex(SystemExit, "precompiled image framework"):
+                    check(app, push=False)
+                framework.rmdir()
+            check(app, push=False)
+
     def test_ios_privacy_rejects_changed_sdk_reasons_and_data_practices(self):
         check = script["check_ios_privacy_manifests"]
         with TemporaryDirectory() as directory:
@@ -675,6 +705,9 @@ class TestStoreBuild(unittest.TestCase):
                 (FILESYSTEM_MANIFEST, {"NSPrivacyAccessedAPITypes": [timestamp, disk, disk]}, "required-reason API declarations"),
                 (FILESYSTEM_MANIFEST, {"NSPrivacyTracking": True}, "SDK tracking"),
                 (FILESYSTEM_MANIFEST, {"NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY]}, "SDK tracking"),
+                (SDWEBIMAGE_MANIFEST, {"NSPrivacyAccessedAPITypes": [timestamp]}, "required-reason API declarations"),
+                (SDWEBIMAGE_MANIFEST, {"NSPrivacyTracking": True}, "SDK tracking"),
+                (SDWEBIMAGE_MANIFEST, {"NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY]}, "SDK tracking"),
                 (LINKKIT_MANIFEST, {"NSPrivacyAccessedAPITypes": [disk]}, "required-reason API declarations"),
                 (LINKKIT_MANIFEST, {"NSPrivacyCollectedDataTypes": []}, "SDK tracking"),
                 (LINKKIT_MANIFEST, {"NSPrivacyTrackingDomains": ["tracker.example.test"]}, "SDK tracking"),

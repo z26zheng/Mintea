@@ -72,7 +72,12 @@
           },
           "ios": {
             "deploymentTarget": "16.4",
-            "enableSceneSupport": true
+            "enableSceneSupport": true,
+            "extraPods": [
+              { "name": "SDWebImage", "version": "5.21.1" },
+              { "name": "SDWebImageWebPCoder", "version": "0.14.6" },
+              { "name": "libwebp", "version": "1.6.0" }
+            ]
           }
         }
       ],
