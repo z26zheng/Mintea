@@ -141,7 +141,7 @@ test('demo holds edits in memory and contains no database, storage or bank actio
     'components/sample/LisbonSkyline.web.tsx', 'components/sample/NativeSampleHousehold.tsx', 'components/sample/SampleBillCalendar.tsx', 'components/BillCalendar.tsx',
     'components/landing/LandingPage.tsx', 'components/sample/SampleBalanceCard.tsx',
     'components/landing/FeatureExamples.web.tsx', 'components/landing/FeatureIndex.web.tsx',
-    'components/landing/FeatureMotion.web.tsx', 'components/landing/featureGuide.ts',
+    'components/landing/FeatureMotion.web.tsx', 'components/landing/FeatureJournal.web.tsx', 'components/landing/featureGuide.ts',
     'components/landing/LandingPage.web.tsx', 'components/landing/PurchasePlanner.web.tsx', 'components/landing/MoneyStories.web.tsx', 'components/landing/HowItWorks.web.tsx']) {
     const text = await readFile(new URL('../apps/mintea/' + file, import.meta.url), 'utf-8');
     assert.doesNotMatch(text, /useClient\(|useQuery\(|useMutation\(|AsyncStorage|localStorage|\.rpc\(|fetch\(|PlaidLink/);

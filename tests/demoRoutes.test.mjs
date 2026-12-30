@@ -2652,6 +2652,9 @@ const featureModules = {
   }),
   './FeatureIndex.web': loadRoute('components/landing/FeatureIndex.web.tsx', {
     './featureGuide': featureGuide, './LandingLink.web': landingLink,
+    './FeatureJournal.web': loadRoute('components/landing/FeatureJournal.web.tsx', {
+      '../../assets/mintea-mark.json': require('../apps/mintea/assets/mintea-mark.json'),
+    }),
   }),
   './FeatureMotion.web': loadRoute('components/landing/FeatureMotion.web.tsx', {
     '../../assets/mintea-mark.json': require('../apps/mintea/assets/mintea-mark.json'),

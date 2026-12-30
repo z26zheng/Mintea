@@ -1,5 +1,6 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
+import { FeatureJournal } from './FeatureJournal.web';
 import { LandingLink } from './LandingLink.web';
 
 const icons: Record<FeatureKey, string> = {
@@ -101,6 +102,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
             {showAll ? 'Collapse all' : 'Expand all'}
           </button>}
         </div>
+        {!filtered && <FeatureJournal />}
       </div>
       <div id="feature-groups" tabIndex={-1} role="group" aria-label="Feature results">
         {groups.map(({ key, name, tools }) => {
