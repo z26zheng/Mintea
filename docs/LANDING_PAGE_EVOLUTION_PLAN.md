@@ -81,9 +81,10 @@ preview discards its edits.
   When a wave reaches the glass, the corresponding ribs send a pulse of
   light across the saucer. A pause button stops motion.
   Motion also stops offscreen and in hidden tabs. Reduced motion and
-  data saving keep the still. If the browser recycles the canvas during a
-  pause, the scene stays paused when it returns. The demo link remains
-  available even if both sizes of the photograph fail to load.
+  data saving keep the still. A manual pause survives changes to device
+  motion settings, canvas resets and a round trip to the demo. Browser
+  Back returns keyboard focus to the link that opened the demo. The link
+  remains available even if both sizes of the photograph fail to load.
 - The homepage describes manual entry and bank linking separately and says
   exactly what a bill reminder does. No fictional testimonial, bank-coverage
   figure, plan purchase, or store link is used.

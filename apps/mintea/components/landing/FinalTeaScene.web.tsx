@@ -5,10 +5,11 @@ type Connection = EventTarget & { saveData?: boolean };
 const connection = () => typeof navigator === 'undefined'
   ? undefined : (navigator as Navigator & { connection?: Connection }).connection;
 
-function TeaMotion({ visible }: { visible: boolean }) {
+type Playback = { paused: boolean; pause: (paused: boolean) => void };
+
+function TeaMotion({ visible, paused, pause }: Playback & { visible: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [animation, setAnimation] = useState<TeaAnimation | null>(null);
-  const [paused, setPaused] = useState(false);
   useEffect(() => {
     const surface = canvas.current;
     if (!surface) return;
@@ -64,7 +65,7 @@ function TeaMotion({ visible }: { visible: boolean }) {
     </div>
     {animation && (
       <button type="button" className="mt-tea-toggle" aria-label={paused ? 'Resume tea animation' : 'Pause tea animation'}
-        onClick={() => setPaused(!paused)}>
+        onClick={() => pause(!paused)}>
         <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="currentColor">
           <path d={paused ? 'M7 4v16l13-8Z' : 'M6 5h4v14H6zm8 0h4v14h-4z'} />
         </svg>
@@ -73,7 +74,7 @@ function TeaMotion({ visible }: { visible: boolean }) {
   </>;
 }
 
-export function FinalTeaScene() {
+export function FinalTeaScene(playback: Playback) {
   const frame = useRef<HTMLDivElement>(null);
   const [saveData, setSaveData] = useState(() => !!connection()?.saveData ||
     (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-data: reduce)').matches));
@@ -130,7 +131,9 @@ export function FinalTeaScene() {
               if (retry) setUseSmall(true);
             }} />
         </picture>
-        {photo === 'ready' && allowMotion && !saveData && visibility !== 'waiting' && <TeaMotion visible={visibility === 'playing'} />}
+        {photo === 'ready' && allowMotion && !saveData && visibility !== 'waiting' && (
+          <TeaMotion {...playback} visible={visibility === 'playing'} />
+        )}
       </div>
     </div>
   );
