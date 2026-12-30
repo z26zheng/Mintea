@@ -10,7 +10,7 @@ import { reviewSnapshots, chooseSnapshotDate } from '../apps/mintea/lib/snapshot
 
 const directory = new URL('../packages/core/src/domain/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, next) {
-  if (context.parentURL?.startsWith(directory.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+  if (context.parentURL?.startsWith(directory.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts')) {
     return next(specifier + '.ts', context);
   }
   return next(specifier, context);

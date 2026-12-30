@@ -9,7 +9,7 @@ import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, next) {
-  return next(context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')
+  return next(context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts')
     ? specifier + '.ts' : specifier, context);
 } });
 const { balanceHistoryCsv } = await import(new URL('domain/balanceHistory.ts', core));

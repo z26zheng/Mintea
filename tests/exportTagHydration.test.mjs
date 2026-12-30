@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  const extensionless = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts');
+  const extensionless = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts');
   return nextResolve(extensionless ? `${specifier}.ts` : specifier, context);
 } });
 const { fetchReportPeriod } = await import(new URL('db/reports.ts', core));

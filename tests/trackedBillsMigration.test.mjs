@@ -7,7 +7,7 @@ import { createClient } from '@supabase/supabase-js';
 
 const core = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, next) {
-  if (context.parentURL?.startsWith(core) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+  if (context.parentURL?.startsWith(core) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts')) {
     return next(`${specifier}.ts`, context);
   }
   return next(specifier, context);
