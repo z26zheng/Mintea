@@ -53,12 +53,22 @@ Before starting a job, the release operator should do the following.
    team, distribution certificate and profiles for both app and widget.
    Stop if custody is unclear. Handle any first-time provisioning or key
    replacement as a separate approved operation.
-3. After approval, recheck the same source immediately before each build.
-   From `apps/mintea`, use
-   `eas build --platform android --profile production --non-interactive --freeze-credentials`
-   or the same command with `--platform ios` for the approved platform.
-   Keep automatic submission off. If credentials are missing, investigate
-   the existing account and signing records before proceeding.
+3. The temporary clone inside an EAS archive can include a Git reflog
+   with the local operator's name and email. Set `RELEASE_GITHUB_NOREPLY`
+   to the approved GitHub privacy address. Limit the release identity to
+   this invocation so other projects retain their usual Git settings.
+4. After approval, recheck the same source immediately before each build.
+   From `apps/mintea`, run the command for the approved platform. For iOS,
+   replace `--platform android` with `--platform ios`. Keep automatic
+   submission off. If credentials are missing, investigate the existing
+   account and signing records before proceeding.
+
+```sh
+GIT_AUTHOR_NAME='Mintea Release' GIT_COMMITTER_NAME='Mintea Release' \
+GIT_AUTHOR_EMAIL="${RELEASE_GITHUB_NOREPLY:?Set the approved GitHub privacy address}" \
+GIT_COMMITTER_EMAIL="$RELEASE_GITHUB_NOREPLY" \
+eas build --platform android --profile production --non-interactive --freeze-credentials
+```
 
 The worker supplies the platform, profile, runner, `EAS_BUILD_PROJECT_ID`,
 `EAS_BUILD_ID` and `EAS_BUILD_GIT_COMMIT_HASH`. Leave these values to EAS.
