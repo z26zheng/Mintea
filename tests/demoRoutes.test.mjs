@@ -3614,6 +3614,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
       const action = { remount, actionHref, section, originHash: section };
       const link = navigate(action);
       assert.equal(document.activeElement, link.restored);
+      assert.equal(link.restored.scroll.block, section === '#ritual' ? 'center' : 'nearest');
       fragment.focus();
       flushFrame();
       assert.equal(document.activeElement, link.restored);

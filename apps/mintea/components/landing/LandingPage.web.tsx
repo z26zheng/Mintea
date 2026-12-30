@@ -433,7 +433,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         (link.href === '/reset-password' ? headline.current : null);
       const fragment = link.fragment && window.location.hash === link.fragment
         ? page.current?.querySelector<HTMLElement>(link.fragment) : null;
-      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: fragment ?? null };
+      // WebKit can remount the page at the top. Scrolling only as far as
+      // the last action clips its focus ring and leaves the tea offscreen.
+      const scrollBlock: ScrollLogicalPosition = exact?.getAttribute('data-landing-ritual') === '' ? 'center' : 'nearest';
+      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: fragment ?? null, scrollBlock };
       const restored = focusReturnedControl(controls, document);
       if (restored === 'wait' && (fragment || initialReturn.current?.link === link)) {
         focusReturnedControl({ ...controls, opener: null, fallback: () => fragment ?? landingFragment(), scrollBlock: 'start' }, document);
