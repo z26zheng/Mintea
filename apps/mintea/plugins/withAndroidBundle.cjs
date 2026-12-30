@@ -39,6 +39,16 @@ const bundleRule = `tasks.withType(com.facebook.react.tasks.BundleHermesCTask).c
     outputs.upToDateWhen { false }
 }`;
 
+// The document picker requests Commons IO 2.6 and the file system requests
+// 1.4. Set a minimum only when the app actually resolves the library.
+const commonsIoRule = `dependencies {
+    constraints {
+        implementation('commons-io:commons-io:2.22.0') {
+            because 'Use the Commons IO fixes for CVE-2021-29425 and CVE-2024-47554'
+        }
+    }
+}`;
+
 // EAS injects the Release signing configuration after prebuild. Inspect the
 // effective configuration at task execution, once EAS has set it.
 const signingRule = `if (System.getenv('EAS_BUILD_PROFILE') == 'production' || System.getenv('MINTEA_STORE_BUILD') == '1') {
@@ -114,6 +124,9 @@ module.exports = function withAndroidBundle(config) {
     }
     if (!mod.modResults.contents.includes(bundleRule)) {
       mod.modResults.contents += '\n// Recheck public settings and workspace sources with Metro.\n' + bundleRule + '\n';
+    }
+    if (!mod.modResults.contents.includes(commonsIoRule)) {
+      mod.modResults.contents += '\n' + commonsIoRule + '\n';
     }
     if (!mod.modResults.contents.includes(signingRule)) {
       mod.modResults.contents += '\n' + signingRule + '\n';

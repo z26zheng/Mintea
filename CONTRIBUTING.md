@@ -101,6 +101,15 @@ Verify sign-in and recovery links, app icons and SVGs, and web, iOS and
 Android exports. Expo Doctor alone does not test these paths. A different
 installation path for a native library also warrants rechecking autolinking.
 
+On Android, Expo Document Picker and File System request old versions of
+Commons IO. The app’s Gradle constraint in `withAndroidBundle.cjs` selects
+at least 2.22.0 when those modules bring in the library. After Android
+prebuild, run `./gradlew :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency commons-io:commons-io`
+in `apps/mintea/android`. Check the resolved version in the release build’s
+SDK dependency report and exercise file selection, cancellation, imports,
+PDF viewing and CSV export on a device. Revisit the constraint when Expo
+updates these modules or changes the minimum Android API level.
+
 ## Test accounts
 
 ### App account (Supabase auth)
