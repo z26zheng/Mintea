@@ -77,9 +77,14 @@ preview discards its edits.
   beside the final action on wide screens and below it on phones.
   A single image stays visible while steam rises, light catches the glass
   and a drop lands in the tea. Tap the tea or activate **Ripple the mint
-  tea** with the keyboard for another ripple. A pause button stops motion.
+  tea** with the keyboard for another ripple. Up to three taps can overlap.
+  When a wave reaches the glass, the corresponding ribs send a pulse of
+  light across the saucer. A pause button stops motion.
   Motion also stops offscreen and in hidden tabs. Reduced motion and
-  data saving keep the still. The demo link is available immediately.
+  data saving keep the still. A manual pause survives changes to device
+  motion settings, canvas resets and a round trip to the demo. Browser
+  Back returns keyboard focus to the link that opened the demo. The link
+  remains available even if both sizes of the photograph fail to load.
 - The homepage describes manual entry and bank linking separately and says
   exactly what a bill reminder does. No fictional testimonial, bank-coverage
   figure, plan purchase, or store link is used.
@@ -179,7 +184,8 @@ institutions, privacy commitments and app-store links after verification.
 ### Web startup and page recovery
 
 Production web builds request the selected page on demand. The closing
-animation can load its rendering library when it approaches the viewport.
+animation loads a small Canvas 2D module once the photograph is ready
+and at least 18% of the scene is visible. It needs no WebGL or 3D model.
 Check signed-out home, the resettable preview and a direct private link.
 A failed initial script leaves a visible reload path. If one page fails
 later, other tabs retain their mounted forms until a full reload.

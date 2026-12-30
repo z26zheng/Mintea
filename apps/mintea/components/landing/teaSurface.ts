@@ -22,6 +22,18 @@ export function rippleAt(seconds: number, ring: number) {
   };
 }
 
+// Evaluate the wave where it meets one rib of the glass. Distances are on
+// the physical plane of the tea, before the perspective foreshortening.
+export function rimLight(point: { x: number; y: number }, age: number, angle: number) {
+  const wave = rippleAt(age, 0);
+  if (!wave) return 0;
+  const dx = teaSurface.x + teaSurface.radius * Math.cos(angle) - point.x;
+  const dy = (teaSurface.y - point.y) / teaSurface.aspect + teaSurface.radius * Math.sin(angle);
+  const distance = Math.hypot(dx, dy);
+  const offset = (wave.radius - distance) / 28;
+  return Math.sqrt(wave.strength) * Math.exp(-offset * offset);
+}
+
 // Integrated under constant gravity. The rebound leaves the water with
 // only a small fraction of the incident energy.
 export function dropAt(seconds: number) {

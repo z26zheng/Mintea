@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createSteam, steamHeight, steamWidth } from '../apps/mintea/components/landing/teaSteam.ts';
-import { contactPoint, dropAt, impact, rippleAt, teaSurface } from '../apps/mintea/components/landing/teaSurface.ts';
+import { contactPoint, dropAt, impact, rimLight, rippleAt, teaSurface } from '../apps/mintea/components/landing/teaSurface.ts';
 import vercel from '../vercel.json' with { type: 'json' };
 
 const landing = file => readFileSync(new URL('../apps/mintea/components/landing/' + file, import.meta.url), 'utf8');
@@ -73,6 +73,17 @@ for (const ring of [0, 1, 2]) {
     assert.equal(rippleAt(2.22, ring), null);
   });
 }
+
+test('the ripple lights the nearest glass before the far side and fades when the wave has passed', () => {
+  const point = contactPoint(.65, .5);
+  assert.equal(rimLight(point, 0, 0), 0);
+  assert.ok(rimLight(point, .72, 0) > .5);
+  assert.ok(rimLight(point, .72, Math.PI) < .01);
+  assert.ok(rimLight(point, 1.65, Math.PI) > .05);
+  assert.ok(rimLight(point, 1.65, 0) < .01);
+  assert.equal(rimLight(point, 2, 0), 0);
+  assert.equal(rimLight(contactPoint(.5, .5), 1, 0), rimLight(contactPoint(.5, .5), 1, Math.PI / 2));
+});
 
 test('steam moves continuously, stays translucent and fades at all four edges', () => {
   const data = new Uint8ClampedArray(steamWidth * steamHeight * 4);

@@ -1586,6 +1586,12 @@
   .mt-hero h1 { font-size: 1.75rem; }
   .mt-balance { width: calc(100% - 8px); padding-inline: max(.375rem, 3cqw); }
 }
+@container landing (max-width: 11.5rem) {
+  /* With enlarged type, keep “check-in” and the short action together. */
+  .landing-final-cta .mt-last-copy h2 { font-size: 1.75rem; }
+  .mt-last-copy .mt-bright { padding-inline: 14px; }
+  .mt-last-copy .mt-bright svg { display: none; }
+}
 @media (max-height: 498px) and (min-width: 620px) {
   .mt-topbar { min-height: 64px; }
   /* A taller sample chart should not push the demo below a short screen. */

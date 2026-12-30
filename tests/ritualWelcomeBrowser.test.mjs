@@ -206,11 +206,29 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await canvas.waitFor({ state: 'detached' });
   assert.equal(await closing.getByRole('button').count(), 0);
   assert.ok(await photo.isVisible());
+  // A temporary OS preference can take away the controls. Restoring them
+  // should not undo an explicit pause.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await control('Resume tea animation').waitFor();
+  assert.equal(await water.count(), 0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await canvas.waitFor({ state: 'detached' });
   // If the network loses both photographs the call to action should
   // still fit on a small display, without an empty picture frame.
   await photo.evaluate(node => node.dispatchEvent(new Event('error')));
   await closing.locator('.landing-final-tea-scene').waitFor({ state: 'hidden' });
   assert.ok(await closing.getByRole('link').isVisible());
   assert.ok((await closing.boundingBox()).height < 400);
+
+  await page.goto(canonicalMinteaOrigin + '/#ritual');
+  await page.reload();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await pauseTea.click();
+  await closing.getByRole('link', { name: 'Try the demo' }).press('Enter');
+  await page.waitForURL(canonicalMinteaOrigin + '/preview');
+  await page.goBack();
+  await closing.locator('a[data-landing-ritual]:focus').waitFor();
+  await control('Resume tea animation').waitFor();
+  assert.equal(await water.count(), 0);
   assert.deepEqual(blocked, []);
 });
