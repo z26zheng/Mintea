@@ -11,6 +11,28 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 
 ## December 2026 review
 
+### Editing categories, tags and accounts
+
+- Keep the currency, reporting type and tag colour identifiable in both themes.
+  A keyboard user can tab into each choice set once, move with the arrow keys and
+  see which item is selected. Keep the chosen colour name next to the swatches.
+- Let long names wrap. Move Edit and Delete together below the name when space
+  is tight. Put a duplicate-name error on its field and clear it on correction.
+- Deleting a populated group needs an explicit destination. Focusing a choice
+  keeps the existing assignments intact. When the last group holds categories,
+  explain that another group is needed before moving them.
+- Keep at least 44 points inside a bordered iOS search field and 48 dp on
+  Android. Check the input itself as well as the outline. Let Android use
+  Manrope’s native line metrics so the last line of a heading stays legible.
+- Read changes in net worth with the period and currency, and keep Budget
+  amounts with their qualifying text. A partial net credit and a final posted
+  expense must sound different. Keep the actions independently reachable.
+
+The [editor browser checks](../tests/managementControlsBrowser.test.mjs)
+use an isolated web export with fictional names, 320 pixels of width and
+200% text size in WebKit and Chromium. For device review, measure the input
+with and without focus and inspect signed amounts, dates and status labels.
+
 ### Small screens and large text
 
 - At 390 × 202, **Show results** must remain reachable after the search

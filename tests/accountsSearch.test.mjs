@@ -8,6 +8,8 @@ import { assessConnectionForLaunch } from '../packages/core/src/domain/connectio
 import { visibleCreditCards } from '../packages/core/src/domain/cardUsage.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
+import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
+import * as searchStyles from '../apps/mintea/lib/searchFieldStyles.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
@@ -81,6 +83,8 @@ function accountsPage(rows, width = 390, fontScale = 1) {
       accountsQuery: query('accounts'), profileQuery: query('profile'), propertiesQuery: query('properties'), bankStatusItemsQuery: query('institutions'),
     },
     '../../lib/choiceKeyboard': {},
+    '../../lib/segmentStyles': segmentStyles,
+    '../../lib/searchFieldStyles': searchStyles,
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -450,6 +454,7 @@ test('search finds other-currency accounts without changing the currency or net-
   const page = accountsPage([...usd, canadian]);
   const normal = page.render();
   assert.equal(normal.input.accessibilityLabel, 'Search accounts');
+  assert.ok(normal.input.className.includes(searchStyles.searchInputFocus));
   assert.deepEqual(normal.rows.map(({ account }) => account.id).sort(), usd.map(({ id }) => id).sort());
   normal.input.onChangeText('canadian');
   const matches = page.render();

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -20,9 +20,10 @@ import {
 
 import { useClient } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { editorButton, editorIcon, editorLabel, editorRow, editorTools } from '../../lib/managementStyles';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDismiss } from '../../lib/useDismiss';
-import { useTheme } from '../../lib/theme';
+import { palette } from '../../lib/theme';
 import {
   Button,
   Card,
@@ -38,32 +39,35 @@ import {
 } from '../../components/ui';
 import { RequireAuth } from '../../components/RequireAuth';
 
-const colorNames: Record<TagColor, string> = {
-  '#74808E': 'Slate',
-  '#1FA678': 'Mint',
-  '#2563EB': 'Blue',
-  '#7C3AED': 'Violet',
-  '#DB2777': 'Pink',
-  '#DC2626': 'Red',
-  '#EA580C': 'Orange',
-  '#CA8A04': 'Amber',
+// The same foreground marks the selected colour and the tag in the list.
+const swatches: Record<TagColor, { name: string; foreground: string }> = {
+  '#74808E': { name: 'Slate', foreground: palette.ink[950] },
+  '#1FA678': { name: 'Mint', foreground: palette.ink[950] },
+  '#2563EB': { name: 'Blue', foreground: palette.white },
+  '#7C3AED': { name: 'Violet', foreground: palette.white },
+  '#DB2777': { name: 'Pink', foreground: palette.white },
+  '#DC2626': { name: 'Red', foreground: palette.white },
+  '#EA580C': { name: 'Orange', foreground: palette.ink[950] },
+  '#CA8A04': { name: 'Amber', foreground: palette.ink[950] },
 };
 
 /** Swatch row shared by the create and rename forms. */
 function ColorPicker({
+  label = 'Tag colour',
   value,
   onChange,
   disabled = false,
 }: {
+  label?: string;
   value: string;
-  onChange: (next: string) => void;
+  onChange: (next: TagColor) => void;
   disabled?: boolean;
 }) {
   const selected = tagColor({ color: value });
   return (
     <View className="gap-2">
-      <Text className="text-xs font-semibold text-ink-600 dark:text-ink-300">Colour · {colorNames[selected]}</Text>
-      <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Tag colour"
+      <Text className="text-xs font-semibold text-ink-600 dark:text-ink-300">Colour · {swatches[selected].name}</Text>
+      <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel={label}
         {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
         {TAG_COLORS.map((color) => {
           const active = color === selected;
@@ -75,17 +79,17 @@ function ColorPicker({
               accessibilityRole="radio"
               accessibilityState={{ checked: active, disabled }}
               aria-checked={active}
-              accessibilityLabel={colorNames[color]}
+              accessibilityLabel={swatches[color].name}
               {...(Platform.OS === 'web' ? { tabIndex: active && !disabled ? 0 : -1 } : {})}
-              className={`h-11 w-11 items-center justify-center rounded-full border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+              className={`h-[44px] w-[44px] android:h-[48px] android:w-[48px] items-center justify-center rounded-full border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300 ${
                 active
                   ? 'border-ink-900 dark:border-ink-50'
                   : 'border-transparent hover:border-ink-300 dark:hover:border-ink-600'
               }`}
             >
-              <View style={{ backgroundColor: color }} className="h-7 w-7 items-center justify-center rounded-full">
+              <View style={{ backgroundColor: color }} className="h-[28px] w-[28px] items-center justify-center rounded-full">
                 {active ? (
-                  <Ionicons aria-hidden accessible={false} name="checkmark" size={16} color={color === '#CA8A04' ? '#111827' : '#FFFFFF'} />
+                  <Ionicons aria-hidden accessible={false} name="checkmark" size={16} color={swatches[color].foreground} />
                 ) : null}
               </View>
             </Pressable>
@@ -100,20 +104,20 @@ function Tags() {
   const client = useClient();
   const queryClient = useQueryClient();
   const dismiss = useDismiss('/(tabs)/settings');
-  const { colors } = useTheme();
   const { isLarge } = useBreakpoint();
 
   const tags = useQuery(tagsWithUsageQuery(client));
   const profile = useQuery(profileQuery(client));
 
   const [newName, setNewName] = useState('');
-  const [newColor, setNewColor] = useState<string>(DEFAULT_TAG_COLOR);
+  const [newColor, setNewColor] = useState<TagColor>(DEFAULT_TAG_COLOR);
   const [editing, setEditing] = useState<TagWithUsage | null>(null);
   const [draftName, setDraftName] = useState('');
-  const [draftColor, setDraftColor] = useState<string>(DEFAULT_TAG_COLOR);
+  const [draftColor, setDraftColor] = useState<TagColor>(DEFAULT_TAG_COLOR);
   const [deleting, setDeleting] = useState<TagWithUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const searchInput = useRef<TextInput>(null);
   const [shown, setShown] = useState(50);
 
   const all = tags.data ?? [];
@@ -232,26 +236,19 @@ function Tags() {
               <Text className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
                 Name
               </Text>
-              <TextInput
+              <Field
                 value={newName}
+                error={newProblem ? describeTagNameProblem(newProblem) : undefined}
                 onChangeText={(value) => {
                   setNewName(value);
                   setError(null);
                 }}
                 placeholder="Tax deductible"
-                placeholderTextColor={colors.textMuted}
                 autoCapitalize="words"
                 accessibilityLabel="New tag name"
                 editable={!busy}
                 onSubmitEditing={() => { if (canCreate && !busy) create.mutate(); }}
-                className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
               />
-
-              {newProblem ? (
-                <Text className="mt-2 text-sm text-negative">
-                  {describeTagNameProblem(newProblem)}
-                </Text>
-              ) : null}
 
               <View className="mt-4"><ColorPicker value={newColor} onChange={setNewColor} disabled={busy} /></View>
 
@@ -295,8 +292,13 @@ function Tags() {
               ) : null}
             </View>
 
-            {tags.isSuccess && all.length > 0 ? <Field label="Search tags" className="mb-3" value={search}
-              autoCorrect={false} onChangeText={(value) => { setSearch(value); setShown(50); }} /> : null}
+            {tags.isSuccess && all.length > 0 ? <Field ref={searchInput} label="Search tags" role="searchbox" className="mb-3" value={search}
+              autoCorrect={false} returnKeyType="search" onChangeText={(value) => { setSearch(value); setShown(50); }}
+              accessory={search ? <IconButton className={editorIcon} label="Clear tag search" name="close" onPress={() => {
+                setSearch('');
+                setShown(50);
+                searchInput.current?.focus();
+              }} /> : undefined} /> : null}
             {tags.isPending ? (
               <Loading label="Loading tags…" />
             ) : tags.isError ? (
@@ -339,20 +341,20 @@ function Tags() {
                           Deleting it removes this label throughout the household. The transactions are kept.
                         </Text>
                         {error ? <ErrorNotice message={error} onRetry={refreshTags} /> : null}
-                        <View className="flex-row gap-3">
+                        <View className="flex-row flex-wrap gap-[8px]">
                           <Button
                             label="Cancel"
                             variant="secondary"
                             onPress={() => { setDeleting(null); setError(null); }}
                             disabled={busy}
-                            className="flex-1"
+                            className={editorButton}
                           />
                           <Button
                             label={remove.isPending ? 'Deleting…' : 'Delete'}
                             variant="danger"
                             disabled={busy}
                             onPress={() => remove.mutate(deleting)}
-                            className="flex-1"
+                            className={editorButton}
                           />
                         </View>
                       </View>
@@ -361,20 +363,21 @@ function Tags() {
                         <View className="mb-3 flex-row items-center gap-3">
                           <View
                             style={{ backgroundColor: draftColor }}
-                            className="h-10 w-10 items-center justify-center rounded-xl"
+                            className="h-[40px] w-[40px] shrink-0 items-center justify-center rounded-xl"
                           >
                             <Ionicons aria-hidden accessible={false}
                               name="pricetag"
                               size={18}
-                              color="#FFFFFF"
+                              color={swatches[draftColor].foreground}
                             />
                           </View>
-                          <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+                          <Text className="min-w-0 shrink text-base font-semibold text-ink-900 dark:text-ink-50">
                             Edit tag
                           </Text>
                         </View>
-                        <TextInput
+                        <Field
                           value={draftName}
+                          error={draftProblem ? describeTagNameProblem(draftProblem) : undefined}
                           onChangeText={setDraftName}
                           autoFocus
                           editable={!busy}
@@ -382,93 +385,87 @@ function Tags() {
                           onSubmitEditing={() =>
                             canSaveDraft && !busy && rename.mutate()
                           }
-                          className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
                         />
-
-                        {draftProblem ? (
-                          <Text className="mt-2 text-sm text-negative">
-                            {describeTagNameProblem(draftProblem)}
-                          </Text>
-                        ) : null}
                         {error ? <ErrorNotice message={error} onRetry={refreshTags} /> : null}
 
                         <View className="mt-3">
                           <ColorPicker
+                            label={`Colour for ${tag.name}`}
                             value={draftColor}
                             onChange={setDraftColor}
                             disabled={busy}
                           />
                         </View>
 
-                        <View className="mt-4 flex-row gap-3">
+                        <View className="mt-4 flex-row flex-wrap gap-[8px]">
                           <Button
                             label="Cancel"
                             variant="secondary"
                             onPress={() => { setEditing(null); setError(null); }}
                             disabled={busy}
-                            className="flex-1"
+                            className={editorButton}
                           />
                           <Button
                             label={rename.isPending ? 'Saving…' : 'Save'}
                             onPress={() => rename.mutate()}
                             disabled={!canSaveDraft || busy}
-                            className="flex-1"
+                            className={editorButton}
                           />
                         </View>
                       </View>
                     ) : (
-                      <View className="flex-row items-center gap-3 px-4 py-3">
-                        <View
-                          style={{ backgroundColor: tagColor(tag) }}
-                          className="h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-                        >
-                          <Ionicons aria-hidden accessible={false}
-                            name="pricetag"
-                            size={18}
-                            color="#FFFFFF"
+                      <View className={editorRow}>
+                        <View className={editorLabel}>
+                          <View
+                            style={{ backgroundColor: tagColor(tag) }}
+                            className="h-[40px] w-[40px] shrink-0 items-center justify-center rounded-xl"
+                          >
+                            <Ionicons aria-hidden accessible={false}
+                              name="pricetag"
+                              size={18}
+                              color={swatches[tagColor(tag)].foreground}
+                            />
+                          </View>
+
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-base font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                              {tag.name}
+                            </Text>
+                            <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
+                              {tag.transactionCount === 0
+                                ? 'Not used yet'
+                                : `${tag.transactionCount} transaction${
+                                    tag.transactionCount === 1 ? '' : 's'
+                                  }`}
+                            </Text>
+                          </View>
+                        </View>
+                        <View className={editorTools}>
+                          <IconButton className={editorIcon}
+                            name="pencil-outline"
+                            label={`Edit ${tag.name}`}
+                            disabled={busy}
+                            onPress={() => {
+                              setDeleting(null);
+                              setEditing(tag);
+                              setDraftName(tag.name);
+                              setDraftColor(tagColor(tag));
+                              setError(null);
+                            }}
+                          />
+
+                          <IconButton className={editorIcon}
+                            name="trash-outline"
+                            label={`Delete ${tag.name}`}
+                            tone="danger"
+                            disabled={busy}
+                            onPress={() => {
+                              setEditing(null);
+                              setDeleting(tag);
+                              setError(null);
+                            }}
                           />
                         </View>
-
-                        <View className="min-w-0 flex-1">
-                          <Text
-                            numberOfLines={1}
-                            className="text-base font-medium text-ink-900 dark:text-ink-50"
-                          >
-                            {tag.name}
-                          </Text>
-                          <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
-                            {tag.transactionCount === 0
-                              ? 'Not used yet'
-                              : `${tag.transactionCount} transaction${
-                                  tag.transactionCount === 1 ? '' : 's'
-                                }`}
-                          </Text>
-                        </View>
-
-                        <IconButton
-                          name="pencil-outline"
-                          label={`Edit ${tag.name}`}
-                          disabled={busy}
-                          onPress={() => {
-                            setDeleting(null);
-                            setEditing(tag);
-                            setDraftName(tag.name);
-                            setDraftColor(tagColor(tag));
-                            setError(null);
-                          }}
-                        />
-
-                        <IconButton
-                          name="trash-outline"
-                          label={`Delete ${tag.name}`}
-                          tone="danger"
-                          disabled={busy}
-                          onPress={() => {
-                            setEditing(null);
-                            setDeleting(tag);
-                            setError(null);
-                          }}
-                        />
                       </View>
                     )}
                   </View>

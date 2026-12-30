@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
@@ -39,6 +39,9 @@ import {
 } from '../../components/ui';
 import { RequireAuth } from '../../components/RequireAuth';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { editorButton, editorIcon, editorLabel, editorRow, editorTools } from '../../lib/managementStyles';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
+import { choicePill, segmentLabel } from '../../lib/segmentStyles';
 import { useDismiss } from '../../lib/useDismiss';
 import { useTheme } from '../../lib/theme';
 import { LedgerActionChoice, LedgerActionDialog } from '../../components/LedgerActionDialog';
@@ -51,6 +54,36 @@ const GROUP_TYPES: Array<{ value: CategoryType; label: string }> = [
 
 const groupTypeLabel = (type: CategoryType) =>
   GROUP_TYPES.find((option) => option.value === type)?.label ?? type;
+
+function CategoryChoices<T extends string>({ label, choices, selected, onChange, disabled = false }: {
+  label: string;
+  choices: ReadonlyArray<{ value: T; label: string }>;
+  selected: T | null;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}) {
+  // A replacement group needs an explicit choice. Let Tab enter the
+  // list even before a selection or if the selection has disappeared.
+  const tabStop = choices.find((choice) => choice.value === selected) ?? choices[0];
+  return (
+    <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel={label}
+      {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+      {choices.map((choice) => {
+        const checked = selected === choice.value;
+        return (
+          <Pressable key={choice.value} disabled={disabled} onPress={() => onChange(choice.value)}
+            accessibilityRole="radio" accessibilityLabel={choice.label} accessibilityState={{ checked, disabled }}
+            aria-checked={checked} {...(Platform.OS === 'web' ? { tabIndex: !disabled && choice === tabStop ? 0 : -1 } : {})}
+            className={`${choicePill(checked)} px-3`}>
+            <Text className={`min-w-0 shrink text-center text-sm font-semibold web:[overflow-wrap:anywhere] ${segmentLabel(checked)}`}>
+              {choice.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
 
 /**
  * Category management. Renaming and re-icon-ing happen inline; deleting asks
@@ -96,6 +129,7 @@ function Categories() {
   const [newGroupType, setNewGroupType] = useState<CategoryType>('expense');
 
   const allGroups = tree.data ?? [];
+  const destinations = deletingGroup ? destinationsFor(allGroups, deletingGroup.id) : [];
   const totalCategories = (tree.data ?? []).reduce(
     (total, group) => total + group.categories.length,
     0,
@@ -327,8 +361,8 @@ function Categories() {
                 </Text>
               </View>
             </View>
-            <View className="flex-row gap-2">
-              <View className="min-w-[92px] rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
+            <View className="flex-row flex-wrap gap-2">
+              <View className="min-w-[92px] max-w-full rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
                 <Text className="text-xl font-semibold tabular-nums text-ink-900 dark:text-ink-50">
                   {tree.data?.length ?? 0}
                 </Text>
@@ -336,7 +370,7 @@ function Categories() {
                   Groups
                 </Text>
               </View>
-              <View className="min-w-[92px] rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
+              <View className="min-w-[92px] max-w-full rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
                 <Text className="text-xl font-semibold tabular-nums text-ink-900 dark:text-ink-50">
                   {totalCategories}
                 </Text>
@@ -356,6 +390,10 @@ function Categories() {
               <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1 mb-4">
                 It has no categories, so nothing else changes.
               </Text>
+            ) : !destinations.length ? (
+              <Text className="mt-1 mb-4 text-sm text-ink-600 dark:text-ink-300">
+                Create another group first so you can move these categories before deleting this group.
+              </Text>
             ) : (
               <>
                 <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1">
@@ -367,44 +405,18 @@ function Categories() {
                 <Text className="mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
                   Move them to
                 </Text>
-                <View
-                  className="mt-2 flex-row flex-wrap gap-2"
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel="Destination group"
-                >
-                  {destinationsFor(allGroups, deletingGroup.id).map((option) => (
-                    <Pressable
-                      key={option.id}
-                      onPress={() => setMoveToGroupId(option.id)}
-                      disabled={busy}
-                      accessibilityRole="radio"
-                      accessibilityState={{
-                        checked: moveToGroupId === option.id,
-                      }}
-                      aria-checked={moveToGroupId === option.id}
-                      className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                        moveToGroupId === option.id
-                          ? 'border-mint-600 bg-mint-600'
-                          : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800'
-                      }`}
-                    >
-                      <Text
-                        className={`text-sm font-medium ${
-                          moveToGroupId === option.id
-                            ? 'text-white'
-                            : 'text-ink-600 dark:text-ink-300'
-                        }`}
-                      >
-                        {option.name} · {groupTypeLabel(option.type)}
-                      </Text>
-                    </Pressable>
-                  ))}
+                <View className="mt-2">
+                  <CategoryChoices label="Destination group" disabled={busy}
+                    choices={destinations.map((group) => ({
+                      value: group.id, label: `${group.name} · ${groupTypeLabel(group.type)}`,
+                    }))}
+                    selected={moveToGroupId} onChange={setMoveToGroupId} />
                 </View>
                 <View className="h-4" />
               </>
             )}
 
-            <View className="flex-row gap-3">
+            <View className="flex-row flex-wrap gap-[8px]">
               <Button
                 label="Cancel"
                 variant="secondary"
@@ -413,16 +425,16 @@ function Categories() {
                   setDeletingGroup(null);
                   setMoveToGroupId(null);
                 }}
-                className="flex-1"
+                className={editorButton}
               />
               <Button
                 label={removeGroup.isPending ? 'Removing…' : 'Delete group'}
                 variant="danger"
                 disabled={
-                  busy || (deletingGroup.categoryCount > 0 && !allGroups.some(({ id }) => id === moveToGroupId))
+                  busy || (deletingGroup.categoryCount > 0 && !destinations.some(({ id }) => id === moveToGroupId))
                 }
                 onPress={() => removeGroup.mutate(deletingGroup)}
-                className="flex-1"
+                className={editorButton}
               />
             </View>
           </LedgerActionDialog>
@@ -487,7 +499,7 @@ function Categories() {
 
         <Field ref={searchInput} className="mx-4 mt-4" label="Search categories and groups" role="searchbox" value={search}
           autoCorrect={false} returnKeyType="search" onChangeText={updateSearch}
-          accessory={search ? <IconButton label="Clear category search" name="close" onPress={() => {
+          accessory={search ? <IconButton className={editorIcon} label="Clear category search" name="close" onPress={() => {
             updateSearch('');
             searchInput.current?.focus();
           }} /> : undefined} />
@@ -504,58 +516,23 @@ function Categories() {
                 </Text>
               </View>
             </View>
-            <TextInput
+            <Field
               value={newGroupName}
+              error={newGroupProblem ? describeGroupNameProblem(newGroupProblem, newGroupName) : undefined}
               onChangeText={setNewGroupName}
               autoFocus
               editable={!busy}
               onSubmitEditing={() => { if (normalizeGroupName(newGroupName) && !newGroupProblem && !busy && profile.data) addGroup.mutate(); }}
               placeholder="Subscriptions"
-              placeholderTextColor="#A4ADB8"
               accessibilityLabel="New group name"
-              className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
             />
 
-            {newGroupProblem ? (
-              <Text className="text-sm text-negative mt-2">
-                {describeGroupNameProblem(newGroupProblem, newGroupName)}
-              </Text>
-            ) : null}
-
-            <View
-              className="mt-4 flex-row flex-wrap gap-2"
-              accessibilityRole="radiogroup"
-              accessibilityLabel="New group reporting type"
-            >
-              {GROUP_TYPES.map((option) => (
-                <Pressable
-                  key={option.value}
-                  onPress={() => setNewGroupType(option.value)}
-                  accessibilityRole="radio"
-                  accessibilityState={{
-                    checked: newGroupType === option.value,
-                  }}
-                  aria-checked={newGroupType === option.value}
-                  className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                    newGroupType === option.value
-                      ? 'border-mint-600 bg-mint-600'
-                      : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800'
-                  }`}
-                >
-                  <Text
-                    className={`text-sm font-medium ${
-                      newGroupType === option.value
-                        ? 'text-white'
-                        : 'text-ink-600 dark:text-ink-300'
-                    }`}
-                  >
-                    {option.label}
-                  </Text>
-                </Pressable>
-              ))}
+            <View className="mt-4">
+              <CategoryChoices label="New group reporting type" choices={GROUP_TYPES} disabled={busy}
+                selected={newGroupType} onChange={setNewGroupType} />
             </View>
 
-            <View className="mt-4 flex-row gap-3">
+            <View className="mt-4 flex-row flex-wrap gap-[8px]">
               <Button
                 label="Cancel"
                 variant="secondary"
@@ -563,7 +540,7 @@ function Categories() {
                   setAddingGroup(false);
                   setNewGroupName('');
                 }}
-                className="flex-1"
+                className={editorButton}
               />
               <Button
                 label={addGroup.isPending ? 'Adding…' : 'Add group'}
@@ -573,7 +550,7 @@ function Categories() {
                   busy || !profile.data
                 }
                 onPress={() => addGroup.mutate()}
-                className="flex-1"
+                className={editorButton}
               />
             </View>
           </Card>
@@ -619,8 +596,9 @@ function Categories() {
                     </Text>
                   </View>
                 </View>
-                <TextInput
+                <Field
                   value={groupDraftName}
+                  error={groupNameProblem ? describeGroupNameProblem(groupNameProblem, groupDraftName) : undefined}
                   onChangeText={setGroupDraftName}
                   autoFocus
                   editable={!busy}
@@ -628,64 +606,27 @@ function Categories() {
                     if (editingGroup && normalizeGroupName(groupDraftName) && !groupNameProblem && !busy) renameGroup.mutate(editingGroup);
                   }}
                   accessibilityLabel={`Rename ${group.name}`}
-                  placeholderTextColor="#A4ADB8"
-                  className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
                 />
-
-                {groupNameProblem ? (
-                  <Text className="text-sm text-negative mt-2">
-                    {describeGroupNameProblem(groupNameProblem, groupDraftName)}
-                  </Text>
-                ) : null}
 
                 <Text className="mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
                   Counts as
                 </Text>
-                <View
-                  className="mt-2 flex-row flex-wrap gap-2"
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel={`Reporting type for ${group.name}`}
-                >
-                  {GROUP_TYPES.map((option) => (
-                    <Pressable
-                      key={option.value}
-                      onPress={() => setGroupDraftType(option.value)}
-                      accessibilityRole="radio"
-                      accessibilityState={{
-                        checked: groupDraftType === option.value,
-                      }}
-                      aria-checked={groupDraftType === option.value}
-                      className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                        groupDraftType === option.value
-                          ? 'border-mint-600 bg-mint-600'
-                          : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800'
-                      }`}
-                    >
-                      <Text
-                        className={`text-sm font-medium ${
-                          groupDraftType === option.value
-                            ? 'text-white'
-                            : 'text-ink-600 dark:text-ink-300'
-                        }`}
-                      >
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  ))}
+                <View className="mt-2">
+                  <CategoryChoices label={`Reporting type for ${group.name}`} choices={GROUP_TYPES} disabled={busy}
+                    selected={groupDraftType} onChange={setGroupDraftType} />
                 </View>
                 <Text className="mt-2 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                  Changing this moves every category in the group between income
-                  and spending in your reports.
+                  This changes how every category in the group counts toward spending, income or transfers in your reports.
                 </Text>
 
-                <View className="mt-4 flex-row items-center gap-3">
-                  <IconButton
+                <View className="mt-4 flex-row flex-wrap items-center gap-[8px]">
+                  <IconButton className={editorIcon}
                     name="arrow-up"
                     label={`Move ${group.name} up`}
                     onPress={() => moveGroup(groupIndex, groupIndex - 1)}
                     disabled={busy || groupIndex === 0 || Boolean(term)}
                   />
-                  <IconButton
+                  <IconButton className={editorIcon}
                     name="arrow-down"
                     label={`Move ${group.name} down`}
                     onPress={() => moveGroup(groupIndex, groupIndex + 1)}
@@ -694,7 +635,7 @@ function Categories() {
 
                   <View className="flex-1" />
 
-                  <IconButton
+                  <IconButton className={editorIcon}
                     name="trash-outline"
                     label={`Delete ${group.name}`}
                     tone="danger"
@@ -707,29 +648,26 @@ function Categories() {
                   />
                 </View>
 
-                <View className="mt-4 flex-row gap-3">
+                <View className="mt-4 flex-row flex-wrap gap-[8px]">
                   <Button
                     label="Cancel"
                     variant="secondary"
                     onPress={() => { setEditingGroup(null); setError(null); }}
                     disabled={busy}
-                    className="flex-1"
+                    className={editorButton}
                   />
                   <Button
                     label={renameGroup.isPending ? 'Saving…' : 'Save'}
                     disabled={groupNameProblem !== null || !normalizeGroupName(groupDraftName) || busy}
                     onPress={() => { if (editingGroup) renameGroup.mutate(editingGroup); }}
-                    className="flex-1"
+                    className={editorButton}
                   />
                 </View>
               </Card>
             ) : (
-              <View className="mb-2 flex-row items-center justify-between gap-3 px-1">
-                <View className="min-w-0 flex-1">
-                  <Text
-                    numberOfLines={1}
-                    className="text-base font-semibold text-ink-900 dark:text-ink-50"
-                  >
+              <View className="mb-2 flex-row flex-wrap items-center justify-between gap-[10px] px-1">
+                <View className="min-w-0 grow shrink basis-[120px] web:basis-[8rem]">
+                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                     {group.name}
                   </Text>
                   <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
@@ -737,8 +675,8 @@ function Categories() {
                     categor{group.categories.length === 1 ? 'y' : 'ies'}
                   </Text>
                 </View>
-                <View className="flex-row items-center gap-2">
-                  <IconButton
+                <View className={editorTools}>
+                  <IconButton className={editorIcon}
                     name="pencil-outline"
                     label={`Edit group ${group.name}`}
                     disabled={busy}
@@ -750,7 +688,7 @@ function Categories() {
                       setError(null);
                     }}
                   />
-                  <IconButton
+                  <IconButton className={editorIcon}
                     name={
                       addingToGroup === group.id ? 'close' : 'add'
                     }
@@ -775,18 +713,17 @@ function Categories() {
             <Card className="overflow-hidden">
               {addingToGroup === group.id ? (
                 <View className="flex-row items-center gap-2 bg-mint-50/60 p-3 dark:bg-mint-950/20">
-                  <TextInput
+                  <Field
                     value={newName}
                     onChangeText={setNewName}
                     placeholder="Category name"
-                    placeholderTextColor="#A4ADB8"
                     autoFocus
                     accessibilityLabel={`New category in ${group.name}`}
                     editable={!busy}
                     onSubmitEditing={() => { if (newName.trim() && profile.data && !busy) add.mutate(group.id); }}
-                    className="h-11 flex-1 rounded-xl border border-ink-300 bg-white px-3 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
+                    compact className="min-w-0 flex-1"
                   />
-                  <IconButton
+                  <IconButton className={editorIcon}
                     name="checkmark"
                     label={`Save category in ${group.name}`}
                     tone="accent"
@@ -803,31 +740,31 @@ function Categories() {
                   {editingId === category.id ? (
                     <View className="gap-3 bg-ink-50/80 p-3 dark:bg-ink-800/50">
                       <View className="flex-row flex-wrap items-center gap-2">
-                        <TextInput
+                        <Field
                           value={draftIcon}
                           onChangeText={setDraftIcon}
                           editable={!busy}
                           accessibilityLabel={`Icon for ${category.name}`}
-                          className="h-11 w-12 rounded-xl border border-ink-300 bg-white text-center text-lg focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900"
+                          compact textAlign="center" className="w-[60px]"
                           maxLength={24}
                         />
-                        <TextInput
+                        <Field
                           value={draftName}
                           onChangeText={setDraftName}
                           autoFocus
                           accessibilityLabel={`Name for ${category.name}`}
                           editable={!busy}
                           onSubmitEditing={() => { if (editingCategory && draftName.trim() && !busy) rename.mutate(editingCategory); }}
-                          className="h-11 min-w-[8rem] flex-1 rounded-xl border border-ink-300 bg-white px-3 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
+                          compact className="min-w-0 max-w-full grow basis-[160px]"
                         />
-                        <IconButton
+                        <IconButton className={editorIcon}
                           name="checkmark"
                           label={`Save ${category.name}`}
                           tone="accent"
                           disabled={busy || !draftName.trim()}
                           onPress={() => { if (editingCategory) rename.mutate(editingCategory); }}
                         />
-                        <IconButton
+                        <IconButton className={editorIcon}
                           name="close"
                           label={`Cancel editing ${category.name}`}
                           disabled={busy}
@@ -850,52 +787,52 @@ function Categories() {
                       ) : null}
                     </View>
                   ) : (
-                    <View className="flex-row items-center gap-3 px-4 py-3">
-                      <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-ink-50 dark:bg-ink-800">
-                        <Text className="text-lg">{category.icon}</Text>
-                      </View>
-                      <View className="min-w-0 flex-1">
-                        <Text
-                          numberOfLines={1}
-                          className="text-base font-medium text-ink-900 dark:text-ink-50"
-                        >
-                          {category.name}
-                        </Text>
-                        {(category.is_system || (group.type === 'expense' && category.exclude_from_budget)) ? (
-                          <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                            {group.type === 'expense' && category.exclude_from_budget ? 'Excluded from budget' : 'System category'}
+                    <View className={editorRow}>
+                      <View className={editorLabel}>
+                        <View className="h-[40px] w-[40px] shrink-0 items-center justify-center rounded-xl bg-ink-50 dark:bg-ink-800">
+                          <Text className="text-lg" maxFontSizeMultiplier={1.5} aria-hidden accessible={false}>{category.icon}</Text>
+                        </View>
+                        <View className="min-w-0 flex-1">
+                          <Text className="text-base font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                            {category.name}
                           </Text>
-                        ) : null}
+                          {(category.is_system || (group.type === 'expense' && category.exclude_from_budget)) ? (
+                            <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
+                              {group.type === 'expense' && category.exclude_from_budget ? 'Excluded from budget' : 'System category'}
+                            </Text>
+                          ) : null}
+                        </View>
                       </View>
-
-                      <IconButton
-                        name="pencil-outline"
-                        label={`Edit ${category.name}`}
-                        disabled={busy}
-                        onPress={() => {
-                          setError(null);
-                          setEditingCategory(category);
-                          setDraftName(category.name);
-                          setDraftIcon(category.icon);
-                          setDraftExcluded(category.exclude_from_budget);
-                        }}
-                      />
-
-                      {/* System categories are load-bearing — ingest falls back
-                          to "Uncategorized", transfers need "Transfer". */}
-                      {category.is_system ? null : (
-                        <IconButton
-                          name="trash-outline"
-                          label={`Delete ${category.name}`}
-                          tone="danger"
+                      <View className={editorTools}>
+                        <IconButton className={editorIcon}
+                          name="pencil-outline"
+                          label={`Edit ${category.name}`}
                           disabled={busy}
                           onPress={() => {
                             setError(null);
-                            setDestinationCategory(null);
-                            setDeleting(category);
+                            setEditingCategory(category);
+                            setDraftName(category.name);
+                            setDraftIcon(category.icon);
+                            setDraftExcluded(category.exclude_from_budget);
                           }}
                         />
-                      )}
+
+                        {/* System categories are load-bearing — ingest falls back
+                            to "Uncategorized", transfers need "Transfer". */}
+                        {category.is_system ? null : (
+                          <IconButton className={editorIcon}
+                            name="trash-outline"
+                            label={`Delete ${category.name}`}
+                            tone="danger"
+                            disabled={busy}
+                            onPress={() => {
+                              setError(null);
+                              setDestinationCategory(null);
+                              setDeleting(category);
+                            }}
+                          />
+                        )}
+                      </View>
                     </View>
                   )}
                 </View>
