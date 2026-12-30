@@ -18,6 +18,8 @@ const resources = {
         'including original statement text', 'Import sends the included rows again with your choices',
         'Check for imported rows sends those details again', 'Skipping a row after preview does not undo sending it for matching.',
         'use a narrower export or remove the entry from a copy of your CSV.'],
+      ['Can service providers handle my information outside Canada?', 'courts or government agencies',
+        'Use Privacy policy → Privacy contact to email the Privacy and Security Lead', 'You don’t need an account or any financial details to ask.'],
       ['What does Mintea use site storage and service data for?', 'Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there.'],
       ['How does Mintea use Plaid and bank data?', 'Enter any bank username, password or verification code only in the Plaid or bank sign-in flow.',
         'Mintea keeps an access token on its server to sync the connection.'],
@@ -26,6 +28,12 @@ const resources = {
         'The fingerprint also covers rows you skipped after preview.'],
     ],
     contact: 'Privacy contact',
+  },
+  '/terms': {
+    title: 'Mintea Connect terms',
+    homeLink: 'Connect terms',
+    body: 'Proposed U.S. pricing per household',
+    contact: 'Connect support',
   },
   '/delete-account': {
     title: 'Delete your Mintea account',
@@ -122,10 +130,16 @@ async function assertResource(page, origin, path, { javaScriptEnabled, answers =
   const support = scope.getByRole('link', { name: mailbox, exact: true });
   await support.waitFor({ state: 'visible' });
   assert.equal(await support.getAttribute('href'), `mailto:${mailbox}`);
-  await scope.getByText('Never send sign-in or reset links.', { exact: false }).waitFor({ state: 'visible' });
+  await scope.getByText(/Service providers outside Canada.*Privacy and Security Lead.*written policies and practices/)
+    .waitFor({ state: 'visible' });
+  await scope.getByText('Keep passwords, verification codes and financial details out of email.', { exact: true })
+    .waitFor({ state: 'visible' });
+  if (path !== '/terms') {
+    await scope.getByText('Never send sign-in or reset links.', { exact: false }).waitFor({ state: 'visible' });
+  }
   if (path === '/privacy') {
-    await scope.getByText('Policy revision December 29, 2026', { exact: true }).waitFor({ state: 'visible' });
-    if (!javaScriptEnabled) assert.equal(await scope.locator('time').getAttribute('datetime'), '2026-12-29');
+    await scope.getByText('Policy revision December 30, 2026', { exact: true }).waitFor({ state: 'visible' });
+    if (!javaScriptEnabled) assert.equal(await scope.locator('time').getAttribute('datetime'), '2026-12-30');
   }
   if (path === '/delete-account') {
     await scope.getByText('even after the 30-day restore window ends.', { exact: false }).first().waitFor({ state: 'visible' });
@@ -201,6 +215,8 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
           await assertResource(page, origin, path, { javaScriptEnabled });
         }
         await open(page, origin + '/');
+        await page.locator('#about').getByText(/Service providers outside Canada.*Privacy and Security Lead.*written policies and practices/)
+          .waitFor({ state: 'visible' });
         const signup = page.getByRole('link', { name: 'Check signup status', exact: true });
         await signup.waitFor({ state: 'visible' });
         assert.equal(await signup.getAttribute('href'), signupPath);
@@ -209,6 +225,8 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
         await signup.press('Enter');
         await page.waitForURL(origin + signupPath);
         const choice = await assertNoSignupFields(page, 'Check your eligibility');
+        await choice.getByText(/Service providers outside Canada.*written policies and practices.*Privacy and Security Lead.*Privacy policy → Privacy contact/)
+          .waitFor({ state: 'visible' });
         assert.equal(await choice.getByRole('radio', { checked: true }).count(), 0);
         const adult = choice.getByRole('checkbox', { name: /legal adult where I live/ });
         assert.equal(await adult.isChecked(), false);
@@ -231,6 +249,15 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
         await policy.focus();
         await policy.press('Enter');
         await page.waitForURL(origin + '/privacy');
+        await assertResource(page, origin, '/privacy', { javaScriptEnabled });
+        await open(page, origin + '/help');
+        const help = page.locator('#root main.mintea-detail-scene:not([inert])');
+        await help.getByRole('textbox', { name: 'Search help' }).fill('foreign service providers');
+        const provider = help.getByRole('button', { name: 'Can service providers handle my information outside Canada?', exact: true });
+        await provider.press('Enter');
+        await help.getByText('Use Privacy policy → Privacy contact to email the Privacy and Security Lead', { exact: false })
+          .waitFor({ state: 'visible' });
+        await follow(page, help.getByRole('link', { name: 'Privacy policy', exact: true }), origin + '/privacy');
         await assertResource(page, origin, '/privacy', { javaScriptEnabled });
         await open(page, origin + '/privacy?topic=retention');
         const retention = page.getByRole('button', { name: 'How long does Mintea keep my records?', exact: true });

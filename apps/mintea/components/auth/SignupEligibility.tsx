@@ -72,7 +72,10 @@ export function SignupEligibility({ narrow, onChecked, onSignIn, onExplore }: {
         <Text className="shrink text-sm leading-5 text-ink-950 dark:text-ink-50">{adultLabel}</Text>
       </Pressable>
       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-        Mintea checks your region and adult status before asking for your email. If you join, we keep this declaration with your account. We use Supabase for sign-in and to store your private financial records. Processing abroad may be subject to local laws. See Privacy policy for details and how to withdraw.
+        Mintea checks your region and adult status before asking for your email. If you join, we keep this declaration with your account. We use Supabase for sign-in and to store your private financial records. See Privacy policy for details and how to withdraw.
+      </Text>
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        Service providers outside Canada may handle your information under local laws. To ask questions or get our written policies and practices for these providers, email our Privacy and Security Lead through Privacy policy → Privacy contact.
       </Text>
       {unavailable ? <AuthNotice error>We couldn’t confirm availability for your region. Try again later or sign in to an existing account.</AuthNotice> : null}
       <AuthButton label="Continue with email" onPress={check} disabled={!market || !adult} loading={pending} narrowWebForm={narrow} />

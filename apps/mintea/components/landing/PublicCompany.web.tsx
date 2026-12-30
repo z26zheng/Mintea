@@ -1,4 +1,4 @@
-import { publicContactSafety, type getPublicSupportContact } from '../../lib/publicResources';
+import { publicContactSafety, publicProviderNotice, type getPublicSupportContact } from '../../lib/publicResources';
 import { LandingLink } from './LandingLink.web';
 import { Arrow } from './MoneyStories.web';
 
@@ -12,6 +12,7 @@ export function PublicCompany({ contact }: { contact: NonNullable<ReturnType<typ
       </div>
       <div className="mt-company-contact">
         <h3>Support and account information</h3>
+        <p>{publicProviderNotice}</p>
         <a className="mt-company-email" href={contact.href}>{contact.email}</a>
         <p>{publicContactSafety}</p>
         <nav aria-label="Mintea support and account information" className="mt-company-links">

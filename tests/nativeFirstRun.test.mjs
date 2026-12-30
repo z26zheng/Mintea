@@ -3354,6 +3354,8 @@ test('no signup entry collects credentials before market and adult approval, inc
         continue;
       }
       assert.match(page, /Québec isn’t included/);
+      assert.match(page, /Service providers outside Canada.*written policies and practices.*Privacy and Security Lead.*Privacy policy → Privacy contact/);
+      assert.deepEqual(decisions, []);
       screen.actions.get('Somewhere else or I’m unsure').onPress();
       assert.match(screen.render(), /can’t offer a new account/);
       assert.equal(screen.actions.has('Continue with email'), false);

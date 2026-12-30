@@ -9,8 +9,8 @@ export const publicWebSignInMode = process.env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIG
 export const landingSiteTitle = 'Mintea — Free budgeting and personal finance';
 
 export const privacyPolicyRevision = {
-  date: '2026-12-29',
-  displayDate: 'December 29, 2026',
+  date: '2026-12-30',
+  displayDate: 'December 30, 2026',
 } as const;
 
 export const publicResources = {
@@ -45,7 +45,7 @@ export const publicContactCopy = {
   },
   privacy: {
     heading: 'Privacy contact',
-    description: 'Email to ask about privacy or request access, a correction, withdrawal of permission or deletion. Include a short description of the request. Mintea uses your address and message to respond.',
+    description: 'Email to request access, a correction, withdrawal of permission or deletion. Briefly describe your request. Mintea uses your address and message to respond.',
   },
   terms: { heading: 'Connect support', description: 'Email Mintea with questions about Connect or help finding the provider on your receipt.' },
   'delete-account': {
@@ -54,6 +54,7 @@ export const publicContactCopy = {
   },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
+export const publicProviderNotice = 'Service providers outside Canada may handle your information. Email Mintea’s Privacy and Security Lead at the address below for our written policies and practices or to ask about these providers.';
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
 export const publicContactVerification = 'If you’re writing from an address other than your Mintea sign-in address, mention that in your message. Before sharing or changing private records, Mintea may need to verify your identity. Wait for instructions before sending any documents. Never send sign-in or reset links.';
 

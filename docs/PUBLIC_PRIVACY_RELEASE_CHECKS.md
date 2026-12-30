@@ -1,27 +1,30 @@
 # Public privacy release checks
 
-Run the signed-out browser rehearsal before approving public Privacy, Help and
-Delete Account links for a release. The rehearsal opens the actual Metro export
-at both public origin names inside an isolated Chromium profile. It fulfills
+Run the signed-out browser rehearsal before approving public Privacy, Help,
+Connect terms and Delete Account links for a release. It opens the Metro
+export at both public origin names inside an isolated Chromium profile. It fulfills
 requests from the local artifact using the repository's Vercel rewrites and
 blocks outside network access. Backend replies are synthetic registration
 availability results, including an initial outage, a closed response and a
 failed recheck.
 
-For each host, the check opens the three routes directly and follows their
+For each host, the check opens the four routes directly and follows their
 links on Home with JavaScript enabled and disabled. It verifies the final
 address, readable route-specific content, keyboard-operable links, configured
 publisher and support address, and the link to the private deletion review.
 For a simulated opening, it checks that no location or age choice is
 preselected, that changing locations clears the adult choice and that
 unsupported answers stay local. It opens Privacy before email collection.
-During an initial outage it follows the direct Delete account link. With signup on hold,
-it checks that new-account fields and provider buttons stay hidden, Help and
-Privacy open, and the private deletion review still asks existing users to
-sign in. The rendered Privacy text includes its revision date, material-change
-notice, storage and tracking information, the distinction between bank
-passwords and the server-side synchronization token, and how to make a
-privacy request. Two faulty HTTP 200 fixture responses fail the check, one
+During an initial outage it follows the direct Delete account link. With
+signup on hold, new-account fields and provider buttons must stay hidden.
+Help and Privacy must open, and the private deletion review must still ask
+existing users to sign in.
+
+The Privacy page shows its revision date, explains material changes, storage
+and tracking, and distinguishes bank passwords from the server token. It
+explains how to make a privacy request. It also tells readers how to get
+written policies and practices for providers outside Canada from the
+Privacy and Security Lead. Two faulty HTTP 200 fixture responses fail the check, one
 that redirects to Home and one that renders Home at the requested address.
 
 ## Run against a local export
@@ -107,7 +110,7 @@ the browser is outside Playwright's default location.
 
 Run these checks after the deployment is approved. Test `https://mintea-ai.app`
 and `https://mintea-seven.vercel.app` in clean sessions at desktop and phone
-widths. For each host, open `/help`, `/privacy` and `/delete-account` directly,
+widths. For each host, open `/help`, `/privacy`, `/terms` and `/delete-account` directly,
 then from Home. Repeat with JavaScript off. Record the requested URL, final
 URL, visible heading, policy revision and contact without recording any
 account details. The correct heading and page content must render at the
@@ -123,12 +126,19 @@ the private deletion review starts with sign-in. For functional checks use
 only authorized fictional accounts. Keep the rights and withdrawal paths
 available to existing users and visitors regardless of signup availability.
 
-Check that all three pages name the approved publisher and show the approved
-role mailbox. The email link should open a blank draft. With authorization,
-send one fictional request per intake type and verify receipt, assignment,
+Check that Home and all four pages name the approved publisher and explain
+how to request written policies before showing the approved role mailbox.
+The email link should open a blank draft. With authorization, send one
+fictional request per intake type and verify receipt, assignment,
 reply and escalation. Include a locked-out account, a sender using a different
 reply address, an authorized representative and a recipient who never created
 an account. Verify a request can be scoped to selected data or a permission.
+Ask for foreign service provider policies without an account. Confirm that
+the Privacy and Security Lead can supply the current policies and practices,
+including where and why providers handle information and how to raise a
+concern. Check the answer against approved provider agreements and active
+locations, including support access. Treat the policy revision as a text
+identifier. Verify the effective date and any required notice separately.
 Capture sanitized routing and response evidence in the private release record.
 
 ## Verify the signed apps and store links
