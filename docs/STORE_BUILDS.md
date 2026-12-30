@@ -17,7 +17,11 @@ platforms. [EAS environments][environments]
 ## Check the mobile source
 
 Use a fresh, isolated checkout of the independently approved mobile commit.
-Keep credentials and operator notes outside the tree, including ignored files.
+Choose a private directory with a neutral path. The Git metadata in an EAS
+archive can include the local checkout path, so leave personal names and
+account details out of directory names. Keep credentials and operator notes
+outside the tree, including ignored files.
+
 Use the release owner's existing Expo project UUID for `MINTEA_EAS_PROJECT_ID`
 in both the initiating shell and EAS Production. Set `APPROVED_MOBILE_REVISION`
 to the full reviewed commit from the release record. From the repository root,
