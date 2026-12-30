@@ -65,6 +65,10 @@ right edge of **Bills**. The corrected layout left each tab at least
 44 × 44 pixels across 19 sizes. In WebKit with reduced motion, all three
 views fit the frame at seven sizes from 320 × 568 to 1440 × 860. Hiding
 amounts also removed the chart and budget bar after a category edit.
+On tall tablets, the headline and actions now come before the mint tea
+photograph. With signup paused, WebKit kept both entry actions in the
+top half and all phone tabs visible without scrolling at six portrait
+sizes from 768 × 1024 through 1024 × 1366.
 The shared-link preview uses the [same photograph and headline](design/landing-art.md#shared-links).
 
 On the six-month chart, Home reached December 20, 2025, Right Arrow

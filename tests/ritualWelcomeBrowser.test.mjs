@@ -67,5 +67,21 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   }
   await button('Show phone amounts').click();
   assert.match(await phone.innerText(), /\$1,935\.98/);
+  // In portrait, keep both entry actions above the phone and its tabs
+  // within the first screen.
+  await page.goto(canonicalMinteaOrigin + '/#top');
+  await button('Bills').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[768, 1024], [820, 1180], [834, 1090], [834, 1194], [912, 1368], [1024, 1366]]) {
+    await page.setViewportSize({ width, height });
+    const layout = await phone.evaluate(node => {
+      const actions = node.closest('section').querySelector('.mt-actions').getBoundingClientRect();
+      const handset = node.getBoundingClientRect();
+      const tabs = node.querySelector('.mt-phone-tabs').getBoundingClientRect();
+      return { actions: actions.bottom, top: handset.top, tabs: tabs.bottom };
+    });
+    assert.ok(layout.actions <= height / 2 && layout.actions < layout.top && layout.tabs <= height + 1,
+      JSON.stringify({ width, height, layout }));
+  }
   assert.deepEqual(blocked, []);
 });
