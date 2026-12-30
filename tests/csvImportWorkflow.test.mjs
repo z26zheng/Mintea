@@ -18,6 +18,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { reportCurrencyCode, validateReportDateSelection } from '../packages/core/src/domain/reports.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
+import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import { focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
@@ -119,6 +120,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const modalOpeners = [];
   const hardware = new Set();
   const appState = new Set();
+  const appBlur = new Set();
+  const screenReaders = new Set();
+  const announcements = [];
+  let readerStatus = Promise.resolve(false);
   const browser = new EventTarget();
   const body = {};
   browser.document = Object.assign(new EventTarget(), { visibilityState: 'visible', body, activeElement: body });
@@ -204,10 +209,20 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     'react-native': {
       Pressable: 'Pressable', Text: 'Text', View: 'View', useWindowDimensions: () => dimensions,
       Platform: { OS: os }, Keyboard: { dismiss() {} },
-      AccessibilityInfo: { sendAccessibilityEvent: (target, event) => restoredFocus.push({ target, event }) },
-      AppState: { currentState: 'active', addEventListener: (_, listener) => {
-        appState.add(listener);
-        return { remove: () => appState.delete(listener) };
+      AccessibilityInfo: {
+        sendAccessibilityEvent: (target, event) => restoredFocus.push({ target, event }),
+        announceForAccessibility: message => announcements.push(message),
+        isScreenReaderEnabled: () => readerStatus,
+        addEventListener(name, listener) {
+          assert.equal(name, 'screenReaderChanged');
+          screenReaders.add(listener);
+          return { remove: () => screenReaders.delete(listener) };
+        },
+      },
+      AppState: { currentState: 'active', addEventListener: (event, listener) => {
+        const listeners = event === 'blur' ? appBlur : appState;
+        listeners.add(listener);
+        return { remove: () => listeners.delete(listener) };
       } },
       BackHandler: { addEventListener: (name, listener) => {
         assert.equal(name, 'hardwareBackPress');
@@ -398,6 +413,11 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     expireSourcePicker() { recoverSourcePicker(); },
     back() { return [...hardware].reverse().some((listener) => listener()); },
     background() { for (const listener of appState) listener('background'); },
+    announcements,
+    setReaderStatus(status) { readerStatus = status; },
+    changeReader(enabled) { for (const listener of screenReaders) listener(enabled); },
+    openNotificationShade() { for (const listener of appBlur) listener(); },
+    nativeListeners() { return { blur: appBlur.size, readers: screenReaders.size }; },
     changeAppState(status) {
       common['react-native'].AppState.currentState = status;
       for (const listener of appState) listener(status);
@@ -448,7 +468,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       }
       const nodes = elements(typeof route?.type === 'function' ? route.type(route.props) : route);
       const button = (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props;
-      attachRefs?.(button);
+      attachRefs?.(button, nodes);
       effects.forEach((effect) => effect());
       const details = nodes.find(({ type }) => type.name === 'SimplefinMatchDetails');
       if (details?.key !== matchDetailsKey) {
@@ -5853,6 +5873,547 @@ test('an exact match can be hidden and the Activity action stays bound to the re
   assert.equal(view.show().button('Check account activity'), undefined);
   assert.deepEqual(view.modalOpeners, []);
   assert.equal(view.requests.length, 2);
+});
+
+// Attach the actual form ScrollView and response refs before the workflow's
+// layout effects. Native measurement can finish after another user action.
+function statementViewport(view, os) {
+  const jsx = (type, props) => ({ type, props });
+  const { Screen, ErrorNotice } = loadModule('apps/mintea/components/ui.tsx', {
+    react: {}, 'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { Animated: { View: 'animated' }, Platform: { OS: os }, ScrollView: 'scroll', View: 'view', Text: 'text' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe' }, '@expo/vector-icons/Ionicons': {}, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': {}, '../lib/segmentStyles': {},
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': { formKeyboardDismissMode },
+  });
+  const offsets = [];
+  const panel = { scrollTo: (point) => offsets.push(point) };
+  const content = {};
+  const measurements = [];
+  let handlers;
+  const attached = [];
+  function attach(ref, name) {
+    if (!ref) return;
+    const set = node => { if (typeof ref === 'function') ref(node); else ref.current = node; };
+    set({ name, measureLayout(relativeTo, measured, failed) {
+      assert.equal(relativeTo, content);
+      measurements.push({ name, measured, failed });
+    } });
+    attached.push(() => set(null));
+  }
+  const show = () => view.show((_, nodes) => {
+    const screen = Screen(nodes.find(node => node.type === 'Screen').props);
+    handlers = screen.props.children.props.children[1].props;
+    if (os === 'web') {
+      assert.equal(handlers.ref, undefined);
+      assert.equal(handlers.onScrollBeginDrag, undefined);
+      assert.equal(handlers.onScroll, undefined);
+      return;
+    }
+    assert.ok(handlers.ref && handlers.innerViewRef, 'statement form must expose its viewport and scroll content');
+    handlers.ref.current = panel;
+    handlers.innerViewRef.current = content;
+    for (const detach of attached.splice(0)) detach();
+    const { props } = nodes.find(({ props }) => (props.headingRef ?? props.ref)?.key === 'response') ?? {};
+    if (props?.ref) {
+      assert.notEqual(props.accessible, true, 'the warning must not group both recovery actions');
+      assert.equal(props.collapsable, false, 'retain the native measurement anchor');
+      const notice = nodes.find(({ type }) => type === 'ErrorNotice');
+      const alert = ErrorNotice(notice.props).props.children[0];
+      assert.equal(alert.type, 'text');
+      assert.equal(alert.props.accessibilityRole, 'alert');
+      attach(alert.props.ref, 'alert text');
+      const receipt = nodes.find(node => node.type.name === 'SectionHeading' && node.props.title.startsWith('Imported '));
+      if (receipt) attach(receipt.props.headingRef, receipt.props.title);
+    }
+    attach(props?.headingRef ?? props?.ref, props?.title ?? 'error region');
+    const comparison = nodes.find(({ type, props }) => type === 'Text' &&
+      typeof props.children === 'string' && props.children.includes('This check added no transactions.'));
+    if (comparison) attach(comparison.props.ref, 'comparison text');
+  });
+  return { show, offsets, measurements, get handlers() { return handlers; } };
+}
+
+test('native statement responses reveal the warning and subsequent comparison in the same form once each', async () => {
+  for (const os of ['ios', 'android', 'web']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    form.show().button('Preview import').onPress();
+    const rows = view.requests[0].input.rows;
+    const plan = { rows, duplicates: [], possibleMatches: [], pendingMatches: [], toImport: rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    const preview = form.show();
+    if (os !== 'web') form.measurements.shift().measured(0, 1024);
+    view.backend.import = async () => { throw new Error('Connection interrupted.'); };
+    preview.button('Import 2 transactions').onPress();
+    form.show();
+    assert.equal(form.measurements.length, 0, 'do not reveal the earlier preview while saving');
+    await view.runRequest();
+    const recovery = form.show();
+    assert.ok(recovery.button('Check account activity'));
+    if (os !== 'web') {
+      const warning = form.measurements.shift();
+      assert.equal(warning.name, 'error region');
+      warning.measured(0, 8);
+    }
+    recovery.button('Check for imported rows').onPress();
+    await view.complete({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false });
+    assert.match(form.show().text, /2 of 2 selected rows now have an exact match.*This check added no transactions/);
+    if (os !== 'web') {
+      const comparison = form.measurements.shift();
+      assert.equal(comparison.name, 'comparison text', 'a long destination can fill the space below the heading');
+      comparison.measured(0, 1680);
+    }
+    form.show();
+    assert.equal(form.measurements.length, 0);
+    assert.deepEqual(form.offsets, os === 'web' ? [] : [1012, 0, 1668].map(y => ({ y, animated: false })));
+    assert.deepEqual(view.restoredFocus.map(({ target }) => target.name),
+      os === 'web' ? [] : ['Review the import', 'alert text', 'comparison text']);
+    assert.equal(view.focus.filter(key => key === 'response').length, os === 'web' ? 3 : 0);
+    assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false]);
+  }
+});
+
+test('native statement responses respect a new reading position, lost access and later requests', async () => {
+  for (const os of ['ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    let response = form.show();
+    for (const move of [
+      () => form.handlers.onScrollBeginDrag(), () => form.handlers.onFocus(), () => form.handlers.onTouchStart(),
+      () => view.blurRoute(), () => view.background(),
+      () => { view.setAccessStatus('checking'); form.show(); view.setAccessStatus('ready'); },
+      () => {
+        view.accountRead.data = [{ ...account, name: 'Renamed during preview' }];
+        form.show();
+        view.accountRead.data = [account];
+      },
+    ]) {
+      (response.button('Retry preview') ?? response.button('Preview import')).onPress();
+      form.show();
+      move();
+      await view.runRequest();
+      response = form.show();
+      assert.ok(response.button('Retry preview'));
+      assert.equal(form.measurements.length, 0, os);
+    }
+    response.button('Retry preview').onPress();
+    await view.runRequest();
+    response = form.show();
+    form.handlers.onScrollBeginDrag();
+    form.measurements.shift().measured(0, 20);
+    response.button('Retry preview').onPress();
+    await view.runRequest();
+    response = form.show();
+    response.button('Retry preview').onPress();
+    form.measurements.shift().measured(0, 20);
+    const rows = view.requests.at(-1).input.rows;
+    const plan = { rows, duplicates: [], possibleMatches: [], pendingMatches: [], toImport: rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    const preview = form.show();
+    view.setAccessStatus('checking');
+    form.measurements.shift().measured(0, 1400);
+    view.setAccessStatus('ready');
+    assert.deepEqual(view.restoredFocus, []);
+    assert.deepEqual(form.offsets, []);
+    preview.button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported: 2, changed: false });
+    form.show();
+    form.measurements.shift().measured(0, 85);
+    assert.deepEqual(form.offsets, [{ y: 73, animated: false }]);
+    assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['Imported 2 transactions']);
+    assert.equal(view.requests.filter(({ approval }) => approval).length, 1);
+  }
+});
+
+test('native statement responses leave wheel, status-bar and notification-shade movement alone', async () => {
+  for (const os of ['ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    const moveTo = y => form.handlers.onScroll({ nativeEvent: { contentOffset: { x: 0, y } } });
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    const start = form.show();
+    assert.deepEqual(view.nativeListeners(), { readers: 1, blur: Number(os === 'android') });
+    moveTo(350);
+    start.button('Preview import').onPress();
+    moveTo(350);
+    await view.runRequest();
+    let response = form.show();
+    const beforeMove = form.measurements.shift();
+    assert.ok(beforeMove, 'repeated layout at the same offset is not an interaction');
+    moveTo(os === 'ios' ? 320 : 379);
+    beforeMove.measured(0, 900);
+    for (const interrupt of [() => moveTo(280), ...(os === 'android' ? [() => view.openNotificationShade()] : [])]) {
+      response.button('Retry preview').onPress();
+      interrupt();
+      await view.runRequest();
+      response = form.show();
+      assert.equal(form.measurements.length, 0);
+    }
+    assert.deepEqual(form.offsets, []);
+    assert.deepEqual(view.restoredFocus, []);
+    view.cover();
+    assert.deepEqual(view.nativeListeners(), { blur: 0, readers: 0 });
+  }
+});
+
+test('native statement responses announce no details and wait for an explicit screen reader jump', async () => {
+  for (const os of ['ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    view.changeReader(true);
+    form.show().button('Preview import').onPress();
+    const { rows } = view.requests[0].input;
+    const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+    await view.complete({ plan, changed: false, imported: 0 });
+    const preview = form.show();
+    assert.equal(preview.close.action.label, 'Show result');
+    assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
+    assert.equal(form.measurements.length, 0);
+    assert.deepEqual(view.restoredFocus, []);
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    preview.button('Import 2 transactions').onPress();
+    assert.equal(form.show().close.action, undefined);
+    await view.runRequest();
+    const recovery = form.show();
+    assert.equal(recovery.error.liveRegion, 'none');
+    form.show();
+    assert.equal(form.measurements.length, 0);
+    preview.close.action.onPress();
+    assert.equal(form.measurements.length, 0, 'a stale shortcut must not reveal a later response');
+    recovery.close.action.onPress();
+    const warning = form.measurements.shift();
+    assert.equal(warning.name, 'error region');
+    warning.measured(0, 5);
+    assert.equal(view.restoredFocus[0].target.name, 'alert text');
+    assert.ok(recovery.button('Check account activity'));
+    recovery.button('Check for imported rows').onPress();
+    await view.complete({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false });
+    const check = form.show();
+    assert.deepEqual(view.announcements, Array(3).fill(view.announcements[0]));
+    assert.equal(form.measurements.length, 0);
+    check.close.action.onPress();
+    view.setAccessStatus('checking');
+    form.measurements.shift().measured(0, 3000);
+    view.setAccessStatus('ready');
+    check.close.action.onPress();
+    const result = form.measurements.shift();
+    assert.equal(result.name, 'comparison text');
+    result.measured(0, 2700);
+    assert.deepEqual(form.offsets, [{ y: 0, animated: false }, { y: 2688, animated: false }]);
+    assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['alert text', 'comparison text']);
+    assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false]);
+  }
+});
+
+async function checkRecoveryFocus(t, delayedDetection) {
+  const { root, document, visibleNodes } = mountDomFixture(t);
+  const buttons = new Map();
+  let selectAccount, confirm, setSign;
+  // React owns reconciliation and refs. Replacing the focused button, even
+  // with the same label, sends the in-memory host's focus back to its body.
+  const dimensions = { width: 320, fontScale: 2 };
+  let summary;
+  const view = workflow([account], reviewerFile.text, dimensions, 'ios', undefined, (type, props, key) => {
+    if (type.name === 'ImportWorkflow' || type.name === 'NativeRecoverySummary') {
+      return React.createElement(type, { ...props, key });
+    }
+    if (type === 'View' && props.onLayout && props.style?.minHeight != null) summary = props;
+    if (type === 'Button') {
+      buttons.set(props.label, props);
+      return React.createElement('button', { key, disabled: props.disabled || props.loading }, props.label);
+    }
+    if (type === 'AccountPicker') selectAccount = props.onSelect;
+    if (type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
+        props.children?.[1]?.props.children === 'This file contains transactions for one account') confirm = props.onPress;
+    if (type === 'SegmentedControl' && props.options.some(({ value }) => value === 'positive-inflow')) setSign = props.onChange;
+    if (type === 'ErrorNotice') return React.createElement('span', { key, ref: props.messageRef }, props.message);
+    const ref = props.headingRef ?? props.ref;
+    const host = { key, ref: typeof ref === 'string' ? undefined : ref };
+    if (type.name === 'SectionHeading') return React.createElement('h2', host, props.title);
+    if (type === 'Text' || type === 'View') {
+      return React.createElement(type === 'Text' ? 'span' : 'div', host, ...[props.children].flat());
+    }
+    return React.createElement(React.Fragment, { key }, ...[props.children].flat());
+  });
+  const press = label => React.act(() => buttons.get(label).onPress());
+  const display = () => React.act(() => {
+    summary = undefined;
+    root.render(React.createElement(view.Import));
+  });
+  const detection = Promise.withResolvers();
+  view.setReaderStatus(delayedDetection ? detection.promise : Promise.resolve(true));
+  await display();
+  await press('Choose statement file');
+  await React.act(() => selectAccount(account));
+  await React.act(() => confirm());
+  await React.act(() => setSign('positive-inflow'));
+  await press('Preview import');
+  const { rows } = view.requests[0].input;
+  const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await React.act(() => view.complete({ plan, imported: 0, changed: false }));
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  await press('Import 2 transactions');
+  await React.act(() => view.runRequest());
+  const label = 'Check for imported rows';
+  const button = visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
+  button.focus();
+  // Simulate measured large-type content taller than the entire viewport.
+  // With no reserved space, losing the warning would strand Check above it.
+  const measure = height => React.act(() => summary.onLayout({ nativeEvent: { layout: { height } } }));
+  assert.ok(summary, 'measure the content immediately above Check');
+  await measure(984);
+  const reservedAboveCheck = () => {
+    assert.equal(summary?.style.minHeight, 984);
+    assert.deepEqual(view.restoredFocus, []);
+  };
+  for (const failed of [true, false]) {
+    await press(label);
+    await display();
+    assert.equal(document.activeElement === button, true, 'the check must stay mounted while pending');
+    reservedAboveCheck();
+    await measure(300);
+    reservedAboveCheck();
+    assert.equal(button.getAttribute('disabled') !== null, true);
+    if (failed) await React.act(() => view.runRequest());
+    else await React.act(() => view.complete({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false }));
+    await display();
+    assert.equal(document.activeElement === button, true, 'the result must update the control in place');
+    reservedAboveCheck();
+    assert.equal(button.getAttribute('disabled'), null);
+    assert.equal(button.textContent, failed ? label : 'Show comparison');
+  }
+  if (delayedDetection) {
+    assert.deepEqual(view.announcements, []);
+    await React.act(async () => { detection.resolve(true); await detection.promise; });
+    await display();
+    assert.equal(document.activeElement === button, true);
+    assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
+  }
+  assert.deepEqual(view.restoredFocus, []);
+  reservedAboveCheck();
+  dimensions.width = 760;
+  await display();
+  assert.equal(summary.style.minHeight, 0, 'a wider screen needs a fresh measurement');
+  await measure(420);
+  dimensions.fontScale = 1;
+  await display();
+  assert.equal(summary.style.minHeight, 0, 'a text-size change needs a fresh measurement');
+  assert.equal(document.activeElement === button, true);
+  await press('Show comparison');
+  assert.match(view.restoredFocus[0].target.textContent, /2 of 2 selected rows now have an exact match/);
+  assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false, false]);
+}
+
+test('native recovery keeps the focused Check button through an interruption and an exact comparison',
+  t => checkRecoveryFocus(t, false));
+test('native recovery keeps Check focused when comparison finishes before reader detection',
+  t => checkRecoveryFocus(t, true));
+
+test('native replacement picker warnings stay separate from a saved receipt or uncertain import', async () => {
+  for (const saved of [true, false]) {
+    const view = await openReviewCsv('ios');
+    const form = statementViewport(view, 'ios');
+    view.changeReader(true);
+    form.show().button('Preview import').onPress();
+    const { rows } = view.requests[0].input;
+    const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+    await view.complete({ plan, changed: false, imported: 0 });
+    form.show().button('Import 2 transactions').onPress();
+    if (saved) await view.complete({ plan, changed: false, imported: 2 });
+    else {
+      view.backend.import = async () => { throw new ImportConnectionError(); };
+      await view.runRequest();
+    }
+    const before = form.show();
+    view.choose({ name: 'empty.csv', text: 'Date,Description,Amount' });
+    await before.button(saved ? 'Import another file' : 'Choose another file').onPress();
+    const failed = form.show();
+    assert.equal(failed.error.liveRegion, 'polite');
+    assert.equal(view.announcements.length, 2);
+    if (saved) {
+      failed.close.action.onPress();
+      assert.equal(form.measurements.shift().name, 'Imported 2 transactions');
+    } else {
+      assert.equal(failed.close.action, undefined);
+      before.close.action.onPress();
+      assert.ok(failed.button('Check for imported rows'));
+    }
+    assert.deepEqual(form.measurements, []);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('native import availability survives reader movement and enabling speech during a request', async () => {
+  for (const os of ['ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    for (const move of [() => view.changeReader(true), () => form.handlers.onFocus(),
+      () => form.handlers.onScrollBeginDrag(), () => form.handlers.onTouchStart()]) {
+      const before = form.show();
+      (before.button('Retry preview') ?? before.button('Preview import')).onPress();
+      form.show();
+      move();
+      await view.runRequest();
+      const result = form.show();
+      form.show();
+      assert.equal(result.close.action.label, 'Show result');
+      assert.deepEqual(view.announcements,
+        Array(view.requests.length).fill('Import result available. Use Show result in the header to go to it.'));
+      assert.deepEqual(view.restoredFocus, []);
+      assert.deepEqual(form.measurements, []);
+    }
+  }
+});
+
+test('native statement responses ignore stale reader lookups and never speak or jump across access changes', async () => {
+  const reader = Promise.withResolvers();
+  const view = await openReviewCsv('android');
+  const form = statementViewport(view, 'android');
+  view.cover();
+  view.setReaderStatus(reader.promise);
+  form.show();
+  view.changeReader(true);
+  reader.resolve(false);
+  await reader.promise;
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  let result = form.show();
+  for (const interrupt of [() => view.openNotificationShade(), () => view.blurRoute(),
+    () => view.background(), () => view.setAccessStatus('checking')]) {
+    (result.button('Preview import') ?? result.button('Retry preview')).onPress();
+    interrupt();
+    await view.runRequest();
+    result = form.show();
+    view.setAccessStatus('ready');
+    result = form.show();
+    assert.equal(form.measurements.length, 0);
+    assert.deepEqual(view.announcements, []);
+  }
+  result.button('Retry preview').onPress();
+  await view.runRequest();
+  result = form.show();
+  assert.equal(view.announcements.length, 1);
+  result.close.action.onPress();
+  view.replaceReader('other');
+  form.measurements.shift().measured(0, 700);
+  result.close.action.onPress();
+  assert.equal(form.measurements.length, 0);
+  assert.deepEqual(view.restoredFocus, []);
+  assert.deepEqual(form.offsets, []);
+});
+
+test('native statement responses wait for reader detection and abandon delayed measurements when it changes', async () => {
+  const initial = Promise.withResolvers();
+  const view = await openReviewCsv('ios');
+  const form = statementViewport(view, 'ios');
+  view.cover();
+  view.setReaderStatus(initial.promise);
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  form.show().button('Preview import').onPress();
+  await view.runRequest();
+  form.show();
+  assert.deepEqual(form.measurements, []);
+  initial.resolve(false);
+  await new Promise(setImmediate);
+  form.show();
+  const automatic = form.measurements.shift();
+  assert.ok(automatic);
+  view.changeReader(true);
+  automatic.measured(0, 550);
+  form.show().close.action.onPress();
+  assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
+  const explicit = form.measurements.shift();
+  assert.ok(explicit);
+  view.changeReader(false);
+  explicit.measured(0, 550);
+  assert.equal(form.show().close.action, undefined);
+  view.changeReader(true);
+  form.show();
+  assert.equal(view.announcements.length, 1, 're-enabling the reader cannot repeat a delivered announcement');
+  assert.deepEqual(form.offsets, []);
+  assert.deepEqual(view.restoredFocus, []);
+
+  view.cover();
+  view.setReaderStatus(Promise.reject(new Error('Reader status unavailable')));
+  form.show().button('Retry preview').onPress();
+  await view.runRequest();
+  const retry = form.show();
+  assert.deepEqual(form.measurements, []);
+  assert.equal(retry.close.action.label, 'Show result');
+  retry.close.action.onPress();
+  form.measurements.shift().failed();
+  assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['alert text']);
+  assert.deepEqual(form.offsets, []);
+});
+
+test('native statement responses keep explicit navigation usable while detection is pending', async () => {
+  const initial = Promise.withResolvers();
+  const view = await openReviewCsv('ios');
+  const form = statementViewport(view, 'ios');
+  view.cover();
+  view.setReaderStatus(initial.promise);
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  form.show().button('Preview import').onPress();
+  await view.runRequest();
+  const result = form.show();
+  assert.deepEqual(form.measurements, []);
+  result.close.action.onPress();
+  form.measurements.shift().measured(0, 230);
+  initial.resolve(true);
+  await new Promise(setImmediate);
+  form.show();
+  assert.deepEqual(view.announcements, [], 'a completed manual jump already revealed this result');
+  assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['alert text']);
+  assert.deepEqual(form.offsets, [{ y: 218, animated: false }]);
+  assert.deepEqual(form.measurements, []);
+});
+
+test('native statement responses ignore a previous measurement without losing the new announcement', async () => {
+  const view = await openReviewCsv('android');
+  const form = statementViewport(view, 'android');
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  form.show().button('Preview import').onPress();
+  await view.runRequest();
+  form.show().button('Retry preview').onPress();
+  const earlier = form.measurements.shift();
+  await view.runRequest();
+  form.show();
+  const current = form.measurements.shift();
+  earlier.measured(0, 360);
+  view.changeReader(true);
+  current.measured(0, 420);
+  form.show();
+  assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
+  assert.deepEqual(view.restoredFocus, []);
+  assert.deepEqual(form.offsets, []);
+  assert.deepEqual(form.measurements, []);
+});
+
+test('native statement responses retire an announcement after a completed jump or loss of access', async () => {
+  for (const interrupt of ['none', 'notification', 'background', 'route', 'session']) {
+    const view = await openReviewCsv('android');
+    const form = statementViewport(view, 'android');
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    form.show().button('Preview import').onPress();
+    await view.runRequest();
+    form.show();
+    const measurement = form.measurements.shift();
+    if (interrupt === 'notification') view.openNotificationShade();
+    if (interrupt === 'background') view.background();
+    if (interrupt === 'route') view.blurRoute();
+    if (interrupt === 'session') view.replaceReader('reader');
+    measurement.measured(0, 440);
+    view.changeReader(true);
+    if (interrupt === 'session') {
+      // A new session cannot remount the previous session's file form.
+      assert.equal(view.show().button('Retry preview'), undefined);
+    } else form.show();
+    assert.deepEqual(view.announcements, [], interrupt);
+    assert.equal(view.restoredFocus.length, interrupt === 'none' ? 1 : 0, interrupt);
+    assert.deepEqual(form.measurements, []);
+  }
 });
 
 test('the App Review file can recover a lost save and check both rows without repeating the import', async () => {

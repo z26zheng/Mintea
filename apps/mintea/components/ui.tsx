@@ -45,6 +45,7 @@ export function Screen({
   header,
   standalone = false,
   scroll = false,
+  nativeFormScroll,
   className = '',
   maxWidth = '3xl',
 }: {
@@ -53,6 +54,8 @@ export function Screen({
   /** Full-screen routes without the tab bar or workspace sidebar own all native insets. */
   standalone?: boolean;
   scroll?: boolean | 'form';
+  nativeFormScroll?: Pick<ComponentProps<typeof ScrollView>, 'innerViewRef' | 'onTouchStart' | 'onFocus' |
+    'onScroll' | 'scrollEventThrottle' | 'onScrollBeginDrag' | 'onScrollToTop'> & { ref: Ref<ScrollView> };
   className?: string;
   maxWidth?: '3xl' | '5xl' | '6xl' | 'workspace';
 }) {
@@ -68,6 +71,7 @@ export function Screen({
       className="flex-1"
       contentContainerClassName="pb-16"
       showsVerticalScrollIndicator={false}
+      {...(scroll === 'form' && Platform.OS !== 'web' ? nativeFormScroll : undefined)}
       {...(scroll === 'form' ? {
         keyboardShouldPersistTaps: 'handled',
         keyboardDismissMode: formKeyboardDismissMode(Platform.OS),
@@ -569,16 +573,21 @@ export function Loading({ label }: { label?: string }) {
 
 export function ErrorNotice({
   message,
+  messageRef,
+  liveRegion = 'polite',
   onRetry,
   retryRef,
 }: {
   message: string;
+  messageRef?: Ref<Text>;
+  liveRegion?: 'none' | 'polite';
   onRetry?: () => void;
   retryRef?: Ref<View>;
 }) {
   return (
     <View className="m-4 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
-      <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{message}</Text>
+      <Text ref={messageRef} accessibilityRole="alert" accessibilityLiveRegion={liveRegion}
+        className="text-sm text-red-700 dark:text-red-300">{message}</Text>
       {onRetry ? (
         <Pressable ref={retryRef} accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
           <Text className="text-sm font-semibold text-red-700 dark:text-red-300">
