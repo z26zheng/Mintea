@@ -94,12 +94,16 @@ root, keep `MINTEA_PRIVACY_WEB_REVISION` set to the revision used for the export
 
 ```sh
 MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_EMAIL_WEBKIT_QA=1 \
-  node --experimental-strip-types --test tests/ritualWelcomeBrowser.test.mjs
+  node --experimental-strip-types --test --test-concurrency=1 \
+  tests/ritualWelcomeBrowser.test.mjs tests/reportImageBrowser.test.mjs
 ```
 
 This checks the usable area of the phone controls, keyboard navigation,
 the effect of categorizing a purchase, privacy mode, the pause control
 and changes to the system motion preference while Mintea is open.
+The [report test](roadmap/P2-reports.md#verification) checks the file
+that a reader can share. Set `MINTEA_PRIVACY_CHROMIUM` to the path of
+an installed headless Chromium executable to repeat that test there.
 Requests stay within the test fixture. No account is needed.
 
 ### Earlier checks

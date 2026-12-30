@@ -443,12 +443,14 @@ on the household's reporting date when that day's snapshot is missing.
 ### Verification
 
 - The [report image browser check](../../tests/reportImageBrowser.test.mjs)
-  uses the same [fictional WebKit export](../LANDING_PAGE_EVOLUTION_PLAN.md#verification-and-next-steps)
-  as the welcome page. Run the two test files together with
-  `--test-concurrency=1`. Verify that no covered amount can receive
-  focus, showing amounts requires a fresh choice, and the downloaded
-  file opens at 1680 × 1200 pixels. Repeat with VoiceOver and TalkBack
-  on the release builds.
+  uses the same [fictional export](../LANDING_PAGE_EVOLUTION_PLAN.md#verification-and-next-steps)
+  as the welcome page. Run it in WebKit and Chromium. Check that the
+  covered amounts stay out of the accessibility tree, closing the dialog
+  restores focus and showing amounts requires a fresh choice. Within each
+  browser, two reports with different totals but the same date range,
+  currency, activity and direction should download identical masked
+  1680 × 1200 PNGs. Repeat the preview with VoiceOver and TalkBack on
+  the release builds.
 - Unit tests cover transfer and split exclusion, refund netting, the null
   savings rate, category/group/merchant/account breakdown ordering and shares,
   uncategorized bucketing, quiet months, comparison against an empty period,
