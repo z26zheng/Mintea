@@ -62,6 +62,14 @@ test('the notification release probe follows the supported upgrade and rejects o
       ['receipt persistence', 'alter table mintea_mail.handoffs set unlogged'],
       ['receipt role access', 'grant select (token_digest) on mintea_mail.handoffs to authenticated'],
       ['receipt token shape', 'alter table mintea_mail.handoffs drop constraint mail_consent'],
+      ['attempt set omitted', `alter table mintea_mail.handoffs drop constraint mail_admitted,
+        add constraint mail_admitted check (
+          (admitted_attempts is null) = (address_binding is null) and (admitted_attempts is null or (
+            cardinality(admitted_attempts) >= 1 and cardinality(admitted_attempts) <= 5
+            and admitted_attempts[cardinality(admitted_attempts)] = attempt)))`],
+      ['sender character filter omitted', `alter table mintea_mail.optional_sender_review
+        drop constraint optional_sender_review_sender_check,
+        add constraint optional_sender_review_sender_check check (length(sender) between 5 and 254)`],
       ['review RLS', 'alter table mintea_mail.optional_sender_review disable row level security'],
       ['review policies', 'create policy review_read on mintea_mail.optional_sender_review for select using (true)'],
       ['review table access', 'grant select on mintea_mail.optional_sender_review to anon'],
@@ -104,7 +112,7 @@ test('the notification release probe follows the supported upgrade and rejects o
     assert.equal(await guarded(db), true);
   }, { deferFrom: '20261228063000' }));
 
-test('the independent launch hold is closed by default and rejects a current sender approval without exposing its details', () =>
+test('a logical restore preserves the email checks and an active or future sender still blocks launch', () =>
   scenario(async db => {
     await registerAppliedMigrations(db, '99999999999999');
     assert.equal(await held(db), true);
@@ -120,6 +128,40 @@ test('the independent launch hold is closed by default and rejects a current sen
     `);
     assert.deepEqual(await rows(db, `select (${optionalEmailHeldSql}) as closed`), [{ closed: false }]);
     assert.equal(await guarded(db), true, 'schema validity is independent of the operational hold');
+
+    // A logical restore re-parses pg_get_constraintdef. A BETWEEN within a
+    // larger AND then comes back as two adjacent comparisons on PostgreSQL 17.
+    const sender = 'mintea_mail.optional_sender_review';
+    const handoffs = 'mintea_mail.handoffs';
+    const replay = [
+      [sender, 'optional_sender_review_sender_check', '>= 5', '>= 4'],
+      [sender, 'optional_sender_review_reply_to_check', '<= 254', '<= 255'],
+      [sender, 'optional_sender_review_legal_name_check', '>= 2', '> 2'],
+      [sender, 'optional_sender_review_postal_address_check', 'btrim(postal_address)', 'postal_address'],
+      [sender, 'optional_sender_review_evidence_reference_check', '>= 8', '> 8'],
+      [handoffs, 'mail_admitted', '<= 5', '<= 6'],
+    ];
+    for (const [relation, name, from, to] of replay) {
+      const read = async () => (await rows(db, `select pg_get_constraintdef(oid) as definition
+        from pg_constraint where conrelid = $1::regclass and conname = $2`, [relation, name]))[0].definition;
+      const replace = definition => db.exec(`alter table ${relation} drop constraint ${name},
+        add constraint ${name} ${definition}`);
+      const original = await read();
+      await replace(original);
+      const restored = await read();
+      assert.notEqual(restored, original, `exercise the re-parsed form of ${name}`);
+      assert.equal(await guarded(db), true, name);
+      const altered = restored.replace(from, to);
+      assert.notEqual(altered, restored);
+      await replace(altered);
+      assert.equal(await guarded(db), false, `changed condition in ${name}`);
+      await replace(restored + ' not valid');
+      assert.equal(await guarded(db), false, `unvalidated ${name}`);
+      await replace(restored);
+    }
+    assert.equal(await guarded(db), true, 'the complete restored schema matches');
+    assert.equal(await held(db), false, 'a restored approval still prevents publication');
+
     await db.exec(`update mintea_mail.optional_sender_review set review_id=gen_random_uuid(),
       reviewed_at=statement_timestamp()+interval '1 hour', approved_until=statement_timestamp()+interval '2 hours'`);
     assert.equal(await held(db), false, 'a scheduled approval cannot open optional mail later');

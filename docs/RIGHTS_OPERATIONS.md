@@ -103,11 +103,26 @@ reconciling the deletion review with what the requester can see.
   Assign another check with a definite time and owner. Record outstanding
   due work until verified. Use disposable or synthetic stores in this rehearsal.
 - Restore in isolation with traffic, dispatch and background work fenced.
-  Read the authoritative erasure and suppression records from outside the
+  Read the authoritative decisions and their scope from outside the
   restored snapshot. Account for applicable older decisions as well as work
   after the snapshot. Keep the fence through the final common cutoff to avoid
-  missing a newer decision. Verify scoped corrections or other withdrawals
-  separately where they can be affected by the restore.
+  missing a newer decision. Include completed work on partial responses and
+  successful appeals. Always preserve the original subject and store.
+- Include a row in both lists for each applicable subject and store. Verify
+  every scoped change in the underlying evidence, including repeated changes.
+  Use one consolidated outcome per subject and store. If obligations conflict
+  or cannot be represented in one outcome, keep the restoration isolated for
+  manual review. Never discard a decision to make the lists agree.
+  - For an erasure, verify the removed data is gone (`erased`).
+  - For a correction, verify the effective value and related copies
+    (`corrected`). A row that still exists can contain stale information.
+  - For notifications, verify the withdrawal prevents delivery (`suppressed`).
+    For other withdrawals, check the actual permission, including outstanding
+    work and service provider access where relevant (`withdrawn`).
+  - For a change request answered with `no_record`, verify that restoring an
+    older copy did not bring back the scoped record (`absent`). An access-only
+    response does not require a change to the stored data. Consult the
+    private evidence for lawful new records or a subsequent decision.
 - Compare the independent journal with observations from the restored stores
   after replay. Probe that an erased record no longer resolves, that an opted
   out recipient would remain suppressed, and that an unrelated fixture still
@@ -116,7 +131,7 @@ reconciling the deletion review with what the requester can see.
   or an unreconciled count keeps the restoration isolated.
 - Use one subject alias consistently across cases and both restore lists.
   Keep at least one `preserved` test subject outside every case and all
-  erasures and suppressions in the journal. An unaffected record belonging
+  changes in the journal. An unaffected record belonging
   to someone in the case cannot serve as the only isolation control.
 - Use separate references for the journal and the restored observations.
   The check rejects observations that cite `sourceEvidence` or any required
@@ -153,7 +168,7 @@ restore list. Use UTC ISO timestamps with milliseconds and a trailing `Z`.
 | Store result | One row per store with `store`, `subject`, `outcome` and `evidence`. Use `released`, `corrected`, `withdrawn`, `erased`, `no_record`, `held` or `refused` inside scope. Use `outside_scope` with a null `subject` and scope evidence outside it. Use `pending` with null `subject` and `evidence` when no in-scope result exists yet. |
 | Response | `state` (`granted`, `partial`, `refused` or `pending`), `sentAt`, `recipient` (`subject`, `representative` or `generic_reply`), `evidence`, `reviewer`, `reason` (`identity_unverified`, `scope`, `third_party_data`, `retention_hold` or `unavailable`) and `appealEvidence`. For `pending` set the remaining fields to null. For `granted` set reason and appeal evidence to null. For a generic unverified refusal, associate only refusal outcomes and use `generic_reply`. |
 | Maintenance | `mode` (`scheduled` or `manual`), `owner`, `ruleEvidence`, `windowEvidence`, `batchEvidence`, `cutoffAt`, `windowStart`, `windowEnd`, `finishedAt`, `nextCheckAt`, batch `limit`, `examined`, `removed`, `retained`, `held`, `remainingDue`. Counts are nonnegative. Keep proof of the actual reviewed scope, scheduled window and batch. |
-| Restore | `snapshotAt`, `isolatedAt`, `through`, `checkedAt`, `sourceEvidence`, `fenceEvidence`, `reviewerEvidence`, `expectedCount`, `required` and `observed`. Bind `through` and `checkedAt` to `asOf`. The source evidence covers the complete authoritative journal and independent expected count for that cutoff. Each row has `store`, `subject`, `state` (`suppressed`, `erased` or `preserved`) and `evidence`. Include a `preserved` control and build observations independently of the required list. |
+| Restore | `snapshotAt`, `isolatedAt`, `through`, `checkedAt`, `sourceEvidence`, `fenceEvidence`, `reviewerEvidence`, `expectedCount`, `required` and `observed`. Bind `through` and `checkedAt` to `asOf`. The source evidence covers the complete authoritative journal and independent expected count for that cutoff. Each row has `store`, `subject`, `state` (`suppressed`, `erased`, `corrected`, `withdrawn`, `absent` or `preserved`) and `evidence`. Include a `preserved` control and build observations independently of the required list. |
 
 The fixtures in [rightsOperations.test.mjs](../tests/rightsOperations.test.mjs)
 show complete examples, including a locked-out refusal and appeal and a
