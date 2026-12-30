@@ -249,6 +249,8 @@ test('production builds use remote store signing and remote per-platform build c
   assert.equal(cli.appVersionSource, 'remote');
   assert.equal(store.env.MINTEA_STORE_BUILD, '1');
   assert.equal(store.distribution, 'store');
+  assert.equal(store.channel, 'production');
+  assert.equal(store.environment, 'production');
   assert.equal(store.credentialsSource, 'remote');
   assert.equal(store.developmentClient, false);
   assert.deepEqual(store.android, { buildType: 'app-bundle', autoIncrement: 'versionCode' });

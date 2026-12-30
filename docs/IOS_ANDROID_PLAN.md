@@ -948,10 +948,12 @@ when changing SDK dependencies.
    signed build and public host. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
    Check `PLAID_ANDROID_PACKAGE_NAME` and `PLAID_IOS_REDIRECT_URI` on the
    server. Test actual provider handoff separately from simulated responses.
-4. **Builds.** Run EAS from `apps/mintea`. The [profiles](../apps/mintea/eas.json)
-   cover Metro development, internal preview, a standalone iOS simulator and
-   store builds. Verify the intended Expo project, environments, public
-   backend settings, signing credentials and versioning. Verify the app name
+4. **Builds.** Run the [mobile source check](STORE_BUILDS.md#check-the-mobile-source)
+   at the approved revision before each production job. Confirm available
+   free quota, the Expo project, environment, public backend settings,
+   signing credentials and version counters. Run EAS from `apps/mintea`.
+   The [profiles](../apps/mintea/eas.json) cover Metro development, internal
+   preview, a standalone iOS simulator and store builds. Verify the app name
    **Mintea** and the independently verified legal publisher with the
    [store submission check](STORE_SUBMISSION.md). This check requires
    the approved website and backend revision and checks the active
