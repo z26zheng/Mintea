@@ -33,6 +33,18 @@ account and select **Deposits positive**. Preview should show two purchases
 totaling $23.00. Canceling a replacement keeps the original selection.
 Switching accounts must discard the pending file.
 
+**Changing Android text size.** With the file and destination selected,
+change system text from 100% to 150% and back while Mintea is visible.
+Repeat at 200% and while the app is in the background. Check the full
+labels on **Choose another file** and **Change account**, the explanation
+and the confirmation row. Compare their text and touch targets with a
+fresh start at the same size. Nothing should clip or require leaving the
+screen. Confirm the same choices remain after access is verified. No
+statement request should run until you tap **Preview import**. Repeat the
+size changes after previewing and verify that no rows are sent again or
+saved. Switch users and check that the previous review is gone. Android
+can discard an unsaved selection if it terminates the process.
+
 **Interrupted import.** With a fictional account, drop the reply after
 the server commits. Separately test a timeout on a reused connection and
 an interruption before a commit. Compare actions, full requests received
@@ -793,12 +805,12 @@ navigation and real hosted returns for the device review.
   Overview detail switch hides figures on that page only.
 - **Bring in a statement.** Pick a UTF-8 CSV up to 10 MiB, map columns and
   review transactions or manual balance snapshots. Verify the optional
-  category matches and the discard dialog for unfinished reviews. With a
-  number in the original bank description, verify that Preview requires a
-  choice. **Skip flagged rows** omits the affected entries and **Keep full
-  text** sends the descriptions for duplicate checking. Change the source
-  and verify the choice clears. Cancel leaves the ledger unchanged. Verify
-  the original file stays untouched.
+  category matches and the discard dialog for unfinished reviews. Try a
+  [possible payment card number](STATEMENT_TEXT.md) in each description.
+  Preview must wait until the affected rows are skipped or the file is
+  corrected. **Keep full text** applies only to other flagged references.
+  Change the source and verify the choice clears. Cancel leaves the
+  ledger unchanged. Verify the original file stays untouched.
 - **Review receipts.** The [held app](RECEIPT_LAUNCH_PRIVACY.md) keeps
   existing owner access, download, removal and manual price entry available.
   Verify that a stale upload or scan shortcut cannot start new processing.

@@ -5540,14 +5540,50 @@ test('a stalled CSV preview releases the editor and preserves the original file 
   assert.equal(view.show().close.closeDisabled, true);
 });
 
-async function openReviewCsv(os, file = readFileSync(new URL('../docs/store/apple-review-statement.csv', import.meta.url), 'utf8')) {
-  const view = workflow([account], file, undefined, os);
+async function openReviewCsv(os, file = reviewerFile.text, dimensions) {
+  const view = workflow([account], file, dimensions, os);
   await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
   view.show().singleAccount.onPress();
   view.show().control('positive-inflow').onChange('positive-inflow');
   return view;
 }
+
+test('Android text resizing keeps the current mapping and never starts or repeats a statement request', async () => {
+  const dimensions = { width: 390, fontScale: 1 };
+  const view = await openReviewCsv('android', reviewerFile.text, dimensions);
+  view.show().headingRow.onLayout({ nativeEvent: { layout: { width: 318 } } });
+  for (const fontScale of [1, 1.5, 2, 1]) {
+    dimensions.fontScale = fontScale;
+    const mapping = view.show();
+    assert.equal(mapping.icons.includes('document-text-outline'), fontScale === 1);
+    assert.equal(mapping.accountPicker.selectedId, account.id);
+    assert.equal(mapping.singleAccount['aria-checked'], true);
+    assert.equal(mapping.control('positive-inflow').value, 'positive-inflow');
+    assert.equal(mapping.button('Preview import').disabled, false);
+    assert.equal(view.requests.length, 0);
+  }
+
+  view.show().button('Preview import').onPress();
+  const { rows } = view.requests[0].input;
+  assert.deepEqual(rows.map(row => row.amountCents), [-1875, -425]);
+  assert.equal(view.requests[0].approval, undefined);
+  await view.complete({ plan: { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] },
+    imported: 0, changed: false });
+  for (const fontScale of [1.5, 1]) {
+    view.changeAppState('background');
+    view.setAccessStatus('checking');
+    view.cover();
+    dimensions.fontScale = fontScale;
+    view.changeAppState('active');
+    view.setAccessStatus('ready');
+    assert.equal(view.show().button('Import 2 transactions').disabled, false);
+    assert.equal(view.requests.length, 1);
+  }
+  view.replaceReader('next-reader');
+  assert.equal(view.show().button('Import 2 transactions'), undefined);
+  assert.equal(view.requests.length, 1);
+});
 
 function fictionalCardNumber(separator = '') {
   return Array.from({ length: 4 }, () => String(42).repeat(2)).join(separator);
