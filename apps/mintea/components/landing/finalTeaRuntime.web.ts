@@ -1,5 +1,5 @@
 import { createSteam, steamHeight, steamWidth } from './teaSteam';
-import { contactPoint, dropAt, impact, rippleAt, teaSurface } from './teaSurface';
+import { contactPoint, dropAt, impact, rimLight, rippleAt, teaSurface } from './teaSurface';
 
 export type TeaAnimation = {
   play(): void;
@@ -9,6 +9,7 @@ export type TeaAnimation = {
 };
 type Light = CanvasRenderingContext2D;
 type Point = { x: number; y: number };
+type Touch = { point: Point; time: number };
 
 const tau = 2 * Math.PI;
 const crop = .33 * 1672; // The canvas spans the right 67% of the photo.
@@ -86,7 +87,7 @@ function glint(ctx: Light, x: number, y: number, intensity: number, angle: numbe
 
 // Each rib sends its own sliver of sunlight through the base of the cup.
 // Keep their origins fixed on the saucer while the light moves across them.
-function drawCaustics(ctx: Light, seconds: number) {
+function drawCaustics(ctx: Light, seconds: number, touches: Touch[]) {
   ctx.save();
   ctx.translate(1112, 605);
   ctx.scale(1, .62);
@@ -100,7 +101,12 @@ function drawCaustics(ctx: Light, seconds: number) {
   for (let i = 0; i < 15; i++) {
     ctx.rotate(.095);
     const brightness = .5 + .5 * Math.sin(i * .62 - seconds * 1.75);
-    ctx.globalAlpha = .16 * brightness ** 3;
+    const angle = .27 + (i + 1) * .095;
+    let sparkle = rimLight(impact, seconds % cycle - 1.52, angle);
+    for (const touch of touches) {
+      sparkle = Math.max(sparkle, rimLight(touch.point, seconds - touch.time, angle));
+    }
+    ctx.globalAlpha = .16 * brightness ** 3 + .37 * sparkle;
     ctx.beginPath();
     ctx.moveTo(165, 0);
     ctx.quadraticCurveTo(256, -6, 575, -13);
@@ -111,10 +117,10 @@ function drawCaustics(ctx: Light, seconds: number) {
   ctx.restore();
 }
 
-function drawLight(ctx: Light, seconds: number) {
+function drawLight(ctx: Light, seconds: number, touches: Touch[]) {
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  drawCaustics(ctx, seconds);
+  drawCaustics(ctx, seconds, touches);
   // Sweep around the front half of the rolled glass lip, then catch
   // individual facets on the handle and the saucer.
   const phase = seconds % cycle;
@@ -160,19 +166,17 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
   let seconds = 0;
   let last: number | undefined;
   let frame = 0;
-  let user: { point: Point; time: number } | undefined;
+  const touches: Touch[] = [];
   let disposed = false;
 
   function paint(context: Light, steam: Light) {
     context.clearRect(crop, 0, 1672 - crop, 941);
     const age = seconds % cycle - 1.52;
     drawRipples(context, pool, impact, age);
-    if (user) {
-      drawRipples(context, pool, user.point, seconds - user.time);
-      if (seconds - user.time > 2.22) user = undefined;
-    }
+    while (touches.length && seconds - touches[0]!.time > 2.22) touches.shift();
+    for (const touch of touches) drawRipples(context, pool, touch.point, seconds - touch.time);
     drawDrop(context, age);
-    drawLight(context, seconds);
+    drawLight(context, seconds, touches);
     fill(seconds);
     steam.putImageData(vapour, 0, 0);
     context.drawImage(mist, 719, -26, 687, 342);
@@ -182,7 +186,7 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
     const delta = last === undefined ? 0 : now - last;
     const age = seconds % cycle - 1.52;
     // Idle steam needs fewer frames than a falling bead of water.
-    if (last === undefined || delta >= (user || (age >= -.9 && age < 1) ? 16 : 41)) {
+    if (last === undefined || delta >= (touches.length || (age >= -.9 && age < 1) ? 16 : 41)) {
       seconds += Math.min(.08, delta / 1000);
       last = now;
       paint(ctx, air);
@@ -215,7 +219,9 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
     },
     pause,
     ripple(u, v) {
-      user = { point: contactPoint(u, v), time: seconds };
+      // Let neighbouring taps overlap, with a fixed bound on draw work.
+      if (touches.length === 3) touches.shift();
+      touches.push({ point: contactPoint(u, v), time: seconds });
     },
     dispose() {
       disposed = true;
