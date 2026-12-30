@@ -3685,15 +3685,15 @@ $$;
         await db.exec('rollback');
       }
     }
-    for (const [drift, guard] of [
-      ['alter table public.savings_goals disable row level security', 'savings_goal_scope_guard'],
-      ['alter role authenticated bypassrls', 'balance_history_export_guard'],
+    for (const [drift, failedGuards] of [
+      ['alter table public.savings_goals disable row level security', { savings_goal_scope_guard: false }],
+      ['alter role authenticated bypassrls', { balance_history_export_guard: false, ledger_label_guard: false }],
     ]) {
       await db.exec('begin');
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{
-          ...expectedSchema, [guard]: false, savings_plan_guard: false,
+          ...expectedSchema, ...failedGuards, savings_plan_guard: false,
         }], drift);
         assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
