@@ -14,7 +14,7 @@ import {
   changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContributions, sampleDate, sampleGoal, samplePace,
   sampleLimits, sampleRows, sampleSpending, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
-import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../../lib/sampleBudget';
+import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit, sampleUnplannedNotice } from '../../lib/sampleBudget';
 import { previewPanel, type PreviewPage } from '../../lib/samplePreviewNavigation';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
@@ -590,6 +590,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                 {categoryWarning ? <Text className="text-sm font-semibold leading-5 text-orange-200">{categoryWarning}</Text> : null}
                 <Progress ratio={budget.spentShare ?? 0} dark tone={budget.status === 'over' ? 'amber' : 'pale'} />
                 <Text className="text-sm leading-5 text-mint-100">{sampleSpentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
+                {purchase ? <Text className="text-sm leading-5 text-mint-100">{sampleUnplannedNotice(purchase)}</Text> : null}
               </View>
               {unplannedPurchase}
               <Text accessibilityRole="header" aria-level={2} className={title}>Category limits</Text>

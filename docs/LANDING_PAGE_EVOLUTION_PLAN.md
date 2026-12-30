@@ -31,7 +31,9 @@ preview discards its edits.
 - **Features** lets a visitor put the Cove Market purchase into Groceries,
   mark a sample bill paid or change a monthly contribution. The three budget
   rows add up to all seven plans. The category total excludes the $86.42
-  purchase until it is assigned. The trip estimate shows the number of
+  purchase until it is assigned. The phone, web demo and native sample
+  explain why. The phone’s privacy control hides the spending bar along
+  with the amounts. The trip estimate shows the number of
   months and the projected date. The phone’s budget and bill views
   reflect these edits. A demo link accepts only the fixed fictional choices.
 - **How it works** illustrates a checking balance, a receipt and the net

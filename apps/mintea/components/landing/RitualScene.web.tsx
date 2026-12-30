@@ -89,6 +89,12 @@ function PhoneSummary({ view, masked, edits, graph }: {
           Left in category plans
           <b>{amount(budget.remainingCents)}</b>
           <span>{unassigned ? `Excludes ${amount(unassigned)} to review` : `Across ${spending.length} categories`}</span>
+          {!masked && (
+            <div className="mt-phone-budget">
+              <div aria-hidden="true"><i style={{ width: `${Math.min(1, budget.spentShare ?? 0) * 100}%` }} /></div>
+              {amount(budget.spentCents)} of {amount(budget.plannedCents)} spent
+            </div>
+          )}
         </> : <>
           Next 30 days
           <b>{amount(dueCents)}</b>

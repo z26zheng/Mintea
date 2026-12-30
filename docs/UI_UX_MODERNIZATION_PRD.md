@@ -252,6 +252,12 @@ same fictional household. On iOS and Android, an upright card opens the
 sample accounts directly. Verify large text, short screens, theme changes
 and sign-out recovery before rollout.
 
+Confirmation and optional email preference links open self-contained
+pages that use the same light and dark colors. Keep the system font and
+inline leaf on these pages so opening a link does not fetch brand assets.
+The sign-in, Help and support links have individual keyboard focus rings
+and touch targets.
+
 The December 30 local web review used a fictional household with five
 accounts. With balance history and no transactions, the wide Overview
 showed the import action, budget setup and cash flow beside the chart.
@@ -1588,7 +1594,7 @@ Track hosted, native and performance checks in the
 | Decision | Current status |
 |---|---|
 | Final mark/wordmark direction | **Resolved for this release:** the shipped mark and one-word “Mintea” lockup are the production identity |
-| Typeface | **Open:** retain the current system/serif pairing until native and web performance are evaluated |
+| Typeface | Ritual uses Manrope for headings and primary actions, Instrument Serif Italic for short accents and tabular figures for money. |
 | Reports in primary navigation | Reports is in the wide sidebar and in More on phones. |
 | Desktop compact/comfortable density | **Open:** ship one stable default before adding a preference |
 | Merchant and institution logos | **Open:** require reliable sourcing and monogram fallbacks |

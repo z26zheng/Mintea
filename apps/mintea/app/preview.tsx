@@ -20,7 +20,7 @@ import {
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
   type SampleEdits,
 } from '../lib/sample';
-import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../lib/sampleBudget';
+import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit, sampleUnplannedNotice } from '../lib/sampleBudget';
 import { previewPages, previewPanel, previewSession, previewStack, type PreviewPage } from '../lib/samplePreviewNavigation';
 import { MinteaLockup, MinteaMark } from '../components/BrandMark';
 import { ActivityGlyph } from '../components/ActivityGlyph';
@@ -554,10 +554,15 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           {page === 'budget' ? (
             <>
               <BudgetSnapshot total={budget} month="June" overLimitCount={overLimitCount} />
-              {needsReview ? <Button ref={reviewButton} variant="secondary" label="Review unplanned purchase"
-                onPress={(event) => inspect(needsReview.id, event.currentTarget)} /> : null}
+              {needsReview ? (
+                <View className="gap-2">
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{sampleUnplannedNotice(needsReview)}</Text>
+                  <Button ref={reviewButton} variant="secondary" label="Review unplanned purchase"
+                    onPress={(event) => inspect(needsReview.id, event.currentTarget)} />
+                </View>
+              ) : null}
               <Card className="gap-5 p-5 sm:p-7">
-                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Select a category to try a different limit. The amount above covers planned categories.</Text>
+                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Select a category to try a different limit.</Text>
                 {spending.map((item) => {
                   const progress = budgetProgress(item.plannedCents, item.spentCents);
                   const over = progress.status === 'over';

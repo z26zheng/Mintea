@@ -2720,11 +2720,12 @@ test('Ritual keeps fictional amounts hidden across views and ignores vertical or
   const { swipe } = render();
   swipe.onPointerDown(start);
   swipe.onPointerUp({ ...start, clientX: 115 });
-  assert.match(render().html, /June budget.*\$781\.90.*Across 7 categories.*Groceries.*\$120\.42/);
+  assert.match(render().html, /June budget.*\$781\.90.*Across 7 categories.*\$2,763\.10 of \$3,545\.00 spent.*Groceries.*\$120\.42/);
   const initial = sample.createSampleEdits();
-  assert.match(render(initial).html, /Left in category plans.*\$868\.32.*Excludes \$86\.42 to review/);
+  assert.match(render(initial).html, /Left in category plans.*\$868\.32.*Excludes \$86\.42 to review.*\$2,676\.68 of \$3,545\.00 spent/);
   render().press('Hide phone amounts');
-  assert.doesNotMatch(render(initial).html, /\$/);
+  assert.doesNotMatch(render(initial).html, /\$|mt-phone-budget/);
+  assert.doesNotMatch(render().html, /\$|mt-phone-budget/);
   render().press('Show phone amounts');
   render().press('Today');
   assert.match(render().html, /Good morning, Alex/);
@@ -4994,11 +4995,11 @@ test('sample budget keeps exact overages available after leaving the editor and 
     const screen = webPreview('overview', width, { fontScale });
     screen.render();
     screen.pressSummary('budget');
-    screen.render();
+    assert.match(screen.render(), /Your plan excludes the \$86\.42 at Cove Market until you choose a category/);
     screen.press('Review unplanned purchase');
     screen.render();
     screen.actions.get('Groceries').onPress();
-    screen.render();
+    assert.doesNotMatch(screen.render(), /Your plan excludes/);
     const edit = value => {
       screen.press('Edit Groceries limit');
       screen.render();

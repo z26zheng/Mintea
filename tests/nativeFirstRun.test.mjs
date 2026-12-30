@@ -2824,6 +2824,8 @@ test('cash flow and budget can review an unplanned purchase in place without cha
     const page = section === 'report' ? 'June cash flow' : 'June budget';
     if (section === 'report') {
       assert.match(before, /Net spending\$2,763\.10.*Where it went.*Groceries\$343\.16.*Uncategorized\$86\.42/);
+    } else {
+      assert.match(before, /Your plan excludes the \$86\.42 at Cove Market until you choose a category/);
     }
     screen.actions.get('Review unplanned purchase').onPress();
     assert.match(screen.render(), /Review a transaction.*Cove Market.*Uncategorized/);
@@ -2836,6 +2838,7 @@ test('cash flow and budget can review an unplanned purchase in place without cha
     const after = screen.render();
     assert.equal(screen.focus.at(-1), page);
     assert.match(after, /Cove Market categorized as Groceries\. \$429\.58/);
+    assert.doesNotMatch(after, /Your plan excludes/);
     assert.equal(screen.actions.has('Review unplanned purchase'), false);
     if (section === 'report') {
       assert.match(after, /Net spending\$2,763\.10.*Where it went.*Groceries\$429\.58/);

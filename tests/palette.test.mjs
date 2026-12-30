@@ -5,6 +5,8 @@ import colors from 'tailwindcss/colors.js';
 import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import config from '../apps/mintea/app.json' with { type: 'json' };
 import tailwind from '../apps/mintea/tailwind.config.js';
+import { authActionHtml } from '../scripts/auth-email-action.mjs';
+import { optionalEmailWithdrawalHtml } from '../scripts/optional-email-withdrawal-page.mjs';
 
 const app = new URL('../apps/mintea/', import.meta.url);
 
@@ -27,6 +29,18 @@ test('Ritual embeds both typefaces and their notices on the web and in native bu
   const { license, copyrights } = JSON.parse(readFileSync(new URL(notice, app), 'utf8'));
   for (const font of ['Manrope', 'Instrument Serif']) assert.ok(copyrights.some(line => line.includes(font)));
   assert.match(license.join('\n'), /SIL OPEN FONT LICENSE Version 1\.1[^]*PERMISSION & CONDITIONS[^]*DISCLAIMER/);
+});
+
+test('the standalone email pages use both appearances without loading external assets', () => {
+  for (const html of [authActionHtml(), optionalEmailWithdrawalHtml({ projectUrl: 'https://mail-project.example.com' })]) {
+    const styles = html.match(/<style>([\s\S]+?)<\/style>/)?.[1];
+    assert.ok(styles);
+    assert.doesNotMatch(styles, /@import|url\s*\(/i);
+    assert.doesNotMatch(html, /<link\b|<img\b|<script\s+src=/i);
+    assert.match(html, /<strong>Mintea<\/strong>/);
+    for (const shade of [50, 950]) assert.ok(styles.includes(`--bg:${palette.ink[shade].toLowerCase()}`));
+    assert.match(styles, /prefers-color-scheme:\s*dark/);
+  }
 });
 
 test('Ritual keeps startup, landing, app and native splash surfaces in sync', () => {
