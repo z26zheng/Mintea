@@ -264,6 +264,27 @@ iOS verification requires macOS and the Xcode tools. App Store Connect
 requires builds made with Xcode 26 or later and the iOS 26 SDK or later.
 [Apple submission requirements][apple-sdk]
 
+**Returning to a private screen.** On each platform, sign in to a fictional
+household and open Settings → Appearance. Choose System. Leave Mintea,
+change the phone from Dark to Light and return. After verification, the
+screen body, controls and tab bar should all be light. Repeat in the other
+direction. Rotate the device while away and check that the layout fits
+when you return. Confirm a live change still works on that screen.
+
+Repeat with a partially completed manual entry. The entry must stay
+covered during the access check. Returning to the same verified household
+should restore the unsaved draft without posting it. A different household
+must never see it. Check that explicit Light and Dark choices continue to
+override the system until you choose System again.
+
+NativeWind subscribes to style changes during render. React can disconnect
+effects while it keeps a screen mounted. The [native style adjustment](../apps/mintea/plugins/nativeStyleLifetime.cjs)
+restores subscriptions when the screen returns. When upgrading React,
+Metro or NativeWind, run the [mounted checks](../tests/nativeActivityStyles.test.mjs)
+with the adjustment disabled in a disposable checkout. Remove the adjustment
+once the stock renderer passes the color and sizing checks and both
+installed builds pass the steps above.
+
 To check Android labels and Plaid image access without signing credentials, use JDK 21,
 Android SDK Platform 36, Build Tools 36.0.0 and the bundletool JAR. Run
 this from the repository root.
