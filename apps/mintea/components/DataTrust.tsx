@@ -38,6 +38,7 @@ export function DuplicateAccountsBanner({
       <View className="flex-row items-center gap-3 p-4">
         <View className="h-10 w-10 rounded-full bg-mint-100 dark:bg-mint-900 items-center justify-center">
           <Ionicons
+            accessible={false} aria-hidden
             name="shield-checkmark-outline"
             size={21}
             color={colors.accent}
@@ -51,7 +52,7 @@ export function DuplicateAccountsBanner({
             Prevent double-counted balances and transactions.
           </Text>
         </View>
-        <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        <Ionicons name="chevron-forward" size={18} color={colors.textMuted} accessible={false} aria-hidden />
       </View>
     </Pressable>
   );
@@ -195,7 +196,7 @@ function MergeBalanceChoice({ preview, currency, checked, disabled, change }: {
       <Pressable accessibilityRole="checkbox" accessibilityLabel={label} aria-checked={checked}
         accessibilityState={{ checked, disabled }} disabled={disabled} onPress={() => change(!checked)}
         className="min-h-11 flex-row items-center gap-2 rounded-lg py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300">
-        <Ionicons name={checked ? "checkbox" : "square-outline"} size={22} color={colors.accent} accessible={false} />
+        <Ionicons name={checked ? "checkbox" : "square-outline"} size={22} color={colors.accent} accessible={false} aria-hidden />
         <Text className="min-w-0 flex-1 text-sm font-semibold leading-5 text-mint-950 dark:text-mint-100">{label}</Text>
       </Pressable>
       <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">

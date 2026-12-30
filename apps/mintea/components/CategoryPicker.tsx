@@ -131,7 +131,7 @@ export function CategoryPicker({
                 short ? "h-[48px] w-[48px]" : "h-12 w-12"
               }`}
             >
-              <Ionicons name="close" size={20} color={colors.textMuted} />
+              <Ionicons name="close" size={20} color={colors.textMuted} accessible={false} aria-hidden />
             </Pressable>
             <View className="min-w-0 flex-1">
               <Text
@@ -162,7 +162,7 @@ export function CategoryPicker({
             <View className={`flex-row items-center gap-2 rounded-xl border border-ink-300 bg-white px-3 focus-within:border-mint-500 focus-within:ring-2 focus-within:ring-mint-500/20 dark:border-ink-700 dark:bg-ink-900 ${
               short ? "min-h-[48px]" : "min-h-12"
             }`}>
-              <Ionicons name="search" size={18} color={colors.textMuted} />
+              <Ionicons name="search" size={18} color={colors.textMuted} accessible={false} aria-hidden />
               <TextInput
                 ref={searchInput}
                 value={search}
@@ -190,6 +190,7 @@ export function CategoryPicker({
                   }`}
                 >
                   <Ionicons
+                    accessible={false} aria-hidden
                     name="close-circle"
                     size={18}
                     color={colors.textMuted}
@@ -293,6 +294,7 @@ export function CategoryPicker({
                           {active ? (
                             <View className="h-6 w-6 items-center justify-center rounded-full bg-mint-600">
                               <Ionicons
+                                accessible={false} aria-hidden
                                 name="checkmark"
                                 size={15}
                                 color="#FFFFFF"

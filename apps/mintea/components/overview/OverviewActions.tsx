@@ -54,28 +54,34 @@ export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue,
   ) : null;
   if (phoneToolbar) {
     const showIcons = readableWidth >= (billsShortcut ? 460 : 380);
-    const touch = 'min-h-[44px] min-w-[44px] max-w-full shrink-0 android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center gap-1 rounded-2xl px-2 py-1';
-    const text = `${label} text-sm leading-[17px] web:!leading-5`;
+    const busyRow = hasReview && billsShortcut && !weeklyInToolbar;
+    // Keep the review shortcut beside the other controls on small phones.
+    // Let a short Add label wrap before moving the whole group to a new row.
+    const tight = busyRow && readableWidth >= 330 && readableWidth < 414;
+    const addSize = busyRow && readableWidth < 330 ? 'basis-full'
+      : tight && !firstTransaction && !needsAccount && !reviewHiddenAccounts ? 'basis-24' : '';
+    const touch = `min-h-[44px] min-w-[44px] max-w-full shrink-0 android:min-h-[48px] android:min-w-[48px] flex-row items-center justify-center gap-1 py-1 ${tight ? 'px-1' : 'px-2'}`;
+    const text = `${label} ${tight ? 'text-[13px] web:text-[0.8125rem] tracking-tight' : 'text-sm'} leading-[17px] web:!leading-5`;
     return (
       <View className="min-w-0 max-w-full gap-1.5">
         {/* Let full labels size the actions so the last group wraps only when needed. */}
         <View accessibilityLabel="Quick actions" className="max-w-full flex-row flex-wrap items-stretch gap-1.5">
           <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
-            className={`${touch} grow ${primarySurface} ${primaryInsetFocus}`}>
+            className={`${touch} grow rounded-full ${addSize} ${primarySurface} ${primaryInsetFocus}`}>
             {showIcons ? <Ionicons name={addIcon} size={18} color={colors.onPrimary} accessible={false} aria-hidden /> : null}
             <Text className={`${text} ${primaryText}`}>{addLabel}</Text>
           </Pressable>
           {hasReview ? <Pressable key="review-queue" ref={queueRef} accessibilityRole="button"
             accessibilityLabel={`${compactQueueLabel} in Activity`}
             accessibilityHint="Opens transactions marked for review" onPress={queue}
-            className={`${touch} bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
+            className={`${touch} rounded-2xl bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
             <Text className={`${text} text-ink-800 dark:text-ink-100`}>
               <Text className="text-mint-800 dark:text-mint-300">{visibleCount}</Text> to review
             </Text>
           </Pressable> : null}
           {weeklyInToolbar ? (
             <Pressable key="weekly-review" ref={weeklyRef} accessibilityRole="button" accessibilityLabel={weeklyReviewLabel} onPress={weekly}
-              className={`${touch} border border-ink-200 bg-white hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
+              className={`${touch} rounded-2xl border border-ink-200 bg-white hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
               {showIcons ? <Ionicons name="calendar-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
               <Text className={`${text} text-ink-800 dark:text-ink-100`}>{weeklyReviewLabel}</Text>
             </Pressable>

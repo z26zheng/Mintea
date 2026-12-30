@@ -16,6 +16,7 @@ import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { sessionStorage } from '../lib/sessionStorage';
 import { createSubscriptionRateCreationStore } from '../lib/subscriptionRateCreationStore';
 import { useSubscriptionRateReviews } from '../lib/subscriptionRates';
+import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
 import { BillDialog } from './BillEditor';
 import { BILL_CADENCE_LABELS } from './RecurringBills';
@@ -35,10 +36,11 @@ const choice = 'flex-row items-center gap-2 rounded-xl border border-ink-200 p-3
 function Confirmation({ checked, disabled, onChange, label }: {
   checked: boolean; disabled?: boolean; onChange: () => void; label: string;
 }) {
+  const { colors } = useTheme();
   return <Pressable accessibilityRole="checkbox" accessibilityLabel={label} aria-checked={checked}
     accessibilityState={{ checked, disabled }} disabled={disabled}
     className={choice} onPress={onChange}>
-    <DecorativeIcon name={checked ? 'checkbox' : 'square-outline'} size={20} color="#379772" />
+    <DecorativeIcon name={checked ? 'checkbox' : 'square-outline'} size={20} color={checked ? colors.accent : colors.textMuted} />
     <Text className={`${detail} min-w-0 flex-1`}>{label}</Text>
   </Pressable>;
 }
@@ -58,6 +60,7 @@ export function SubscriptionRateReviewDialog({ billId, plan, householdId, userId
   today: string; nextDue?: string | undefined; visible: boolean; close: () => void;
 }) {
   const { client, isCurrentSession, sessionScope } = useAuth();
+  const { colors } = useTheme();
   const [amount, setAmount] = useState('');
   const startingDay = nextDue && nextDue >= today && nextDue <= addBillDays(today, 366) ? nextDue : '';
   const [day, setDay] = useState(startingDay);
@@ -303,7 +306,7 @@ export function SubscriptionRateReviewDialog({ billId, plan, householdId, userId
                           tabIndex={Platform.OS === 'web' ? (payment === tabStop ? 0 : -1) : undefined}
                           accessibilityLabel={`${index + 1}. ${payment.description}, ${formatExactMoney(payment.payment_cents, review.currency)}, ${formatFullDate(payment.payment_date)}`}
                           onPress={() => setSelected(payment)} className={choice}>
-                          <DecorativeIcon name={checked ? 'radio-button-on' : 'radio-button-off'} size={19} color="#379772" />
+                          <DecorativeIcon name={checked ? 'radio-button-on' : 'radio-button-off'} size={19} color={checked ? colors.accent : colors.textMuted} />
                           <View className="min-w-0 flex-1">
                             <Text className={detail}>{payment.description}</Text>
                             <Text className={detail}>{formatExactMoney(payment.payment_cents, review.currency)} · {formatFullDate(payment.payment_date)}</Text>

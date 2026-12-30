@@ -52,7 +52,7 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
           </Text>
           <Pressable {...closeFocus} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
             className="h-11 w-11 android:min-h-[48px] android:min-w-[48px] items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
-            <Ionicons name="close" size={20} color={colors.textMuted} />
+            <Ionicons name="close" size={20} color={colors.textMuted} accessible={false} aria-hidden />
           </Pressable>
         </View>
         {androidForm ? <DialogEntryFocus.Provider value={visible ? registerEntry : null}>{children}</DialogEntryFocus.Provider> : form ? children : (

@@ -196,7 +196,7 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
           name={icon}
           size={19}
           color={secondary ? colors.text : colors.onPrimary}
-          accessible={false}
+          accessible={false} aria-hidden
         />
       ) : null}
       <Text className={`min-w-0 shrink text-center text-base font-display web:font-bold web:[overflow-wrap:anywhere] ${narrowWebForm ? 'leading-[1.2]' : ''} ${

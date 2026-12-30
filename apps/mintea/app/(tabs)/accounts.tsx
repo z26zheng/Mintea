@@ -431,7 +431,7 @@ export default function Accounts() {
                     {search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear account search"
                       onPress={() => { setSearch(''); searchInput.current?.focus(); }}
                       className="h-10 w-10 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-mint-500">
-                      <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} />
+                      <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} aria-hidden />
                     </Pressable> : null}
                   </View>
                   {hidden.length ? (

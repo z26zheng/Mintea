@@ -30,9 +30,10 @@ preview discards its edits.
   scrolling available. The selected point follows input without a delay.
 - **Features** lets a visitor put the Cove Market purchase into Groceries,
   mark a sample bill paid or change a monthly contribution. The three budget
-  rows add up to all seven plans. The trip estimate shows both the number of months and the projected date.
-  The phone’s budget and bill views reflect these edits. Only the fixed
-  fictional choices are accepted through a demo link.
+  rows add up to all seven plans. The category total excludes the $86.42
+  purchase until it is assigned. The trip estimate shows the number of
+  months and the projected date. The phone’s budget and bill views
+  reflect these edits. A demo link accepts only the fixed fictional choices.
 - **How it works** illustrates a checking balance, a receipt and the net
   cash flow. Each illustration links to the corresponding activity in the
   fictional household. The drawings use CSS and SVG with sample values.
@@ -46,11 +47,25 @@ preview discards its edits.
 
 ### Verification and next steps
 
-Check the new layout with and without account access. At desktop, tablet
-and phone widths, inspect the headline, cup, preview, keyboard focus and
-signup status. Try reduced motion, both appearances, enlarged text and
-a short landscape screen. Confirm an interrupted sign-out removes the
-preview and the path to finish signing out still works.
+The December 30 local review covered the demo and a configured export
+with fictional data. At 320 and 390 pixels the demo action appeared
+before the interactive phone. In landscape the action stayed visible at
+620 × 360 and 667 × 375 even with double text size. The compact menu can
+scroll independently. A keyboard user can open a question without the
+focus ring obscuring the answer. The company and support columns stack
+when enlarging text leaves too little room. The tea stayed in frame in portrait
+and landscape tablet layouts. Light and dark appearances retained the
+balance, budget and bill controls.
+
+On the six-month chart, Home reached December 20, 2025, Right Arrow
+reached December 21, and End returned to June 20, 2026. In the purchase
+planner, $5,250 take-home pay, $3,925 costs and a $2,100 purchase left
+$625 with three months to save and a $775 shortfall with one month.
+Component tests cover pausing ambient motion, hiding amounts and
+removing the interactive preview during interrupted sign-out.
+
+Repeat keyboard and screen-reader checks on the deployed release, including
+reduced motion, large text, sign-in and the path to finish signing out.
 
 ### Earlier checks
 
@@ -76,7 +91,7 @@ and four months. Refresh kept the original sample. A fresh visit to
 `/#how` now opens the tour after the session check, and Tab reaches the
 first illustration.
 
-The latest web build uses Expo Router links with real destinations for the
+The December 26 web build used Expo Router links with real destinations for the
 demo, tour, sign-in and support pages. In a keyboard check, the $800 choice
 moved the estimate from October 31 to August 31, 2026. Enter opened the
 matching **Savings goal** heading. Back returned to the Goals section at
@@ -119,10 +134,12 @@ on each mobile platform.
 ### Preview without a backend
 
 Release previews use the full homepage, sample balance chart, interactive
-features and tour. Only the configured app offers account creation and
-sign-in. In the preview, Help, the sample and its own FAQ stay available.
+features and tour. Only the configured app offers sign-in and shows the
+current registration status. Help, the sample and a demo FAQ stay available.
 Private routes return to welcome. A local Expo development build with no
 configuration offers setup instructions.
+
+#### Earlier preview checks before the registration pause
 
 At 1,440, 390 and 320 pixels the preview stayed within the viewport.
 **Take a tour** opened the three sample tasks. Choosing the receipt opened

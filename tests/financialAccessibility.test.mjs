@@ -330,6 +330,7 @@ test('tabbing through a budget category without transactions reaches only its ed
   assert.match(withoutTransactions, /No posted activity/);
   assert.match(withoutTransactions, /<button[^>]*aria-label="Edit Groceries limit"[^>]*tabindex="0"/);
   assert.equal(withoutTransactions.match(/tabindex="0"/g)?.length, 1);
+  assert.equal(withoutTransactions.match(/aria-hidden="true">\uE001/g)?.length, 1);
 
   const entry = { amountCents: 1550, transactions: [{ id: 'groceries' }] };
   const withTransactions = renderToStaticMarkup(createElement(BudgetSpendingRow, {
@@ -337,6 +338,7 @@ test('tabbing through a budget category without transactions reaches only its ed
   }));
   assert.match(withTransactions, /<button[^>]*aria-label="1 transaction for Groceries[^>]*tabindex="0"/);
   assert.equal(withTransactions.match(/tabindex="0"/g)?.length, 2);
+  assert.equal(withTransactions.match(/aria-hidden="true">\uE001/g)?.length, 2);
 });
 
 test('web loading preserves a named, visible indicator and busy action with reduced motion', () => {

@@ -79,7 +79,7 @@ export function TransactionRow({
               <View className={`h-5 w-5 items-center justify-center rounded-md border ${selected
                 ? 'border-mint-700 bg-mint-700'
                 : 'border-ink-400 bg-white dark:border-ink-600 dark:bg-ink-900'}`}>
-                {selected ? <Ionicons name="checkmark" color="#fff" size={14} /> : null}
+                {selected ? <Ionicons name="checkmark" color="#fff" size={14} accessible={false} aria-hidden /> : null}
               </View>
             </View>
           ) : !compactLedger ? (
@@ -148,7 +148,7 @@ export function TransactionRow({
           onPress={onRestore}
           className={`mr-2 min-h-11 min-w-11 shrink-0 flex-row items-center justify-center gap-1.5 rounded-lg px-2 hover:bg-mint-100 disabled:opacity-50 dark:hover:bg-mint-950 android:min-h-[48px] android:min-w-[48px] ${FOCUS}`}
         >
-          <Ionicons name="eye-outline" size={19} color={colors.accent} />
+          <Ionicons name="eye-outline" size={19} color={colors.accent} accessible={false} aria-hidden />
           <Text className="hidden text-xs font-semibold text-mint-800 dark:text-mint-200 sm:block">Restore</Text>
         </Pressable>
       ) : null}

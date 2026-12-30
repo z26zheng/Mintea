@@ -54,7 +54,7 @@ export function AccountShortcut({ ref, label, title, icon, disabled, onPress }: 
     <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled }}
       disabled={disabled} onPress={onPress}
       className="min-h-[60px] min-w-[80px] flex-1 items-center justify-center gap-1 rounded-2xl px-1 py-2 hover:bg-mint-50 active:bg-mint-100 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:hover:bg-ink-800 dark:active:bg-mint-950 sm:min-h-12 sm:flex-row sm:gap-2">
-      <Ionicons name={icon} size={20} color={colors.accent} accessible={false} />
+      <Ionicons name={icon} size={20} color={colors.accent} accessible={false} aria-hidden />
       <Text className="shrink text-center text-xs font-semibold text-ink-800 dark:text-ink-100 sm:text-sm">{label}</Text>
     </Pressable>
   );

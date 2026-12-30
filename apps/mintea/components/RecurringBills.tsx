@@ -1,4 +1,4 @@
-import { Fragment, type Ref, type RefObject, useId, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type Ref, type RefObject, useId, useRef, useState } from 'react';
 import { Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -85,7 +85,7 @@ export function BillTotals({ totals }: { totals: RecurringTotal[] }) {
         const amount = Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency }) : 'Out of range';
         return (
           <View key={currency} className="min-w-0 max-w-full gap-0.5">
-            {totals.length > 1 ? <Text className="text-xs font-semibold text-[#CBECDD]">{currency}</Text> : null}
+            {totals.length > 1 ? <Text className="text-xs font-semibold text-mint-100">{currency}</Text> : null}
             <Text accessibilityLabel={amount}
               className={`min-w-0 max-w-full font-semibold tracking-tight tabular-nums text-white web:[overflow-wrap:anywhere] ${amount.length > 12
                 ? 'text-xl leading-7 sm:text-3xl' : 'text-[32px] leading-[38px] sm:text-[40px] sm:leading-[46px]'}`}>
@@ -111,7 +111,7 @@ const BILL_HISTORY_MESSAGES = {
   unavailable: 'Payment history unavailable',
 };
 
-export function BillSummary({ totals, start, end, count, trackedCount, needsSetup, days, historyStatus, onDays, onRetry, headingRef }: {
+export function BillSummary({ totals, start, end, count, trackedCount, needsSetup, days, historyStatus, onDays, onRetry, headingRef, children }: {
   totals: RecurringTotal[];
   start: IsoDate;
   end: IsoDate;
@@ -123,8 +123,20 @@ export function BillSummary({ totals, start, end, count, trackedCount, needsSetu
   onDays: (days: BillWindowDays) => void;
   onRetry: () => void;
   headingRef?: Ref<Text>;
+  children?: ReactNode;
 }) {
   const showSetup = historyStatus === 'ready' && count === 0 && needsSetup;
+  if (showSetup) return (
+    <View className="items-start gap-4 overflow-hidden rounded-[24px] bg-mint-800 p-5 sm:p-6">
+      <LeafContours />
+      <View accessibilityLiveRegion="polite" aria-live="polite" className="w-full max-w-sm gap-1.5">
+        <Text ref={headingRef} tabIndex={-1} accessibilityRole="header" aria-level={2}
+          className="text-xl font-display web:font-bold tracking-tight text-white">No bills tracked yet</Text>
+        <Text className="text-sm leading-5 text-mint-100">Add a bill to track due dates and payments.</Text>
+      </View>
+      {children}
+    </View>
+  );
   return (
     <View className="overflow-hidden rounded-[24px] bg-mint-800 p-4 sm:p-6">
       <LeafContours />
@@ -132,15 +144,15 @@ export function BillSummary({ totals, start, end, count, trackedCount, needsSetu
         <View className="min-w-0 max-w-full grow gap-1.5" accessibilityLiveRegion="polite" aria-live="polite">
           <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
             <Text ref={headingRef} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">
-              {showSetup ? 'Track bills' : historyStatus === 'ready' ? 'Due soon' : 'Upcoming schedules'}
+              {historyStatus === 'ready' ? 'Due soon' : 'Upcoming schedules'}
             </Text>
-            {!showSetup ? <Text className="text-sm tabular-nums text-[#CBECDD]">{formatShortDate(start)} – {formatShortDate(end)}</Text> : null}
+            <Text className="text-sm tabular-nums text-mint-100">{formatShortDate(start)} – {formatShortDate(end)}</Text>
           </View>
           {historyStatus !== 'ready' ? (
             <>
               <Text className="text-xl font-semibold tracking-tight text-white">{BILL_HISTORY_MESSAGES[historyStatus]}</Text>
               {trackedCount > 0 ? (
-                <Text className="text-sm font-medium text-[#D8F6E5]">
+                <Text className="text-sm font-medium text-mint-100">
                   {trackedCount} {trackedCount === 1 ? 'scheduled reminder' : 'scheduled reminders'}
                 </Text>
               ) : null}
@@ -149,32 +161,32 @@ export function BillSummary({ totals, start, end, count, trackedCount, needsSetu
           ) : count === 0 ? (
             <>
               <Text className="text-xl font-semibold tracking-tight text-white">
-                {showSetup ? 'No bills tracked yet' : 'No upcoming payments found'}
+                No upcoming payments found
               </Text>
-              <Text className="text-sm text-[#D8F6E5]">
-                {showSetup ? 'Add a bill to see when your next payment is due.' : 'This checks your tracked bills and available estimates for these dates.'}
+              <Text className="text-sm text-mint-100">
+                This checks your tracked bills and available estimates for these dates.
               </Text>
             </>
           ) : (
             <>
               <BillTotals totals={totals} />
               <View className="flex-row flex-wrap gap-x-3 gap-y-1">
-                {trackedCount ? <Text className="text-sm font-medium text-[#D8F6E5]">{trackedCount} tracked</Text> : null}
+                {trackedCount ? <Text className="text-sm font-medium text-mint-100">{trackedCount} tracked</Text> : null}
                 {count > trackedCount ? <Text className="text-sm font-medium text-[#D9DEFF]">{count - trackedCount} estimated</Text> : null}
               </View>
             </>
           )}
         </View>
-        {!showSetup ? <View className="max-w-full grow flex-row flex-wrap rounded-2xl bg-black/20 p-1 sm:grow-0">
+        <View className="max-w-full grow flex-row flex-wrap rounded-2xl bg-black/20 p-1 sm:grow-0">
           {([7, 14, 30] as const).map((length) => (
             <Pressable key={length} onPress={() => onDays(length)} accessibilityRole="button"
               accessibilityLabel={`Next ${length} days`} accessibilityState={{ selected: length === days }} aria-pressed={length === days}
               className={`min-h-11 min-w-11 max-w-full grow items-center justify-center rounded-xl px-2 sm:px-4 ${BUTTON_FOCUS} ${length === days
-                ? 'bg-[#C5F9DD]' : 'hover:bg-white/10'}`}>
-              <Text className={`text-center text-sm font-semibold ${length === days ? 'text-[#063D2E]' : 'text-white'}`}>{length} days</Text>
+                ? 'bg-mint-200' : 'hover:bg-white/10'}`}>
+              <Text className={`text-center text-sm font-semibold ${length === days ? 'text-mint-950' : 'text-white'}`}>{length} days</Text>
             </Pressable>
           ))}
-        </View> : null}
+        </View>
       </View>
     </View>
   );
@@ -326,7 +338,7 @@ function BillDetails({
                   {eventPayment?.id === id ? 'Matched · ' : ''}{formatShortDate(date)}
                 </Text>
                 <Money cents={amountCents} currency={bill.currency} size="sm" />
-                <Ionicons size={15} name="chevron-forward" color={colors.textMuted} />
+                <Ionicons size={15} name="chevron-forward" color={colors.textMuted} accessible={false} aria-hidden />
               </Pressable>
             ))}
           </View>
@@ -557,7 +569,7 @@ function BillRow({
           <View className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl ${bill.plan
             ? 'bg-mint-50 dark:bg-mint-950/70' : 'bg-[#EEF0FF] dark:bg-[#282C50]'}`}>
             <Ionicons name={bill.plan?.classification === 'subscription' || !bill.plan ? 'repeat-outline' : 'receipt-outline'}
-              size={17} color={bill.plan ? colors.accent : '#7A89DE'} accessible={false} />
+              size={17} color={bill.plan ? colors.accent : '#7A89DE'} accessible={false} aria-hidden />
           </View>
         )}
 

@@ -39,7 +39,7 @@ function FlowMeasure({ label, current, previous, compare, maximum, currency }: {
       <Text className={`${currencyText} text-lg sm:text-2xl`}>{reviewAmount(current, currency)}</Text>
       {maximum !== null && current !== null ? (
         <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="gap-1">
-          <View className="h-1.5 overflow-hidden rounded-full bg-white/15"><View className="h-full rounded-full bg-[#A2EBC5]" style={{ width: `${current / maximum * 100}%` }} /></View>
+          <View className="h-1.5 overflow-hidden rounded-full bg-white/15"><View className="h-full rounded-full bg-mint-200" style={{ width: `${current / maximum * 100}%` }} /></View>
           {compare && previous !== null ? <View className="h-1.5 overflow-hidden rounded-full bg-white/15"><View className="h-full rounded-full bg-[#A9B6FF]" style={{ width: `${previous / maximum * 100}%` }} /></View> : null}
         </View>
       ) : null}
@@ -73,7 +73,7 @@ export function WeeklyFlow({ model, currency, currentRange, previousRange, compa
           <Text className="min-w-0 max-w-full shrink text-sm leading-5 text-mint-100">{reviewDateLabel(currentRange)} · {currency}</Text>
           <Pressable accessibilityRole="button" onPress={openReport} className="min-h-[44px] min-w-[44px] max-w-full flex-row items-center gap-2 rounded-lg px-2 py-1 hover:bg-white/10 active:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 android:min-h-[48px]">
             <Text className="min-w-0 shrink text-sm font-semibold text-mint-100 web:[overflow-wrap:anywhere]">Open latest 7 days in Reports</Text>
-            <DecorativeIcon name="arrow-forward" size={15} color="#A2EBC5" />
+            <DecorativeIcon name="arrow-forward" size={15} color="#FFFFFF" />
           </Pressable>
         </View>
       </View>

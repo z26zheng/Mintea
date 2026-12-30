@@ -369,7 +369,7 @@ export function InvestmentReturn({ client, viewer, account, accountLabel, today,
                         className={`min-w-[135px] flex-1 gap-1 rounded-xl border border-ink-200 p-3 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800 ${focus}`}>
                         <View className="flex-row items-center justify-between gap-2">
                           <Text className={label}>{title}</Text>
-                          <Ionicons name={choosing === slot ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
+                          <Ionicons name={choosing === slot ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
                         </View>
                         <Money cents={entry.balanceCents} currency={account.currency} />
                         <Text className={muted}>{formatFullDate(entry.date)}</Text>

@@ -77,7 +77,7 @@ export function BudgetCategoryPicker({
                         <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{category.name}</Text>
                         {detail ? <Text className="text-xs tabular-nums text-ink-600 dark:text-ink-300">{detail}</Text> : null}
                       </View>
-                      <Ionicons name="chevron-forward" size={15} color={colors.textMuted} accessible={false} />
+                      <Ionicons name="chevron-forward" size={15} color={colors.textMuted} accessible={false} aria-hidden />
                     </Pressable>
                   );
                 })}

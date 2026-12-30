@@ -2689,9 +2689,9 @@ test('Ritual keeps fictional amounts hidden across views and ignores vertical or
     },
   });
   const { edits } = sample.landingSample('/preview?section=bills&basket=1&paid=music');
-  function render() {
+  function render(current = edits) {
     cursor = 0;
-    const tree = RitualPhone({ edits });
+    const tree = RitualPhone({ edits: current });
     return {
       html: renderToStaticMarkup(tree),
       press: (name) => findElement(tree, 'button', props => props['aria-label'] === name ||
@@ -2720,7 +2720,12 @@ test('Ritual keeps fictional amounts hidden across views and ignores vertical or
   const { swipe } = render();
   swipe.onPointerDown(start);
   swipe.onPointerUp({ ...start, clientX: 115 });
-  assert.match(render().html, /June budget.*\$781\.90.*Groceries.*\$120\.42/);
+  assert.match(render().html, /June budget.*\$781\.90.*Across 7 categories.*Groceries.*\$120\.42/);
+  const initial = sample.createSampleEdits();
+  assert.match(render(initial).html, /Left in category plans.*\$868\.32.*Excludes \$86\.42 to review/);
+  render().press('Hide phone amounts');
+  assert.doesNotMatch(render(initial).html, /\$/);
+  render().press('Show phone amounts');
   render().press('Today');
   assert.match(render().html, /Good morning, Alex/);
 });
@@ -2788,8 +2793,9 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(landscape, /\.mt-hero \{[^}]*align-items: start;/);
   assert.match(css, /container: landing \/ inline-size;/);
   assert.match(css, /@container landing \(max-width: 61rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
-  assert.match(landscape, /@container landing \(max-width: 30rem\) \{\s*\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
-  assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.875rem; \}/);
+  assert.match(landscape, /@container landing \(max-width: 30rem\) \{[\s\S]*?\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.5rem; line-height: 1\.12; \}/);
+  assert.match(landscape, /\.mt-intro p \{ line-height: 1\.36; \}/);
   assert.match(css, /@container landing \(max-width: 27rem\) \{[^}]*\.mt-account \.mt-plain \+ \.mt-pill \{ display: none; \}/);
   assert.match(css, /@container landing \(max-width: 13rem\) \{\s*\.mt-hero h1 \{ font-size: 1\.75rem; \}\s*\.mt-balance \{ width: calc\(100% - 8px\);/);
   // An aspect ratio on the clipping parent hid the period buttons on

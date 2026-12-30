@@ -113,7 +113,7 @@ export function DateInput({
               focusDay.current = web;
               setCursor(openingDay);
             }}>
-            <Ionicons name={activeDay ? 'close' : 'calendar-outline'} color={colors.text} size={20} accessible={false} />
+            <Ionicons name={activeDay ? 'close' : 'calendar-outline'} color={colors.text} size={20} accessible={false} aria-hidden />
           </Pressable>
         ) : undefined} />
       {activeDay && month ? (
@@ -122,12 +122,12 @@ export function DateInput({
           <View className={`flex-row items-center justify-between ${compact ? 'gap-[4px]' : 'gap-1'}`}>
             <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={month <= monthStart(lower)}
               onPress={() => changeMonth(activeDay, -1)} className={`${monthTarget} items-center justify-center rounded-xl hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800 ${focus}`}>
-              <Ionicons name="chevron-back" color={colors.text} size={17} accessible={false} />
+              <Ionicons name="chevron-back" color={colors.text} size={17} accessible={false} aria-hidden />
             </Pressable>
             <Text accessibilityLiveRegion="polite" aria-live="polite" className="min-w-0 flex-1 text-center text-base font-semibold text-ink-900 dark:text-ink-100">{formatMonthLabel(month)}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Next month" disabled={month >= monthStart(upper)}
               onPress={() => changeMonth(activeDay, 1)} className={`${monthTarget} items-center justify-center rounded-xl hover:bg-ink-100 disabled:opacity-40 dark:hover:bg-ink-800 ${focus}`}>
-              <Ionicons name="chevron-forward" color={colors.text} size={17} accessible={false} />
+              <Ionicons name="chevron-forward" color={colors.text} size={17} accessible={false} aria-hidden />
             </Pressable>
           </View>
           <View className="flex-row" aria-hidden>

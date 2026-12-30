@@ -186,7 +186,7 @@ export function TagPicker({
         <View className="flex-1 w-full max-w-3xl self-center">
           <View className="px-4 py-3">
             <View className="flex-row items-center bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 rounded-xl h-11 px-3 gap-2">
-              <Ionicons name="search" size={18} color={colors.textMuted} />
+              <Ionicons name="search" size={18} color={colors.textMuted} accessible={false} aria-hidden />
               <TextInput
                 ref={searchInput}
                 value={search}
@@ -217,6 +217,7 @@ export function TagPicker({
                   accessibilityLabel="Clear search"
                 >
                   <Ionicons
+                    accessible={false} aria-hidden
                     name="close-circle"
                     size={18}
                     color={colors.textMuted}
@@ -256,7 +257,7 @@ export function TagPicker({
                   accessibilityLabel={`Create tag ${normalized}`}
                   className="flex-row items-center gap-3 px-4 py-3.5 active:bg-ink-100 dark:active:bg-ink-800"
                 >
-                  <Ionicons name="add-circle" size={22} color={colors.accent} />
+                  <Ionicons name="add-circle" size={22} color={colors.accent} accessible={false} aria-hidden />
                   <Text className="flex-1 text-base text-ink-900 dark:text-ink-50">
                     Create{' '}
                     <Text className="font-semibold">"{normalized}"</Text>
@@ -297,7 +298,7 @@ export function TagPicker({
                       }`}
                     >
                       {checked ? (
-                        <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                        <Ionicons name="checkmark" size={13} color="#FFFFFF" accessible={false} aria-hidden />
                       ) : null}
                     </View>
 

@@ -63,6 +63,8 @@ function PhoneSummary({ view, masked, edits, graph }: {
   const purchases = sampleRows(edits.assignments);
   const cash = sampleCashFlow(purchases);
   const spending = sampleSpending(purchases, edits.limits);
+  const budget = budgetTotal(spending);
+  const unassigned = cash.spendingCents - budget.spentCents;
   const { upcoming, dueCents } = sampleBillSummary(edits.paid);
   const rows: Row[] = view === 'Today' ? [
     { label: 'Income', cents: cash.incomeCents, icon: 'down' },
@@ -84,9 +86,9 @@ function PhoneSummary({ view, masked, edits, graph }: {
           <span><Icon name="trend" />{masked ? '•••••' : formatMoney(graph.delta, { signDisplay: 'exceptZero' })} in 30 days</span>
           {masked ? null : <PhoneGraph graph={graph} />}
         </> : view === 'Budget' ? <>
-          Left to spend
-          <b>{amount(budgetTotal(spending).remainingCents)}</b>
-          <span>Across {spending.length} categories</span>
+          Left in category plans
+          <b>{amount(budget.remainingCents)}</b>
+          <span>{unassigned ? `Excludes ${amount(unassigned)} to review` : `Across ${spending.length} categories`}</span>
         </> : <>
           Next 30 days
           <b>{amount(dueCents)}</b>

@@ -10,6 +10,7 @@ import {
 } from '@mintea/core';
 
 import { decimalFormAmount } from '../lib/formKeyboard';
+import { useTheme } from '../lib/theme';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { BILL_CANCELLATION_CHANNELS } from './BillCancellationDialog';
 import { BillProviderDirectory } from './BillProviderDirectory';
@@ -147,6 +148,7 @@ function Choices<T extends string>({ label, value, options, onChange, compact = 
   label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (next: T) => void; compact?: boolean;
 }) {
   const id = useId();
+  const { colors } = useTheme();
   const [expanded, setExpanded] = useState(false);
   const selected = options.find((option) => option.value === value)?.label;
   function move(event: ChoiceKeyEvent, index: number) {
@@ -173,7 +175,7 @@ function Choices<T extends string>({ label, value, options, onChange, compact = 
           <Text className="min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200">{label}</Text>
           <View className="max-w-full flex-row items-center gap-1">
             <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">{selected}</Text>
-            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color="#379772" accessible={false} />
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accent} accessible={false} aria-hidden />
           </View>
         </Pressable>
       ) : <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">{label}</Text>}

@@ -350,6 +350,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   const base = {
     react,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
+    '../../lib/theme': { useTheme: () => ({ colors: { textMuted: 'muted' } }) },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
     'react-native': {
       Platform: { OS: options.platform ?? 'web' }, useWindowDimensions: () => ({ fontScale: options.fontScale ?? 1 }),

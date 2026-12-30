@@ -53,11 +53,11 @@
   overflow: hidden;
   place-items: center;
   color: #465643;
-  font: 500 15px/1.4 system-ui, sans-serif;
+  font: 500 15px/1.4 "Manrope-SemiBold", system-ui, sans-serif;
 }
 
 .dark .mintea-tab-loading {
-  color: #c6d0cb;
+  color: #c9d2bf;
 }
 
 .mintea-tab-loading:only-child::before {
@@ -66,6 +66,10 @@
   inset: 0 0 auto;
   height: 3px;
   background: linear-gradient(90deg, transparent, #326840, transparent);
+}
+
+.dark .mintea-tab-loading:only-child::before {
+  background: linear-gradient(90deg, transparent, #9dd47c, transparent);
 }
 
 @media (prefers-reduced-motion: no-preference) {

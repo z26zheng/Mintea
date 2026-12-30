@@ -51,7 +51,7 @@ export function BudgetSpendingRow({
             {limit ? <Text className={muted}>{limit}{carry ? ` · ${carry}` : ''}</Text> : null}
             {hasLimit && !partial && !cachedActivity && progress.spentShare !== null && posted > 0 ? (
               <View aria-hidden className="mt-1.5 h-1 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-                <View className={`h-full rounded-full ${over ? 'bg-red-500' : 'bg-mint-600'}`}
+                <View className={`h-full rounded-full ${over ? 'bg-red-500' : 'bg-mint-600 dark:bg-mint-400'}`}
                   style={{ width: `${Math.min(100, progress.spentShare * 100)}%` }} />
               </View>
             ) : null}
@@ -65,13 +65,13 @@ export function BudgetSpendingRow({
               </Text>
             ) : null}
           </View>
-          {entry ? <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} /> : null}
+          {entry ? <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden /> : null}
         </ActivityRow>
         {onEdit ? (
           <Pressable accessibilityRole="button" accessibilityLabel={editLabel ?? (hasLimit ? `Edit ${label} limit` : `Add a ${label} limit`)}
             onPress={onEdit}
-            className={`h-11 w-11 items-center justify-center rounded-xl hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`}>
-            <Ionicons name={hasLimit || editLabel ? 'pencil-outline' : 'add'} size={17} color={colors.accent} accessible={false} />
+            className={`h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-ink-100 dark:hover:bg-ink-800 ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px] ${focus}`}>
+            <Ionicons name={hasLimit || editLabel ? 'pencil-outline' : 'add'} size={17} color={colors.accent} accessible={false} aria-hidden />
           </Pressable>
         ) : null}
       </View>

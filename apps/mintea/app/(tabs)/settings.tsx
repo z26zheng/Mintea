@@ -281,7 +281,7 @@ function SettingsWorkspace() {
         <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={exitBusy}
           onPress={() => { updateQuery(''); input.current?.focus(); }}
           className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${searchControlFocus} ${colorMotion}`}>
-          <Ionicons name="close" size={18} color={colors.textMuted} accessible={false} />
+          <Ionicons name="close" size={18} color={colors.textMuted} accessible={false} aria-hidden />
         </Pressable>
       ) : null}
     </View>
@@ -327,7 +327,7 @@ function SettingsWorkspace() {
           accessibilityHint={draftLinks.length === 1 ? draftLinks[0]!.detail : 'Choose an unsaved setting to review.'}
           disabled={busy} onPress={resumeDraft}
           className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus} ${colorMotion}`}>
-          <Ionicons name="create-outline" color={colors.accent} size={17} accessible={false} />
+          <Ionicons name="create-outline" color={colors.accent} size={17} accessible={false} aria-hidden />
           <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{draftLabel}</Text>
         </Pressable>
       ) : null}

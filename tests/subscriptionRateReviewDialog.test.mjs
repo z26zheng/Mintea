@@ -115,6 +115,7 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
       listSubscriptionRateReviewPayments: (_client, household, review, signal) => verifyPayments(household, review, signal),
     },
     '../lib/auth': { useAuth: () => auth },
+    '../lib/theme': { useTheme: () => ({ colors: { accent: 'accent', textMuted: 'muted' } }) },
     '../lib/billCreationStore': creationIds,
     '../lib/choiceKeyboard': choices,
     '../lib/formKeyboard': keyboard,

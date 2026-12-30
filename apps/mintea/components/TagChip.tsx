@@ -46,7 +46,7 @@ export function TagChip({
           accessibilityRole="button"
           accessibilityLabel={`Remove tag ${tag.name}`}
         >
-          <Ionicons name="close" size={compact ? 11 : 13} color="#74808E" />
+          <Ionicons name="close" size={compact ? 11 : 13} color="#74808E" accessible={false} aria-hidden />
         </Pressable>
       ) : null}
     </View>

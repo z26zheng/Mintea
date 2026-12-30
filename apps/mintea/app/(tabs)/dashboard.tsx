@@ -555,10 +555,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const historyError = unavailableRead(chart) || earliestFailed;
   const gridReady = Platform.OS === 'web' && details && hasAccounts && prefs.ready && monthly &&
     fitsDefaultOverviewGrid(displayedCards, layoutWidth);
+  const emptyActivityPage = !activityFailed && recent.isSuccess && !recent.isPlaceholderData &&
+    categories.isSuccess && !categories.isPlaceholderData && page?.transactions.length === 0 && page.nextPage === null;
+  const emptyMonth = !periodError && period.isSuccess && !period.isPlaceholderData && period.data?.transactions.length === 0;
   // A current balance without a chart needs only its own row. Keep the
   // default card order for narrower screens and any customized layout.
   const summaryGrid = Boolean(gridReady && trendDisplay.metric === 'netWorth' && summary && noBalanceHistory && !historyError);
-  const grid = summaryGrid ? 'summary' : gridReady && (rows.length > 2 || bills.length > 1) ? 'default' : null;
+  // When only balances have arrived, the short cash-flow card can sit
+  // below Budget, beside the taller chart. Keep the same keyed controls.
+  const balancesOnly = gridReady && trendDisplay.metric === 'netWorth' && summary && coverage &&
+    !historyError && emptyActivityPage && emptyMonth && bills.length <= 1;
+  const grid = summaryGrid ? 'summary' : balancesOnly ? 'no-activity'
+    : gridReady && (rows.length > 2 || bills.length > 1) ? 'default' : null;
   const gridContent = useRef<View>(null);
   useLayoutEffect(() => {
     if (grid && gridContent.current) return fitOverviewCards(gridContent.current as unknown as HTMLElement);
@@ -572,9 +580,6 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const [onlyLedger] = entryAccounts.eligible;
   const singleLedger = accounts.length === 1 && !entryAccounts.scopeChanged && onlyLedger &&
     (onlyLedger.plaid_item_id || (onlyLedger.is_manual && onlyLedger.owner_user_id === profile.id)) ? onlyLedger : null;
-  const emptyActivityPage = !activityFailed && recent.isSuccess && !recent.isPlaceholderData &&
-    categories.isSuccess && !categories.isPlaceholderData && page?.transactions.length === 0 && page.nextPage === null;
-  const emptyMonth = !periodError && period.isSuccess && !period.isPlaceholderData && period.data?.transactions.length === 0;
   const emptyMonthlyScope = details && prefs.ready && isDefaultOverviewLayout(prefs.layout) && online &&
     currency !== BUDGET_CURRENCY && singleLedger && emptyActivityPage && emptyMonth
     ? JSON.stringify([singleLedger.id, singleLedger.owner_user_id, singleLedger.visibility, singleLedger.type,

@@ -2,6 +2,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { comparePeriods, formatMoney, type DateRange, type PeriodSummary, type ReportActivity } from '@mintea/core';
 
+import { useTheme } from '../../lib/theme';
 import { Button, Card, DecorativeIcon } from '../ui';
 import { LeafContours } from '../overview/MonthlyCards';
 import { SpendingTransactions } from '../SpendingTransactions';
@@ -65,6 +66,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
 }) {
   const [width, setWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
+  const { colors } = useTheme();
   const [selected, select] = useState<ReportMetric | null>(null);
   const [showComparison, setComparison] = useState(false);
   const evidenceId = useId();
@@ -137,7 +139,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
                   ? 'bg-mint-50 dark:bg-mint-950' : 'bg-ink-50 hover:bg-ink-100 active:bg-ink-100 dark:bg-ink-800/50 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}>
                 <View className="flex-row items-center justify-between gap-1">
                   <Text className={`flex-1 ${metricLabel}`}>{label}</Text>
-                  <DecorativeIcon name={active ? 'chevron-up' : 'chevron-down'} size={13} color="#598174" />
+                  <DecorativeIcon name={active ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} />
                 </View>
                 <Text className={metricValue}>{displayedAmount}</Text>
                 {change ? <Text className={metricLabel}>{change}</Text> : null}
@@ -176,7 +178,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{showComparison ? 'Hide period comparison' : 'Compare periods'}</Text>
               <Text className={metricLabel}>{comparisonChange(current.netCents, previous.netCents, currency)} vs {reportRangeLabel(previousRange)}</Text>
             </View>
-            <DecorativeIcon name={showComparison ? 'chevron-up' : 'chevron-down'} size={14} color="#598174" />
+            <DecorativeIcon name={showComparison ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
           </Pressable>
           {showComparison ? (
             <View nativeID={comparisonId} className="mb-3 mt-1 overflow-hidden rounded-xl border border-ink-100 dark:border-ink-800">

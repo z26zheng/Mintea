@@ -78,6 +78,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
       inputs.set(label, onChange);
       return createElement('span', null, label, ' ', value, error ? ' ' + error : '');
     } },
+    '../lib/theme': { useTheme: () => ({ colors: { accent: 'accent' } }) },
     './ui': {
       Button: ({ label, onPress, className, variant }) => {
         actions.set(label, onPress);

@@ -1843,6 +1843,13 @@ export default function Bills() {
       <DecorativeIcon name="refresh" size={18} color={colors.accent} />
     </Pressable>
   );
+  const dueSummary = mode === 'upcoming' && data && !recurring.isError && due ? (
+    <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
+      trackedCount={due.trackedCount} needsSetup={needsBillSetup} days={days} historyStatus={summaryHistoryStatus} onDays={setDays}
+      onRetry={() => void recurring.refetch()}>
+      {needsBillSetup && !showCalendar ? <Button label="Open calendar" variant="secondary" onPress={() => setMode('calendar')} /> : null}
+    </BillSummary>
+  ) : null;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
@@ -1964,11 +1971,7 @@ export default function Bills() {
                 )
               ) : null}
 
-              {mode === 'upcoming' && due ? (
-                <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
-                  trackedCount={due.trackedCount} needsSetup={needsBillSetup} days={days} historyStatus={summaryHistoryStatus} onDays={setDays}
-                  onRetry={() => void recurring.refetch()} />
-              ) : null}
+              {!needsBillSetup ? dueSummary : null}
 
               {mode === 'subscriptions' && subscriptionAgenda ? (
                 <>
@@ -2047,6 +2050,7 @@ export default function Bills() {
                     <View className={sideBySide && mode === 'upcoming' ? 'min-w-0 flex-[1.15] gap-4' : 'w-full gap-4'}>
                       {mode === 'upcoming' ? (
                         <>
+                          {needsBillSetup ? dueSummary : null}
                           {overdueEstimates.length ? (
                             <Card className={SURFACE}>
                               <View className="gap-1 px-4 py-3">
@@ -2109,11 +2113,10 @@ export default function Bills() {
                             <Card className={SURFACE}>
                               <BillEvents events={due.upcoming} today={data.today} completeHistory={completeHistory} agenda {...actions} />
                             </Card>
-                          ) : summaryHistoryStatus === 'ready' ? (
+                          ) : summaryHistoryStatus === 'ready' && !needsBillSetup ? (
                             <Card className="items-start gap-2 p-4 sm:p-5">
                               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                                {needsBillSetup ? 'Set up a bill reminder'
-                                  : days < 30 && data.upcoming.length ? 'Look a little further ahead' : 'Plan your next payment'}
+                                {days < 30 && data.upcoming.length ? 'Look a little further ahead' : 'Plan your next payment'}
                               </Text>
                               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                                 {days < 30 && data.upcoming.length ? 'There are payments later in the next 30 days.'

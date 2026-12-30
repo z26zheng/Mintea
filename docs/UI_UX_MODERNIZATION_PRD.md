@@ -252,6 +252,21 @@ same fictional household. On iOS and Android, an upright card opens the
 sample accounts directly. Verify large text, short screens, theme changes
 and sign-out recovery before rollout.
 
+The December 30 local web review used a fictional household with five
+accounts. With balance history and no transactions, the wide Overview
+showed the import action, budget setup and cash flow beside the chart.
+Adding 18 transactions restored the recent activity list without changing
+the order of the cards for keyboard users. With a pending review, the
+375 and 390 pixel layouts fit **Add transaction** on one line. At 320
+pixels and at double text size the toolbar wrapped without losing actions.
+
+The first Bills visit now has a single setup message, an **Add bill**
+action and access to the calendar. The review also covered Reports,
+Budget, Accounts and Transactions. In the web accessibility tree, each
+budget category exposed its activity and edit controls without the
+decorative arrow or pencil characters. Verify speech and focus with
+VoiceOver and TalkBack on the final builds.
+
 ### Current design decisions
 
 - Let people practice on the signed-out web page. Categorize a sample

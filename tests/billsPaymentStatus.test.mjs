@@ -2179,7 +2179,7 @@ test('Upcoming and Subscriptions agree on duplicate counts for the verified read
   assert.doesNotMatch(ui.render().text, /Possible duplicates/);
 });
 
-test('Upcoming offers one calendar action in both the compact and side-by-side empty states', () => {
+test('the first Bills visit offers one setup message, add action and calendar shortcut at both widths', () => {
   for (const [width, contentWidth] of [[320, 320], [1440, 1120]]) {
     const ui = workspace({ platform: 'web', width, historyStatus: 'ready' });
     ui.render().all('View').find(({ testID }) => testID === 'bills-workspace')
@@ -2188,11 +2188,13 @@ test('Upcoming offers one calendar action in both the compact and side-by-side e
     const inlineCalendar = contentWidth >= 1040;
     assert.equal(Boolean(page.find('BillCalendar')), inlineCalendar);
     assert.equal(page.all('Button').filter(({ label }) => label === 'Open calendar').length, 1);
-    if (inlineCalendar) {
-      assert.match(page.text, /Payments with a due date in this period appear here/);
-      assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Pressable', 'Add bill'));
-    } else assert.match(page.text, /browse dates on the calendar/);
-    assert.ok(page.find('Button', 'Add a bill'));
+    assert.equal(page.all('BillSummary').length, 1);
+    assert.equal(page.find('BillSummary').needsSetup, true);
+    assert.doesNotMatch(page.text, /Set up a bill reminder|Plan your next payment/);
+    assert.equal(page.find('Button', 'Add a bill'), undefined);
+    assert.ok(page.find('Pressable', 'Add bill'));
+    if (inlineCalendar) assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Pressable', 'Add bill'));
+    else assert.equal(page.parent('Button', 'Open calendar'), page.find('BillSummary'));
     page.find('Button', 'Open calendar').onPress();
     assert.equal(ui.render().find('Pressable', 'Calendar').accessibilityState.selected, true);
   }
