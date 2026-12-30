@@ -170,6 +170,66 @@ test('only store builds with Android push off block the SDK notification permiss
   assert.equal(blocked.includes(permission), false);
 });
 
+test('Android delivers text-size changes to the running Mintea activity without restarting the review', async () => {
+  const plugin = './plugins/withAndroidBundle.cjs';
+  assert.equal(expo.plugins.filter(item => item === plugin).length, 1);
+  const config = require(plugin)({});
+  const key = 'android:configChanges';
+  const original = 'keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|smallestScreenSize|assetsPaths';
+  const evaluate = async activities => (await config.mods.android.manifest({
+    ...config, modRequest: {}, modResults: { manifest: { $: {}, application: [{ activity: activities }] } },
+  })).modResults.manifest.application[0].activity;
+  for (const [before, expected] of [
+    [original, original + '|fontScale'],
+    ['uiMode|fontScale|keyboard', 'uiMode|fontScale|keyboard'],
+    [undefined, 'fontScale'],
+  ]) {
+    const activities = [
+      { $: { 'android:name': '.ShortcutActivity', 'android:exported': 'true' } },
+      { $: { 'android:name': '.MainActivity', 'android:launchMode': 'singleTask',
+        'android:windowSoftInputMode': 'adjustResize', ...(before && { [key]: before }) } },
+      { $: { 'android:name': 'sample.provider.Activity', [key]: 'orientation' } },
+    ];
+    const desired = structuredClone(activities);
+    desired[1].$[key] = expected;
+    const updated = await evaluate(activities);
+    assert.deepEqual(updated, desired);
+    assert.deepEqual(await evaluate(updated), desired);
+  }
+  await assert.rejects(evaluate([{ $: { 'android:name': '.ShortcutActivity' } }]), /MainActivity/);
+});
+
+test('Android updates the active surface and DeviceInfo together on a live font resize', async () => {
+  const config = require('./plugins/withAndroidBundle.cjs')({});
+  const generate = async (contents, language = 'kt') => (await config.mods.android.mainActivity({
+    ...config, modRequest: {}, modResults: { language, contents },
+  })).modResults.contents;
+  const template = [
+    'class MainActivity : ReactActivity() {',
+    '  override fun onCreate(savedInstanceState: Bundle?) {',
+    '    super.onCreate(null)',
+    '  }',
+    '}',
+  ].join('\n');
+  const { protectRecents } = require('./plugins/withRecentsPrivacy.cjs');
+  for (const input of [template, protectRecents(template)]) {
+    const generated = await generate(input);
+    assert.equal(await generate(generated), generated);
+    assert.equal(generated.match(/override fun onConfigurationChanged\(/g)?.length, 1);
+    assert.match(generated, /super\.onCreate\(null\)[\s\S]*minteaFontScale = resources\.configuration\.fontScale/);
+    assert.match(generated, /super\.onConfigurationChanged\(newConfig\)[\s\S]*newConfig\.fontScale == minteaFontScale[\s\S]*minteaFontScale = newConfig\.fontScale/);
+    assert.match(generated, /reactRootView\?\.requestLayout\(\)/);
+    assert.match(generated, /currentActivity !== this[\s\S]*LifecycleState\.RESUMED[\s\S]*hasActiveReactInstance\(\)/);
+    assert.match(generated, /context\.getNativeModule\("DeviceInfo"\)[\s\S]*LifecycleEventListener\s+deviceInfo\?\.onHostResume\(\)/);
+    assert.equal(generated.match(/onHostResume\(/g)?.length, 1);
+    assert.doesNotMatch(generated, /recreate\(|emitDeviceEvent\(|\.reload\(|onHostPause\(/);
+    assert.equal(protectRecents(protectRecents(generated)), protectRecents(generated));
+  }
+  await assert.rejects(generate(template, 'java'), /Kotlin/);
+  await assert.rejects(generate(template.replace('super.onCreate(null)', 'init()')), /onCreate/);
+  await assert.rejects(generate(template.replace('}', '}\n  override fun onConfigurationChanged(config: Configuration) {}')), /configuration/i);
+});
+
 test('Android manifest keeps camera hardware optional without changing permissions or unrelated features', async () => {
   const withAndroidBundle = require('./plugins/withAndroidBundle.cjs');
   const config = withAndroidBundle({});
@@ -178,7 +238,11 @@ test('Android manifest keeps camera hardware optional without changing permissio
   const unrelated = declaration('android.hardware.usb.host', 'true');
   const permissions = [{ $: { 'android:name': 'android.permission.CAMERA' } }];
   const expectedPermissions = structuredClone(permissions);
-  const evaluate = (manifest) => config.mods.android.manifest({ ...config, modRequest: {}, modResults: { manifest } });
+  const evaluate = (manifest) => config.mods.android.manifest({
+    ...config, modRequest: {}, modResults: {
+      manifest: { application: [{ activity: [{ $: { 'android:name': '.MainActivity' } }] }], ...manifest },
+    },
+  });
   const expected = names.map((name) => ({ $: { 'android:name': name, 'android:required': 'false', 'tools:node': 'replace' } }));
 
   const empty = (await evaluate({ $: {} })).modResults.manifest;
