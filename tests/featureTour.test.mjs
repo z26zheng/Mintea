@@ -72,6 +72,11 @@ test('specific tasks take precedence over words shared by an entire category', (
   assert.deepEqual(results('How do I close my account?'), ['Account deletion']);
   assert.deepEqual(results('budget rollovers'), ['Rollovers']);
   assert.deepEqual(results('Where is my money going?'), ['Cash flow', 'Spending trends']);
+  assert.deepEqual(results('I can’t find my bank'), ['Bank coverage']);
+  assert.deepEqual(results('dispute a charge'), ['Unfamiliar charges']);
+  assert.deepEqual(results('edit my display name'), ['Profile & region']);
+  assert.deepEqual(results('screen privacy'), ['Home layout']);
+  assert.deepEqual(results('sign out everywhere'), ['Session controls']);
   assert.deepEqual(results('Spent last week'), ['Weekly review']);
   assert.deepEqual(results('transfer money'), ['Transfer matching', 'Contributions']);
   assert.ok(results('track investments').includes('Portfolio allocation'));

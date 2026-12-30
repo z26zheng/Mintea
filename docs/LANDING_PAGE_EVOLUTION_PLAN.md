@@ -49,12 +49,12 @@ preview discards its edits.
     deposits, manual score entries and a masked household. They link to
     the relevant public instructions. A score example never requests a
     credit file. Hiding balances removes the numbers from the spoken view.
-- **All features** lists [77 tools](../apps/mintea/components/landing/featureGuide.ts).
+- **All features** lists [80 tools](../apps/mintea/components/landing/featureGuide.ts).
   Search by name, file type or familiar terms such as “Rocket Money”,
   “debt payoff” and “switch users”. A result explains any service limits.
   Press Enter to focus the results. Open a guide for instructions or jump
   to the example for that category. Each example also links straight to
-  its related tools. The 48 guide links cover 37 public topics, with
+  its related tools. The 51 guide links cover 40 public topics, with
   separate entry points when one article explains several tools.
   Browser Back returns to the originating tool and keeps the fictional
   choices and pause setting. Neither the search nor those choices are
