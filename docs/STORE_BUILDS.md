@@ -299,11 +299,12 @@ resources. Seven check the Plaid provider's compiled XML, including an
 alternate resource and a platform-specific override. Run the signed package
 checks below on the actual production file.
 
-**Android statement requests.** Use the release build’s OkHttp, Okio JVM
+**Android statement and calendar requests.** Use the release build’s OkHttp, Okio JVM
 and Kotlin standard library JARs as the classpath below. Use the resolved
 versions in the Android release dependency report. The December 29
 rehearsal used 4.12.0, 3.16.0 and 2.3.10 respectively. Run from the repo
-root after prebuild. The test listens only on loopback and uses fake rows.
+root after prebuild. The test listens only on loopback and uses fictional
+rows and a time zone.
 
 ```sh
 (
@@ -326,14 +327,22 @@ clients that previously used the context’s default cache. Check cold and
 offline behavior, sign-in, file access and ordinary reads after an upgrade.
 This does not remove prior cache files or change the app’s session storage.
 
-Only the four reviewed statement POST paths mark their bodies single-use.
-The test checks 24 cases across fresh and reused connections with dropped
-replies and HTTP 408 and 503 responses. Twelve controls retain ordinary
+The four reviewed statement POST paths and the initial reporting time zone
+POST mark their bodies single-use. The test checks 24 statement cases and
+8 calendar cases across fresh and reused connections, including dropped
+replies and HTTP 408 and 503 responses. Eighteen controls retain ordinary
 transport behavior. Recheck the installed build with the
 [interrupted import](IOS_ANDROID_PLAN.md#current-state) exercise. Verify
 one complete request per action and no automatic second approval after a
 lost reply. Keep the server’s duplicate checks for other clients, concurrent
 reviews and separately submitted requests.
+
+For the [first reporting day](roadmap/P0-data-trust.md#first-reporting-day),
+count the initial time zone POSTs separately from profile reads. A lost
+reply after the server saves a zone must reach the app as an uncertain
+result. A second POST can return false because the first one already
+finished. Check that the app reads the household’s saved zone and displays
+the correct month without an automatic second POST.
 
 Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
 publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build

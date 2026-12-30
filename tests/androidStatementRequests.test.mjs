@@ -54,15 +54,18 @@ test('Android prebuild calls for review on a new package, another factory or a c
   ]) await assert.rejects(prepare('', changed, inspect), error);
 });
 
-test('one-shot requests cover the current statement matchers and exclude receipt reads', async () => {
+test('one-shot requests cover only statement matchers and initial calendar setup', async () => {
   const client = await readFile(new URL('../packages/core/src/db/import.ts', import.meta.url), 'utf8');
+  const session = await readFile(new URL('../packages/core/src/db/session.ts', import.meta.url), 'utf8');
   // The shared result type refers to the v3 schema. Count only names that
   // remain in the shipped JavaScript, including calls chosen by format.
   const runtime = stripTypeScriptTypes(client);
   const matchers = [...new Set([...runtime.matchAll(/['"`](import_reviewed_[a-z0-9_]+)['"`]/g)].map(m => m[1]))];
   const paths = [...source.matchAll(/case "([^"]+)":/g)].map(m => m[1]);
   assert.equal(matchers.length, 4);
-  assert.deepEqual(paths.sort(), matchers.map(rpc => '/rest/v1/rpc/' + rpc).sort());
+  assert.match(stripTypeScriptTypes(session), /client\.rpc\('initialize_reporting_timezone',/);
+  const protectedRpcs = [...matchers, 'initialize_reporting_timezone'];
+  assert.deepEqual(paths.sort(), protectedRpcs.map(rpc => '/rest/v1/rpc/' + rpc).sort());
   assert.match(source, /boolean isOneShot\(\) \{ return true; \}/);
-  assert.doesNotMatch(source, /check_simplefin_import_receipt/);
+  assert.doesNotMatch(source, /check_simplefin_import_receipt|set_reviewed_reporting_timezone/);
 });

@@ -8,10 +8,12 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okio.BufferedSink;
 
-/** Keep an interrupted statement request under the reader's control. */
+/** Stop a transport retry from hiding the result of an interrupted write. */
 final class MinteaStatementRequests implements Interceptor {
-  private static boolean isStatement(String path) {
+  private static boolean shouldSendOnce(String path) {
     switch (path) {
+      // A second call can return false after the first call saved the zone.
+      case "/rest/v1/rpc/initialize_reporting_timezone":
       case "/rest/v1/rpc/import_reviewed_csv_transactions_v5":
       case "/rest/v1/rpc/import_reviewed_bank_statement":
       case "/rest/v1/rpc/import_reviewed_apple_card":
@@ -26,7 +28,7 @@ final class MinteaStatementRequests implements Interceptor {
     Request request = chain.request();
     RequestBody body = request.body();
     if (!"POST".equals(request.method()) || body == null || body.isOneShot()
-        || !isStatement(request.url().encodedPath())) {
+        || !shouldSendOnce(request.url().encodedPath())) {
       return chain.proceed(request);
     }
 
