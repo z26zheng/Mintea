@@ -27,14 +27,26 @@ type ReportImage = {
 
 const fullDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
-export function reportImageSourceIsCurrent(state: {
+type ReportSource = {
   status: string;
   fetchStatus: string;
   isInvalidated: boolean;
   data: unknown;
-} | undefined, reviewed: unknown) {
-  return reviewed !== undefined && state?.status === 'success' &&
-    state.fetchStatus === 'idle' && !state.isInvalidated && state.data === reviewed;
+};
+
+// A periodic check may preserve the empty dialog. Only an idle, verified
+// snapshot of every source can produce a preview or a file.
+export function reportImageStatus(sources: readonly { state: ReportSource | undefined; reviewed: unknown }[]) {
+  if (!sources.length) return 'unavailable';
+  let checking = false;
+  for (const { state, reviewed } of sources) {
+    if (reviewed === undefined || state?.status !== 'success' || state.isInvalidated || state.data !== reviewed) {
+      return 'unavailable';
+    }
+    if (state.fetchStatus === 'fetching') checking = true;
+    else if (state.fetchStatus !== 'idle') return 'unavailable';
+  }
+  return checking ? 'checking' : 'current';
 }
 
 function isoDate(value: string) {

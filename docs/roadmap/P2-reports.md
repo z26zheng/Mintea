@@ -429,6 +429,14 @@ on the household's reporting date when that day's snapshot is missing.
   Native exports are 840 × 600 pixels. Web downloads use twice that resolution.
   Its leaf design stays the same for every total. Long spending credits
   keep the amount together and move the words “net credit” below it.
+  An opaque background covers the rest of the report so a screenshot of
+  the masked preview does not reveal the underlying balances.
+  During a routine account check, Mintea covers the preview, turns off
+  exact amounts and cancels any export still being prepared. The dialog
+  stays open. If the check confirms the same data, the reader can review
+  the masked image again. Suspending the screen also cancels unfinished
+  exports and clears the choice to show totals. Lost access, a replaced
+  report or going offline ends that review.
 
 ### Verification
 
@@ -443,8 +451,10 @@ on the household's reporting date when that day's snapshot is missing.
   equal-length comparisons under the selected account and currency.
 - Report image tests compare exports with different hidden amounts and report
   labels, check exact totals and long credits, and reject invalid or empty
-  periods. Local rendering checks include balanced cash flow and large
-  credits in currencies with a three-letter code.
+  periods. The component checks interrupt a pending export on each platform
+  and verify that the old request stays cancelled after access returns.
+  Local rendering checks include balanced cash flow and large credits in
+  currencies with a three-letter code.
 - [Local checks](../PRODUCT_REVIEW.md) use synthetic accounts, including
   unequal visibility, refunds and purchases split across categories.
   Repeat on staging with approved test identities before rollout.

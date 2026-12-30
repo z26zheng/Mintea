@@ -282,6 +282,15 @@ empty email and password fields. A transaction amount dialog opened
 at desktop width still fit at 320 pixels, and Escape returned focus to
 the amount filter.
 
+The report review covered 15 window widths from 320 to 1440 pixels with
+browser text at 200%. Cash flow, Trends with an expanded purchase and
+the spending calendar fit the available width. Check two-digit dates
+visually as well as measuring overflow. A clipped date can still pass
+a width check. Tab reached **Download PNG** and Escape returned focus
+to **Share image**. Opening the preview again hid the three totals.
+During a delayed account check the preview stayed open with sharing
+paused. After the check, the reader could choose to show totals again.
+
 The first Bills visit now has a single setup message, an **Add bill**
 action and access to the calendar. The review also covered Reports,
 Budget, Accounts and Transactions. In the web accessibility tree, each

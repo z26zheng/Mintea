@@ -13,7 +13,7 @@ export function useDialogEntryFocus() {
 }
 
 export function LedgerActionDialog({ title, onClose, children, visible = true, onDismiss, onShow, titleRef,
-  contentKey, headingLevel = 2, dismissOnBackdrop = true, form = false }: {
+  contentKey, headingLevel = 2, dismissOnBackdrop = true, concealBackground = false, form = false }: {
   title: string;
   headingLevel?: 2 | 3;
   titleRef?: Ref<Text>;
@@ -24,6 +24,8 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
   visible?: boolean;
   onDismiss?: () => void;
   dismissOnBackdrop?: boolean;
+  /** Keep private figures behind a share preview out of screenshots. */
+  concealBackground?: boolean;
   /** The caller supplies a scrollable form body that can fill the visible viewport. */
   form?: boolean;
 }) {
@@ -38,25 +40,29 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
   // Point at the control itself. Entering a scroll container lets Android pick
   // a different child based on its distance from the right-aligned Close.
   const closeFocus = androidForm && visible && entry ? { nextFocusForward: entry.tag } : {};
-  const backdrop = `absolute inset-0 ${Platform.OS === 'web' ? 'bg-ink-950/45' : ''}`;
+  const surface = concealBackground ? 'bg-ink-100 dark:bg-ink-950' : 'bg-ink-950/45';
+  const backdrop = `absolute inset-0 ${Platform.OS === 'web' ? surface : ''}`;
+  const position = concealBackground ? 'justify-center' : 'justify-end sm:justify-center';
   const frame = (
-    <View className={`flex-1 items-center justify-end sm:justify-center ${form ? 'px-2 py-2 sm:px-4' : 'px-4 pb-5'}`}>
+    <View className={`flex-1 items-center ${position} ${form ? 'px-2 py-2 sm:px-4' : 'px-4 pb-5 web:!px-[16px] web:!pb-[20px]'}`}>
       {dismissOnBackdrop ? <PickerBackdrop onPress={onClose} className={backdrop} />
         : <View aria-hidden className={backdrop} />}
       <View accessibilityViewIsModal
         {...(Platform.OS === 'web' ? { dataSet: { ledgerDialog: 'surface' } } : {})}
         className={`w-full max-w-md overflow-hidden rounded-2xl border border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900 ${form ? 'max-h-full min-h-0 shrink' : 'max-h-[80%]'}`}>
-        <View className="flex-row items-center justify-between gap-2 border-b border-ink-100 px-4 py-2 dark:border-ink-800">
+        {/* Let the heading scale without also doubling the gutters and
+            close icon's hit area at 200% browser text size. */}
+        <View className="flex-row items-center justify-between gap-2 border-b border-ink-100 px-4 py-2 dark:border-ink-800 web:!gap-[8px] web:!px-[16px] web:!py-[8px]">
           <Text ref={titleRef} tabIndex={titleRef ? -1 : undefined} accessibilityRole="header" aria-level={headingLevel} className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">
             {title}
           </Text>
           <Pressable {...closeFocus} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
-            className="h-11 w-11 android:min-h-[48px] android:min-w-[48px] items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
+            className="h-11 w-11 android:min-h-[48px] android:min-w-[48px] web:!h-[44px] web:!w-[44px] items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
             <Ionicons name="close" size={20} color={colors.textMuted} accessible={false} aria-hidden />
           </Pressable>
         </View>
         {androidForm ? <DialogEntryFocus.Provider value={visible ? registerEntry : null}>{children}</DialogEntryFocus.Provider> : form ? children : (
-          <ScrollView key={contentKey} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-2 p-4">
+          <ScrollView key={contentKey} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-2 p-4 web:!p-[16px]">
             {children}
           </ScrollView>
         )}
@@ -66,7 +72,7 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
   // React Native Web only activates focus containment and Escape after
   // the modal animation finishes. Animate the surface independently.
   return (
-    <PickerModal surface="bg-ink-950/45" aria-label={title} transparent animationType={Platform.OS === 'web' ? 'none' : 'fade'}
+    <PickerModal surface={surface} aria-label={title} transparent animationType={Platform.OS === 'web' || concealBackground ? 'none' : 'fade'}
       visible={visible} onShow={onShow} onRequestClose={onClose} onDismiss={onDismiss}
       avoidAndroidKeyboard={form}>
       {form && Platform.OS === 'web' ? <FormViewport>{frame}</FormViewport> : frame}

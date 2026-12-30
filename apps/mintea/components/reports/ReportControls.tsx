@@ -60,13 +60,14 @@ export function reportPeriodLabel(period: ReportDateSelection): string {
 
 type ChoicePresentation<T> = { attempt: number; closing?: { choice: T | null } };
 
-export function ReportChoice<T extends string>({ title, options, value, onChange, icon, triggerRef }: {
+export function ReportChoice<T extends string>({ title, options, value, onChange, icon, triggerRef, wrapLabel = false }: {
   title: string;
   options: { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   icon: 'calendar-outline' | 'layers-outline' | 'wallet-outline';
   triggerRef?: RefObject<NativeView | null>;
+  wrapLabel?: boolean;
 }) {
   const { isWide, width } = useBreakpoint();
   const compact = width < 460;
@@ -126,7 +127,8 @@ export function ReportChoice<T extends string>({ title, options, value, onChange
         }}
         className={`${Platform.OS === 'web' ? 'min-h-11' : 'min-h-12 active:bg-ink-100 dark:active:bg-ink-800'} flex-row items-center justify-center rounded-full border border-ink-200 bg-white ${compact ? 'gap-1 px-2.5' : 'gap-2 px-3.5'} hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800`}>
         {isWide || (!compact && icon === 'calendar-outline') ? <Ionicons accessible={false} aria-hidden name={icon} size={16} color={colors.textMuted} /> : null}
-        <Text numberOfLines={1} className="shrink text-sm font-medium text-ink-900 dark:text-ink-100">{label}</Text>
+        <Text numberOfLines={wrapLabel ? undefined : 1}
+          className="min-w-0 shrink text-center text-sm font-medium text-ink-900 dark:text-ink-100">{label}</Text>
         <Ionicons accessible={false} aria-hidden name="chevron-down" size={13} color={colors.textMuted} />
       </Pressable>
       {sheet ? anchor ? <DesktopChoiceDropdown {...props} anchor={anchor} /> : (

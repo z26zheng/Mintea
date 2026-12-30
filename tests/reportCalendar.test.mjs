@@ -29,6 +29,7 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
   const controls = new Map();
   const focus = [];
   let toolPanel;
+  let measureText;
   let dismissTools;
   let filterBar;
   let cashFlow;
@@ -49,6 +50,7 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
     },
     'react-native': { Platform: { OS: 'web' }, Text: wrap, ScrollView: wrap, Pressable: button,
       View: (props) => {
+        if (props.testID === 'reports-text-scale') measureText = props.onLayout;
         if (props.accessibilityLabel === 'Report tools') toolPanel = props;
         if (props.onKeyUp) dismissTools = props.onKeyUp;
         return props.children;
@@ -113,7 +115,7 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
   const exports = {};
   new Function('require', 'exports', outputText)(dependencies, exports);
   const html = renderToStaticMarkup(React.createElement(exports.default));
-  return { html, views, clocks, controls, focus, toolPanel, dismissTools, filterBar, cashFlow, breakdown };
+  return { html, views, clocks, controls, focus, toolPanel, dismissTools, filterBar, cashFlow, breakdown, measureText };
 }
 
 test('a direct report visit cannot open a temporary UTC month or currency', () => {
@@ -278,6 +280,7 @@ test('returning to a personal report keeps its evidence mounted behind the accou
   let focusEffect;
   let accounts = [account];
   let scopeError = null;
+  let checkingAccounts = false;
   let finishCheck;
   const refreshed = [];
   const refetch = () => new Promise((resolve) => { finishCheck = () => resolve({ isSuccess: !scopeError }); });
@@ -285,7 +288,7 @@ test('returning to a personal report keeps its evidence mounted behind the accou
     focused: true,
     onFocus(effect) { focusEffect = effect; },
     query(key) {
-      if (key[0] === 'accounts') return { isSuccess: !scopeError, error: scopeError, data: accounts, refetch };
+      if (key[0] === 'accounts') return { isSuccess: !scopeError, error: scopeError, isFetching: checkingAccounts, data: accounts, refetch };
       if (key[1] === 'currencies') return { isSuccess: true, data: ['CAD'], refetch: () => refreshed.push('currencies') };
       if (key[1] === 'view') {
         return { isSuccess: true, refetch: () => refreshed.push('view'), fetchStatus: 'idle', data: { categories: [], groups: [], truncated: false,
@@ -327,9 +330,24 @@ test('returning to a personal report keeps its evidence mounted behind the accou
   assert.equal(original.controls.has('Report tools'), false);
   assert.equal(original.controls.has('Refresh reports'), true);
   assert.equal(original.controls.has('Saved reports'), true);
+  checkingAccounts = true;
+  const periodic = renderVisit();
+  const preview = periodic.controls.get('Share report image');
+  assert.ok(preview, 'a periodic account check keeps the privacy-aware dialog mounted');
+  assert.deepEqual(preview.sources.map(({ queryKey }) => queryKey[0]), ['profile', 'accounts', 'reports']);
+  assert.equal(preview.sources[1].data, accounts);
+  checkingAccounts = false;
 
   const phone = () => renderVisit({ width: 320, isCompact: true, fontScale: 1 });
+  const textZoom = (scale) => original.measureText({ nativeEvent: { layout: { width: 16 * scale } } });
+  textZoom(2);
+  assert.match(phone().html, /Choose view \(1 columns\)/);
+  const zoomed = renderVisit({ width: 390, isCompact: true, fontScale: 1 });
+  assert.match(zoomed.html, /Choose view \(2 columns\)/);
+  assert.equal(zoomed.cashFlow.webTextScale, 2);
+  textZoom(1);
   const closedTools = phone();
+  assert.match(closedTools.html, /Choose view \(4 columns\)/);
   assert.match(closedTools.html, /Profile &amp; sign outTools.*Choose view.*Report period.*Filters/);
   assert.equal(closedTools.controls.get('Report tools')['aria-expanded'], false);
   assert.match(closedTools.controls.get('Report tools').className, /ios:min-h-\[44px\] ios:min-w-\[44px\]/);
@@ -389,6 +407,7 @@ test('returning to a personal report keeps its evidence mounted behind the accou
   visit.focused = true;
   const denied = renderVisit();
   assert.equal(denied.body, undefined);
+  assert.equal(denied.controls.has('Share report image'), false);
   assert.doesNotMatch(denied.html, /Fir workshop/);
   assert.match(denied.html, /The report couldn’t load/);
 

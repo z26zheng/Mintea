@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildReportImage, describeReportImage, renderReportImage, reportImageFilename, reportImageSourceIsCurrent,
+  buildReportImage, describeReportImage, renderReportImage, reportImageFilename, reportImageStatus,
 } from '../apps/mintea/components/reports/reportImage.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import mark from '../apps/mintea/assets/mintea-mark.json' with { type: 'json' };
@@ -106,11 +106,21 @@ test('an empty, unrepresentable or invalid report cannot create an image', () =>
 test('a reviewed image cannot be handed off during refresh, invalidation, or scope replacement', () => {
   const reviewed = { rows: [] };
   const current = { status: 'success', fetchStatus: 'idle', isInvalidated: false, data: reviewed };
-  assert.equal(reportImageSourceIsCurrent(current, reviewed), true);
-  assert.equal(reportImageSourceIsCurrent({ ...current, fetchStatus: 'fetching' }, reviewed), false);
-  assert.equal(reportImageSourceIsCurrent({ ...current, fetchStatus: 'paused' }, reviewed), false);
-  assert.equal(reportImageSourceIsCurrent({ ...current, isInvalidated: true }, reviewed), false);
-  assert.equal(reportImageSourceIsCurrent({ ...current, status: 'error' }, reviewed), false);
-  assert.equal(reportImageSourceIsCurrent({ ...current, data: { rows: [] } }, reviewed), false);
-  assert.equal(reportImageSourceIsCurrent(undefined, reviewed), false);
+  const ready = { state: current, reviewed };
+  const checking = { state: { ...current, fetchStatus: 'fetching' }, reviewed };
+  assert.equal(reportImageStatus([ready, ready]), 'current');
+  assert.equal(reportImageStatus([ready, checking]), 'checking');
+  assert.equal(reportImageStatus([checking, ready]), 'checking');
+  assert.equal(reportImageStatus([]), 'unavailable');
+  for (const state of [
+    undefined, { ...current, fetchStatus: 'paused' }, { ...current, isInvalidated: true },
+    { ...current, status: 'error' }, { ...current, data: { rows: [] } },
+    { ...checking.state, isInvalidated: true }, { ...checking.state, data: { rows: [] } },
+  ]) {
+    const blocked = { state, reviewed };
+    assert.equal(reportImageStatus([ready, blocked]), 'unavailable');
+    assert.equal(reportImageStatus([checking, blocked]), 'unavailable');
+    assert.equal(reportImageStatus([blocked, checking]), 'unavailable');
+  }
+  assert.equal(reportImageStatus([{ state: { ...current, data: undefined }, reviewed: undefined }]), 'unavailable');
 });

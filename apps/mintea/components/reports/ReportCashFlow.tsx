@@ -81,7 +81,7 @@ function LaneMarker({ number, color, selected = false }: Pick<KeyedLane, 'number
   const darkInk = selected ? isDark : !isDark;
   return (
     <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      className="h-5 w-5 shrink-0 items-center justify-center rounded-md border"
+      className="h-5 w-5 web:!h-[20px] web:!w-[20px] shrink-0 items-center justify-center rounded-md border"
       style={{ borderColor: color, backgroundColor: selected ? color : color + (isDark ? '29' : '15') }}>
       <Text allowFontScaling={false} className="text-[11px] font-bold tabular-nums leading-[13px]"
         style={{ color: darkInk ? '#17221E' : '#FFFFFF' }}>
@@ -274,7 +274,7 @@ function LaneList({
               accessibilityState={{ expanded }}
               accessibilityLabel={`${name}, ${amount} ${side === 'in' ? 'in' : 'out'}, ${lane.transactions.length} posted ${lane.transactions.length === 1 ? 'entry' : 'entries'}`}
               onPress={() => choose(lane.id)}
-              className={`min-h-12 flex-row items-center gap-2 rounded-lg border-l-[3px] px-2 py-2 ${webColorMotion} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${expanded
+              className={`min-h-12 flex-row items-center gap-2 web:!gap-[8px] rounded-lg border-l-[3px] px-2 web:!px-[8px] py-2 ${webColorMotion} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${expanded
                 ? 'bg-ink-50 dark:bg-ink-800/70' : 'hover:bg-ink-50 dark:hover:bg-ink-800/60'}`} style={{ borderLeftColor: expanded ? point.color : 'transparent' }}>
               <LaneMarker number={point.number} color={point.color} selected={expanded} />
               <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
@@ -299,15 +299,17 @@ function LaneList({
 }
 
 export function ReportCashFlow({
-  flow, currency, groupPicker, onRevealEvidence,
+  flow, currency, groupPicker, onRevealEvidence, webTextScale = 1,
 }: {
   groupPicker?: React.ReactNode;
   flow: CashFlow | null;
   currency: string;
   onRevealEvidence?: (heading: View) => (() => void) | undefined;
+  webTextScale?: number;
 }) {
   const { isDark } = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale: deviceScale } = useWindowDimensions();
+  const fontScale = Math.max(1, deviceScale, webTextScale);
   const evidenceId = useId();
   const chartEvidenceHeading = useRef<View>(null);
   const palette = isDark ? PALETTE.dark : PALETTE.light;
@@ -344,7 +346,7 @@ export function ReportCashFlow({
     : 'min-w-0 flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5';
 
   return (
-    <Card className="min-w-0 gap-4 overflow-hidden p-4 sm:p-5">
+    <Card className={`min-w-0 gap-4 overflow-hidden p-4 sm:p-5 ${webTextScale > 1 ? 'web:!px-[16px]' : ''}`}>
       <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <Text accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Posted cash movements</Text>
         {groupPicker}
@@ -357,7 +359,7 @@ export function ReportCashFlow({
       ) : (
         <>
           <View className="gap-2 overflow-hidden rounded-2xl border border-ink-100 bg-ink-50 py-3 dark:border-ink-800 dark:bg-ink-950/70">
-            <View className={`gap-x-3 gap-y-2 px-3.5${totalsSideBySide ? ' flex-row' : ''}`}>
+            <View className={`gap-x-3 gap-y-2 px-3.5 web:!px-[14px]${totalsSideBySide ? ' flex-row' : ''}`}>
               <View className={totalClass}>
                 <Text className={muted}>Gross inflow</Text>
                 <Money cents={flow.grossInCents} currency={currency} size="lg" />

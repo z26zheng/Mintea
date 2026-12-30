@@ -11,7 +11,13 @@ import { spendingDisplay } from './spendingDisplay';
 
 type ReportTrend = ReturnType<typeof reportActivityTrend>;
 
-export function ReportTrends({ trend, currency, range }: { trend: ReportTrend; currency: string; range: DateRange }) {
+export function ReportTrends({ trend, currency, range, stacked = false, webTextScale = 1 }: {
+  trend: ReportTrend;
+  currency: string;
+  range: DateRange;
+  stacked?: boolean;
+  webTextScale?: number;
+}) {
   const [metric, setMetric] = useState<ReportMetric>('netCents');
   const [chartType, setChartType] = useState<FinancialChartType>('bar');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -35,17 +41,23 @@ export function ReportTrends({ trend, currency, range }: { trend: ReportTrend; c
     setSelectedDate(date);
     setOpenEvidence(null);
   }
+  const period = point ? (
+    <ReportChoice title="Trend detail period" options={series.map(({ date }) => ({ value: date, label: label(date) }))}
+      value={point.date} onChange={selectDate} icon="calendar-outline" wrapLabel />
+  ) : null;
+  const stepButton = 'web:!h-[44px] web:!w-[44px]';
 
   return (
     <Card className="min-w-0 overflow-hidden">
-      <View className="gap-3 px-4 py-4 sm:px-5">
+      <View className={`gap-3 px-4 py-4 sm:px-5 ${stacked ? 'web:!px-[16px]' : ''}`}>
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Activity by {step}</Text>
           {series.length > 1 ? <SegmentedControl
             options={[{ value: 'bar', label: 'Bars' }, { value: 'line', label: 'Line' }]}
             value={chartType} onChange={setChartType} className="min-w-28" /> : null}
         </View>
-        <SegmentedControl value={metric} onChange={(next) => { setMetric(next); setOpenEvidence(null); }} options={[...REPORT_METRICS]} className="w-full" />
+        <SegmentedControl value={metric} columns={stacked ? 1 : undefined}
+          onChange={(next) => { setMetric(next); setOpenEvidence(null); }} options={[...REPORT_METRICS]} className="w-full" />
         {series.length > 1 && supported ? (
           <Text className="text-xs text-ink-600 dark:text-ink-300">Select a point to inspect its posted entries.</Text>
         ) : null}
@@ -59,7 +71,7 @@ export function ReportTrends({ trend, currency, range }: { trend: ReportTrend; c
         </Text>
       ) : point ? (
         <FinancialChart key={`${range.start}:${range.end}:${metric}`} series={series} currency={currency}
-          chartType={series.length === 1 ? 'bar' : chartType} granularity={trend.granularity}
+          chartType={series.length === 1 ? 'bar' : chartType} granularity={trend.granularity} webTextScale={webTextScale}
           label={`${metricLabel} by ${step}`} headlineLabel={label(point.date)} headlineCents={point.valueCents}
           pointControl={{ date: point.date, onSelect: selectDate, label: (value) => label(value.date) }}
           includeZero height={192} valuesHeadingLevel={3}
@@ -67,15 +79,15 @@ export function ReportTrends({ trend, currency, range }: { trend: ReportTrend; c
       ) : null}
       {point ? (
         <View className="border-t border-ink-100 dark:border-ink-800">
-          <View className="gap-2 px-4 py-3 sm:px-5">
+          <View className={`gap-2 px-4 py-3 sm:px-5 ${stacked ? 'web:!px-[16px]' : ''}`}>
+            {stacked ? period : null}
             <View className="flex-row flex-wrap items-center justify-between gap-2">
-              <View className="min-w-0 max-w-full flex-row items-center gap-1">
+              <View className={`min-w-0 max-w-full flex-row items-center ${stacked ? 'gap-3' : 'gap-1'}`}>
                 <IconButton name="chevron-back" label={`Previous ${step}`} disabled={index === 0}
-                  onPress={() => { const earlier = series[index - 1]; if (earlier) selectDate(earlier.date); }} className="min-h-11 min-w-11" />
-                <ReportChoice title="Trend detail period" options={series.map(({ date }) => ({ value: date, label: label(date) }))}
-                  value={point.date} onChange={selectDate} icon="calendar-outline" />
+                  onPress={() => { const earlier = series[index - 1]; if (earlier) selectDate(earlier.date); }} className={stepButton} />
+                {stacked ? null : period}
                 <IconButton name="chevron-forward" label={`Next ${step}`} disabled={index >= series.length - 1}
-                  onPress={() => { const later = series[index + 1]; if (later) selectDate(later.date); }} className="min-h-11 min-w-11" />
+                  onPress={() => { const later = series[index + 1]; if (later) selectDate(later.date); }} className={stepButton} />
               </View>
               {!supported || metric === 'spendingCents' && point.valueCents < 0 ? (
                 <Text className="text-sm font-semibold tabular-nums text-ink-800 dark:text-ink-100">{selectedValue}</Text>

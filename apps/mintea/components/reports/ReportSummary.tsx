@@ -51,7 +51,7 @@ const comparisonStatusText: Partial<Record<ReportComparisonStatus, string>> = {
   failed: 'Could not load the previous period.',
 };
 
-export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, savingsInReview = false, incomeReview, spendingExplanation }: {
+export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, savingsInReview = false, incomeReview, spendingExplanation, webTextScale = 1 }: {
   current: PeriodSummary;
   activity: ReportActivity;
   previous: PeriodSummary | null;
@@ -63,6 +63,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   savingsInReview?: boolean;
   incomeReview?: ReactNode;
   spendingExplanation?: ReactNode;
+  webTextScale?: number;
 }) {
   const [width, setWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
@@ -71,9 +72,10 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   const [showComparison, setComparison] = useState(false);
   const evidenceId = useId();
   const comparisonId = useId();
-  const readableWidth = width / Math.max(1, fontScale);
+  const readableWidth = width / Math.max(1, fontScale, webTextScale);
   const wide = readableWidth >= 760;
-  const singleColumn = readableWidth < 272;
+  // Web text zoom also scales the padding on each of the two metric tiles.
+  const singleColumn = readableWidth < (webTextScale > 1 ? 300 : 272);
   const evidence = useMemo(() => selected ? reportMetricEntries(activity, selected) : [], [activity, selected]);
   const canCompare = comparisonStatus === 'ready' && previous && previousRange;
   const comparedPeriods = canCompare ? [
