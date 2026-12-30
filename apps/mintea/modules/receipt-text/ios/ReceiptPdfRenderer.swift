@@ -42,7 +42,11 @@ enum ReceiptPdfRenderer {
     let rect = CGRect(x: 0, y: 0, width: width, height: height)
     canvas.setFillColor(CGColor(gray: 1, alpha: 1))
     canvas.fill(rect)
-    canvas.concatenate(page.getDrawingTransform(.cropBox, rect: rect, rotate: 0, preserveAspectRatio: true))
+    // Core Graphics only scales pages down. Apply the raster scale first,
+    // then let it fit the rotated crop in the rounded canvas's point bounds.
+    canvas.scaleBy(x: scale, y: scale)
+    let points = CGRect(x: 0, y: 0, width: rect.width / scale, height: rect.height / scale)
+    canvas.concatenate(page.getDrawingTransform(.cropBox, rect: points, rotate: 0, preserveAspectRatio: true))
     canvas.drawPDFPage(page)
     guard let image = canvas.makeImage() else { throw ReceiptPdfError.invalidDocument }
     return (image, document.numberOfPages)
