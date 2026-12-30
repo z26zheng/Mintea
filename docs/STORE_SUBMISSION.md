@@ -487,25 +487,47 @@ and public web publisher. The Google Play developer display name can differ
 if a brand name is taken. Use **Mintea** for both app listings. Keep the
 legal organization and developer display name in their respective fields.
 
-Apple displayed a processing notice after the organization submission.
-On December 27 the account dashboard showed **Enroll today** again. The
-enrollment page returned to organization selection, and a check of the
-work inbox found no approval. Apple Developer Support acknowledged one
-inquiry about the original submission. Await the decision on that case
-before resubmitting or paying. Keep enrollment and case references private.
+#### Apple organization enrollment
+
+The publisher confirmed receipt of the original organization submission.
+On December 27 the dashboard offered **Enroll today** again. That screen
+does not establish whether Apple is still reviewing the application.
+As of December 30, 2026 UTC, neither active organization membership nor a
+separate Developer Support case has been verified.
+
+1. Follow [Apple’s enrollment status instructions](https://developer.apple.com/support/enrollment/)
+   with the Apple Account used for the original submission. The organization’s
+   contact email may differ from that account.
+2. If the application is missing, check the receipt and existing support
+   correspondence before contacting [Apple Developer Support](https://developer.apple.com/contact/).
+   Ask Apple to locate the original application. Keep enrollment and support
+   references private. Do not start a second enrollment or pay again.
+3. Verify the organization team and Account Holder before preparing
+   distribution signing for the app and widget. A Personal Team can sign
+   a development build without establishing App Store distribution rights.
+
+#### Google Play organization and draft
 
 Google Play matched the same entity and added a separate organization
 payments profile. Both contact mailboxes passed verification. Play
 Console showed **Submitted** for the organization certificate and
 **Trader** in account details. Search Console verified the domain through
 DNS. Play then confirmed **Website verified** and kept that status on reload.
-The release engineer later verified both the private contact phone
-and the public developer phone. Play Console offered **Create app**.
-Check for an existing Mintea app under the verified organization before
-creating a listing. Keep the existing declaration and payment profile.
-Use the approved role mailbox for public support and keep private
-verification contacts separate. The phone checks do not establish
-package ownership, signed upload, review approval or distribution.
+The release engineer verified both the private contact phone and the
+public developer phone. Keep the existing declaration and payment profile.
+
+On December 30, 2026 UTC, the default English (US) listing reloaded as
+**Draft** under the verified organization. Continue in that Mintea draft.
+It has the Free and Finance selections and phone and tablet screenshots.
+Compare the copy and screenshots with the final signed build before
+submission. Verify the public privacy and deletion URLs, sign-in details,
+target audience and Data safety answers. Confirm bank enrollment is closed
+on the web and in the app before sharing any reviewer credentials through
+the private App access fields. Keep the public support mailbox separate
+from private verification contacts.
+
+The draft does not establish package ownership, signed upload, review
+approval or distribution.
 Keep all identity documents and verification links outside this repository.
 
 #### Verify the organization website

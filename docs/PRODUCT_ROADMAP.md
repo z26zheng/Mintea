@@ -346,15 +346,13 @@ diligence application shows **Pending Mastercard review**. Production
 product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
 covers verified coverage gaps, consent, data accuracy and revocation.
 
-**When can I install it?** Neither store has released Mintea. Apple Developer
-Support acknowledged one inquiry about the [original organization enrollment](STORE_SUBMISSION.md#verify-the-organization-record).
-The membership decision is pending. Google Play verified the contact
-mailboxes and organization website, received the organization certificate
-and saved the Trader declaration. The release engineer confirmed that both
-Play phone checks passed and **Create app** was available. Check for an
-existing listing under the verified organization before creating one.
-Both stores still need signed builds and approval. Preview and simulator
-checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
+**When can I install it?** As of December 30, 2026 UTC, neither store has
+released Mintea. The publisher received an [Apple enrollment receipt](STORE_SUBMISSION.md#apple-organization-enrollment).
+Organization membership still needs confirmation. Google Play has an
+[existing Mintea draft](STORE_SUBMISSION.md#google-play-organization-and-draft)
+with phone and tablet screenshots. Each platform still needs a signed
+distribution build, tested reviewer access and store approval.
+Track device checks separately in the [mobile plan](IOS_ANDROID_PLAN.md).
 
 **Where did a fully refunded purchase go?** Open **Overview → Top spending**.
 One category with a zero balance appears as **Offset by credits**.

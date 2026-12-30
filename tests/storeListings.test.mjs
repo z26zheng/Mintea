@@ -52,9 +52,19 @@ test('store fields reject directions to use unavailable Free services, including
 
 test('public descriptions disclose the pause before prospective users install', () => {
   for (const [file, field] of [[apple, 'Description'], [play, 'Full description']]) {
-    assert.throws(() => change(file, field, text => text.replace('New account registration is paused.', '')),
+    assert.throws(() => change(file, field, text => text.replace(/New account registration is paused(?: in this release)?\./, '')),
       /must tell prospective users that new account registration is paused/);
   }
+});
+
+test('the opening Play paragraph explains the sample, existing sign-in and registration pause', () => {
+  change(play, 'Full description', text => {
+    const [opening] = text.split('\n\n');
+    assert.match(opening, /fictional sample without signing in/i);
+    assert.match(opening, /existing Mintea account/i);
+    assert.match(opening, /new account registration is paused in this release\./i);
+    return text;
+  });
 });
 
 test('reviewers can find the actual Free plan, statement import and deletion paths', () => {
