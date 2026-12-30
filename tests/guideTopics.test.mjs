@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
-import { deletionSections, getPublicSupportContact, privacyPolicyRevision, publicContactCopy, publicContactVerification } from '../apps/mintea/lib/publicResources.ts';
+import { deletionSections, getPublicSupportContact, privacyPolicyRevision, publicContactCopy, publicContactVerification, publicProviderNotice } from '../apps/mintea/lib/publicResources.ts';
 import { resolveSettingsTask, searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
 import { searchWorkspaceCommands, submittedSearchResult, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
@@ -728,9 +728,9 @@ test('foreign processing guidance identifies the responsible role and the public
   }
   const guidance = foreign.paragraphs.join(' ');
   assert.match(guidance, /outside Canada.*courts or government agencies.*access/);
-  assert.match(guidance, /Privacy policy → Privacy contact.*Privacy and Security Lead.*policies and practices.*countries.*collect, use, share or store/);
+  assert.match(guidance, /Privacy policy → Privacy contact.*Privacy and Security Lead.*written copy.*policies and practices.*countries.*collect, use, share or store/);
   assert.match(guidance, /don’t need an account or any financial details.*withdraw permission.*sample household/);
-  assert.match(publicContactCopy.privacy.description, /Privacy and Security Lead.*policies and practices for service providers outside Canada/);
+  assert.match(publicProviderNotice, /Service providers outside Canada.*Privacy and Security Lead.*written policies and practices/);
 });
 
 test('privacy search explains optional property providers and the SimpleFIN preview lifecycle', () => {

@@ -1181,7 +1181,7 @@ test('the signed-out public guides show the configured contact on web and native
       const html = renderToStaticMarkup(screen);
       if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>.*Policy revision December 30, 2026/);
       if (!support) {
-        assert.doesNotMatch(html, /Published by|mailto:|Open email app/);
+        assert.doesNotMatch(html, /Published by|mailto:|Open email app|at the address below for our written policies/);
         continue;
       }
       assert.ok(html.includes(`<h2>${heading}</h2>`));
@@ -1191,7 +1191,7 @@ test('the signed-out public guides show the configured contact on web and native
       if (heading === 'Request account deletion by email') {
         assert.match(html, /email this address to request deletion of your Mintea account.*<h2>Before you confirm<\/h2>/);
       }
-      if (privacyPolicy) assert.match(html, /Privacy and Security Lead.*policies and practices for service providers outside Canada/);
+      assert.match(html, /Service providers outside Canada.*Privacy and Security Lead.*written policies and practices.*help\+mintea@example\.test/);
       if (platform === 'web') assert.match(html, /href="mailto:help%2Bmintea@example\.test"/);
       else assert.match(html, /Open email app/);
     }
@@ -2857,6 +2857,7 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(about, /tabindex="-1" aria-labelledby="about-title"/);
   assert.match(about, /id="about-title">About Mintea.*operated by <strong>Fixture &amp; Company LLC/);
   assert.match(about, /free personal finance app.*New accounts and new bank connections are paused/);
+  assert.match(about, /Service providers outside Canada.*Privacy and Security Lead.*written policies and practices.*mailto:/);
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
   assert.match(about, /href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);

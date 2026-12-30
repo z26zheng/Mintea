@@ -6,7 +6,7 @@ import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-qu
 import ts from 'typescript';
 import { accountTypeLabels } from '../apps/mintea/lib/accountDisambiguation.ts';
 import { simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
-import { getPublicSupportContact } from '../apps/mintea/lib/publicResources.ts';
+import { getPublicSupportContact, publicProviderNotice } from '../apps/mintea/lib/publicResources.ts';
 import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { bankReviewStatus } from '../apps/mintea/components/settings/bankReviewState.ts';
 import { sameSettingsConnection } from '../apps/mintea/components/settings/settingsDrafts.ts';
@@ -168,7 +168,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
   new Function('exports', 'require', failureSource)(failure, (name) => ({
     './ui': modules['../ui'],
     '../lib/bankConnectionNavigation': { simplefinAccessLabel, simplefinImportHref },
-    '../lib/publicResources': { getPublicSupportContact: () => getPublicSupportContact(support) },
+    '../lib/publicResources': { publicProviderNotice, getPublicSupportContact: () => getPublicSupportContact(support) },
     '../lib/simplefin': { allowsSimplefinActivity },
   })[name] ?? modules[name] ?? {});
   modules['../PlaidLinkFailure'] = failure;
@@ -570,6 +570,7 @@ test('Bank Settings puts free imports beside the optional coverage draft when su
     bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch() {} });
     const props = { topic: 'connect', phoneDrafts: {} };
     assert.equal(bank.find(props, 'Button', 'Import statements').variant, 'secondary');
+    assert.ok(bank.find(props, 'Text', publicProviderNotice));
     assert.equal(bank.find(props, 'Button', 'Prepare bank coverage email').variant, 'ghost');
     assert.equal(bank.find(props, 'Text', email).selectable, true);
     assert.deepEqual(bank.routes, []);

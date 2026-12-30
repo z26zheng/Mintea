@@ -2,7 +2,7 @@ import { Link, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
 
-import { getPublicSupportContact, publicContactCopy, publicContactSafety, publicContactVerification, type PublicResourceKind } from '../lib/publicResources';
+import { getPublicSupportContact, publicContactCopy, publicContactSafety, publicContactVerification, publicProviderNotice, type PublicResourceKind } from '../lib/publicResources';
 
 import { useTheme } from '../lib/theme';
 import { MinteaLockup } from './BrandMark';
@@ -57,6 +57,7 @@ export function PublicSupportContact({ kind }: { kind: PublicResourceKind }) {
       </Text>
       <Text selectable className={`text-base leading-6 ${publicMuted}`}>Published by {contact.publisher}</Text>
       <Text className={`text-base leading-6 ${publicMuted}`}>{description}</Text>
+      <Text selectable className={`text-sm leading-5 ${publicMuted}`}>{publicProviderNotice}</Text>
       {Platform.OS === 'web' ? (
         <PublicResourceLink href={contact.href} label={contact.email} />
       ) : (

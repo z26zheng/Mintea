@@ -515,7 +515,7 @@ const privacy: readonly GuideTopic[] = [
     exactAliases: ['outside Canada', 'foreign service providers', 'cross-border processing', 'privacy officer', 'privacy and security lead'],
     paragraphs: [
       'Yes. Providers that host the website, handle sign-in, store financial records or deliver email may process information outside Canada. Laws in those countries may let courts or government agencies obtain access to your information.',
-      'Use Privacy policy → Privacy contact to email the Privacy and Security Lead to get Mintea’s policies and practices for service providers outside Canada. You can ask which countries are involved and how providers collect, use, share or store your information. You don’t need an account or any financial details to ask.',
+      'Use Privacy policy → Privacy contact to email the Privacy and Security Lead to get a written copy of Mintea’s policies and practices for service providers outside Canada. You can ask which countries are involved and how providers collect, use, share or store your information. You don’t need an account or any financial details to ask.',
       'You can also ask how to withdraw permission and what that would mean for your account. Sign-in and online storage are necessary to offer a Mintea account. You can use the sample household without creating one.',
     ],
   },

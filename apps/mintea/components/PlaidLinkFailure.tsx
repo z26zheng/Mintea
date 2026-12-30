@@ -4,7 +4,7 @@ import { useRouter, type Href } from 'expo-router';
 import { Linking, Platform, Text, View, type GestureResponderEvent } from 'react-native';
 
 import { bankConnectionIntent, bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../lib/bankConnectionNavigation';
-import { getPublicSupportContact } from '../lib/publicResources';
+import { getPublicSupportContact, publicProviderNotice } from '../lib/publicResources';
 import { useRouteModal } from '../lib/routeModal';
 import { allowsSimplefinActivity } from '../lib/simplefin';
 import { Button } from './ui';
@@ -40,6 +40,7 @@ export function BankCoverageRequest() {
   return (
     <View className="gap-1">
       <Text className={detail}>To suggest a bank, include only its public name, country or market, and account type. Leave out account numbers, statements, passwords and verification codes.</Text>
+      <Text className={detail}>{publicProviderNotice}</Text>
       <Button label="Prepare bank coverage email" variant="ghost" className="self-start"
         accessibilityHint="Opens a draft in your email app for you to review and send." onPress={() => { void openDraft(); }} />
       {mailUnavailable ? <Text className={detail} accessibilityRole="alert">Couldn’t open your email app. Copy the address below to start a draft yourself.</Text> : null}

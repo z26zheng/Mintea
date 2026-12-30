@@ -12,7 +12,7 @@ import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import { httpsSiteOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
   connectAppleEula, connectTermsPrices, connectTermsSections, connectTermsTax,
-  deletionSections, getPublicSupportContact, landingSiteTitle, privacyPolicyRevision, publicContactCopy, publicContactSafety, publicContactVerification,
+  deletionSections, getPublicSupportContact, landingSiteTitle, privacyPolicyRevision, publicContactCopy, publicContactSafety, publicContactVerification, publicProviderNotice,
   publicIssueScope, publicIssueTracker, publicResources,
 } from '../apps/mintea/lib/publicResources.ts';
 
@@ -190,7 +190,9 @@ function contactSection(route) {
   const { heading, description } = publicContactCopy[route];
   const verification = route === 'terms' ? '' : `<p>${escapeHtml(publicContactVerification)}</p>`;
   return `<section data-mintea-publisher-contact><h2>${escapeHtml(heading)}</h2><p>Published by ${escapeHtml(contact.publisher)}</p>
-    <p>${escapeHtml(description)} <a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
+    <p>${escapeHtml(description)}</p>
+    <p>${escapeHtml(publicProviderNotice)}</p>
+    <p><a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
     <p>${escapeHtml(publicContactSafety)}</p>${verification}</section>`;
 }
 
@@ -220,7 +222,8 @@ function homeFallback() {
         <h1 id="about-title">About Mintea</h1>
         <p data-mintea-publisher-contact>Mintea is operated by ${escapeHtml(contact.publisher)}.</p>`
     : '<section><h1>Mintea</h1>';
-  const support = contact ? `<p><a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
+  const support = contact ? `<p>${escapeHtml(publicProviderNotice)}</p>
+        <p><a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
         <p>${escapeHtml(publicContactSafety)}</p>` : '';
   return `<noscript>${fallbackStyle}
     <main class="mintea-resource">

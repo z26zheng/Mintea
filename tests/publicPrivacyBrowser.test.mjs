@@ -29,6 +29,12 @@ const resources = {
     ],
     contact: 'Privacy contact',
   },
+  '/terms': {
+    title: 'Mintea Connect terms',
+    homeLink: 'Connect terms',
+    body: 'Proposed U.S. pricing per household',
+    contact: 'Connect support',
+  },
   '/delete-account': {
     title: 'Delete your Mintea account',
     homeLink: 'Delete account',
@@ -124,9 +130,14 @@ async function assertResource(page, origin, path, { javaScriptEnabled, answers =
   const support = scope.getByRole('link', { name: mailbox, exact: true });
   await support.waitFor({ state: 'visible' });
   assert.equal(await support.getAttribute('href'), `mailto:${mailbox}`);
-  await scope.getByText('Never send sign-in or reset links.', { exact: false }).waitFor({ state: 'visible' });
+  await scope.getByText(/Service providers outside Canada.*Privacy and Security Lead.*written policies and practices/)
+    .waitFor({ state: 'visible' });
+  await scope.getByText('Keep passwords, verification codes and financial details out of email.', { exact: true })
+    .waitFor({ state: 'visible' });
+  if (path !== '/terms') {
+    await scope.getByText('Never send sign-in or reset links.', { exact: false }).waitFor({ state: 'visible' });
+  }
   if (path === '/privacy') {
-    await scope.getByText('Email Mintea’s Privacy and Security Lead', { exact: false }).waitFor({ state: 'visible' });
     await scope.getByText('Policy revision December 30, 2026', { exact: true }).waitFor({ state: 'visible' });
     if (!javaScriptEnabled) assert.equal(await scope.locator('time').getAttribute('datetime'), '2026-12-30');
   }
@@ -204,6 +215,8 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
           await assertResource(page, origin, path, { javaScriptEnabled });
         }
         await open(page, origin + '/');
+        await page.locator('#about').getByText(/Service providers outside Canada.*Privacy and Security Lead.*written policies and practices/)
+          .waitFor({ state: 'visible' });
         const signup = page.getByRole('link', { name: 'Check signup status', exact: true });
         await signup.waitFor({ state: 'visible' });
         assert.equal(await signup.getAttribute('href'), signupPath);
@@ -212,7 +225,7 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
         await signup.press('Enter');
         await page.waitForURL(origin + signupPath);
         const choice = await assertNoSignupFields(page, 'Check your eligibility');
-        await choice.getByText(/Service providers outside Canada.*policies and practices.*Privacy and Security Lead.*Privacy policy → Privacy contact/)
+        await choice.getByText(/Service providers outside Canada.*written policies and practices.*Privacy and Security Lead.*Privacy policy → Privacy contact/)
           .waitFor({ state: 'visible' });
         assert.equal(await choice.getByRole('radio', { checked: true }).count(), 0);
         const adult = choice.getByRole('checkbox', { name: /legal adult where I live/ });
