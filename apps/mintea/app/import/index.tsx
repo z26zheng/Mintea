@@ -1,5 +1,5 @@
 import { useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
-import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, type ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter, type Href } from 'expo-router';
 import type { NavigationProp, ParamListBase } from 'expo-router/react-navigation';
 import { randomUUID } from 'expo-crypto';
@@ -512,6 +512,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const balanceTrigger = useRef<View>(null);
   const reviewHeading = useRef<Text>(null);
   const importErrorRegion = useRef<View>(null);
+  const formScroll = useRef<ScrollView>(null);
+  const formContent = useRef<View>(null);
+  const revealRequest = useRef<AbortController | null>(null);
+  function cancelReveal() { revealRequest.current = null; }
   const activityTrigger = useRef<View>(null);
   const accountVisit = useRef<{ action: 'balance' | 'activity'; away: boolean } | null>(null);
   const verifiedAccess = useSyncExternalStore(monitor.subscribe, () => {
@@ -1333,6 +1337,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function resetPreview() {
     currentReview.current = null;
+    cancelReveal();
     unconfirmed.current = null;
     setConfirmedSimplefinMatches(null);
     setNumberChoice(null);
@@ -1789,9 +1794,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     }
     if (Platform.OS !== 'web') Keyboard.dismiss();
     activeRequest.current = 'import';
-    focus.request('response');
-    setError(null);
     const controller = new AbortController();
+    if (Platform.OS === 'web' || bridge) focus.request('response');
+    else {
+      focus.cancel();
+      revealRequest.current = controller;
+    }
+    setError(null);
     importController.current = controller;
     const chosenOverrides = new Set(overrides);
     run.mutate({
@@ -1928,14 +1937,49 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     (pendingImportCheck || (run.isError && run.variables?.scope.key === reviewKey));
   const showReceiptPreview = done && (!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0);
 
+  // Accessibility focus alone doesn't move a sighted reader's viewport. Wait
+  // for this file request to settle and measure its new result in form space.
+  useLayoutEffect(() => {
+    const request = revealRequest.current;
+    if (!request) return;
+    if (!focused || fileAccessBlocked) return cancelReveal();
+    if (busy || activeRequest.current || run.variables?.controller !== request) return;
+    if (run.variables.scope.key !== reviewKey) return cancelReveal();
+    // The mutation observer can settle before React commits the new warning,
+    // receipt or review revision. Never consume the request on its old preview.
+    if (!error && done?.scope !== run.variables.scope && reviewAttempt === run.variables.attempt) return;
+    const anchor = error ? importErrorRegion : done ? receiptHeading : reviewHeading;
+    const target = anchor.current;
+    if (!target) return;
+    const content = formContent.current;
+    let active = true;
+    const reveal = (top?: number) => {
+      if (!active || revealRequest.current !== request) return;
+      cancelReveal();
+      if (anchor.current !== target || currentReview.current !== reviewAttempt ||
+          !bridgeAccessIsCurrent() || AppState.currentState !== 'active') return;
+      if (top !== undefined && Number.isFinite(top)) formScroll.current?.scrollTo({ y: Math.max(0, top - 12), animated: false });
+      AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+    };
+    if (content) target.measureLayout(content, (_, top) => reveal(top), () => reveal());
+    else reveal();
+    return () => { active = false; };
+  });
+
   useLayoutEffect(() => {
     // Account verification can hide this route until after the user goes
     // back, so we might never render with focused=false.
     const markAway = () => {
+      cancelReveal();
       if (accountVisit.current) accountVisit.current.away = true;
     };
     const stop = navigation.addListener('blur', markAway);
+    const visibility = Platform.OS === 'web' ? undefined : AppState.addEventListener('change', (state) => {
+      if (state !== 'active') cancelReveal();
+    });
     return () => {
+      cancelReveal();
+      visibility?.remove();
       stop();
       if (!navigation.isFocused()) markAway();
     };
@@ -1993,6 +2037,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   const importScreen = (
     <Screen scroll="form" maxWidth="5xl" className={bridgeEditor ? 'hidden' : undefined}
+      nativeFormScroll={Platform.OS === 'web' || bridge ? undefined : {
+        ref: formScroll, innerViewRef: formContent as RefObject<View>,
+        onScrollBeginDrag: cancelReveal, onScrollToTop: cancelReveal, onTouchStart: cancelReveal, onFocus: cancelReveal,
+      }}
       header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />}>
       {Platform.OS === 'web' ? (
         <View aria-hidden pointerEvents="none" className="absolute h-px w-4 opacity-0"

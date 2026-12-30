@@ -45,6 +45,7 @@ export function Screen({
   header,
   standalone = false,
   scroll = false,
+  nativeFormScroll,
   className = '',
   maxWidth = '3xl',
 }: {
@@ -53,6 +54,8 @@ export function Screen({
   /** Full-screen routes without the tab bar or workspace sidebar own all native insets. */
   standalone?: boolean;
   scroll?: boolean | 'form';
+  nativeFormScroll?: Pick<ComponentProps<typeof ScrollView>, 'innerViewRef' | 'onTouchStart' | 'onFocus' |
+    'onScrollBeginDrag' | 'onScrollToTop'> & { ref: Ref<ScrollView> };
   className?: string;
   maxWidth?: '3xl' | '5xl' | '6xl' | 'workspace';
 }) {
@@ -68,6 +71,7 @@ export function Screen({
       className="flex-1"
       contentContainerClassName="pb-16"
       showsVerticalScrollIndicator={false}
+      {...(scroll === 'form' && Platform.OS !== 'web' ? nativeFormScroll : undefined)}
       {...(scroll === 'form' ? {
         keyboardShouldPersistTaps: 'handled',
         keyboardDismissMode: formKeyboardDismissMode(Platform.OS),
