@@ -45,7 +45,7 @@ const stories = [
   },
   {
     key: 'activity', label: 'Activity', question: 'Where did', emphasis: 'it go?',
-    body: 'Separate purchases, income and refunds. Find the transactions behind each total.',
+    body: 'Choose a type to see the total and up to three recent transactions.',
     action: 'Browse June activity',
   },
   {
@@ -55,7 +55,7 @@ const stories = [
   },
   {
     key: 'investing', label: 'Investing', question: 'How’s my', emphasis: 'portfolio?',
-    body: 'Choose a period to see the change in a retirement balance. Deposits count toward the balance.',
+    body: 'See how a retirement balance changed over a month, a quarter or a year, including deposits.',
     action: 'How to track returns', href: '/help?topic=holdings',
   },
   {
@@ -173,8 +173,9 @@ const examples = {
   activity: ActivityExample, report: CashFlowExample, investing: InvestingExample, credit: CreditExample, privacy: PrivacyExample,
 };
 
-export function MoneyStories({ initialSection, edits, onChange, returnHref }: ExampleProps & {
+export function MoneyStories({ initialSection, edits, onChange, returnHref, returnGroup }: ExampleProps & {
   initialSection: SampleStory; returnHref?: string | undefined;
+  returnGroup?: string | null | undefined;
 }) {
   const [story, choose] = useState(() =>
     stories.find(item => 'href' in item && item.href === returnHref) ??
@@ -264,7 +265,7 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref }: Ex
             if (Math.abs(dx) > Math.max(50, Math.abs(event.clientY - start.y) * 1.5)) choose(adjacent(dx < 0 ? 1 : -1));
           }}>
             <FeatureArt />
-            <div className="mt-example">
+            <div className="mt-example" key={story.key}>
               {stories.map(item => {
                 const Example = examples[item.key];
                 return (
@@ -279,7 +280,7 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref }: Ex
             className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
         </div>
       </section>
-      <FeatureIndex onExplore={openStory} />
+      <FeatureIndex onExplore={openStory} returnGroup={returnGroup} />
     </>
   );
 }

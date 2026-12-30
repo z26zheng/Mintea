@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, type ReactNode } from 'react';
-import { formatMoney, formatShortDate } from '@mintea/core';
+import { formatCompactDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   sampleAccounts, sampleCashFlow, sampleDate, sampleHistory, sampleRows, sampleSummary, type SampleEdits,
 } from '../../lib/sample';
@@ -131,7 +131,10 @@ export function InvestingExample() {
           <path d={chart.path} stroke="var(--spark-line)" strokeWidth="3" pathLength="1" strokeDasharray="1" />
           <circle cx="360" cy={chart.y} r="5" fill="var(--spark-line)" />
         </svg>
-        <div><span>{chart.firstDate}</span><span>{chart.lastDate}</span></div>
+        <div>
+          <time dateTime={chart.firstDate}>{formatCompactDate(chart.firstDate)}</time>
+          <time dateTime={chart.lastDate}>{formatCompactDate(chart.lastDate)}</time>
+        </div>
       </div>
       <Choices label="Sample investment period" choices={['30 days', '90 days', '1 year']} value={period} onSelect={select} />
     </>

@@ -2650,7 +2650,9 @@ const featureModules = {
   './FeatureExamples.web': loadRoute('components/landing/FeatureExamples.web.tsx', {
     '@mintea/core': { ...money, ...dates }, '../../lib/sample': sample, './sampleGraph': graph,
   }),
-  './FeatureIndex.web': loadRoute('components/landing/FeatureIndex.web.tsx', { './featureGuide': featureGuide }),
+  './FeatureIndex.web': loadRoute('components/landing/FeatureIndex.web.tsx', {
+    './featureGuide': featureGuide, './LandingLink.web': landingLink,
+  }),
   './FeatureMotion.web': loadRoute('components/landing/FeatureMotion.web.tsx', {
     '../../assets/mintea-mark.json': require('../apps/mintea/assets/mintea-mark.json'),
   }),

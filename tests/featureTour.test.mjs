@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { featureCount, featureGuide, matchingFeatures } from '../apps/mintea/components/landing/featureGuide.ts';
+import { featureCount, featureGuide, featureTopics, matchingFeatures } from '../apps/mintea/components/landing/featureGuide.ts';
+import { guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { landingSample, sampleStoryLink } from '../apps/mintea/lib/sample.ts';
 
 const results = query => matchingFeatures(query).flatMap(group => group.tools.map(([label]) => label));
+
+test('feature instructions always lead to public guides even when external services are off', () => {
+  assert.equal(featureTopics['Statement imports'], '/help?topic=import');
+  for (const [name, href] of Object.entries(featureTopics)) {
+    assert.ok(results('').includes(name), name);
+    const [, kind, id] = /^\/(help|privacy)\?topic=([a-z-]+)$/.exec(href);
+    assert.ok(guideTopic(kind, id, false), name);
+  }
+});
 
 test('the feature index counts distinct tools and every displayed name leads to its own description', () => {
   assert.deepEqual(matchingFeatures('   '), featureGuide);
@@ -24,6 +34,12 @@ test('the directory supports compound terms, file extensions and service availab
   assert.deepEqual(results('avalanche payoff'), ['Debt payoff']);
   assert.deepEqual(results('2FA'), ['Sign-in protection']);
   assert.deepEqual(results('log out'), ['Session controls']);
+  assert.deepEqual(results('Switch users'), ['Session controls']);
+  assert.deepEqual(results('How do I import my Rocket Money CSV?'), ['Statement imports']);
+  assert.deepEqual(results('Monarch'), ['Statement imports']);
+  assert.deepEqual(results('paychecks'), ['Cash forecast']);
+  assert.deepEqual(results('fraud alert'), ['Official resources']);
+  assert.deepEqual(results('dark mode'), ['Home layout']);
   assert.ok(results('credit score').includes('Score history'));
   assert.deepEqual(results('not-a-real-feature'), []);
   assert.deepEqual(results('🫖'), []);

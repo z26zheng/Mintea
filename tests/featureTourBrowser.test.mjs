@@ -87,6 +87,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   const search = guide.getByRole('searchbox', { name: 'Search all features' });
   await search.fill('CSV');
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Statement imports', 'Data exports']);
+  const importHelp = guide.getByRole('link', { name: 'Statement imports guide' });
+  assert.equal(await importHelp.getAttribute('href'), '/help?topic=import');
   await search.press('Escape');
   assert.equal(await search.inputValue(), '');
   await search.fill('does-not-exist');
@@ -111,5 +113,21 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.locator('#features[data-playing]').waitFor();
   await page.locator('#top').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
   await page.locator('#features[data-playing]').waitFor({ state: 'detached' });
+
+  // Even after the selected chapter links to the same help article, Back
+  // from a filtered match should refocus the link inside the directory.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await choose('Credit');
+  await choose('All ' + featureCount + ' features');
+  await search.fill('score history');
+  const scoreHelp = guide.getByRole('link', { name: 'Score history guide' });
+  const scoreHref = await scoreHelp.getAttribute('href');
+  assert.equal(scoreHref, '/help?topic=credit-score');
+  assert.equal(await tour.getByRole('link').getAttribute('href'), scoreHref);
+  await scoreHelp.click();
+  await page.waitForURL(canonicalMinteaOrigin + scoreHref);
+  await page.goBack();
+  await scoreHelp.waitFor();
+  await guide.locator('a[data-landing-guide="credit"]:focus').waitFor();
   assert.deepEqual(issues, []);
 });

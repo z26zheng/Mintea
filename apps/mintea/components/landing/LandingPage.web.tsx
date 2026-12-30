@@ -360,15 +360,20 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
 const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
 const returnFragments = { '#features': 'data-landing-story', '#pricing': 'data-landing-pricing' } as const;
 type ReturnFragment = keyof typeof returnFragments;
-type ReturnLink = { href: string; action: string | null; position: number; fragment: ReturnFragment | null; story: boolean };
+type ReturnLink = {
+  href: string; action: string | null; position: number; fragment: ReturnFragment | null;
+  story: boolean; guide: string | null;
+};
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
 
 function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<ReturnLink, 'position'>): node is HTMLAnchorElement {
   return node !== undefined && node.getAttribute('href') === link.href &&
     (node.getAttribute('data-landing-story') !== null) === link.story &&
+    node.getAttribute('data-landing-guide') === link.guide &&
     node.getAttribute('data-landing-account') === link.action &&
-    (!link.fragment || node.getAttribute(returnFragments[link.fragment]) !== null);
+    (!link.fragment || (link.fragment === '#features' && Boolean(link.guide)) ||
+      node.getAttribute(returnFragments[link.fragment]) !== null);
 }
 
 function landingFragment() {
@@ -517,10 +522,11 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         const href = node.getAttribute('href');
         if (!href) return;
         const hash = origin?.hash;
+        const guide = node.getAttribute('data-landing-guide');
         const fragment: ReturnFragment | null = (hash === '#features' || hash === '#pricing') &&
-          node.getAttribute(returnFragments[hash]) !== null ? hash : null;
+          (node.getAttribute(returnFragments[hash]) !== null || (hash === '#features' && guide)) ? hash : null;
         const destination = {
-          href, action: node.getAttribute('data-landing-account'), fragment,
+          href, action: node.getAttribute('data-landing-account'), fragment, guide,
           story: node.getAttribute('data-landing-story') !== null,
         };
         // The same resource can appear in About and the footer. Count only
@@ -640,7 +646,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         )}
         {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
         {resumeExit ? null : <>
-          <MoneyStories initialSection={sample.section} edits={edits} onChange={onChange} returnHref={storyHref} />
+          <MoneyStories initialSection={sample.section} edits={edits} onChange={onChange}
+            returnHref={storyHref} returnGroup={initialReturn.current?.link.guide} />
           <HowItWorks />
         </>}
         {configured && !resumeExit ? <FreePlan signedIn={signedIn} pending={authPending} /> : null}

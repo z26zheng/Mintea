@@ -96,9 +96,17 @@ function Medallion() {
 // Two fine engraved bands weave behind the examples. The foil and the
 // foreground medallions travel at different depths as the reader moves.
 export const FeatureArt = memo(function FeatureArt() {
+  const ink = useId();
   return (
     <div className="mt-feature-art" aria-hidden="true">
-      <svg className="mt-foil" viewBox="0 0 800 700" fill="none" stroke="currentColor">
+      <svg className="mt-foil" viewBox="0 0 800 700" fill="none" stroke={'url(#' + ink + ')'}>
+        <defs>
+          <linearGradient id={ink} gradientUnits="userSpaceOnUse" x1="-270" x2="240" y1="0" y2="0">
+            <stop stopColor="currentColor" stopOpacity="0" />
+            <stop offset=".44" stopColor="currentColor" stopOpacity=".56" />
+            <stop offset="1" stopColor="currentColor" />
+          </linearGradient>
+        </defs>
         {Array.from({ length: 32 }, (_, i) => (
           <path key={i} strokeWidth=".9"
             d={'M-270 ' + (590 + i * 6) + 'C' + (160 - i * 8) + ' ' + (570 - i * 14) +

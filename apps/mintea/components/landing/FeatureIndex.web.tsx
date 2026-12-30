@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { featureCount, featureGuide, matchingFeatures, type FeatureKey } from './featureGuide';
+import { featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
+import { LandingLink } from './LandingLink.web';
 
 const icons: Record<FeatureKey, string> = {
   budget: 'M10 3a9 9 0 1 0 11 11H10ZM14 2v8h8a9 9 0 0 0-8-8Z',
@@ -28,10 +29,13 @@ export function jumpToFeature(id: string) {
   target?.scrollIntoView({ block: 'start' });
 }
 
-export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => void }) {
+export function FeatureIndex({ onExplore, returnGroup }: {
+  onExplore: (key: FeatureKey) => void; returnGroup?: string | null | undefined;
+}) {
   const [search, setSearch] = useState('');
   const input = useRef<HTMLInputElement>(null);
-  const [expanded, setExpanded] = useState<FeatureKey[]>([]);
+  const [expanded, setExpanded] = useState<FeatureKey[]>(() =>
+    featureGuide.filter(group => group.key === returnGroup).map(group => group.key));
   const showAll = expanded.length === featureGuide.length;
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
@@ -86,12 +90,26 @@ export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => vo
                   {title}<span className="mt-index-plus" aria-hidden="true" />
                 </button>
               )}</h3>
-              {!open && <p>{tools.map(([tool]) => tool).join(' · ')}</p>}
+              {!open && <p>{tools.map(([tool]) => tool).join('\u00a0· ')}</p>}
               <div id={'tools-' + key} hidden={!open}>
                 <dl>
-                  {tools.map(([tool, description]) => (
-                    <div key={tool}><dt>{tool}</dt><dd>{description}</dd></div>
-                  ))}
+                  {tools.map(([tool, description]) => {
+                    const topic = featureTopics[tool];
+                    return (
+                      <div key={tool}>
+                        <dt>{topic ? (
+                          <LandingLink href={topic} data-landing-guide={key} aria-label={tool + ' guide'}>
+                            {tool}
+                            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M4 16 16 4M5 4h11v11" />
+                            </svg>
+                          </LandingLink>
+                        ) : tool}</dt>
+                        <dd>{description}</dd>
+                      </div>
+                    );
+                  })}
                 </dl>
                 <button type="button" onClick={() => onExplore(key)}>
                   See the {name.toLowerCase()} example <span aria-hidden="true">↗</span>
@@ -106,6 +124,14 @@ export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => vo
             <p>Try “import”, “debt” or “receipts”.</p>
             <button type="button" onClick={clear}>Show all features</button>
           </div>
+        )}
+        {count > 0 && (filtered || expanded.length > 0) && (
+          <button className="mt-index-return" type="button" onClick={() => {
+            input.current?.focus({ preventScroll: true });
+            input.current?.scrollIntoView({ block: 'center' });
+          }}>
+            Back to feature search <span aria-hidden="true">↑</span>
+          </button>
         )}
       </div>
     </section>

@@ -33,13 +33,33 @@ preview discards its edits.
   its change from the first plotted day. Home and End reach the endpoints.
   Escape returns to the latest balance. Touch inspection leaves vertical
   scrolling available. The selected point follows input without a delay.
-- **Features** lets a visitor put the Cove Market purchase into Groceries,
-  mark a sample bill paid or change a monthly contribution. The three budget
-  rows add up to all seven plans. The category total excludes the $86.42
-  purchase until it is assigned. The phone, web demo and native sample
-  explain why. The trip estimate shows the number of
-  months and the projected date. The phone’s budget and bill views
-  reflect these edits. A demo link accepts only the fixed fictional choices.
+- **Features** offers nine examples. Switch with the named controls, Previous
+  and Next, Left and Right Arrow or a horizontal swipe across the card.
+  Home and End select the first and last examples. The page never advances
+  to a new topic on a timer.
+  - **Budget, Bills and Goals** let a visitor put the $86.42 Cove Market
+    purchase into Groceries, mark a bill paid and compare savings dates for
+    Lisbon. The three budget rows account for all seven plans. The phone
+    reflects the changes to Budget and Bills.
+  - **Accounts, Activity and Reports** explain assets and debts, show
+    recent purchases, deposits and refunds, and split the same June income
+    between spending and money left over. These six examples can continue
+    in the demo with the fixed fictional edits.
+  - **Investing, Credit and Privacy** show balance changes including
+    deposits, manual score entries and a masked household. They link to
+    the relevant public instructions. A score example never requests a
+    credit file. Hiding balances removes the numbers from the spoken view.
+- **All features** lists [60 tools](../apps/mintea/components/landing/featureGuide.ts).
+  Search by name, file type or familiar terms such as “Rocket Money”,
+  “debt payoff” and “switch users”. A result explains any service limits.
+  Open a guide for instructions or jump to the example for that category.
+  The search stays in the page. Links contain only fixed public topics.
+- The introduction draws in the headline and sets the phone on the desk.
+  The tour fans out a stack of cards behind an interactive example, with
+  an engraved ribbon and two gold coins carrying the Mintea mark. Charts
+  draw as their values appear. Pause the scene to stop its motion. Turning
+  on reduced motion keeps the information and the controls, with no
+  animation. Decorative movement stops off screen and in hidden tabs.
 - **How it works** illustrates a checking balance, a receipt and the net
   cash flow. Each illustration links to the corresponding activity in the
   fictional household. The drawings use CSS and SVG with sample values.
