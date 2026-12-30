@@ -116,7 +116,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.equal(await importHelp.getAttribute('href'), '/help?topic=import');
   await search.press('Enter');
   assert.ok(await guide.getByRole('group', { name: 'Feature results' }).evaluate(node => node === document.activeElement));
-  await page.keyboard.press('Tab');
+  // With full keyboard access off, macOS WebKit uses Option-Tab to
+  // include links. Plain Tab skips the guides and jumps to the FAQ.
+  await page.keyboard.press(process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
   assert.ok(await importHelp.evaluate(node => node === document.activeElement));
   // A negative bottom margin used to paint the keyboard ring through
   // the first line of the guide description.
