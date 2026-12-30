@@ -27,7 +27,7 @@ import {
   validateAuthPassword,
   type AuthMode,
 } from '../../lib/authFlow';
-import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, authKeyboardSubmit,
+import { AuthButton, AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthSampleAction, AuthTextButton, authKeyboardSubmit,
   dismissNativeAuthKeyboard, narrowAuthField } from '../../components/auth/AuthFrame';
 import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
 import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
@@ -790,10 +790,7 @@ export default function SignIn() {
         typeof taskEntry === 'string' && authTask.peek() === accountDeletionReviewPath
         ? { pathname: '/help', params: { topic: 'sign-in', task: taskEntry } } : '/help'} />
       {(Platform.OS !== 'web' || isSignUp) && !invite && !reviewFamily && !linkError ? (
-        <View className="items-start gap-0.5 border-t border-ink-200 pt-2 dark:border-ink-800">
-          <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={exploreSample} />
-          <Text className="px-2 text-sm leading-5 text-ink-600 dark:text-ink-300">Try Mintea with fictional data.</Text>
-        </View>
+        <AuthSampleAction disabled={Boolean(busy)} onPress={exploreSample} />
       ) : null}
     </AuthFrame>
   );

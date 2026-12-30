@@ -298,9 +298,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   if (path.startsWith('app/(auth)/')) {
     module['../../lib/useUnobscuredWindowHeight'] = load('lib/useUnobscuredWindowHeight.ts');
-    const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard, narrowAuthField } = load('components/auth/AuthFrame.tsx');
+    const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthSampleAction, AuthTextButton, dismissNativeAuthKeyboard, narrowAuthField } = load('components/auth/AuthFrame.tsx');
     Object.assign(module['../../components/auth/AuthFrame'], {
-      AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard, narrowAuthField,
+      AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, AuthSampleAction, AuthTextButton, dismissNativeAuthKeyboard, narrowAuthField,
     });
   }
   if (path === 'app/(auth)/sign-in.tsx') {
@@ -473,6 +473,9 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
     const signIn = view('app/(auth)/sign-in.tsx', options);
     signIn.render();
     for (const label of ['Home', 'Show password', 'Forgot your password?', 'Help', 'Privacy policy', 'Connect terms']) assertTarget(signIn, label);
+    const sample = assertTarget(signIn, 'Explore a sample household');
+    assert.equal(sample.accessibilityHint, 'Try Mintea with fictional data.');
+    assert.equal(signIn.tapTargets.filter(target => target.accessibilityLabel === sample.accessibilityLabel).length, 1);
     assert.ok(signIn.links.some(({ href, asChild }) => href === '/terms' && asChild));
   }
 });
@@ -1782,6 +1785,7 @@ test('native Home is disabled while submitting signup and returns on email confi
   const pending = screen.actions.get('Create account').onPress();
   screen.render();
   assert.equal(screen.actions.get('Home').accessibilityState.disabled, true);
+  assert.equal(screen.actions.get('Explore a sample household').accessibilityState.disabled, true);
   assertAuthResources(screen, false);
   finishSignup({ status: 'confirmation-required' });
   await pending;

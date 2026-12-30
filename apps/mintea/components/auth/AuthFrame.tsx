@@ -1,5 +1,5 @@
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
-import { useCallback, useRef, type ReactNode, type Ref, type RefObject } from 'react';
+import { useCallback, useId, useRef, type ReactNode, type Ref, type RefObject } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, useFocusEffect } from 'expo-router';
 import {
@@ -227,6 +227,29 @@ export function AuthTextButton({ label, onPress, disabled = false, className = '
       }`}>
         {label}
       </Text>
+    </Pressable>
+  );
+}
+
+/** The invitation and its explanation are a single tap target. */
+export function AuthSampleAction({ onPress, disabled }: { onPress: () => void; disabled: boolean }) {
+  const { colors } = useTheme();
+  const hint = useId();
+  const detail = 'Try Mintea with fictional data.';
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="Explore a sample household"
+      {...(Platform.OS === 'web' ? { 'aria-describedby': hint } : { accessibilityHint: detail })}
+      disabled={disabled} accessibilityState={{ disabled }} onPress={onPress}
+      className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-3 rounded-2xl px-4 py-3 web:!gap-[12px] web:!px-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${
+        disabled ? 'bg-ink-100 dark:bg-ink-800' : 'bg-mint-50 hover:bg-mint-100 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-700'
+      }`}>
+      <View className="min-w-0 flex-1 gap-1">
+        <Text className="text-base font-display web:font-bold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+          Explore a sample household
+        </Text>
+        <Text nativeID={hint} className="text-sm leading-5 text-ink-600 dark:text-ink-200 web:[overflow-wrap:anywhere]">{detail}</Text>
+      </View>
+      {!disabled ? <DecorativeIcon name="arrow-forward" size={19} color={colors.accent} /> : null}
     </Pressable>
   );
 }
