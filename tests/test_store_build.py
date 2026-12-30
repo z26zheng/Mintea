@@ -555,6 +555,22 @@ class TestStoreBuild(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "Unexpected FinanceKit capability"):
                         check_profile(profile, TEAM, identifier, False, certificate)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Requires Apple's codesign")
+    def test_ios_apple_anchor_accepts_apple_code_and_rejects_an_intact_ad_hoc_signature(self):
+        check = script["check_apple_signature"]
+        check(Path("/usr/bin/true"))
+        with TemporaryDirectory() as directory:
+            fixture = Path(directory) / "control"
+            fixture.write_text("#!/bin/sh\nexit 0\n")
+            fixture.chmod(0o700)
+            # An ad hoc signature needs no account or signing identity.
+            subprocess.run(["codesign", "--sign", "-", "--timestamp=none", str(fixture)],
+                           check=True, capture_output=True, timeout=30)
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(fixture)],
+                           check=True, capture_output=True, timeout=30)
+            with self.assertRaisesRegex(SystemExit, "Apple signing authority"):
+                check(fixture)
+
     def test_ios_product_reads_xml_entitlements_for_app_and_widget(self):
         check = script["check_ios_product"]
         for name, identifier, widget in (("Mintea.app", IPHONE, False),
@@ -576,16 +592,21 @@ class TestStoreBuild(unittest.TestCase):
                 entitlements = {"application-identifier": f"{TEAM}.{identifier}",
                                 "com.apple.developer.team-identifier": TEAM}
                 profile = ios_profile(identifier)
+                distribution = b"Authority=Apple Distribution: Fixture\n"
+                authority = distribution
+                verified = []
 
                 def run(command, _):
                     if command[:2] == ["codesign", "--verify"]:
+                        self.assertEqual(command[2:], ["--deep", "--strict", "-R", "=anchor apple generic", str(product)])
+                        verified.append(product)
                         return SimpleNamespace()
                     if command[:2] == ["codesign", "--display"]:
                         prefix = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--extract-certificates="))
                         Path(prefix + "0").write_bytes(profile["DeveloperCertificates"][0])
                         # Current codesign defaults to abstract text unless XML is requested.
                         output = plistlib.dumps(entitlements) if "--xml" in command else b"[Dict]\n"
-                        return SimpleNamespace(stdout=output, stderr=b"Authority=Apple Distribution: Fixture\n")
+                        return SimpleNamespace(stdout=output, stderr=authority)
                     if command[:2] == ["security", "cms"]:
                         return SimpleNamespace(stdout=plistlib.dumps(profile))
                     self.fail(f"Unexpected verification command: {command[:2]}")
@@ -595,6 +616,11 @@ class TestStoreBuild(unittest.TestCase):
                     "check_ios_executable": lambda path: self.assertEqual(path, product / product.stem),
                 }):
                     check(product, identifier, BUILD, TEAM, widget=widget)
+                    self.assertEqual(verified, [product])
+                    authority = b"Authority=Apple Development: Fixture\n"
+                    with self.assertRaisesRegex(SystemExit, "Apple distribution certificate"):
+                        check(product, identifier, BUILD, TEAM, widget=widget)
+                    authority = distribution
                     if not widget:
                         for key in ("CFBundleDisplayName", "CFBundleName"):
                             localized.write_bytes(plistlib.dumps({key: "Old name"}, fmt=plistlib.FMT_BINARY))
