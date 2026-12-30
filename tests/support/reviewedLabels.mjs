@@ -11,4 +11,5 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 export const { updateTag, deleteTag } = await import(new URL('db/tags.ts', core));
 export const { updateCategoryGroup } = await import(new URL('db/categories.ts', core));
 export const { captureManualTransaction } = await import(new URL('db/manualCapture.ts', core));
+export const { fetchTransactionsPage } = await import(new URL('db/transactions.ts', core));
 hooks.deregister();

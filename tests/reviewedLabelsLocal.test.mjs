@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
-import { updateTag, deleteTag, updateCategoryGroup, captureManualTransaction } from './support/reviewedLabels.mjs';
+import { updateTag, deleteTag, updateCategoryGroup, captureManualTransaction, fetchTransactionsPage } from './support/reviewedLabels.mjs';
 import { fixtureNumber } from './support/statementText.mjs';
 
 function data(reply) {
@@ -114,6 +114,35 @@ test('reviewed labels stay out of URLs and check the current household and old v
       ...Array(6).fill('/rest/v1/rpc/delete_reviewed_tag'),
       ...Array(7).fill('/rest/v1/rpc/update_reviewed_category_group'),
       ...Array(6).fill('/rest/v1/rpc/update_reviewed_tag'),
+    ]);
+
+    // Search the surviving entry with the real client. Amounts without a
+    // currency use the existing Activity RPC and the same household rules.
+    const searches = [];
+    const search = async (reader, filters) => {
+      const viewer = client(reader, transport => async (url, init) => {
+        const request = new URL(String(url));
+        assert.equal(request.pathname, '/rest/v1/rpc/read_ledger_transaction_page_v3');
+        assert.deepEqual([...request.searchParams.keys()].sort(), ['order', 'select']);
+        assert.equal(init?.method, 'POST');
+        const args = JSON.parse(init.body);
+        searches.push([args.p_min_cents, args.p_max_cents, args.p_currency]);
+        return transport(url, init);
+      });
+      const page = await fetchTransactionsPage(viewer, { filters: { accountIds: [account.id], ...filters } });
+      return page.transactions.map(row => row.id);
+    };
+    const exact = { minCents: 425, maxCents: 425, direction: 'expense' };
+    assert.deepEqual(await search(owner, exact), [purchaseId]);
+    assert.deepEqual(await search(owner, { ...exact, direction: 'income' }), []);
+    assert.deepEqual(await search(owner, { maxCents: 424 }), []);
+    assert.deepEqual(await search(owner, { minCents: 0, currency: 'USD' }), [purchaseId]);
+    assert.deepEqual(await search(owner, { search: 'Sample item' }), [purchaseId]);
+    assert.deepEqual(await search(member, exact), []);
+    assert.deepEqual(await search(outsider, exact), []);
+    assert.deepEqual(searches, [
+      [425, 425, null], [425, 425, null], [undefined, 424, null], [0, undefined, 'USD'],
+      [undefined, undefined, null], [425, 425, null], [425, 425, null],
     ]);
   }, AbortSignal.timeout(110_000), { serviceAccess: true });
 });

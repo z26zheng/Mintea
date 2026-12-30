@@ -24,6 +24,18 @@ row security and existing label checks.
   with the operators. Never attach actual labels, request URLs, bodies or
   tokens to a support case or a release record.
 
+## Activity searches
+
+The Activity client sends text searches and amount bounds to the existing
+ledger function in a POST body. A currency is optional. A request for raw
+split rows represents both the original transaction and its allocations.
+Combining this report with text or amount filters is unsupported and now
+stops before any request. The Family report uses neither filter.
+
+This change covers the specific names, text and amounts above. Other
+requests can still include record identifiers, dates or sort parameters.
+Restrict access and retention for logs even if bodies are omitted.
+
 ## Verification
 
 The client tests capture requests in memory with fictional labels. With

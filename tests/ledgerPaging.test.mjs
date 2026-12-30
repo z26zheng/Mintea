@@ -206,25 +206,59 @@ test('the split-aware ledger sends all filters with its cursor and hydrates only
   assert.deepEqual(page.nextCursor, { id: id(50), date, activity_recorded_at, activity_purchase_id: id(45) });
 });
 
-test('an amount-only account search uses the direct ledger and keeps its magnitude and direction filters', async () => {
+test('amount-only search sends the account, magnitude, direction and cursor in the Activity body', async () => {
   const date = '2026-12-21';
   const created_at = '2026-12-21T09:15:04.123456+00:00';
-  const db = client(async (url) => {
+  const requests = [];
+  const db = client(async (url, request) => {
     const endpoint = new URL(url);
-    assert.equal(endpoint.pathname, '/rest/v1/transactions');
-    const params = endpoint.searchParams;
-    assert.equal(params.get('account_id'), `in.(${id(13)})`);
-    assert.equal(params.get('currency'), null);
-    assert.deepEqual(params.getAll('amount_cents'), ['lt.0', 'gte.-600', 'lte.600']);
-    assert.match(params.getAll('or')[0], /^\(amount_cents\.gte\.600,amount_cents\.lte\.-600\)$/);
-    assert.match(params.getAll('or')[1], /created_at\.lt\."2026-12-21T09:15:04\.123456\+00:00"/);
-    assert.equal(params.get('order'), 'date.desc,created_at.desc,id.desc');
-    return Response.json([{ id: id(25), date, created_at, currency: 'CAD', amount_cents: -600 }]);
+    requests.push({ method: request.method, path: endpoint.pathname,
+      keys: [...endpoint.searchParams.keys()].sort(), args: request.body && JSON.parse(request.body) });
+    return Response.json([{ id: id(25), date, created_at, currency: 'CAD', amount_cents: -600,
+      activity_recorded_at: created_at, activity_purchase_id: id(25) }]);
   });
   const page = await fetchTransactionsPage(db, { pageSize: 1, after: { id: id(26), date, activity_recorded_at: created_at, activity_purchase_id: id(26) },
     filters: { accountIds: [id(13)], direction: 'expense', minCents: 600, maxCents: 600 } });
+  assert.deepEqual(requests, [{
+    method: 'POST', path: '/rest/v1/rpc/read_ledger_transaction_page_v3', keys: ['order', 'select'],
+    args: { p_limit: 1, p_offset: 0, p_currency: null, p_before_date: date, p_before_created_at: created_at,
+      p_before_purchase_id: id(26), p_before_id: id(26), p_account_ids: [id(13)], p_direction: 'expense',
+      p_visibility: 'visible', p_min_cents: 600, p_max_cents: 600 },
+  }]);
   assert.equal(page.transactions[0].currency, 'CAD');
   assert.deepEqual(page.nextCursor, { id: id(25), date, activity_recorded_at: created_at, activity_purchase_id: id(25) });
+});
+
+test('single amount bounds include zero, respect magnitude and cannot become raw report filters', async () => {
+  for (const [key, field] of [['minCents', 'p_min_cents'], ['maxCents', 'p_max_cents']]) {
+    for (const value of [0, -39217, 39217]) {
+      const requests = [];
+      const db = client(async (url, request) => {
+        const endpoint = new URL(url);
+        requests.push({ method: request.method, path: endpoint.pathname, queryKeys: [...endpoint.searchParams.keys()].sort(),
+          bound: request.body && JSON.parse(request.body)[field] });
+        return Response.json([]);
+      });
+      const filters = { [key]: value };
+      await assert.rejects(fetchTransactionsPage(db, { filters: { ...filters, includeSplitChildren: true } }),
+        error => /search in Activity/i.test(error.message) && !error.message.includes(String(value)));
+      assert.equal(requests.length, 0);
+      await fetchTransactionsPage(db, { filters });
+      assert.deepEqual(requests, [{ method: 'POST', path: '/rest/v1/rpc/read_ledger_transaction_page_v3',
+        queryKeys: ['order', 'select'], bound: Math.abs(value) }]);
+    }
+  }
+});
+
+test('invalid amount bounds cannot turn into an unfiltered Activity request', async () => {
+  let sent = 0;
+  const db = client(async () => { sent++; return Response.json([]); });
+  for (const key of ['minCents', 'maxCents']) {
+    for (const value of [NaN, Infinity, 1.5, null, Number.MAX_SAFE_INTEGER + 1]) {
+      await assert.rejects(fetchTransactionsPage(db, { filters: { [key]: value } }), /valid amount/);
+    }
+  }
+  assert.equal(sent, 0);
 });
 
 test('saved Activity paging always uses the authorized definition and never falls back on a stale search', async () => {

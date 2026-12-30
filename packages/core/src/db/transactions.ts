@@ -36,7 +36,7 @@ export type TransactionFilters = {
   assignedReview?: boolean;
   startDate?: IsoDate;
   endDate?: IsoDate;
-  /** Bounds on the absolute amount, in cents. */
+  /** Absolute amounts in cents. Activity only, including when currency is unset. */
   minCents?: Cents;
   maxCents?: Cents;
   /** Match the stored transaction currency, independent of the account currency. */
@@ -165,14 +165,19 @@ export async function fetchTransactionsPage(
   if (searchTerm && hasPaymentCardNumber(searchTerm)) {
     throw new Error('Search with the last four digits instead of a full payment card number.');
   }
-  // Raw reports need both the parent and its allocations. The Activity RPC
-  // chooses one representation, and a direct filter would put text in the URL.
-  if (searchTerm && filters.includeSplitChildren) {
-    throw new Error('Search in Activity. Reports with split rows don’t support text search.');
+  // Activity amounts and text belong in POST bodies. Raw reports require
+  // both the original purchase and each allocation, which this RPC cannot return together.
+  const hasAmount = filters.minCents !== undefined || filters.maxCents !== undefined;
+  if (filters.includeSplitChildren && (searchTerm || hasAmount)) {
+    throw new Error('Search in Activity. Reports with split rows don’t support text or amount filters.');
+  }
+  // Non-finite numbers serialize as null, which means no bound in the RPC.
+  if ([filters.minCents, filters.maxCents].some(value => value !== undefined && !Number.isSafeInteger(value))) {
+    throw new Error('Choose a valid amount in Activity.');
   }
   if (filters.currency !== undefined && !isActivityCurrency(filters.currency)) throw new Error('Choose a valid Activity currency.');
   const splitAware = !filters.includeSplitChildren && (filters.hiddenOnly || filteringByTag || filteringByCategory ||
-    Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
+    hasAmount || Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
   if (splitAware) {
     const args: Database['public']['Functions']['read_ledger_transaction_page_v3']['Args'] = {
       p_limit: pageSize,
@@ -250,18 +255,6 @@ export async function fetchTransactionsPage(
 
   if (filters.direction === 'income') query = query.gt('amount_cents', 0);
   if (filters.direction === 'expense') query = query.lt('amount_cents', 0);
-
-  // Amount bounds are on magnitude, so "between $20 and $50" catches both a
-  // $30 expense and $30 of income.
-  if (filters.minCents !== undefined) {
-    const min = Math.abs(filters.minCents);
-    query = query.or(`amount_cents.gte.${min},amount_cents.lte.${-min}`);
-  }
-
-  if (filters.maxCents !== undefined) {
-    const max = Math.abs(filters.maxCents);
-    query = query.gte('amount_cents', -max).lte('amount_cents', max);
-  }
 
   if (filteringByTag) {
     // Filtering an embedded column alone only trims the embedded array; the

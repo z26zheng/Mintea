@@ -238,7 +238,8 @@ recovery to past removals. [Eligibility and restore checks](../../supabase/migra
 ### Search and review
 
 Search from Overview or the sidebar can carry a merchant or amount into
-Activity. The text stays out of the URL. The same signed-in reader can
+Activity. Search text and amount bounds stay out of request URLs, even
+when no currency is selected. The same signed-in reader can
 finish a slow access check and still receive the search once. A newer search,
 a different login or a change in access retires the earlier request.
 
@@ -601,7 +602,7 @@ It sends the search term in the request body and keeps it out of the URL.
 Punctuation matches literally. The ledger shows the canonical merchant when
 one is available and keeps the edited description visible when it differs.
 Family reports read both a split purchase and its allocations. The client
-rejects a request that combines that raw report with a text search before
+rejects a request that combines that raw report with text or amount filters before
 contacting the server. Check the report and Activity separately during release.
 
 Select opens an explicit multi-select mode with a checkbox on each row. Bulk
