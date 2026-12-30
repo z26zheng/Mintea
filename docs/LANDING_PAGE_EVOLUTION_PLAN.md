@@ -101,6 +101,14 @@ when enlarging text leaves too little room. The tea stayed in frame in portrait
 and landscape tablet layouts. Light and dark appearances retained the
 balance, budget and bill controls.
 
+The closing scene fit 22 Chromium layouts and 11 WebKit layouts from 320
+to 2560 pixels wide, including 200% text. Both browsers stopped rendering
+when the cup left the viewport. In each browser, blocking the large photo
+loaded the smaller version. Blocking both left a centred link. Disabling
+canvas or blocking the animation script kept the photograph visible.
+With data saving enabled each browser fetched just the smaller photograph
+for the scene. With reduced motion enabled neither requested the animation.
+
 The interactive phone now keeps its three tab targets inside the frame
 on short landscape screens. At 620 × 360 the former layout clipped the
 right edge of **Bills**. The corrected layout left each tab at least
@@ -133,12 +141,15 @@ root, keep `MINTEA_PRIVACY_WEB_REVISION` set to the revision used for the export
 ```sh
 MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_EMAIL_WEBKIT_QA=1 \
   node --experimental-strip-types --test --test-concurrency=1 \
-  tests/ritualWelcomeBrowser.test.mjs tests/reportImageBrowser.test.mjs
+  tests/ritualWelcomeBrowser.test.mjs tests/featureTourBrowser.test.mjs \
+  tests/reportImageBrowser.test.mjs
 ```
 
 This checks the usable area of the phone controls, keyboard navigation,
 the effect of categorizing a purchase, privacy mode, the pause control
-and changes to the system motion preference while Mintea is open.
+and changes to the system motion preference while Mintea is open. The
+tour check also covers filtering an expanded directory, following an
+article and returning to the exact tool with the keyboard.
 The [report test](roadmap/P2-reports.md#verification) checks the file
 that a reader can share. Set `MINTEA_PRIVACY_CHROMIUM` to the path of
 an installed headless Chromium executable to repeat that test there.
@@ -186,6 +197,13 @@ institutions, privacy commitments and app-store links after verification.
 Production web builds request the selected page on demand. The closing
 animation loads a small Canvas 2D module once the photograph is ready
 and at least 18% of the scene is visible. It needs no WebGL or 3D model.
+In the December 30 demo exports the deferred animation script shrank
+from 917,587 to 6,535 bytes, or from 217,822 to 2,979 bytes with gzip.
+The WebP images are separate. The new desktop photograph is 198,372 bytes
+and the smaller one is 39,140 bytes. The previous poster was 29,980 bytes.
+Repeat these measurements after artwork or renderer changes by comparing
+the exported `finalTeaRuntime-*.js` file and `static/landing/tea-still*`.
+
 Check signed-out home, the resettable preview and a direct private link.
 A failed initial script leaves a visible reload path. If one page fails
 later, other tabs retain their mounted forms until a full reload.
