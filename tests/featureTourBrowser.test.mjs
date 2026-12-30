@@ -105,6 +105,15 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await selected('Credit');
   assert.ok(await tour.evaluate(node => node === document.activeElement));
   assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  await choose('Budget');
+  await choose('9 related tools for Budgeting');
+  const budgeting = button(guide, 'Budgeting');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await budgeting.getAttribute('aria-expanded'), 'true');
+  assert.ok(await budgeting.evaluate(node => node === document.activeElement));
+  assert.equal(await guide.locator('dt:visible').count(), 9);
+  await button(guide, 'See the budgeting example').click();
+  assert.match(await card.innerText(), /\$781\.90/);
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.locator('#features[data-playing]').waitFor();

@@ -11,6 +11,9 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
+  /* Clip the foil without turning this section into a second scroll
+     container. The page itself drives the paper and ribbon timelines. */
+  overflow: clip;
   padding-block: clamp(20px, 2.1vw, 35px) clamp(56px, 6.4vw, 105px);
   background: linear-gradient(124deg, #0d281e, #102e20 48%, #0c291c);
   color: #fffcf4;
@@ -127,6 +130,19 @@
   border-radius: 99px;
 }
 .mintea-landing .mt-stories .mt-story-link:hover { background: #fffdef; text-decoration: none; }
+.mintea-landing .mt-related {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  max-width: 100%;
+  font-weight: 620;
+  letter-spacing: -.02em;
+  color: var(--paper);
+}
+.mt-related svg { flex: none; transform: rotate(90deg); }
+.mt-related:hover { text-decoration: underline; text-underline-offset: .24em; }
 .mt-example-stage {
   isolation: isolate;
   touch-action: pan-y pinch-zoom;
@@ -372,6 +388,7 @@
 }
 .mt-index-group h3 svg { color: var(--green); width: 25px; height: 25px; flex-shrink: 0; }
 .mt-index-group h3 button:hover { color: var(--green); }
+.mt-index-group h3 button { scroll-margin-top: 26px; }
 .mt-index-plus {
   display: grid;
   place-items: center;
@@ -594,7 +611,7 @@
   .mt-example-stage { grid-area: auto; min-height: 0; }
   .mt-example-stage .mt-example { min-height: 414px; }
   .mt-story-copy h2 br { display: none; }
-  .mintea-landing .mt-stories .mt-story-link { grid-area: auto; margin-top: 4px; justify-self: center; }
+  .mt-story-actions { grid-area: auto; margin-top: 4px; justify-content: center; }
   .mt-feature-controls { margin-bottom: 32px; }
   .mt-stories::before { inset: 22% -25% -8%; width: auto; }
   .mt-token-near { left: -18%; }

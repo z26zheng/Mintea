@@ -5,9 +5,9 @@ import {
   sampleBills, sampleBillSummary, sampleBudgetGroups, sampleContributions, sampleDate, sampleGoal, samplePurchase,
   sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
 } from '../../lib/sample';
-import { FeatureIcon, FeatureIndex, jumpToFeature } from './FeatureIndex.web';
+import { FeatureIcon, FeatureIndex, jumpToFeature, type FeatureIndexHandle } from './FeatureIndex.web';
 import { FeatureArt, useFeatureMotion } from './FeatureMotion.web';
-import { featureCount, type FeatureKey } from './featureGuide';
+import { featureCount, featureGuide, type FeatureKey } from './featureGuide';
 import {
   AccountsExample, ActivityExample, CashFlowExample, CreditExample, InvestingExample, PrivacyExample,
 } from './FeatureExamples.web';
@@ -182,6 +182,8 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref, retu
     stories.find(item => item.key === initialSection) ?? stories[0]);
   const [paused, pause] = useState(false);
   const stage = useFeatureMotion(paused);
+  const directory = useRef<FeatureIndexHandle>(null);
+  const group = featureGuide.find(item => item.key === story.key)!;
   const swipe = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const index = stories.indexOf(story);
   const adjacent = (step: number) => stories[(index + step + stories.length) % stories.length]!;
@@ -276,11 +278,18 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref, retu
               })}
             </div>
           </div>
-          <LandingLink href={'href' in story ? story.href : sampleStoryLink(story.key, edits)}
-            className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
+          <div className="mt-story-actions">
+            <LandingLink href={'href' in story ? story.href : sampleStoryLink(story.key, edits)}
+              className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
+            <button type="button" className="mt-related" aria-controls="feature-index"
+              aria-label={group.tools.length + ' related tools for ' + group.name}
+              onClick={() => directory.current?.show(story.key)}>
+              {group.tools.length} related tools <Arrow />
+            </button>
+          </div>
         </div>
       </section>
-      <FeatureIndex onExplore={openStory} returnGroup={returnGroup} />
+      <FeatureIndex ref={directory} onExplore={openStory} returnGroup={returnGroup} />
     </>
   );
 }

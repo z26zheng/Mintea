@@ -750,13 +750,15 @@
 .mt-story-copy h2 em { color: #d4ecad; }
 .mt-story-copy p { color: #d0dcc5; font-size: clamp(1.125rem, 1.55vw, 1.4375rem); margin-top: 22px; max-width: 22em; }
 .mintea-landing .mt-story-link { width: fit-content; color: var(--green); }
-.mintea-landing .mt-stories .mt-story-link {
+.mt-story-actions {
   position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
   grid-area: 3 / 1;
   margin-top: clamp(18px, 2.1vw, 34px);
-  color: #c7e79d;
   z-index: 1;
-  font-size: clamp(1.0625rem, 1.4vw, 1.25rem);
 }
 .mt-story-link:hover, .mt-steps a:hover .mt-story-link { text-decoration: underline; text-underline-offset: 4px; }
 .mt-example-stage {
@@ -1343,7 +1345,7 @@
   .mt-story-copy h2 br { display: none; }
   .mt-example-stage { grid-area: auto; min-height: auto; padding-block: 10px; }
   .mt-example { padding: clamp(23px, 4.8vw, 33px); }
-  .mintea-landing .mt-stories .mt-story-link { grid-area: auto; margin-top: -8px; justify-self: center; }
+  .mt-story-actions { grid-area: auto; margin-top: -8px; justify-content: center; }
   .mt-steps ol { grid-template-columns: 1fr; gap: 26px; }
   .mt-steps li > a { display: grid; grid-template-columns: .85fr 1.15fr; grid-template-rows: 1fr auto auto auto 1fr; column-gap: 26px; }
   .mt-print { grid-area: 1 / 1 / -1 / 2; aspect-ratio: 1.2; align-self: center; }

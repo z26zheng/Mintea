@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
 import { LandingLink } from './LandingLink.web';
 
@@ -29,13 +29,32 @@ export function jumpToFeature(id: string) {
   target?.scrollIntoView({ block: 'start' });
 }
 
-export function FeatureIndex({ onExplore, returnGroup }: {
+export type FeatureIndexHandle = { show: (key: FeatureKey) => void };
+
+export function FeatureIndex({ ref, onExplore, returnGroup }: {
+  ref?: Ref<FeatureIndexHandle>;
   onExplore: (key: FeatureKey) => void; returnGroup?: string | null | undefined;
 }) {
   const [search, setSearch] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState<FeatureKey[]>(() =>
     featureGuide.filter(group => group.key === returnGroup).map(group => group.key));
+  // A chapter shortcut can target a group currently hidden by the filter.
+  // Focus it only once React has restored the heading and opened the list.
+  const requested = useRef<FeatureKey | null>(null);
+  useImperativeHandle(ref, () => ({
+    show(key) {
+      requested.current = key;
+      setSearch('');
+      setExpanded(current => [...current.filter(item => item !== key), key]);
+    },
+  }), []);
+  useLayoutEffect(() => {
+    if (requested.current && !search) {
+      jumpToFeature('feature-group-' + requested.current);
+      requested.current = null;
+    }
+  }, [search, expanded]);
   const showAll = expanded.length === featureGuide.length;
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
@@ -90,7 +109,7 @@ export function FeatureIndex({ onExplore, returnGroup }: {
           return (
             <div key={key} className="mt-index-group">
               <h3>{filtered ? title : (
-                <button type="button" aria-expanded={open} aria-controls={'tools-' + key}
+                <button id={'feature-group-' + key} type="button" aria-expanded={open} aria-controls={'tools-' + key}
                   onClick={() => setExpanded(current => open ? current.filter(item => item !== key) : [...current, key])}>
                   {title}<span className="mt-index-plus" aria-hidden="true" />
                 </button>
