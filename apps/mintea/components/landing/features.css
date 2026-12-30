@@ -414,14 +414,18 @@
 .mt-index-group p { line-height: 1.62; }
 .mt-index-group { position: relative; }
 .mt-index-group dt a {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
   align-items: center;
   gap: 6px;
   min-height: 44px;
   max-width: 100%;
   color: var(--green);
-  margin-block: -9px;
+  margin: -7px 0 0 -6px;
+  padding: 6px;
+  border-radius: 8px;
 }
+.mt-index-group dt a:focus-visible { outline-offset: -3px; }
 .mt-index-group dt a svg { flex-shrink: 0; transition: transform .22s var(--settle); }
 .mt-index-group dt a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mt-index-group dt a:hover svg { transform: translate(2px,-2px); }

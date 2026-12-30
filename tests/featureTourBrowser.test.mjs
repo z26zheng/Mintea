@@ -118,6 +118,15 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await guide.getByRole('group', { name: 'Feature results' }).evaluate(node => node === document.activeElement));
   await page.keyboard.press('Tab');
   assert.ok(await importHelp.evaluate(node => node === document.activeElement));
+  // A negative bottom margin used to paint the keyboard ring through
+  // the first line of the guide description.
+  assert.ok(await importHelp.evaluate(link => {
+    const style = getComputedStyle(link);
+    const bounds = link.getBoundingClientRect();
+    const description = link.closest('dt').nextElementSibling.getBoundingClientRect();
+    const ring = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    return bounds.height >= 44 && bounds.bottom + Math.max(0, ring) <= description.top;
+  }));
   await search.press('Escape');
   assert.equal(await search.inputValue(), '');
   await search.fill('does-not-exist');
