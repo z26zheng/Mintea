@@ -18,6 +18,9 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
   see which item is selected. Keep the chosen colour name next to the swatches.
 - Let long names wrap. Move Edit and Delete together below the name when space
   is tight. Put a duplicate-name error on its field and clear it on correction.
+- Keep the cursor in search as the Clear button appears and disappears. After
+  clearing a filter, keep a draft or confirmation visible even if the item
+  normally appears on a later page. Only show items still in the current list.
 - Deleting a populated group needs an explicit destination. Focusing a choice
   keeps the existing assignments intact. When the last group holds categories,
   explain that another group is needed before moving them.

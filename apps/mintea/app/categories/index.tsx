@@ -39,6 +39,7 @@ import {
 } from '../../components/ui';
 import { RequireAuth } from '../../components/RequireAuth';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { editorRows } from '../../lib/editorRows';
 import { editorButton, editorIcon, editorLabel, editorRow, editorTools } from '../../lib/managementStyles';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { choicePill, segmentLabel } from '../../lib/segmentStyles';
@@ -303,7 +304,11 @@ function Categories() {
     categories: !term || group.name.toLowerCase().includes(term) ? group.categories : group.categories.filter((category) =>
       category.id === editingId || category.name.toLowerCase().includes(term)),
   })).filter(({ group, categories }) => !term || group.name.toLowerCase().includes(term) ||
-    categories.length > 0 || editingGroupId === group.id || addingToGroup === group.id);
+    categories.length > 0 || editingGroupId === group.id || addingToGroup === group.id)
+    .map(({ group, index, categories }) => ({
+      group, index, categories,
+      visible: editorRows(categories, shownByGroup[group.id] ?? 24, editingId),
+    }));
   const deletingType = allGroups.find(({ id }) => id === deleting?.group_id)?.type;
   const replacements = deleting ? allGroups.filter(({ type }) => type === deletingType).flatMap((group) =>
     group.categories.filter(({ id }) => id !== deleting.id).map((category) => ({ category, groupName: group.name }))) : [];
@@ -578,7 +583,7 @@ function Categories() {
             isLarge ? 'flex-row flex-wrap items-start px-2' : undefined
           }
         >
-          {matchingGroups.map(({ group, index: groupIndex, categories }) => (
+          {matchingGroups.map(({ group, index: groupIndex, categories, visible }) => (
           <View
             key={group.id}
             className={isLarge ? 'mt-4 w-1/2 px-2' : 'mt-4 px-4'}
@@ -733,7 +738,7 @@ function Categories() {
                 </View>
               ) : null}
 
-              {categories.slice(0, shownByGroup[group.id] ?? 24).map((category, index) => (
+              {visible.map((category, index) => (
                 <View key={category.id}>
                   {index > 0 || addingToGroup === group.id ? <Divider /> : null}
 
@@ -837,7 +842,7 @@ function Categories() {
                   )}
                 </View>
               ))}
-              {categories.length > (shownByGroup[group.id] ?? 24) ? (
+              {categories.length > visible.length ? (
                 <Button label={`Show more in ${group.name}`} variant="ghost" className="self-start px-4"
                   onPress={() => setShownByGroup((shown) => ({ ...shown, [group.id]: (shown[group.id] ?? 24) + 24 }))} />
               ) : null}

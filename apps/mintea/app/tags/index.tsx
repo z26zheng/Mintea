@@ -20,6 +20,7 @@ import {
 
 import { useClient } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { editorRows } from '../../lib/editorRows';
 import { editorButton, editorIcon, editorLabel, editorRow, editorTools } from '../../lib/managementStyles';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDismiss } from '../../lib/useDismiss';
@@ -123,6 +124,7 @@ function Tags() {
   const all = tags.data ?? [];
   const term = search.trim().toLowerCase();
   const matches = all.filter(({ id, name }) => id === editing?.id || id === deleting?.id || name.toLowerCase().includes(term));
+  const visible = editorRows(matches, shown, editing?.id ?? deleting?.id);
   const usedTags = all.filter((tag) => tag.transactionCount > 0).length;
   const totalAssignments = all.reduce(
     (total, tag) => total + tag.transactionCount,
@@ -318,7 +320,7 @@ function Tags() {
               <Card className="p-4"><Text className="text-sm text-ink-600 dark:text-ink-400">No tags match your search.</Text></Card>
             ) : (
               <Card className="overflow-hidden">
-                {matches.slice(0, shown).map((tag, index) => (
+                {visible.map((tag, index) => (
                   <View key={tag.id}>
                     {index > 0 ? <Divider /> : null}
 
@@ -470,7 +472,7 @@ function Tags() {
                     )}
                   </View>
                 ))}
-                {matches.length > shown ? <Button label="Show more tags" variant="ghost" className="self-start px-4"
+                {matches.length > visible.length ? <Button label="Show more tags" variant="ghost" className="self-start px-4"
                   onPress={() => setShown((count) => count + 50)} /> : null}
               </Card>
             )}

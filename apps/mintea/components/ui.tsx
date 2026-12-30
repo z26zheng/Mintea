@@ -515,7 +515,9 @@ export function Field({
         </Text>
       ) : null}
 
-      {accessory ? (
+      {/* A search field must keep the same native input and caret when its
+          clear button appears on the first keystroke or disappears at zero. */}
+      {props.role === 'searchbox' || accessory ? (
         <View className={`flex-row items-center ${compact ? 'gap-[8px]' : 'gap-2'}`}>
           <View className="min-w-0 flex-1">{input}</View>
           {accessory}

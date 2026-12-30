@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as managementStyles from '../apps/mintea/lib/managementStyles.ts';
+import { editorRows } from '../apps/mintea/lib/editorRows.ts';
 import { moveInlineRadio } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as categoryGroups from '../packages/core/src/domain/categoryGroups.ts';
 
@@ -15,12 +16,15 @@ const { outputText } = ts.transpileModule(readFileSync(route, 'utf8'), {
 const node = (type, props) => ({ type, props });
 const elements = (...names) => Object.fromEntries(names.map((name) => [name, name]));
 
-function screen(os = 'web', groupCount = 30) {
+function screen(os = 'web', groupCount = 30, extraCategories = 0) {
   const state = [];
   let position = 0;
   const groups = Array.from({ length: groupCount }, (_, index) =>
     ({ id: String(index), name: `Group ${index + 1}`, type: 'expense', display_order: index, categories: [] }));
   groups[0].categories.push({ id: 'first', name: 'Existing', system_key: null });
+  for (let i = 1; i <= extraCategories; i++) {
+    groups[0].categories.push({ id: 'extra-' + i, name: 'Item ' + i, system_key: null });
+  }
   function useState(initial) {
     const slot = position++;
     if (!(slot in state)) state[slot] = initial;
@@ -32,6 +36,7 @@ function screen(os = 'web', groupCount = 30) {
     'react-native': { ...elements('Pressable', 'ScrollView', 'Text', 'TextInput', 'View'), Platform: { OS: os } },
     '../../lib/segmentStyles': segmentStyles,
     '../../lib/managementStyles': managementStyles,
+    '../../lib/editorRows': { editorRows },
     '../../lib/choiceKeyboard': { moveInlineRadio },
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '@tanstack/react-query': {
@@ -115,6 +120,33 @@ test('New group is reachable before the list and new items stay visible when cre
   render().find(searchLabel).accessory.props.onPress();
   assert.equal(render().find(searchLabel).value, '');
   assert.ok(render().find('Edit group Group 30'));
+});
+
+test('clearing a search keeps an off-page draft visible until the user cancels it', () => {
+  const render = screen('web', 1, 30);
+  const search = 'Search categories and groups';
+  assert.equal(render().find('Edit Item 30'), undefined);
+  render().find(search).onChangeText('Item 30');
+  render().find('Edit Item 30').onPress();
+  render().find('Name for Item 30').onChangeText('Revised name');
+  render().find(search).accessory.props.onPress();
+  const expanded = render();
+  assert.equal(expanded.find('Name for Item 30').value, 'Revised name');
+  assert.ok(expanded.index('Name for Item 30') < expanded.index('Edit Existing'));
+  assert.ok(expanded.find('Show more in Group 1'));
+  expanded.find('Cancel editing Item 30').onPress();
+  assert.equal(render().find('Edit Item 30'), undefined);
+  render().find('Show more in Group 1').onPress();
+  assert.ok(render().find('Edit Item 30'));
+});
+
+test('the editor only retains a row from the current list, once, without changing the original order', () => {
+  const rows = [{ id: 'first' }, { id: 'next' }, { id: 'last' }];
+  assert.deepEqual(editorRows(rows, 2, 'first'), rows.slice(0, 2));
+  assert.deepEqual(editorRows(rows, 2, 'removed'), rows.slice(0, 2));
+  assert.deepEqual(editorRows(rows, 2, 'last'), [rows[2], rows[0], rows[1]]);
+  assert.deepEqual(editorRows(rows, 3, 'last'), rows);
+  assert.deepEqual(rows.map(row => row.id), ['first', 'next', 'last']);
 });
 
 test('category type follows one web Tab stop and native choices have an adequate touch area', () => {

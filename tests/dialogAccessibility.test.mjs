@@ -801,7 +801,7 @@ test('tag colours are named swatches with one web Tab stop and an announced sele
     'react-native': { Platform: platform, Pressable: 'pressable', View: 'view', Text: 'text' },
     '@expo/vector-icons/Ionicons': { default: 'icon' }, '@tanstack/react-query': {}, '@mintea/core': tags,
     '../../lib/auth': {}, '../../lib/breakpoints': {}, '../../lib/useDismiss': {}, '../../lib/theme': { palette },
-    '../../lib/choiceKeyboard': { moveInlineRadio }, '../../lib/managementStyles': {},
+    '../../lib/choiceKeyboard': { moveInlineRadio }, '../../lib/managementStyles': {}, '../../lib/editorRows': {},
     '../../components/ui': {}, '../../components/RequireAuth': {},
   }, {}, '\nexport { ColorPicker };');
   const picked = [];

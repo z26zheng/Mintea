@@ -13,18 +13,29 @@ const groups = [
   ...group, id: '77000000-0000-4000-8000-00000000012' + i, household_id: household, display_order: i,
 }));
 const tag = { id: '77000000-0000-4000-8000-000000000130', household_id: household, name: 'Trip', color: '#CA8A04' };
+const otherTags = Array.from({ length: 50 }, (_, i) => ({
+  ...tag, id: '77000000-0000-4000-8000-0000000002' + String(i).padStart(2, '0'),
+  name: i === 49 ? 'Winter' : 'Label ' + i,
+}));
 
-function readLabels({ endpoint, method, reply }) {
+function readLabels({ endpoint, method, url, reply }) {
+  // The data layer asks for another page even after a short first page.
+  const page = (rows, key = 'id') => {
+    const cursor = url.searchParams.get(key);
+    return reply(cursor?.startsWith('gt.') ? rows.filter(row => row[key] > cursor.slice(3)) : rows);
+  };
   if (method === 'POST' && endpoint === '/rest/v1/rpc/tag_usage_counts') {
-    return reply([{ tag_id: tag.id, transaction_count: 2 }]);
+    return page([tag, ...otherTags].map(({ id }) => ({
+      tag_id: id, transaction_count: id === tag.id ? 2 : 0,
+    })), 'tag_id');
   }
   if (method !== 'GET') return;
-  if (endpoint === '/rest/v1/category_groups') return reply(groups);
-  if (endpoint === '/rest/v1/categories') return reply([{
+  if (endpoint === '/rest/v1/category_groups') return page(groups);
+  if (endpoint === '/rest/v1/categories') return page([{
     id: '77000000-0000-4000-8000-000000000126', household_id: household,
     name: 'Groceries', icon: '🍏', group_id: groups[0].id, display_order: 1, is_system: false,
   }]);
-  if (endpoint === '/rest/v1/tags') return reply([tag]);
+  if (endpoint === '/rest/v1/tags') return page([tag, ...otherTags]);
   if (endpoint === '/rest/v1/accounts') return reply([]);
 }
 
@@ -87,6 +98,12 @@ for (const [engine, enabled, executablePath] of [
     };
 
     await visit('/categories');
+    const categorySearch = page.getByRole('searchbox', { name: 'Search categories and groups' });
+    await categorySearch.focus();
+    await page.keyboard.type('Groceries');
+    assert.equal(await categorySearch.inputValue(), 'Groceries');
+    await button('Clear category search').press('Enter');
+    assert.ok(await categorySearch.evaluate(input => input === document.activeElement));
     await button('New group').click();
     await verifyName(page, page.getByRole('textbox', { name: 'New group name' }), 'Work', 'Benefits');
     await page.keyboard.press('Tab');
@@ -115,7 +132,9 @@ for (const [engine, enabled, executablePath] of [
     await page.keyboard.press('End');
     await verifyRadios(group('Tag colour'), ['Amber']);
     const search = page.getByRole('searchbox', { name: 'Search tags' });
-    await search.fill('Missing');
+    await search.focus();
+    await page.keyboard.type('Missing');
+    assert.equal(await search.inputValue(), 'Missing');
     await page.getByText('No tags match your search.').waitFor();
     await button('Clear tag search').press('Enter');
     assert.equal(await search.inputValue(), '');
@@ -125,6 +144,17 @@ for (const [engine, enabled, executablePath] of [
     await edit.getByRole('radio', { name: 'Amber' }).focus();
     await verifyRadios(edit, ['Amber']);
     assert.equal(await group('Tag colour').count(), 1);
+    await button('Cancel').click();
+    assert.equal(await button('Edit Winter').count(), 0);
+    await search.fill('Winter');
+    await button('Edit Winter').click();
+    const draft = page.getByRole('textbox', { name: 'Rename Winter' });
+    await draft.fill('Snow');
+    await button('Clear tag search').click();
+    assert.equal(await draft.inputValue(), 'Snow');
+    assert.equal(await button('Show more tags').count(), 0);
+    await button('Cancel').click();
+    await button('Show more tags').waitFor();
     assert.deepEqual(errors, []);
     assert.deepEqual(api.rejected, [], 'Only read requests are permitted. No label should change.');
   });
