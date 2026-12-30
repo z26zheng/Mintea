@@ -6107,7 +6107,7 @@ test('native statement responses announce no details and wait for an explicit sc
   }
 });
 
-test('native recovery keeps the focused Check button through an interruption and an exact comparison', async (t) => {
+async function checkRecoveryFocus(t, delayedDetection) {
   const { root, document, visibleNodes } = mountDomFixture(t);
   const buttons = new Map();
   let selectAccount, confirm, setSign;
@@ -6134,7 +6134,8 @@ test('native recovery keeps the focused Check button through an interruption and
   });
   const press = label => React.act(() => buttons.get(label).onPress());
   const display = () => React.act(() => root.render(React.createElement(view.Import)));
-  view.setReaderStatus(Promise.resolve(true));
+  const detection = Promise.withResolvers();
+  view.setReaderStatus(delayedDetection ? detection.promise : Promise.resolve(true));
   await display();
   await press('Choose statement file');
   await React.act(() => selectAccount(account));
@@ -6162,11 +6163,23 @@ test('native recovery keeps the focused Check button through an interruption and
     assert.equal(button.getAttribute('disabled'), null);
     assert.equal(button.textContent, failed ? label : 'Show comparison');
   }
+  if (delayedDetection) {
+    assert.deepEqual(view.announcements, []);
+    await React.act(async () => { detection.resolve(true); await detection.promise; });
+    await display();
+    assert.equal(document.activeElement === button, true);
+    assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
+  }
   assert.deepEqual(view.restoredFocus, []);
   await press('Show comparison');
   assert.match(view.restoredFocus[0].target.textContent, /2 of 2 selected rows now have an exact match/);
   assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false, false]);
-});
+}
+
+test('native recovery keeps the focused Check button through an interruption and an exact comparison',
+  t => checkRecoveryFocus(t, false));
+test('native recovery keeps Check focused when comparison finishes before reader detection',
+  t => checkRecoveryFocus(t, true));
 
 test('native replacement picker warnings stay separate from a saved receipt or uncertain import', async () => {
   for (const saved of [true, false]) {
@@ -6280,11 +6293,15 @@ test('native statement responses wait for reader detection and abandon delayed m
   view.changeReader(true);
   automatic.measured(0, 550);
   form.show().close.action.onPress();
+  assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
   const explicit = form.measurements.shift();
   assert.ok(explicit);
   view.changeReader(false);
   explicit.measured(0, 550);
   assert.equal(form.show().close.action, undefined);
+  view.changeReader(true);
+  form.show();
+  assert.equal(view.announcements.length, 1, 're-enabling the reader cannot repeat a delivered announcement');
   assert.deepEqual(form.offsets, []);
   assert.deepEqual(view.restoredFocus, []);
 
@@ -6299,6 +6316,74 @@ test('native statement responses wait for reader detection and abandon delayed m
   form.measurements.shift().failed();
   assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['alert text']);
   assert.deepEqual(form.offsets, []);
+});
+
+test('native statement responses keep explicit navigation usable while detection is pending', async () => {
+  const initial = Promise.withResolvers();
+  const view = await openReviewCsv('ios');
+  const form = statementViewport(view, 'ios');
+  view.cover();
+  view.setReaderStatus(initial.promise);
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  form.show().button('Preview import').onPress();
+  await view.runRequest();
+  const result = form.show();
+  assert.deepEqual(form.measurements, []);
+  result.close.action.onPress();
+  form.measurements.shift().measured(0, 230);
+  initial.resolve(true);
+  await new Promise(setImmediate);
+  form.show();
+  assert.deepEqual(view.announcements, [], 'a completed manual jump already revealed this result');
+  assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['alert text']);
+  assert.deepEqual(form.offsets, [{ y: 218, animated: false }]);
+  assert.deepEqual(form.measurements, []);
+});
+
+test('native statement responses ignore a previous measurement without losing the new announcement', async () => {
+  const view = await openReviewCsv('android');
+  const form = statementViewport(view, 'android');
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  form.show().button('Preview import').onPress();
+  await view.runRequest();
+  form.show().button('Retry preview').onPress();
+  const earlier = form.measurements.shift();
+  await view.runRequest();
+  form.show();
+  const current = form.measurements.shift();
+  earlier.measured(0, 360);
+  view.changeReader(true);
+  current.measured(0, 420);
+  form.show();
+  assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
+  assert.deepEqual(view.restoredFocus, []);
+  assert.deepEqual(form.offsets, []);
+  assert.deepEqual(form.measurements, []);
+});
+
+test('native statement responses retire an announcement after a completed jump or loss of access', async () => {
+  for (const interrupt of ['none', 'notification', 'background', 'route', 'session']) {
+    const view = await openReviewCsv('android');
+    const form = statementViewport(view, 'android');
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    form.show().button('Preview import').onPress();
+    await view.runRequest();
+    form.show();
+    const measurement = form.measurements.shift();
+    if (interrupt === 'notification') view.openNotificationShade();
+    if (interrupt === 'background') view.background();
+    if (interrupt === 'route') view.blurRoute();
+    if (interrupt === 'session') view.replaceReader('reader');
+    measurement.measured(0, 440);
+    view.changeReader(true);
+    if (interrupt === 'session') {
+      // A new session cannot remount the previous session's file form.
+      assert.equal(view.show().button('Retry preview'), undefined);
+    } else form.show();
+    assert.deepEqual(view.announcements, [], interrupt);
+    assert.equal(view.restoredFocus.length, interrupt === 'none' ? 1 : 0, interrupt);
+    assert.deepEqual(form.measurements, []);
+  }
 });
 
 test('the App Review file can recover a lost save and check both rows without repeating the import', async () => {
