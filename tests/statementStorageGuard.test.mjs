@@ -48,7 +48,11 @@ test('the statement storage guard protects old clients and leaves existing ledge
       values ($1,$2,$3,sha256('legacy'::bytea),$4)`, [owner, home, randomUUID(), legacyEntry]);
     await db.query('update mintea_deploy.backend set revision = $1 where singleton and contract = $2',
       ['a'.repeat(40), previousContract]);
-    await install();
+    let statementRelease;
+    await install(async path => {
+      if (path === migration) [statementRelease] = await rows(db,
+        'select contract, revision from mintea_deploy.backend where singleton');
+    });
 
     const asOwner = (run) => asUser(db, owner, run);
     const currentCount = async () => (await rows(db,
@@ -74,8 +78,7 @@ test('the statement storage guard protects old clients and leaves existing ledge
     });
 
     await context.test('advances the contract, resets the revision and grants no detector access', async () => {
-      const [release] = await rows(db, 'select contract, revision from mintea_deploy.backend where singleton');
-      assert.deepEqual(release, { contract: '20261230020000', revision: null });
+      assert.deepEqual(statementRelease, { contract: '20261230020000', revision: null });
       for (const role of ['anon', 'authenticated', 'service_role']) {
         const [privileges] = await rows(db, `select has_schema_privilege($1, 'mintea_statement_guard', 'usage') as schema,
           has_function_privilege($1, 'mintea_statement_guard.contains_card(text)', 'execute') as detector`, [role]);

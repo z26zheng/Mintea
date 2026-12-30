@@ -73,6 +73,10 @@ test('the staging plan covers every local integration file and requires evidence
   assert.equal(stagingPlan('20261229012000', previous).holds, true);
   assert.throws(() => stagingPlan('20261230020000', previous), /required/);
   assert.ok(stagingPlan('20261230020000', names).files.includes('statementPrivacyLocal.test.mjs'));
+  const beforeLabels = names.filter(name => name !== 'reviewedLabelsLocal.test.mjs');
+  assert.equal(stagingPlan('20261230020000', beforeLabels).holds, true);
+  assert.throws(() => stagingPlan('20261230030000', beforeLabels), /required/);
+  assert.ok(stagingPlan('20261230030000', names).files.includes('reviewedLabelsLocal.test.mjs'));
   assert.throws(() => stagingPlan('20261228060000', []), /required/);
   assert.throws(() => stagingPlan('old', names), /Unsupported/);
 });

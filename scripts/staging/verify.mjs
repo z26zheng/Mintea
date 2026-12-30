@@ -45,6 +45,7 @@ export function stagingPlan(contract, tests) {
   if (notices) required.push('plaidPermissions', 'propertyConsent', 'notificationWorkers');
   if (holds) required.push('distribution', 'launchEnrollment', 'optionalEmailWithdrawal', 'packagedWorkers');
   if (contract >= '20261230020000') required.push('statementPrivacy');
+  if (contract >= '20261230030000') required.push('reviewedLabels');
   if (files.length < (holds ? 25 : notices ? 20 : 9) || required.some(name => !files.includes(name + 'Local.test.mjs'))) {
     throw new Error('The selected release lacks required integration suites.');
   }
