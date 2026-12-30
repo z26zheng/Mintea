@@ -57,6 +57,26 @@ test('the directory supports compound terms, file extensions and service availab
   }
 });
 
+test('specific tasks take precedence over words shared by an entire category', () => {
+  for (const { name, tools } of featureGuide) {
+    const matches = results(name);
+    for (const [tool] of tools) assert.ok(matches.includes(tool), name + ' / ' + tool);
+  }
+  assert.deepEqual(results('How do I import transactions?'), ['Statement imports', 'Duplicate transactions']);
+  assert.deepEqual(results('import'), ['Bank connections', 'Statement imports', 'Import reminders', 'Duplicate transactions', 'Position imports']);
+  assert.deepEqual(results('how to add a credit card'), ['Manual accounts']);
+  assert.deepEqual(results('Do you support CSV import?'), ['Statement imports']);
+  assert.deepEqual(results('Show me duplicate purchases'), ['Duplicate transactions']);
+  assert.deepEqual(results('Where do I find my credit score?'), ['Score history']);
+  assert.deepEqual(results('credit report freeze'), ['Credit protection']);
+  assert.deepEqual(results('How do I close my account?'), ['Account deletion']);
+  assert.deepEqual(results('budget rollovers'), ['Rollovers']);
+  assert.deepEqual(results('Where is my money going?'), ['Cash flow', 'Spending trends']);
+  assert.deepEqual(results('Spent last week'), ['Weekly review']);
+  assert.deepEqual(results('transfer money'), ['Transfer matching', 'Contributions']);
+  assert.ok(results('track investments').includes('Portfolio allocation'));
+});
+
 test('only named sample choices round-trip through all six demo destinations', () => {
   const sample = landingSample('/preview?section=bills&basket=1&paid=music&monthly=80000');
   for (const section of ['accounts', 'activity', 'budget', 'bills', 'goal', 'report']) {

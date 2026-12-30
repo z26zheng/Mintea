@@ -9,7 +9,7 @@ type Group = { key: FeatureKey; name: string; tools: readonly Tool[] };
 export const featureGuide: readonly Group[] = [
   {
     key: 'accounts', name: 'Accounts & net worth', tools: [
-      ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'manual balance mortgage'],
+      ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'add manual balance mortgage'],
       ['Balance history', 'See how individual accounts changed your net worth between two dates.', 'assets liabilities chart'],
       ['Multiple currencies', 'Review balances by currency or check exchange rates and dates before combining them.', 'foreign usd cad fx'],
       ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
@@ -24,7 +24,7 @@ export const featureGuide: readonly Group[] = [
       ['Manual entries', 'Record income, purchases, refunds and transfers. Correct the account or undo an eligible removal.'],
       ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving.', 'apple card quickbooks rocketmoney migration mint csv switching'],
       ['Import reminders', 'After importing a statement, save one check-in or six monthly dates to your calendar. You still import each file yourself.', 'schedule'],
-      ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge'],
+      ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge purchases'],
       ['Activity search', 'Combine words, exact amounts and filters to find a purchase or refund. Save a search to use again.', 'transactions merchant'],
       ['Split purchases', 'Divide a purchase across categories by amount or percentage. Edit the split later.', 'splits'],
       ['Receipt calculator', 'Type prices or paste text to allocate tax and split a receipt. Existing attachments remain available. New uploads and scanning are paused.', 'ocr scan photo'],
@@ -33,7 +33,7 @@ export const featureGuide: readonly Group[] = [
       ['Bank corrections', 'Check the original date and amount on an eligible bank entry and restore either value.', 'bank restore override'],
       ['Transaction rules', 'Match a merchant or description to a category, tag or cleaner merchant name.', 'automatic categorization'],
       ['Review queue', 'Check a suggested category and look into unusually large purchases before accepting a change.'],
-      ['Transfer matching', 'Pair the two sides of a transfer so a card payment doesn’t count as spending twice.', 'credit'],
+      ['Transfer matching', 'Pair the two sides of a transfer so a card payment doesn’t count as spending twice. Matching never moves money.', 'credit'],
     ],
   },
   {
@@ -51,11 +51,11 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'bills', name: 'Bills & subscriptions', tools: [
-      ['Bill calendar', 'Check upcoming and overdue bills, move a due date or skip one payment. Marking a bill paid never sends money.', 'recurring reminders schedule'],
+      ['Bill calendar', 'Check upcoming and overdue bills, move a due date or skip one payment. Marking a bill paid never sends money.', 'add track recurring reminders schedule'],
       ['Calendar export', 'Save upcoming bills to a calendar file with reminders for the day before each payment.', 'ics'],
       ['Recurring charges', 'Review possible subscriptions from posted purchases before tracking a renewal.', 'detection'],
-      ['Renewal history', 'Compare confirmed charges by month, spot price changes and check for a final charge after cancellation.'],
-      ['Cancellation guides', 'Find provider instructions, draft a request and set a personal calendar follow-up. New staffed requests are paused.', 'cancel concierge template'],
+      ['Renewal history', 'Compare confirmed charges by month, spot price changes and check for a final charge after cancellation.', 'subscription'],
+      ['Cancellation guides', 'Find provider instructions, draft a request and set a personal calendar follow-up. New staffed requests are paused.', 'cancel subscription concierge template'],
       ['Bill negotiation', 'Compare the first-year cost of two offers and prepare your own request. New staffed requests are paused.', 'negotiate'],
       ['Bill request history', 'Check the status of an existing request privately. Confirm any service changes with the provider. New requests are paused.', 'concierge'],
     ],
@@ -72,11 +72,11 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'report', name: 'Reports & insights', tools: [
-      ['Cash flow', 'Follow income into spending and savings, then inspect the entries behind the totals.', 'sankey'],
+      ['Cash flow', 'Follow income into spending and savings, then inspect the entries behind the totals.', 'sankey money going'],
       ['Savings rate', 'See the percentage of net income left after spending, and review the credits counted as income.', 'inflows'],
-      ['Spending trends', 'Compare categories and merchants over time, with refunds counted against spending.'],
+      ['Spending trends', 'Compare categories and merchants over time, with refunds counted against spending.', 'money going spent'],
       ['Spending calendar', 'Choose a date to see its purchases and check how the month unfolded.'],
-      ['Weekly review', 'Compare the last seven days with the week before and look ahead to the next bills.', 'overview recap summary'],
+      ['Weekly review', 'Compare the last seven days with the week before and look ahead to the next bills.', 'overview recap summary spending spent'],
       ['Business & rental', 'Select tags for a side business or property to see income, expenses and refunds together.', 'profit loss'],
       ['Saved reports', 'Name a report and reopen it with the same settings and current figures.'],
       ['Ask Mintea', 'Ask a supported question in English and see the transactions behind the answer. Answers are calculated locally.', 'questions'],
@@ -85,8 +85,8 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'investing', name: 'Investments', tools: [
-      ['Portfolio allocation', 'See how much of a portfolio sits in each holding.', 'investing stocks assets'],
-      ['Position imports', 'Add holdings by hand or import positions with their quantities and prices.'],
+      ['Portfolio allocation', 'See how much of a portfolio sits in each holding.', 'track investments investing stocks assets'],
+      ['Position imports', 'Add holdings by hand or import positions with their quantities and prices.', 'track investments stocks'],
       ['Cost basis', 'Record purchase lots to track cost and review gains and losses.', 'tax'],
       ['Performance', 'Separate deposits and withdrawals from the change in an investment’s value.', 'dietz returns'],
       ['Position movers', 'Rank changes between two dates and see how unit prices and quantities affected each holding.'],
@@ -100,7 +100,7 @@ export const featureGuide: readonly Group[] = [
       ['Card reminders', 'Pick a schedule and review a year of card check-ins before saving the dates to your calendar.', 'reminder'],
       ['Report check-ins', 'Record private credit report review dates, export them or make a calendar reminder for your next review.'],
       ['Free credit reports', 'Find the official US site to request your report directly. Mintea does not pull your credit file.', 'annualcreditreport equifax experian transunion'],
-      ['Credit protection', 'Find official US links to dispute an error, freeze a credit file or set a fraud alert.', 'equifax experian transunion identity theft'],
+      ['Credit protection', 'Find official US links to dispute an error, freeze a credit file or set a fraud alert.', 'equifax experian transunion identity theft report'],
     ],
   },
   {
@@ -110,14 +110,14 @@ export const featureGuide: readonly Group[] = [
       ['Reporting time zone', 'Set the time zone your household uses to decide when one reporting day ends and the next begins.', 'timezone calendar'],
       ['Mobile widgets', 'Open a shortcut from your home screen without displaying a balance or a purchase.', 'android ios iphone'],
       ['Family access', 'Review who can see accounts, make a shared account private or leave a household. New sharing is paused.', 'invite partner permissions'],
-      ['Household plan', 'Check what’s included in Free. New accounts and enrollment in the proposed Connect plan are closed.', 'pricing billing cost trial'],
+      ['Household plan', 'Check what’s included in Free. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing billing cost trial'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and stop optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences'],
       ['Sign-in protection', 'Use an authenticator for two-factor sign-in and set up app lock on supported devices.', 'mfa 2fa biometric'],
       ['Password recovery', 'Request a reset link and finish on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'Switch accounts, sign out here or stop other devices from renewing their sessions.', 'log out logout switch users'],
       ['Data exports', 'Download filtered activity as CSV or request a JSON archive of your data.', 'backup'],
-      ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'delete rights'],
+      ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'close delete rights'],
     ],
   },
 ];
@@ -178,25 +178,39 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
 };
 
 function words(value: string) {
-  return value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[’']/g, '').match(/[a-z0-9]+/g) ?? [];
+  const tokens = value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[’']/g, '').match(/[a-z0-9]+/g) ?? [];
+  return tokens.map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
 }
 
 const filler = new Set(['a', 'an', 'the', 'my', 'to', 'can', 'how', 'do', 'does', 'i', 'and', 'get', 'where',
-  'for', 'from', 'is', 'of', 'on', 'please', 'with', 'what']);
+  'for', 'from', 'is', 'of', 'on', 'please', 'with', 'what', 'find', 'show', 'me', 'you', 'support', 'in']);
 const indexedTools = new Map(featureGuide.flatMap(group =>
-  group.tools.map(tool => [tool, words([group.name, ...tool].join(' '))] as const)));
+  group.tools.map(tool => [tool, words(tool.join(' '))] as const)));
 
 export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
-  const terms = words(query)
-    .filter(term => !filler.has(term))
-    .map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
+  const terms = words(query).filter(term => !filler.has(term));
   if (!terms.length) return [];
-  return featureGuide.map(group => ({
-    ...group,
-    tools: group.tools.filter(tool => {
-      const text = indexedTools.get(tool)!;
-      return terms.every(term => text.some(word => word.startsWith(term)));
-    }),
-  })).filter(group => group.tools.length);
+  // A group title alone should open a whole category. With a specific task,
+  // prefer the tools themselves so "import transactions" doesn't match every
+  // tool in "Transactions & imports". Fall back to the group for searches
+  // like "budget rollovers" when no tool contains both words.
+  const search = (mode: 'exact' | 'prefix' | 'group') => featureGuide.map(group => {
+    const title = words(group.name);
+    if (terms.every((term, index) => title[index]?.startsWith(term))) return group;
+    return {
+      ...group,
+      tools: group.tools.filter(tool => {
+        const text = indexedTools.get(tool)!;
+        if (mode === 'exact') return terms.every(term => text.includes(term));
+        const fields = mode === 'group' ? [...text, ...title] : text;
+        return terms.every(term => fields.some(word => word.startsWith(term)));
+      }),
+    };
+  }).filter(group => group.tools.length);
+  // Prefer complete words. For instance, "free" shouldn't also match "freeze".
+  const exact = search('exact');
+  if (exact.length) return exact;
+  const partial = search('prefix');
+  return partial.length ? partial : search('group');
 }
