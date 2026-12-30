@@ -58,6 +58,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
+  const scrollContentKeys = [];
   const activityRowBounds = new Map();
   let onSampleScroll;
   const viewport = { width, height, fontScale };
@@ -187,6 +188,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         return button(props);
       },
       KeyboardAvoidingView: pass, ScrollView: ({ children, ref, onLayout, onScroll }) => {
+        scrollContentKeys.push(children?.key);
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
         onSampleScroll = onScroll;
         onLayout?.({ nativeEvent: { layout: viewport } });
@@ -371,7 +373,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const exports = load(path);
   return {
     actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices, liveNotices,
-    listeners, browserListeners, frames, expiryTimers,
+    listeners, browserListeners, frames, expiryTimers, scrollContentKeys,
     moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
     setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
     resize(next) {
@@ -513,6 +515,30 @@ test('native welcome offers a sample, existing account sign-in and a separate si
   const landscape = view('components/landing/LandingPage.tsx', { width: 844, height: 390, insets: { left: 42, right: 42 } });
   assert.equal(landscape.render().match(/Sign in/g)?.length, 1);
   assert.equal(landscape.classes.includes('flex-row items-center gap-7'), true);
+});
+
+test('native welcome remeasures text on live font changes and keeps the sign-in and sample routes', () => {
+  for (const platform of ['ios', 'android']) {
+    const phone = view('components/landing/LandingPage.tsx', { platform });
+    let previousKey;
+    for (const fontScale of [1, 2, 2.4, 1, 0.9]) {
+      phone.resize({ fontScale });
+      const welcome = phone.render();
+      const key = phone.scrollContentKeys.at(-1);
+      assert.notEqual(key, previousKey, 'discard measurements even within the same layout');
+      previousKey = key;
+      assert.match(welcome, /Check your spending, see upcoming bills and plan the day before your tea cools\./);
+      assert.match(welcome, fontScale > 1
+        ? /Explore a sample household.*Sample net worth/s
+        : /Sample net worth.*Explore a sample household/s);
+      phone.actions.get('Sign in').onPress();
+      phone.actions.get('Explore a sample household').onPress();
+      assert.deepEqual(phone.calls.slice(-2), [['push', '/(auth)/sign-in'], ['push', '/preview']]);
+    }
+    phone.resize({ width: 375 });
+    phone.render();
+    assert.equal(phone.scrollContentKeys.at(-1), previousKey, 'rotation or resize keeps the subtree mounted');
+  }
 });
 
 test('offline releases keep the native chart and sample without personal account actions', () => {

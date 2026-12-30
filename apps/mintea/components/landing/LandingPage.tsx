@@ -91,14 +91,16 @@ export function LandingPage({ configured = true }: {
   return (
     <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950" edges={['top', 'bottom', 'left', 'right']}>
       <ScrollView contentContainerClassName="grow" contentInsetAdjustmentBehavior="never">
-        <View className={`w-full self-center pb-6 pt-3 ${sideBySide ? 'max-w-[1030px] gap-7 px-8'
+        {/* iOS can reuse the old text frames when Dynamic Type changes live.
+            Remeasure the welcome content without replacing its scroll view. */}
+        <View key={fontScale} className={`w-full self-center pb-6 pt-3 ${sideBySide ? 'max-w-[1030px] gap-7 px-8'
           : 'max-w-[560px] gap-5 px-5'}`}
           style={chartFirst ? { minHeight: Math.min(availableHeight, 930), justifyContent: 'space-between' } : undefined}>
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <MinteaLockup compact />
             {configured ? (
               <AuthTextButton label="Sign in" onPress={() => router.push('/(auth)/sign-in')}
-                className="rounded-full border border-ink-300 bg-white px-5 dark:border-ink-700 dark:bg-ink-900" />
+                className="!rounded-full border border-ink-300 bg-white px-5 dark:border-ink-700 dark:bg-ink-900" />
             ) : (
               <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">Interactive demo</Text>
             )}
