@@ -502,7 +502,7 @@ export function Field({
       placeholderTextColor={colors.textMuted}
       {...(Platform.OS === 'web' && message ? { 'aria-describedby': messageId } : {})}
       {...(Platform.OS === 'web' && error ? { 'aria-invalid': true } : {})}
-      className={`${spacing} ios:min-h-[44px] android:min-h-[48px] rounded-2xl border ios:focus:border-2 android:focus:border-2 text-base text-ink-900 dark:text-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${surface} ${border}`}
+      className={`${spacing} ios:min-h-[48px] android:min-h-[48px] rounded-2xl border ios:focus:border-2 android:focus:border-2 text-base text-ink-900 dark:text-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${surface} ${border}`}
       {...props}
       {...formSubmitProps(Platform.OS, submitBehavior)}
     />
@@ -515,7 +515,9 @@ export function Field({
         </Text>
       ) : null}
 
-      {accessory ? (
+      {/* A search field must keep the same native input and caret when its
+          clear button appears on the first keystroke or disappears at zero. */}
+      {props.role === 'searchbox' || accessory ? (
         <View className={`flex-row items-center ${compact ? 'gap-[8px]' : 'gap-2'}`}>
           <View className="min-w-0 flex-1">{input}</View>
           {accessory}

@@ -1537,7 +1537,7 @@ test('an unmatched search selects the Activity lookup and clearing it returns to
   const searchRow = empty.elements.find(({ props }) =>
     Array.isArray(props.children) && props.children.some((child) => child?.type === 'TextInput'));
   assert.match(searchRow.props.className, /\bborder-field-outline\b/);
-  assert.ok(empty.input.className.includes(searchStyles.searchControlFocus));
+  assert.ok(empty.input.className.includes(searchStyles.searchInputFocus));
   assert.ok(empty.button('Clear search').className.includes(searchStyles.searchControlFocus));
   assert.ok(empty.button('Close search').className.includes(searchStyles.searchControlFocus));
   assert.equal(empty.input['aria-expanded'], true);

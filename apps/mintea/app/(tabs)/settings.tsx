@@ -11,7 +11,7 @@ import { BREAKPOINTS } from '../../lib/breakpoints';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
-import { searchControlFocus } from '../../lib/searchFieldStyles';
+import { searchControlFocus, searchInputFocus } from '../../lib/searchFieldStyles';
 import { useAuth } from '../../lib/auth';
 import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
 import { Card, DecorativeIcon, Divider, Screen, Title } from '../../components/ui';
@@ -276,7 +276,7 @@ function SettingsWorkspace() {
           setActive(next);
           document.getElementById(`${resultsId}-${results[next]!.id}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }}
-        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg px-1 text-base text-ink-900 dark:text-ink-50 ${searchControlFocus}`} />
+        className={`min-h-11 min-w-0 flex-1 rounded-lg px-1 text-base text-ink-900 dark:text-ink-50 ${searchInputFocus}`} />
       {query.length ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={exitBusy}
           onPress={() => { updateQuery(''); input.current?.focus(); }}

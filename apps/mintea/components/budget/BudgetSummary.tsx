@@ -1,5 +1,5 @@
 import { useId, useState, type Ref } from 'react';
-import { Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatMoney, type BudgetProgress, type TransactionView, type budgetDailyAllowance, type budgetFlexibleRoom, type budgetHeadline } from '@mintea/core';
 
@@ -25,8 +25,14 @@ function postedLabel(cents: number, qualifier: string) {
   return cents < 0 ? 'Net credit' : 'Net posted';
 }
 
+// Keep each figure and its meaning together when swiping through the card.
+// Buttons and headings stay separate, and the web keeps its selectable text.
+function nativeFigure(label: string) {
+  return Platform.OS === 'web' ? {} : { accessible: true, accessibilityLabel: label };
+}
+
 function AmountLine({ label, value, short = false }: { label: string; value: string; short?: boolean }) {
-  return <View className="flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+  return <View {...nativeFigure(`${label}, ${value}`)} className="flex-row flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
     <Text className={muted}>{label}</Text>
     <Text className={`text-sm font-semibold tabular-nums ${short ? 'text-negative dark:text-red-300' : 'text-ink-900 dark:text-ink-50'}`}>{value}</Text>
   </View>;
@@ -67,6 +73,8 @@ export function BudgetSummary({
   const activityQualifier = partialActivity ? 'Partial' : cachedActivity ? 'Last loaded' : '';
   const verifiedActivity = !partialActivity && !cachedActivity;
   const activityValue = future ? 'Upcoming' : formatMoney(Math.abs(cap.spentCents));
+  const activityLabel = future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier);
+  const activityReading = nativeFigure(`${activityLabel}${starter ? ' USD' : ''}, ${activityValue}${postedThrough && !future ? `, through ${postedThrough}` : ''}`);
   const amount = summary ? Math.abs(summary.remainingCents) : null;
   const formatted = amount === null ? '' : formatMoney(amount);
   // Fit the actual card, including on tablets where the navigation rail
@@ -85,6 +93,7 @@ export function BudgetSummary({
   const rowLayout = available < (width >= 640 ? 96 : 56) + 3 * Math.max(108, longest * 10.5) * scale;
   const cell = rowLayout ? 'flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5' : 'min-w-0 flex-1 gap-0.5';
   const deficit = summary !== null && summary.remainingCents < 0;
+  const roomStatus = deficit ? 'short' : amount === 0 ? 'left · At the limit' : 'left';
   const daily = verifiedActivity && !future && !incomplete && !loadingRoom && summary && room?.remainingCents != null ? allowance : null;
   const dailyChange = daily && daily.plannedDailyCents !== null ? daily.dailyCents - daily.plannedDailyCents : null;
   const hasReserves = Boolean(room && (room.fixedReserveCents > 0 || room.irregularReserveCents > 0));
@@ -158,14 +167,14 @@ export function BudgetSummary({
                 {summary?.basis === 'category' ? 'Planned category room' : 'Flexible spending room'}
               </Text>
               {summary && amount !== null ? <>
-                <View onLayout={(event) => setAmountWidth(event.nativeEvent.layout.width)}
+                <View {...nativeFigure(`${formatted} ${roomStatus}`)} onLayout={(event) => setAmountWidth(event.nativeEvent.layout.width)}
                   className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <Text style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.22), letterSpacing: -fontSize * 0.035 }}
                     className={`max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere] ${deficit ? 'text-[#FED0A8]' : 'text-white'}`}>
                     {formatted}
                   </Text>
                   <Text className={`text-base font-semibold ${deficit ? 'text-[#FED0A8]' : 'text-mint-100'}`}>
-                    {deficit ? 'short' : amount === 0 ? 'left · At the limit' : 'left'}
+                    {roomStatus}
                   </Text>
                 </View>
                 <Text className={heroDetail}>{basis}</Text>
@@ -206,8 +215,8 @@ export function BudgetSummary({
         {starter ? (
           <View className={`justify-center bg-mint-50/50 dark:bg-ink-900 ${splitStarter ? 'min-w-0 flex-1 px-6 py-3' : 'px-4 pb-1 pt-3'}`}>
             <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <View className="min-w-0 max-w-full gap-0.5">
-                <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)} · USD</Text>
+              <View {...activityReading} className="min-w-0 max-w-full gap-0.5">
+                <Text className={muted}>{activityLabel} · USD</Text>
                 <View className={readableWidth >= 320 ? 'flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'gap-0.5'}>
                   <Text className={`${figure} !text-xl`}>{activityValue}</Text>
                   {postedDate}
@@ -219,19 +228,19 @@ export function BudgetSummary({
           </View>
         ) : <View>
           <View className={`gap-y-2 px-4 pt-3 sm:px-6 ${rowLayout ? '' : 'flex-row gap-x-3 sm:gap-x-6'}`}>
-            <View className={cell}>
+            <View {...activityReading} className={cell}>
               <View className="max-w-full gap-0.5">
-                <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)}</Text>
+                <Text className={muted}>{activityLabel}</Text>
                 {rowLayout ? postedDate : null}
               </View>
               <Text className={figure}>{activityValue}</Text>
               {!rowLayout ? postedDate : null}
             </View>
-            <View className={cell}>
+            <View {...nativeFigure(`Monthly cap, ${capStatus}`)} className={cell}>
               <Text className={muted}>Monthly cap</Text>
               <Text className={figure}>{capStatus}</Text>
             </View>
-            <View className={cell}>
+            <View {...nativeFigure(`Category limits, ${planned}`)} className={cell}>
               <Text className={muted}>Category limits</Text>
               <Text className={figure}>{planned}</Text>
             </View>

@@ -3953,6 +3953,7 @@ test('the first-limit card pairs compact actions and keeps posted evidence avail
   const controls = new Map();
   const view = budgetView('BudgetSummary', {
     'react-native': {
+      Platform: { OS: 'web' },
       useWindowDimensions: () => ({ width, fontScale }),
       View: ({ children, className, onLayout, nativeID }) => {
         if (onLayout) measure = onLayout;
@@ -4296,6 +4297,42 @@ test('short carry reviews reclaim space above the choices and keep actions outsi
   assert.equal(view.buttons.get('Close select carry').disabled, true);
   modal.onRequestClose();
   assert.equal(closed, 4);
+});
+
+test('Budget pairs amounts with direction, evidence and dates without grouping actions or web content', () => {
+  for (const OS of ['ios', 'android', 'web']) {
+    const labels = [];
+    const view = budgetView('BudgetSummary', {
+      'react-native': {
+        Platform: { OS }, useWindowDimensions: () => ({ width: 320, fontScale: 2 }), Text: pass, Pressable: pass,
+        View: ({ children, accessible, accessibilityLabel }) => {
+          if (accessible) {
+            labels.push(accessibilityLabel);
+            return createElement('span', { 'aria-label': accessibilityLabel });
+          }
+          return children;
+        },
+      },
+    });
+    const props = {
+      summary: { basis: 'flexible', remainingCents: 68190 }, room: { remainingCents: 68190 },
+      cap: budgetProgress(null, 276310), limits: budgetProgress(354500, 276310),
+      unplannedCents: 8642, overCount: 0, transactions: [{ id: 'entry' }], postedThrough: 'Dec 30', canAdd: true,
+    };
+    function check(overrides, expected) {
+      labels.length = 0;
+      const markup = view.render({ ...props, ...overrides });
+      assert.deepEqual(labels, OS === 'web' ? [] : expected);
+      assert.match(markup, /View transactions.*Set cap.*Add limit.*Calculation/);
+    }
+    check({}, ['$681.90 left', 'Net posted, $2,763.10, through Dec 30', 'Monthly cap, Not set', 'Category limits, $3,545.00']);
+    check({ summary: { basis: 'flexible', remainingCents: -1 }, cachedActivity: true },
+      ['$0.01 short', 'Last loaded net posted, $2,763.10, through Dec 30', 'Monthly cap, Not set', 'Category limits, $3,545.00']);
+    check({ summary: null, partialActivity: true, cap: budgetProgress(null, -15) },
+      ['Partial net credit, $0.15, through Dec 30', 'Monthly cap, Not set', 'Category limits, $3,545.00']);
+    check({ summary: { basis: 'category', remainingCents: 0 }, future: true },
+      ['$0.00 left · At the limit', 'Posted activity, Upcoming', 'Monthly cap, Not set', 'Category limits, $3,545.00']);
+  }
 });
 
 test('Budget explains the binding flexible plan and the larger cap room on a phone', () => {
@@ -5047,6 +5084,7 @@ test('Budget gives whole amounts a row on narrow or scaled screens and keeps the
   let amount;
   const view = budgetView('BudgetSummary', {
     'react-native': {
+      Platform: { OS: 'web' },
       useWindowDimensions: () => ({ width, fontScale }), Pressable: pass,
       View: ({ children, className, onLayout }) => {
         if (onLayout && className.includes('overflow-hidden')) measured = onLayout;

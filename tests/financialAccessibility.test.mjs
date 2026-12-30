@@ -118,8 +118,12 @@ test('shared buttons, fields, modal close and retries keep native minimum target
       Pressable: (props) => { controls.push(props); return null; },
     } });
     renderToStaticMarkup(createElement(loaded.Field, { placeholder: 'Balance' }));
+    renderToStaticMarkup(createElement(loaded.Field, { placeholder: 'Name', compact: true }));
+    for (const field of fields) {
+      assert.ok(field.className.split(' ').includes(`${os}:min-h-[48px]`), 'the editable area excludes the iOS focus border');
+    }
     renderToStaticMarkup(createElement(loaded.ModalHeader, { title: 'Edit balance', onClose() {} }));
-    const targets = [loaded.Button({ label: 'Save', onPress() {} }).props, fields[0],
+    const targets = [loaded.Button({ label: 'Save', onPress() {} }).props,
       controls.find(({ accessibilityLabel }) => accessibilityLabel === 'Close Edit balance'),
       loaded.ErrorNotice({ message: 'Could not save', onRetry() {} }).props.children[1].props];
     for (const target of targets) assert.ok(target.className.split(' ').includes(`${os}:min-h-[${size}px]`));

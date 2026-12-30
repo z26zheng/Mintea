@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { enterPickerResults, moveInlineRadio, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { authKeyboardSubmission } from '../apps/mintea/lib/authFlow.ts';
 import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import * as tags from '../packages/core/src/domain/tags.ts';
 
 const app = new URL('../apps/mintea/', import.meta.url);
@@ -799,14 +800,18 @@ test('tag colours are named swatches with one web Tab stop and an announced sele
   const { ColorPicker } = load('app/tags/index.tsx', {
     'react-native': { Platform: platform, Pressable: 'pressable', View: 'view', Text: 'text' },
     '@expo/vector-icons/Ionicons': { default: 'icon' }, '@tanstack/react-query': {}, '@mintea/core': tags,
-    '../../lib/auth': {}, '../../lib/breakpoints': {}, '../../lib/useDismiss': {}, '../../lib/theme': {},
-    '../../lib/choiceKeyboard': { moveInlineRadio }, '../../components/ui': {}, '../../components/RequireAuth': {},
+    '../../lib/auth': {}, '../../lib/breakpoints': {}, '../../lib/useDismiss': {}, '../../lib/theme': { palette },
+    '../../lib/choiceKeyboard': { moveInlineRadio }, '../../lib/managementStyles': {}, '../../lib/editorRows': {},
+    '../../components/ui': {}, '../../components/RequireAuth': {},
   }, {}, '\nexport { ColorPicker };');
   const picked = [];
-  const render = (value, disabled) => ColorPicker({ value, onChange: (color) => picked.push(color), disabled });
+  const render = (value, disabled, label) => ColorPicker({ value, onChange: (color) => picked.push(color), disabled, label });
   const initial = render('legacy-unknown');
   const group = find(initial, ({ accessibilityRole }) => accessibilityRole === 'radiogroup');
   assert.equal(group.onKeyDown, moveInlineRadio);
+  assert.equal(group.accessibilityLabel, 'Tag colour');
+  const edit = render('#CA8A04', false, 'Colour for Trip');
+  assert.ok(find(edit, ({ accessibilityLabel }) => accessibilityLabel === 'Colour for Trip'));
   const choices = group.children.map(({ props }) => props);
   assert.deepEqual(choices.map(({ accessibilityLabel }) => accessibilityLabel), ['Slate', 'Mint', 'Blue', 'Violet', 'Pink', 'Red', 'Orange', 'Amber']);
   assert.deepEqual(choices.filter(({ tabIndex }) => tabIndex === 0).map(({ accessibilityLabel }) => accessibilityLabel), ['Slate']);
@@ -818,6 +823,9 @@ test('tag colours are named swatches with one web Tab stop and an announced sele
   assert.deepEqual(amber.accessibilityState, { checked: true, disabled: true });
   assert.equal(amber.tabIndex, -1);
   assert.equal(find(disabled, ({ name }) => name === 'checkmark')['aria-hidden'], true);
+  assert.equal(find(disabled, ({ name }) => name === 'checkmark').color, palette.ink[950]);
+  assert.equal(find(render('#2563EB'), ({ name }) => name === 'checkmark').color, palette.white);
+  assert.match(amber.className, /android:h-\[48px\] android:w-\[48px\]/);
   assert.deepEqual(disabled.props.children[0].props.children, ['Colour · ', 'Amber']);
 
   platform.OS = 'android';

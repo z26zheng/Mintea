@@ -11,3 +11,10 @@ export function segmentSurface(selected: boolean) {
 export function segmentLabel(selected: boolean) {
   return selected ? 'text-white dark:text-mint-950' : 'text-ink-600 dark:text-ink-300';
 }
+
+// Freestanding choices need an outline because there is no segmented
+// track behind them. Allow names to wrap at narrow widths.
+export function choicePill(selected: boolean) {
+  const outline = selected ? 'border-transparent' : 'border-field-outline bg-white dark:bg-ink-900';
+  return `min-h-11 min-w-11 max-w-full flex-row items-center justify-center rounded-full border py-2 ${outline} ${segmentSurface(selected)}`;
+}

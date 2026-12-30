@@ -3409,6 +3409,7 @@ test('phone Activity keeps touch targets, saved search return and selection avai
     assert.match(title.props.className, /text-2xl/);
     assert.equal(renderedText(screen.action('Transaction filters')), '');
     assert.equal(screen.action('Search transactions').props.placeholder, 'Search');
+    assert.match(screen.action('Search transactions').props.className, /ios:min-h-\[48px\] android:min-h-\[48px\]/);
     for (const { props } of tools) {
       assert.match(props.className, /min-h-11 min-w-11.*ios:min-h-\[44px\] ios:min-w-\[44px\]/);
       assert.match(props.className, /android:min-h-\[48px\] android:min-w-\[48px\]/);

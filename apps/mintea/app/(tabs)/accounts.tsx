@@ -11,6 +11,8 @@ import {
 } from '@mintea/core';
 
 import { ProfileShortcut } from '../../components/AppNavigation';
+import { choicePill, segmentLabel } from '../../lib/segmentStyles';
+import { searchControlFocus, searchInputFocus } from '../../lib/searchFieldStyles';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
@@ -400,10 +402,10 @@ export default function Accounts() {
                       <Pressable accessibilityRole="radio" aria-checked={checked} key={code}
                         accessibilityState={{ checked }} tabIndex={Platform.OS === 'web' ? (checked ? 0 : -1) : undefined}
                         onPress={() => router.setParams({ currency: code })}
-                        className={`min-h-11 flex-row items-center justify-center gap-1.5 rounded-full px-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 sm:px-5 ${checked ? 'bg-mint-600' : 'bg-white hover:bg-ink-100 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
-                        {code === 'combined' ? <Ionicons name="globe-outline" size={16} color={checked ? '#FFFFFF' : colors.textMuted}
+                        className={`${choicePill(checked)} gap-1.5 px-3.5 sm:px-5`}>
+                        {code === 'combined' ? <Ionicons name="globe-outline" size={16} color={checked ? colors.onPrimary : colors.textMuted}
                           aria-hidden accessible={false} /> : null}
-                        <Text className={`text-sm font-semibold ${checked ? 'text-white' : 'text-ink-600 dark:text-ink-300'}`}>
+                        <Text className={`min-w-0 shrink text-center text-sm font-semibold web:[overflow-wrap:anywhere] ${segmentLabel(checked)}`}>
                           {code === 'combined' ? 'All currencies' : code}
                         </Text>
                       </Pressable>
@@ -422,40 +424,40 @@ export default function Accounts() {
               {!isCompact ? creditTools : null}
               <View className="gap-2">
                 <View className="flex-row flex-wrap items-center gap-2">
-                  <View className="h-11 min-w-[144px] flex-1 flex-row items-center gap-2 rounded-xl border border-ink-200 bg-white pl-3 pr-1 focus-within:border-mint-500 dark:border-ink-700 dark:bg-ink-900">
+                  <View className="min-h-11 min-w-[144px] flex-1 flex-row items-center gap-2 rounded-xl border border-field-outline bg-white pl-3 pr-1 focus-within:border-mint-600 dark:bg-ink-900 dark:focus-within:border-mint-300">
                     <Ionicons name="search-outline" size={18} color={colors.textMuted} aria-hidden accessible={false} />
                     <TextInput ref={searchInput} accessibilityLabel="Search accounts" value={search} onChangeText={setSearch}
                       autoCapitalize="none" autoCorrect={false} maxLength={120} returnKeyType="search"
                       placeholder={width < 390 && hidden.length ? 'Search' : 'Search accounts'} placeholderTextColor={colors.textMuted}
-                      className="min-w-0 flex-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50" />
+                      className={`min-h-11 min-w-0 flex-1 rounded-lg bg-white px-1 py-1 text-base text-ink-900 dark:bg-ink-900 dark:text-ink-50 ${searchInputFocus}`} />
                     {search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear account search"
                       onPress={() => { setSearch(''); searchInput.current?.focus(); }}
-                      className="h-10 w-10 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-mint-500">
+                      className={`h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg android:h-[48px] android:w-[48px] ${searchControlFocus}`}>
                       <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} aria-hidden />
                     </Pressable> : null}
                   </View>
                   {hidden.length ? (
                     <Pressable accessibilityRole="button" accessibilityLabel={`${showHidden ? 'Conceal' : 'Show'} hidden accounts (${hidden.length})`}
                       accessibilityState={{ expanded: showHidden }} aria-expanded={showHidden} onPress={() => setShowHidden(!showHidden)}
-                      className={`min-h-11 flex-row items-center gap-1.5 rounded-xl border px-2.5 focus-visible:ring-2 focus-visible:ring-mint-500 ${showHidden
+                      className={`min-h-11 max-w-full flex-row items-center gap-1.5 rounded-xl border ios:min-h-[44px] android:min-h-[48px] px-2.5 focus-visible:ring-2 focus-visible:ring-mint-500 ${showHidden
                         ? 'border-mint-300 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                         : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
                       <Ionicons name={showHidden ? 'eye-outline' : 'eye-off-outline'} size={16} aria-hidden accessible={false} color={showHidden ? colors.accent : colors.textMuted} />
-                      <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Hidden · {hidden.length}</Text>
+                      <Text className="min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200">Hidden · {hidden.length}</Text>
                     </Pressable>
                   ) : null}
                 </View>
                 {canGroup || zeros ? <View className="flex-row flex-wrap gap-2">
                   {canGroup ? <Pressable accessibilityRole="button" accessibilityState={{ selected: byBank }} aria-pressed={byBank}
                     onPress={() => setGroupByBank((group) => !group)}
-                    className="min-h-11 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800">
+                    className="min-h-11 max-w-full flex-row items-center gap-1.5 rounded-xl border ios:min-h-[44px] android:min-h-[48px] border-ink-200 bg-white px-3 hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800">
                     <Ionicons aria-hidden name={byBank ? 'checkbox' : 'square-outline'} size={17} color={byBank ? colors.accent : colors.textMuted} accessible={false} />
-                    <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">Group by bank</Text>
+                    <Text className="min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200">Group by bank</Text>
                   </Pressable> : null}
                   {zeros ? (
                     <Pressable accessibilityRole="button" accessibilityLabel={`${hideZero ? 'Show' : 'Hide'} zero balances (${zeros})`}
                       onPress={() => setHideZero(!hideZero)}
-                      className="min-h-11 justify-center rounded-xl bg-ink-100 px-3 hover:bg-ink-200 focus-visible:ring-2 focus-visible:ring-mint-500 dark:bg-ink-800">
+                      className="min-h-11 max-w-full justify-center rounded-xl bg-ink-100 ios:min-h-[44px] android:min-h-[48px] px-3 hover:bg-ink-200 focus-visible:ring-2 focus-visible:ring-mint-500 dark:bg-ink-800">
                       <Text className="text-sm font-medium text-ink-700 dark:text-ink-200">{hideZero ? 'Show' : 'Hide'} zero balances ({zeros})</Text>
                     </Pressable>
                   ) : null}

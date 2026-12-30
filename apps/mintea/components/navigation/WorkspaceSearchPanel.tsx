@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SceneModal } from '../SceneModal';
-import { searchControlFocus } from '../../lib/searchFieldStyles';
+import { searchControlFocus, searchInputFocus } from '../../lib/searchFieldStyles';
 import { useTheme } from '../../lib/theme';
 import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
 import { findTransactionCommand, moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, type WorkspaceCommand } from '../../lib/workspaceCommands';
@@ -142,7 +142,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                     setActive(next);
                     revealResult(command.id);
                   }}
-                  className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg px-1 py-2 text-base text-ink-950 dark:text-ink-50 ${searchControlFocus}`}
+                  className={`min-h-12 min-w-0 flex-1 rounded-lg px-1 py-2 text-base text-ink-950 dark:text-ink-50 ${searchInputFocus}`}
                 />
                 {query.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
                   onPress={() => { updateQuery(''); field.current?.focus(); }} className={iconButton}>

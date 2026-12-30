@@ -887,6 +887,10 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
     for (const mode of ['sign-in', 'sign-up']) {
       const screen = view('app/(auth)/sign-in.tsx', { params: { mode }, platform });
       assert.match(screen.render(), /Home.*(?:Sign in to Mintea|Checking signup availability)/);
+      const heading = screen.classes.find((value) => value?.includes('font-display web:font-bold tracking-tight'));
+      assert.match(heading, /text-\[(28|32)px\]/);
+      if (platform === 'android') assert.doesNotMatch(heading, /leading-/, 'leave room for Manrope descenders at every system text size');
+      else assert.match(heading, /leading-/);
       assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
       const home = screen.actions.get('Home');
       assert.equal(home.accessibilityRole, 'link');

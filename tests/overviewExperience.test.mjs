@@ -4687,6 +4687,8 @@ test('chart choices reveal the updated plot on short screens while the opener st
 });
 
 test('a phone trend preview keeps verified dates and amounts and expands in the current reader and currency only', () => {
+  const Platform = { OS: 'web' };
+  const readings = [];
   let slot;
   let evidence;
   let chart;
@@ -4702,7 +4704,8 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
       if (!(i in states)) states[i] = initial;
       return [states[i], (value) => { states[i] = value; }];
     }, useRef(initial) { return states[slot++] ??= { current: initial }; } },
-    'react-native': { Platform: { OS: 'web' }, Text: pass, View: (props) => {
+    'react-native': { Platform, Text: pass, View: (props) => {
+      if (props.accessible) readings.push(props.accessibilityLabel);
       if (props.nativeID) controlledChart = props;
       return props.children;
     }, useWindowDimensions: () => window,
@@ -4738,10 +4741,12 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   };
   const render = (overrides = {}) => {
     slot = evidence = 0;
+    readings.length = 0;
     toggle = chart = controlledChart = undefined;
     return renderToStaticMarkup(createElement(TrendPanel, { ...props, ...overrides }));
   };
   const preview = render();
+  assert.deepEqual(readings, []);
   assert.match(preview, /Update balance.*\$150\.10.*\+\$50\.10.*since Dec 1 · as of Dec 20.*Explore chart.*View accounts in USD/);
   assert.doesNotMatch(preview, /1M6M|Latest assets|Balance details/);
   assert.equal(chart.overviewPreview, true);
@@ -4751,6 +4756,15 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   assert.equal(chart.height, 40);
   const carried = reading('2026-12-23', 15010, { recordedAccounts: 0, lastRecordedDate: last.date });
   assert.match(render({ data: [first, last, carried] }), /\+\$50\.10.*since Dec 1 · last recorded Dec 20.*Explore chart/);
+  for (const os of ['ios', 'android']) {
+    Platform.OS = os;
+    render({ data: [first, last, carried] });
+    assert.deepEqual(readings, ['Net worth change, +$50.10, since Dec 1 · last recorded Dec 20']);
+    render({ data: [reading('2026-12-01', 30020), last], allowPreview: false, currency: 'CAD' });
+    assert.deepEqual(readings, ['Net worth change, -CA$150.10 (50.0%), Dec 1 – Dec 20']);
+  }
+  Platform.OS = 'web';
+  render({ data: [first, last, carried] });
   assert.equal(chart.height, 40);
   assert.match(chart.headlineLabel, /December 23, 2026/);
   render();

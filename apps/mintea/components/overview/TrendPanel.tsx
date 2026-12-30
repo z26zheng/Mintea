@@ -256,6 +256,12 @@ export function TrendPanel({
     ? change ? 'This comparison starts at the first available balance.'
       : `Available balances begin ${formatFullDate(first.date)}.`
     : null;
+  const changeValue = change ? formatMoney(change.changeCents, { currency, signDisplay: 'exceptZero' }) : '';
+  const changePercent = !compactThrough && change && change.changeRatio !== null && Math.abs(change.changeRatio) >= 0.0005
+    ? ` (${Math.abs(change.changeRatio * 100).toFixed(1)}%)` : '';
+  const changeDates = start && through
+    ? compactThrough ? `since ${showDate(start)} · ${compactThrough}` : `${showDate(start)} – ${through}`
+    : '';
   const cashFlowAction = metric === 'cashFlow' && openCashFlow ? (
     <Pressable accessibilityRole="button" onPress={openCashFlow}
       className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
@@ -268,16 +274,18 @@ export function TrendPanel({
   ) : (
     <View className="gap-0.5">
       {change && start ? (
-        <View className="flex-row flex-wrap items-center gap-x-2">
+        <View className="flex-row flex-wrap items-center gap-x-2"
+          {...(Platform.OS !== 'web' ? {
+            accessible: true,
+            accessibilityLabel: `${separateCurrentNetWorth ? 'Chart' : definition.label} change, ${changeValue}${changePercent}, ${changeDates}`,
+          } : {})}>
           {separateCurrentNetWorth ? <Text className="text-sm text-ink-600 dark:text-ink-300">Chart change</Text> : null}
           <Text className={`max-w-full text-sm font-semibold tabular-nums web:[overflow-wrap:anywhere] ${!change.changeCents
             ? 'text-ink-600 dark:text-ink-300' : favorable ? 'text-positive dark:text-mint-300' : 'text-negative dark:text-red-300'}`}>
-            {formatMoney(change.changeCents, { currency, signDisplay: 'exceptZero' })}
-            {!compactThrough && change.changeRatio !== null && Math.abs(change.changeRatio) >= 0.0005
-              ? ` (${Math.abs(change.changeRatio * 100).toFixed(1)}%)` : ''}
+            {changeValue}{changePercent}
           </Text>
           <Text className={`max-w-full ${compactThrough ? 'text-xs' : 'text-sm'} text-ink-600 dark:text-ink-300`}>
-            {compactThrough ? `since ${showDate(start)} · ${compactThrough}` : `${showDate(start)} – ${through}`}
+            {changeDates}
           </Text>
         </View>
       ) : through ? <Text className="text-sm text-ink-600 dark:text-ink-300">Through {through}</Text> : null}
