@@ -1,0 +1,10 @@
+{
+  "name": "@mintea/query-string-decoder",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.cjs",
+  "dependencies": {
+    "decode-uri-component-esm": "npm:decode-uri-component@0.5.1"
+  },
+  "description": "CommonJS entry point for query-string 7 and the ESM URI decoder."
+}
