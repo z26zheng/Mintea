@@ -395,7 +395,9 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
   const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
   const storyHref = initialReturn.current?.link.story ? initialReturn.current.link.href : undefined;
-  const [sample] = useState(() => landingSample(storyHref));
+  // Any demo link can carry sample edits. Only a tour link may select
+  // a non-demo chapter when it shares a URL with Help or the footer.
+  const [sample] = useState(() => landingSample(initialReturn.current?.link.href));
   const [edits, onChange] = useState(sample.edits);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;

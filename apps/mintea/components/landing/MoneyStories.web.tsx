@@ -174,7 +174,7 @@ const examples = {
 };
 
 export function MoneyStories({ initialSection, edits, onChange, returnHref }: ExampleProps & {
-  initialSection: SampleStory; returnHref?: string;
+  initialSection: SampleStory; returnHref?: string | undefined;
 }) {
   const [story, choose] = useState(() =>
     stories.find(item => 'href' in item && item.href === returnHref) ??
