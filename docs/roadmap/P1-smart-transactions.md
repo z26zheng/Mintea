@@ -596,10 +596,13 @@ transactions at `/transactions?visibility=hidden`. Account, merchant, category,
 and exact date links remain supported. Clear all resets the query and removes
 the linked filters.
 
-Search looks for a literal case-insensitive substring in the canonical
-merchant, description, original description, or notes. The ledger shows the
-canonical merchant when one is available and keeps the edited description
-visible when it differs.
+Activity searches merchant names, descriptions, original bank text and notes.
+It sends the search term in the request body and keeps it out of the URL.
+Punctuation matches literally. The ledger shows the canonical merchant when
+one is available and keeps the edited description visible when it differs.
+Family reports read both a split purchase and its allocations. The client
+rejects a request that combines that raw report with a text search before
+contacting the server. Check the report and Activity separately during release.
 
 Select opens an explicit multi-select mode with a checkbox on each row. Bulk
 actions apply to up to 100 visible transactions at once. Selection stays active

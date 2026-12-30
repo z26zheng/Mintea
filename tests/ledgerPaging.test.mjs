@@ -122,6 +122,53 @@ test('the direct ledger keeps exact timestamp ties and reaches the next date eve
   assert.deepEqual(limits, [2, 2, 2, 1000]);
 });
 
+test('Activity search keeps the term in the request body and never in the URL', async () => {
+  const term = 'FictionalQuery café, ("A") %_* &tag=1';
+  const calls = [];
+  const db = client(async (url, request) => {
+    const endpoint = new URL(url);
+    calls.push({
+      path: endpoint.pathname,
+      method: request.method,
+      inUrl: decodeURIComponent(url).includes('FictionalQuery'),
+      inBody: JSON.parse(request.body).p_search === term,
+    });
+    return Response.json([]);
+  });
+  await fetchTransactionsPage(db, { filters: { search: `  ${term}  ` } });
+  assert.deepEqual(calls, [{
+    path: '/rest/v1/rpc/read_ledger_transaction_page_v3', method: 'POST', inUrl: false, inBody: true,
+  }]);
+});
+
+test('raw split reports reject search locally without silently broadening or replacing the report', async () => {
+  const requests = [];
+  const db = client(async (url, request) => {
+    requests.push({ url: new URL(url), method: request.method });
+    return Response.json([]);
+  });
+  const filters = { includeSplitChildren: true, includeHidden: true, accountIds: [id(15)], startDate: '2026-12-01' };
+  await assert.rejects(
+    fetchTransactionsPage(db, { filters: { ...filters, search: 'FictionalQuery' } }),
+    error => /search in Activity/i.test(error.message) && !error.message.includes('FictionalQuery'),
+  );
+  assert.equal(requests.length, 0);
+  for (const search of [undefined, '  ']) {
+    await fetchTransactionsPage(db, { filters: { ...filters, search } });
+  }
+  assert.equal(requests.length, 2);
+  for (const { url, method } of requests) {
+    assert.equal(method, 'GET');
+    assert.equal(url.pathname, '/rest/v1/transactions');
+    assert.equal(url.searchParams.get('account_id'), `in.(${id(15)})`);
+    assert.equal(url.searchParams.get('date'), 'gte.2026-12-01');
+    assert.equal(url.searchParams.get('parent_id'), null);
+    assert.equal(url.searchParams.get('is_hidden'), null);
+    assert.equal(url.searchParams.get('select'), '*');
+    assert.equal(url.searchParams.has('merchant_search.name'), false);
+  }
+});
+
 test('the split-aware ledger sends all filters with its cursor and hydrates only direct tags', async () => {
   const date = '2026-12-21';
   const created_at = '2026-12-21T09:15:04.123456+00:00';

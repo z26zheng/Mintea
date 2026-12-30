@@ -1,24 +1,3 @@
-/** A literal substring search, safe inside PostgreSQL and PostgREST's OR grammar. */
-export function transactionSearchExpression(value: string) {
-  const literal = value.trim();
-  if (!literal) return null;
-
-  // PostgREST treats * as a LIKE wildcard even when supplied by the user. A
-  // regular expression with every metacharacter escaped gives literal search
-  // for that character, as well as percent and underscore.
-  const pattern = literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const operand = `"${pattern.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-  return {
-    pattern,
-    or: [
-      `description.imatch.${operand}`,
-      `original_description.imatch.${operand}`,
-      `notes.imatch.${operand}`,
-      'merchant_search.not.is.null',
-    ].join(','),
-  };
-}
-
 type BulkStatePatch = {
   category_id?: string | null;
   needs_review?: boolean;
