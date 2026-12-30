@@ -5,6 +5,13 @@ stay closed. Existing customers can sign in, confirm an existing account,
 recover access, review or revoke connections, export and request deletion.
 Help, Privacy policy and Delete account are available before sign-in.
 
+The separate privacy notice on the eligibility screen explains possible
+processing outside Canada and how to request Mintea’s policies and practices.
+It points to the Privacy and Security Lead through **Privacy policy → Privacy
+contact** before a person sends the declaration or enters credentials. The
+adult and residence declaration does not record consent to a provider,
+a policy revision or a transfer. Keep historical decisions unchanged.
+
 ## How the check works
 
 1. The current app reads `mintea_signup_open()` without a session. A negative

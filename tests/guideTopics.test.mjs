@@ -719,6 +719,20 @@ test('privacy search finds policy notice, site storage and signed-out rights gui
   assert.match(publicContactVerification, /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
 });
 
+test('foreign processing guidance identifies the responsible role and the public request route', () => {
+  const foreign = guideTopic('privacy', 'foreign-providers');
+  for (const kind of ['help', 'privacy']) {
+    for (const query of ['outside Canada', 'foreign service providers', 'cross-border processing', 'privacy officer', 'Privacy and Security Lead']) {
+      assert.equal(guideResults(kind, query)[0], foreign);
+    }
+  }
+  const guidance = foreign.paragraphs.join(' ');
+  assert.match(guidance, /outside Canada.*courts or government agencies.*access/);
+  assert.match(guidance, /Privacy policy → Privacy contact.*Privacy and Security Lead.*policies and practices.*countries.*collect, use, share or store/);
+  assert.match(guidance, /don’t need an account or any financial details.*withdraw permission.*sample household/);
+  assert.match(publicContactCopy.privacy.description, /Privacy and Security Lead.*policies and practices for service providers outside Canada/);
+});
+
 test('privacy search explains optional property providers and the SimpleFIN preview lifecycle', () => {
   const property = guideTopic('privacy', 'property-services');
   for (const query of ['Photon', 'Census Geocoder', 'RentCast']) {

@@ -19,7 +19,8 @@ During an initial outage it follows the direct Delete account link. With signup 
 it checks that new-account fields and provider buttons stay hidden, Help and
 Privacy open, and the private deletion review still asks existing users to
 sign in. The rendered Privacy text includes its revision date, material-change
-notice, storage and tracking information, the distinction between bank
+notice, how to ask the Privacy and Security Lead about processing outside
+Canada, storage and tracking information, the distinction between bank
 passwords and the server-side synchronization token, and how to make a
 privacy request. Two faulty HTTP 200 fixture responses fail the check, one
 that redirects to Home and one that renders Home at the requested address.
@@ -129,6 +130,12 @@ send one fictional request per intake type and verify receipt, assignment,
 reply and escalation. Include a locked-out account, a sender using a different
 reply address, an authorized representative and a recipient who never created
 an account. Verify a request can be scoped to selected data or a permission.
+Ask for foreign service provider policies without an account. Confirm that
+the Privacy and Security Lead can supply the current policies and practices,
+including where and why providers handle information and how to raise a
+concern. Check the answer against approved provider agreements and active
+locations, including support access. Treat the policy revision as a text
+identifier. Verify the effective date and any required notice separately.
 Capture sanitized routing and response evidence in the private release record.
 
 ## Verify the signed apps and store links
