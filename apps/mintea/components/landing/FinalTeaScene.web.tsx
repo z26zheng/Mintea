@@ -80,9 +80,10 @@ export function FinalTeaScene() {
     const sync = () => setVisibility(previous => inView && !doc.hidden
       ? 'playing' : previous === 'waiting' ? 'waiting' : 'hidden');
     const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
-      inView = entries.at(-1)?.isIntersecting ?? false;
+      const entry = entries.at(-1);
+      inView = !!entry?.isIntersecting && entry.intersectionRatio >= .18;
       sync();
-    }) : null;
+    }, { threshold: .18 }) : null;
     preference();
     observer?.observe(target);
     doc.addEventListener('visibilitychange', sync);

@@ -84,9 +84,37 @@ function glint(ctx: Light, x: number, y: number, intensity: number, angle: numbe
   ctx.restore();
 }
 
+// Each rib sends its own sliver of sunlight through the base of the cup.
+// Keep their origins fixed on the saucer while the light moves across them.
+function drawCaustics(ctx: Light, seconds: number) {
+  ctx.save();
+  ctx.translate(1112, 605);
+  ctx.scale(1, .62);
+  const sun = ctx.createLinearGradient(165, 0, 575, 0);
+  sun.addColorStop(0, '#ffca5200');
+  sun.addColorStop(.2, '#ffe9a5');
+  sun.addColorStop(.55, '#fbb23383');
+  sun.addColorStop(1, '#ffc95400');
+  ctx.fillStyle = sun;
+  ctx.rotate(.27);
+  for (let i = 0; i < 15; i++) {
+    ctx.rotate(.095);
+    const brightness = .5 + .5 * Math.sin(i * .62 - seconds * 1.75);
+    ctx.globalAlpha = .16 * brightness ** 3;
+    ctx.beginPath();
+    ctx.moveTo(165, 0);
+    ctx.quadraticCurveTo(256, -6, 575, -13);
+    ctx.lineTo(575, 14);
+    ctx.quadraticCurveTo(258, 6, 165, 0);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawLight(ctx: Light, seconds: number) {
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
+  drawCaustics(ctx, seconds);
   // Sweep around the front half of the rolled glass lip, then catch
   // individual facets on the handle and the saucer.
   const phase = seconds % cycle;
@@ -169,6 +197,7 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
   const size = () => {
     const width = Math.round(Math.min(1120, canvas.clientWidth * (window.devicePixelRatio || 1)));
     if (!width || disposed) return;
+    if (width === canvas.width && canvas.height === Math.round(width * 941 / (1672 - crop))) return;
     canvas.width = width;
     canvas.height = Math.round(width * 941 / (1672 - crop));
     const scale = width / (1672 - crop);
