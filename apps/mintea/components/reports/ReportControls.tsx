@@ -125,9 +125,9 @@ export function ReportChoice<T extends string>({ title, options, value, onChange
           }
         }}
         className={`${Platform.OS === 'web' ? 'min-h-11' : 'min-h-12 active:bg-ink-100 dark:active:bg-ink-800'} flex-row items-center justify-center rounded-full border border-ink-200 bg-white ${compact ? 'gap-1 px-2.5' : 'gap-2 px-3.5'} hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800`}>
-        {isWide || (!compact && icon === 'calendar-outline') ? <Ionicons accessible={false} name={icon} size={16} color={colors.textMuted} /> : null}
+        {isWide || (!compact && icon === 'calendar-outline') ? <Ionicons accessible={false} aria-hidden name={icon} size={16} color={colors.textMuted} /> : null}
         <Text numberOfLines={1} className="shrink text-sm font-medium text-ink-900 dark:text-ink-100">{label}</Text>
-        <Ionicons accessible={false} name="chevron-down" size={13} color={colors.textMuted} />
+        <Ionicons accessible={false} aria-hidden name="chevron-down" size={13} color={colors.textMuted} />
       </Pressable>
       {sheet ? anchor ? <DesktopChoiceDropdown {...props} anchor={anchor} /> : (
         <ChoiceSheet key={sheet.attempt} {...props} {...(Platform.OS === 'ios' ? { onDismiss: () => {

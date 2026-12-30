@@ -125,7 +125,7 @@ export function BudgetSummary({
       aria-expanded={open === 'calculation'} aria-controls={calculationId} onPress={() => toggle('calculation')}
       className={`${evidenceControl} min-w-11 flex-row items-center gap-1.5`}>
       <Text className="min-w-0 shrink text-sm font-semibold text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">Calculation</Text>
-      <Ionicons name={open === 'calculation' ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
+      <Ionicons name={open === 'calculation' ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
     </Pressable>
   );
 

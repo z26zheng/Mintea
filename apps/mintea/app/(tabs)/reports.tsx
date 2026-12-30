@@ -684,7 +684,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                     className={`${native ? 'min-h-12 active:bg-ink-100 dark:active:bg-ink-800' : 'min-h-11'} flex-row items-center justify-center rounded-full border ${compact ? 'gap-1.5 px-2.5' : 'gap-2 px-4'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${showFilters || filtered
                       ? 'border-mint-300 bg-mint-100 dark:border-mint-700 dark:bg-mint-950'
                       : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
-                    {!compact || width >= 375 ? <Ionicons name="options-outline" accessible={false} size={16} color={filtered ? colors.accent : colors.textMuted} /> : null}
+                    {!compact || width >= 375 ? <Ionicons name="options-outline" accessible={false} aria-hidden size={16} color={filtered ? colors.accent : colors.textMuted} /> : null}
                     <Text className="text-sm font-medium text-ink-900 dark:text-ink-100">Filters{filtered ? ` · ${filterCount}` : ''}</Text>
                   </Pressable> : null}
                   {!viewingBusiness && filtered && !showFilters ? (

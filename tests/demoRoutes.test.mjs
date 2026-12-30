@@ -7,6 +7,7 @@ import { Children, createElement, isValidElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
@@ -45,7 +46,7 @@ const pass = ({ children }) => children;
 const empty = () => null;
 const unexpected = () => { throw new Error('An unconfigured build accessed a private provider'); };
 const Wrapper = ({ children }) => children;
-const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
+const theme = { palette, useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
   '@mintea/core': { creditProtectionDirectory, creditReportSite, creditScoreGuideSite },
@@ -1841,6 +1842,7 @@ test('signed-out credit report Help opens only the public report site on an expl
       Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }), Linking: { openURL: unexpected },
     };
     const creditParts = loadRoute('components/credit/CreditParts.tsx', {
+      '../../lib/theme': theme,
       'expo-router': expo, 'react-native': native, 'react-native-svg': {}, '@mintea/core': {},
       '../../lib/choiceKeyboard': choiceKeyboard, '../../lib/useMotionAllowed': {}, '../ui': { Button: unexpected },
     });

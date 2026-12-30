@@ -397,6 +397,7 @@ export function Button({
   describedBy,
   onPress,
   variant = 'primary',
+  compact = false,
   disabled = false,
   loading = false,
   expanded,
@@ -410,6 +411,8 @@ export function Button({
   onPress: (event: GestureResponderEvent) => void;
   ref?: Ref<View>;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  /** Use a shorter label line and narrower padding in toolbars. Keep the full touch target. */
+  compact?: boolean;
   disabled?: boolean;
   loading?: boolean;
   expanded?: boolean;
@@ -449,12 +452,12 @@ export function Button({
       aria-busy={loading}
       disabled={isInactive}
       onPress={onPress}
-      className={`min-h-12 min-w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] max-w-full rounded-full items-center justify-center flex-row px-5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
+      className={`min-h-12 min-w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] max-w-full rounded-full items-center justify-center flex-row ${compact ? 'px-2' : 'px-5'} py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 ${surface} ${
         disabled && !loading ? 'opacity-50' : ''
       } ${className}`}
     >
       {/* Keep the label in layout so adjacent actions stay put during a request. */}
-      <Text className={`min-w-0 shrink text-center text-base font-display web:font-bold web:[overflow-wrap:anywhere] ${labelStyle} ${loading ? 'opacity-0' : ''}`}>
+      <Text className={`min-w-0 shrink text-center ${compact ? 'text-sm' : 'text-base'} font-display web:font-bold web:[overflow-wrap:anywhere] ${labelStyle} ${loading ? 'opacity-0' : ''}`}>
         {label}
       </Text>
       {loading ? (
@@ -565,9 +568,10 @@ function ProgressIndicator({ color, label }: { color: string; label?: string }) 
 }
 
 export function Loading({ label }: { label?: string }) {
+  const { colors } = useTheme();
   return (
     <View className="flex-1 items-center justify-center py-16">
-      <ProgressIndicator color="#1FA678" label={label ?? 'Loading'} />
+      <ProgressIndicator color={colors.accent} label={label ?? 'Loading'} />
       {label ? (
         <Text className="text-sm text-ink-500 dark:text-ink-400 mt-3">
           {label}

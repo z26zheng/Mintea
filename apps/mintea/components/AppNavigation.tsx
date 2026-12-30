@@ -11,7 +11,7 @@ import { daily, destinationHref, help, inbox, more, phone, planning, profileIden
 import { useRememberRouteModal } from '../lib/routeModal';
 import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
-import { useTheme } from '../lib/theme';
+import { palette, useTheme } from '../lib/theme';
 import { MinteaLockup, MinteaMark } from './BrandMark';
 import { usePageIntent } from './navigation/usePageIntent';
 import { WorkspaceSearchButton } from './navigation/WorkspaceSearch';
@@ -290,7 +290,7 @@ export function AppNavigation({ current }: { current?: string }) {
     const active = isCurrentPage || isCurrentSection;
     const badge = count > 0 && (dest === inbox || (isCompact && dest === more));
     const label = rail ? dest.short ?? dest.label : dest.label;
-    const color = active ? (isDark ? '#D1EBAD' : '#225330') : colors.textMuted;
+    const color = active ? (isDark ? palette.mint[200] : palette.mint[700]) : colors.textMuted;
     const webLabelSize = isCompact && !narrowPhone ? 'text-xs' : isCompact || rail ? 'text-[0.6875rem]'
       : footerHelp ? 'text-[0.8125rem]' : 'text-[0.9375rem]';
     const nativeLabelSize = isCompact ? (narrowPhone ? 11 : 12) : rail ? 11 : footerHelp ? 13 : 15;

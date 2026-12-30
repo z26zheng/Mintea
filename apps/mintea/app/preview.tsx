@@ -64,7 +64,7 @@ function SampleActions({ width, readableWidth, onOpen }: {
         <Pressable key={page} accessibilityRole="button" accessibilityLabel={action} onPress={(event) => onOpen(page, event.currentTarget)}
           {...sampleMotion.control}
           className={`${touchSize} max-w-full flex-row items-center gap-1.5 rounded-full border border-mint-100 bg-mint-50 py-2 hover:bg-mint-100 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900 ${chipLayout} ${focus}`}>
-          {stacked || width >= 360 ? <Ionicons name={icon} size={shortLabels ? 16 : 18} color={colors.accent} accessible={false} /> : null}
+          {stacked || width >= 360 ? <Ionicons name={icon} size={shortLabels ? 16 : 18} color={colors.accent} accessible={false} aria-hidden /> : null}
           <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{shortLabels ? label : action}</Text>
         </Pressable>
       ))}
@@ -376,7 +376,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           ) : readableWidth < 360 ? <MinteaMark size={32} /> : <MinteaLockup compact />}
           <View className="max-w-full flex-row flex-wrap items-center gap-2 sm:gap-4">
             <Pressable accessibilityRole="button" accessibilityLabel="Reset demo" onPress={reset} className={`${touchSize} flex-row items-center gap-1 rounded-xl px-2 ${focus}`}>
-              <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} />
+              <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden />
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
             {headerAccountLink ? signInLink : null}
@@ -412,12 +412,12 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                 <Pressable onPress={(event) => inspect(needsReview.id, event.currentTarget)} accessibilityRole="button"
                   accessibilityLabel={`Choose a category for the ${formatMoney(Math.abs(needsReview.amountCents))} ${needsReview.name} purchase${showReviewLabel ? '. Review now' : ''}`}
                   className={`min-h-14 flex-row items-center gap-3 rounded-2xl bg-mint-100 px-4 py-3 hover:bg-mint-200 dark:bg-mint-950 sm:px-5 ${focus}`}>
-                  <Ionicons name="file-tray-outline" color={colors.accent} size={20} accessible={false} />
+                  <Ionicons name="file-tray-outline" color={colors.accent} size={20} accessible={false} aria-hidden />
                   <Text className="min-w-0 flex-1 text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">
                     Choose a category for the {formatMoney(Math.abs(needsReview.amountCents))} {needsReview.name} purchase.
                   </Text>
                   {showReviewLabel ? <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">Review now</Text> : null}
-                  <Ionicons name="arrow-forward" color={colors.accent} size={17} accessible={false} />
+                  <Ionicons name="arrow-forward" color={colors.accent} size={17} accessible={false} aria-hidden />
                 </Pressable>
               ) : null}
               <View className={`gap-4 sm:gap-5 ${wide ? 'flex-row' : ''}`}>

@@ -283,6 +283,18 @@ test('spending evidence keeps Activity numbering for hidden and filtered account
   assert.doesNotMatch(render([first, { ...second, owner_user_id: 'different-reader' }]), /Willow Checking|Stale embedded name/);
 });
 
+test('compact toolbar buttons retain their full name and tap target when the label wraps', () => {
+  const props = { label: 'Review bill requests', variant: 'secondary', onPress() {} };
+  const button = ui.Button({ ...props, compact: true }).props;
+  assert.equal(button.accessibilityLabel, props.label);
+  assert.match(button.className, /min-h-12 min-w-11/);
+  assert.match(button.className, /android:min-h-\[48px\] .*android:min-w-\[48px\]/);
+  assert.match(button.className, /\bpx-2\b/);
+  assert.match(button.children[0].props.className, /\btext-sm\b/);
+  assert.equal(button.children[0].props.numberOfLines, undefined);
+  assert.match(ui.Button(props).props.children[0].props.className, /\btext-base\b/);
+});
+
 test('a busy button keeps the same label dimensions and one accessible busy action in every theme', () => {
   for (const [variant, color] of [['primary', 'onPrimary'], ['danger', '#fff'], ['secondary', 'foreground'], ['ghost', 'accent']]) {
     const { Button } = loadComponent('ui.tsx', {

@@ -529,7 +529,7 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
       <Pressable ref={trigger} nativeID={askTriggerId} accessibilityRole="button" accessibilityLabel="Ask Mintea" accessibilityState={{ expanded: open }} aria-expanded={open}
         className={`${native ? 'min-h-12 max-w-full active:bg-mint-100 dark:active:bg-mint-900' : 'min-h-11'} flex-row items-center justify-center rounded-full border border-mint-200 bg-mint-50 ${compact ? 'gap-1.5 px-3' : 'gap-2 px-3.5'} hover:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}
         onPress={() => { if (!presented.current) present({ attempt: 0 }); }}>
-        <Ionicons name="sparkles-outline" accessible={false} size={16} color={colors.accent} />
+        <Ionicons name="sparkles-outline" accessible={false} aria-hidden size={16} color={colors.accent} />
         <Text className={`text-sm font-semibold text-mint-900 dark:text-mint-100 ${native ? 'shrink' : ''}`}>{compact ? 'Ask' : 'Ask Mintea'}</Text>
       </Pressable>
       {panel ? <AskPanel props={props} checking={checking} canSubmit={canSubmit} question={question} setQuestion={setQuestion}

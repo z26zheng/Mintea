@@ -10,7 +10,7 @@ import {
   type DateRange,
   type PeriodSummary,
 } from '@mintea/core';
-import { useTheme } from '../../lib/theme';
+import { palette, useTheme } from '../../lib/theme';
 import { cashFlowBars } from '../../lib/overview';
 import { spendingDisplay } from '../reports/spendingDisplay';
 import { SavingsRateDetails } from '../reports/SavingsRateDetails';
@@ -59,7 +59,7 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, overLimi
       <LeafContours />
       <View className="flex-row items-center justify-between gap-2">
         <Text {...heading} className="flex-1 text-lg font-display web:font-bold tracking-tight text-white">{month} budget</Text>
-        {open ? <Ionicons name="arrow-forward" size={18} color="#D1EBAD" accessible={false} aria-hidden /> : null}
+        {open ? <Ionicons name="arrow-forward" size={18} color={palette.mint[200]} accessible={false} aria-hidden /> : null}
       </View>
       {hasPlan ? (
         <>

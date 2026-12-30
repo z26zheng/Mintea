@@ -143,7 +143,7 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue, 
       accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress}
       className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-2.5 rounded-xl px-2 py-2.5 active:bg-ink-100 dark:active:bg-ink-800 ${ring}`}>
       <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-mint-950">
-        <Ionicons name={icon} color={colors.accent} size={17} accessible={false} />
+        <Ionicons name={icon} color={colors.accent} size={17} accessible={false} aria-hidden />
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className={title}>{label}</Text>
@@ -152,7 +152,7 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue, 
       </View>
       {value && !stackValue ? <Text className={`${title} shrink text-right tabular-nums`}>{value}</Text> : null}
       <Ionicons name={expanded === undefined ? 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'}
-        color={colors.textMuted} size={15} accessible={false} />
+        color={colors.textMuted} size={15} accessible={false} aria-hidden />
     </Pressable>
   );
 }
@@ -412,7 +412,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
             <View className="flex-row flex-wrap items-center justify-between gap-2">
               <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={backLabel}
                 className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 rounded-xl px-1 ${ring}`}>
-                <Ionicons name="arrow-back" color={colors.accent} size={19} accessible={false} />
+                <Ionicons name="arrow-back" color={colors.accent} size={19} accessible={false} aria-hidden />
                 <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-300">{backLabel}</Text>
               </Pressable>
               {showMainAction || showSignIn ? (
@@ -503,7 +503,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                   .filter(({ spentCents }) => spentCents !== 0).map(({ category, spentCents }) => (
                     <View key={category} className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <View className="max-w-full flex-row items-center gap-2">
-                        <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} size={17} color={colors.accent} accessible={false} />
+                        <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} size={17} color={colors.accent} accessible={false} aria-hidden />
                         <Text className={`shrink ${detail}`}>{category}</Text>
                       </View>
                       {spentCents < 0 ? (
@@ -547,14 +547,14 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                           onPress={() => categorize(category)}
                           className={`min-h-[58px] flex-row items-center gap-3 px-3.5 py-2.5 ${ring} ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''} ${current ? 'bg-mint-50 dark:bg-mint-950' : 'active:bg-mint-50 dark:active:bg-ink-800'}`}>
                           <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-ink-800">
-                            <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} color={colors.accent} size={17} accessible={false} />
+                            <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} color={colors.accent} size={17} accessible={false} aria-hidden />
                           </View>
                           <View className="min-w-0 flex-1 gap-0.5">
                             <Text className={title}>{category}</Text>
                             <Text className={over ? "text-sm leading-5 text-orange-800 dark:text-orange-300" : detail}>{status}</Text>
                           </View>
                           <Ionicons name={current ? 'checkmark-circle' : 'chevron-forward'} color={current ? colors.accent : colors.textMuted}
-                            size={18} accessible={false} />
+                            size={18} accessible={false} aria-hidden />
                         </Pressable>
                       );
                     })}

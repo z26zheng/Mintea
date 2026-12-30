@@ -2000,7 +2000,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
         : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
       {showSelectionIcon ? (
         <Ionicons name={selectionMode ? 'close-outline' : 'checkbox-outline'} size={18}
-          color={selectionMode ? colors.accent : colors.text} accessible={false} />
+          color={selectionMode ? colors.accent : colors.text} accessible={false} aria-hidden />
       ) : null}
       {compactEntryActions || (phoneToolbar ? !layout.shortPhoneActions : showToolbarLabels) ? (
         <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-800 dark:text-ink-100">
@@ -2262,7 +2262,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   ? 'border-mint-300 bg-mint-100 dark:border-mint-800 dark:bg-mint-950'
                   : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
               >
-                <Ionicons name="options-outline" size={18} color={showFilters || narrowed ? colors.accent : colors.text} accessible={false} />
+                <Ionicons name="options-outline" size={18} color={showFilters || narrowed ? colors.accent : colors.text} accessible={false} aria-hidden />
                 {showFilterLabel ? <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-800 dark:text-ink-100">Filters</Text> : null}
                 {filterCount > 0 && layout.showControlLabels ? <View className="min-w-5 items-center rounded-full bg-mint-800 px-1 py-0.5 dark:bg-mint-300">
                   <Text className="text-xs font-semibold tabular-nums text-white dark:text-ink-950">{filterCount}</Text>
@@ -2280,7 +2280,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}
               >
                 <Ionicons name={savedAssociation ? 'bookmark' : 'bookmark-outline'} size={18}
-                  color={savedAssociation ? colors.accent : colors.text} accessible={false} />
+                  color={savedAssociation ? colors.accent : colors.text} accessible={false} aria-hidden />
                 {showToolbarLabels && !phoneToolbar && !shortLandscape ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
                   {layout.showControlLabels ? 'Saved searches' : 'Saved'}
                 </Text> : null}
@@ -2354,14 +2354,14 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                       onPress={() => openFilter(name)}
                       className={`min-h-11 min-w-0 shrink flex-row items-center gap-1 rounded-l-xl pl-2.5 pr-1 hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS}`}>
                       <Text numberOfLines={name === 'accounts' ? 2 : 1} className="min-w-0 shrink text-xs font-semibold text-mint-900 dark:text-mint-200 sm:text-sm">{label}</Text>
-                      <Ionicons name="chevron-down" size={12} color={colors.accent} accessible={false} />
+                      <Ionicons name="chevron-down" size={12} color={colors.accent} accessible={false} aria-hidden />
                     </Pressable>
                   )}
                   <Pressable testID={`remove-filter-${name}`} onPress={() => removeRefinement(clear)}
                     {...keepSearchFocus}
                     accessibilityRole="button" accessibilityLabel={`Remove ${title} filter: ${label}`}
                     className={`h-11 w-11 shrink-0 items-center justify-center rounded-r-xl hover:bg-mint-100 dark:hover:bg-mint-900 ${FOCUS}`}>
-                    <Ionicons name="close" size={16} color={colors.accent} accessible={false} />
+                    <Ionicons name="close" size={16} color={colors.accent} accessible={false} aria-hidden />
                   </Pressable>
                 </View>
               ))}
@@ -2378,7 +2378,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             <BulkButton label="Undo" disabled={offline || mutate.isPending || merchantMutation.isPending} onPress={runUndo} />
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss undo for transaction update"
               onPress={() => { setUndo(null); returnBulkFocus('heading'); }} className={`h-11 w-11 items-center justify-center rounded-lg ${FOCUS}`}>
-              <Ionicons name="close" size={16} color={colors.textMuted} accessible={false} />
+              <Ionicons name="close" size={16} color={colors.textMuted} accessible={false} aria-hidden />
             </Pressable>
           </View>
         ) : null}
@@ -2409,7 +2409,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
               accessibilityLabel="Dismiss transaction update"
               className={`h-11 w-11 items-center justify-center rounded-lg ${FOCUS}`}
             >
-              <Ionicons name="close" size={16} color={colors.textMuted} />
+              <Ionicons name="close" size={16} color={colors.textMuted} aria-hidden accessible={false} />
             </Pressable>
           </View>
         )}

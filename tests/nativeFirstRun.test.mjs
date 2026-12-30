@@ -7,6 +7,7 @@ import test from 'node:test';
 import { cloneElement, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 
 import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
@@ -238,7 +239,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, Ellipse: empty, LinearGradient: pass, Path: empty, Rect: empty, Stop: empty },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths },
-    '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
+    '../../lib/formKeyboard': keyboard, '../../lib/theme': { palette, useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
     '../../lib/auth': { AuthActionError, useAuth: () => ({
       providers: platform === 'web' ? ['google'] : [], authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth,
     }) },

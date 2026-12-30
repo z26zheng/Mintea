@@ -404,12 +404,12 @@ export function TrendPanel({
 
   return (
     <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart || shortPhoneChart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${
-      tintedBalance ? '!bg-[#F1FBF5] dark:!bg-[#102D25]'
+      tintedBalance ? '!bg-mint-50 dark:!bg-mint-950'
         : balanceGradient ? 'relative !border-mint-200/70 dark:!border-mint-800/70' : ''
     }`}>
       {balanceGradient ? (
         <View aria-hidden pointerEvents="none" className={`absolute inset-x-0 top-0 bg-gradient-to-b to-transparent ${canPreview
-          ? 'h-[160px] from-[#DBF8E9] dark:from-[#164F3C]' : 'h-[clamp(112px,16vw,180px)] from-[#E9F8EF] dark:from-[#174033]/75'}`} />
+          ? 'h-[160px] from-mint-100 dark:from-mint-800' : 'h-[clamp(112px,16vw,180px)] from-mint-50 dark:from-mint-900/75'}`} />
       ) : null}
       {startingHistory ? <LeafContours quiet /> : null}
       {/* Browser text zoom resizes rem units independently of the window.

@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 
@@ -79,7 +80,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     '../lib/routeModal': { useRememberRouteModal: () => (...args) => remembered.push(args) },
     '../lib/auth': { useAuth: () => ({ session }) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: compact }) },
-    '../lib/theme': { useTheme: () => ({ colors: {}, preference: 'dark' }) },
+    '../lib/theme': { palette, useTheme: () => ({ colors: {}, preference: 'dark' }) },
     './BrandMark': { MinteaLockup: 'Brand', MinteaMark: 'Brand' },
     './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
     './navigation/WorkspaceSearch': { WorkspaceSearchButton: 'Search' },

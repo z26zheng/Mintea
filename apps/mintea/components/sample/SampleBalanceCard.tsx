@@ -4,6 +4,7 @@ import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg'
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatFullDate, formatMoney, formatShortDate, resolveRange, type RangePreset } from '@mintea/core';
 import { sampleAccounts, sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
+import { palette } from '../../lib/theme';
 import { sampleGraph, samplePlotWidth } from '../landing/sampleGraph';
 
 export const defaultSamplePeriod = '6M';
@@ -37,7 +38,7 @@ export function SampleBalanceCard({ data, compact, onPress, maxWidth }: {
       style={{ maxWidth }}>
       <View className="flex-row items-center justify-between gap-1">
         <Text className="min-w-0 shrink text-sm font-display web:font-bold text-mint-100">Sample net worth</Text>
-        <Ionicons name="chevron-forward" color="#D1EBAD" size={16} accessible={false} />
+        <Ionicons name="chevron-forward" color={palette.mint[200]} size={16} accessible={false} aria-hidden />
       </View>
       <Text className={`font-semibold tracking-[-.9px] tabular-nums text-white ${compact ? 'text-[24px] leading-8' : 'text-[33px] leading-10'}`}>
         {amount}
@@ -47,13 +48,13 @@ export function SampleBalanceCard({ data, compact, onPress, maxWidth }: {
         <Svg viewBox={`-12 0 ${samplePlotWidth + 24} 140`} width="100%" height={compact ? 42 : 62} preserveAspectRatio="none">
           <Defs>
             <LinearGradient id="sample-balance-fill" x1="0%" y1="0%" x2="0%" y2="100%">
-              <Stop offset="0%" stopColor="#A4D37B" stopOpacity={0.26} />
-              <Stop offset="100%" stopColor="#A4D37B" stopOpacity={0.03} />
+              <Stop offset="0%" stopColor={palette.mint[400]} stopOpacity={0.26} />
+              <Stop offset="100%" stopColor={palette.mint[400]} stopOpacity={0.03} />
             </LinearGradient>
           </Defs>
           <Path d={`${graph.path} L${samplePlotWidth} 140H0Z`} fill="url(#sample-balance-fill)" />
-          <Path d={graph.path} fill="none" stroke="#C0E69E" strokeWidth={5} strokeLinecap="round" />
-          <Circle cx={samplePlotWidth} cy={graph.y} r={8} fill="#D1EBAD" stroke="#1A3C25" strokeWidth={3} />
+          <Path d={graph.path} fill="none" stroke={palette.mint[300]} strokeWidth={5} strokeLinecap="round" />
+          <Circle cx={samplePlotWidth} cy={graph.y} r={8} fill={palette.mint[200]} stroke={palette.mint[800]} strokeWidth={3} />
         </Svg>
       </View>
       <Text className="text-xs text-mint-100">{count} · {dated(graph.lastDate)}</Text>

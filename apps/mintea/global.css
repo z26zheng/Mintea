@@ -49,6 +49,10 @@
     outline-offset: 3px;
   }
 
+  .dark :focus-visible {
+    outline-color: #bde39b;
+  }
+
   ::selection {
     background: #d1ebad;
     color: #1a3c25;

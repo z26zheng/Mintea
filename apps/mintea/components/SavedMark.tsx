@@ -3,6 +3,7 @@ import { Animated, Easing, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useMotionAllowed } from '../lib/useMotionAllowed';
+import { palette } from '../lib/theme';
 
 export function SavedMark({ small = false }: { small?: boolean }) {
   const animate = useMotionAllowed(true, true);
@@ -25,7 +26,7 @@ export function SavedMark({ small = false }: { small?: boolean }) {
     <Animated.View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={{ transform: [{ scale }] }}
       className={`shrink-0 items-center justify-center rounded-full bg-mint-200 ${small ? 'h-6 w-6' : 'h-8 w-8'}`}>
-      <Ionicons name="checkmark" size={small ? 17 : 22} color="#1A3C25" />
+      <Ionicons name="checkmark" size={small ? 17 : 22} color={palette.mint[800]} />
     </Animated.View>
   );
 }

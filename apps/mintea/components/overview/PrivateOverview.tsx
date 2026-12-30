@@ -2,6 +2,7 @@ import { Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { budgetHeadline, PeriodSummary } from '@mintea/core';
 import type { OverviewCard } from '../../lib/overviewLayout';
+import { palette } from '../../lib/theme';
 import { Card, IconBadge } from '../ui';
 import { LeafContours } from './MonthlyCards';
 
@@ -58,16 +59,16 @@ export function PrivateOverview({ visible, month, currency, budget, cash, bills,
       <View className={`gap-5 overflow-hidden rounded-[24px] bg-mint-800 p-5 dark:bg-mint-900 sm:p-8 ${width >= 700 ? 'flex-row items-center justify-between' : 'items-start'}`}>
         <LeafContours />
         <View className="min-w-0 max-w-lg shrink gap-2">
-          <Ionicons name="eye-off-outline" size={28} color="#A4F4CA" accessible={false} aria-hidden />
+          <Ionicons name="eye-off-outline" size={28} color={palette.mint[200]} accessible={false} aria-hidden />
           <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite"
-            className="text-[26px] font-semibold leading-8 tracking-tight text-white sm:text-3xl">Details hidden</Text>
+            className="text-[26px] font-display web:font-bold leading-8 tracking-tight text-white sm:text-3xl">Details hidden</Text>
           <Text className="text-base leading-6 text-mint-100">
             Amounts, names and charts are hidden on Overview. Other pages still show your details.
           </Text>
         </View>
         <Pressable accessibilityRole="button" onPress={reveal}
-          className="min-h-12 max-w-full items-center justify-center rounded-2xl bg-mint-200 px-5 py-2.5 hover:bg-mint-100 active:bg-mint-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink-900">
-          <Text className="text-center text-base font-semibold text-ink-950">Show details</Text>
+          className="min-h-12 max-w-full items-center justify-center rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 active:bg-mint-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink-900">
+          <Text className="text-center text-base font-display web:font-bold text-mint-950">Show details</Text>
         </Pressable>
       </View>
       {shown.length ? (

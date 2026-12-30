@@ -7,6 +7,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { Activity, act, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
@@ -50,6 +51,9 @@ function loadOverview(file, modules, globals = {}) {
   }).outputText;
   const require = createRequire(import.meta.url);
   const exports = {};
+  if (file === 'MonthlyCards.tsx' || file === 'PrivateOverview.tsx') {
+    modules['../../lib/theme'] = { palette, ...modules['../../lib/theme'] };
+  }
   if (file === 'TrendPanel.tsx') {
     modules['../accounts/FittedAccountBalance'] ??= { FittedAccountBalance: modules['../ui'].Money };
     modules['../../lib/useMotionAllowed'] ??= loadMotionHook({ react: require('react'), ...modules });
@@ -3846,7 +3850,7 @@ test('the first-visit artwork is one static decorative vector with light and dar
       createElement('div', { 'aria-hidden': hidden, 'data-pointer-events': pointerEvents }, children) },
     'react-native-svg': { __esModule: true, default: 'svg', Circle: 'circle', Defs: 'defs',
       Ellipse: 'ellipse', G: pass, LinearGradient: 'linearGradient', Path: 'path', Rect: 'rect', Stop: 'stop' },
-    '../../lib/theme': { useTheme: () => ({ isDark }) },
+    '../../lib/theme': { palette, useTheme: () => ({ isDark }) },
   });
   const render = () => renderToStaticMarkup(createElement('section', null, createElement(WelcomeIllustration), createElement(WelcomeIllustration)));
   const light = render();
@@ -3856,9 +3860,9 @@ test('the first-visit artwork is one static decorative vector with light and dar
   assert.equal(new Set(finishes).size, 2);
   for (const id of finishes) assert.ok(light.includes('fill="url(#' + id + ')"'));
   assert.doesNotMatch(light, /<image|<animate|aria-label=/);
-  assert.match(light, /stop-color="#FAFFFC"/);
+  assert.ok(light.includes(`stop-color="${palette.ink[50]}"`));
   isDark = true;
-  assert.match(render(), /stop-color="#DBF8E9"/);
+  assert.ok(render().includes(`stop-color="${palette.mint[100]}"`));
 });
 
 test('the empty activity prompt needs a settled empty page and an owned eligible ledger for Import', () => {

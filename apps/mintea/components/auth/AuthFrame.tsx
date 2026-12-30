@@ -41,6 +41,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
   children?: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
+  const { colors } = useTheme();
   const measuredHeight = useUnobscuredWindowHeight(width, height, layoutHeight === undefined);
   const frameHeight = layoutHeight ?? measuredHeight;
   const heading = useRef<Text>(null);
@@ -100,7 +101,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                         narrowWebForm ? 'min-h-[44px] min-w-[44px] max-w-full gap-[6px] px-[8px]' : 'min-h-11 gap-1.5 px-2'
                       } ${homeDisabled ? 'opacity-60' : ''}`}
                     >
-                      <DecorativeIcon name="arrow-back" size={15} color="#138661" />
+                      <DecorativeIcon name="arrow-back" size={15} color={colors.accent} />
                       <Text className={`text-sm font-semibold text-ink-600 dark:text-ink-300 ${narrowWebForm ? 'min-w-0 shrink leading-[1.2] web:[overflow-wrap:anywhere]' : ''}`}>
                         Home
                       </Text>

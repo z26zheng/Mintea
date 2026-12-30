@@ -6,6 +6,7 @@ import {
   type CardInterval,
 } from '@mintea/core';
 
+import { useTheme } from '../../lib/theme';
 import { personalCheckInCalendar } from '../../lib/creditCheckInCalendar';
 import { watchBrowserFileHandoff } from '../../lib/fileHandoff';
 import { saveTextFile } from '../../lib/saveFile';
@@ -80,6 +81,7 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
   prepareHandoff?: () => () => boolean;
   draftState?: CardActivityDraftState;
 }) {
+  const { colors } = useTheme();
   const localDraft = useState<CardActivityDraft | null>(null);
   const [draft, setDraft] = draftState ?? localDraft;
   const today = todayIso();
@@ -180,7 +182,7 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
   return <Card className="gap-3 p-4 sm:p-5">
     <View className="flex-row items-center gap-3">
       <View className="rounded-2xl bg-mint-50 p-3 dark:bg-mint-950">
-        <DecorativeIcon name="calendar-outline" size={22} color="#159971" />
+        <DecorativeIcon name="calendar-outline" size={22} color={colors.accent} />
       </View>
       <View className="flex-1 gap-0.5">
         <Section>Card check-ins</Section>

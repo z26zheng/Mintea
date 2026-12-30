@@ -3,6 +3,7 @@ import { Animated, Easing, Platform, Pressable, Text, View } from 'react-native'
 import { Link } from 'expo-router';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Rect, Stop } from 'react-native-svg';
 import { scorePlot, type ScoreEntry } from '@mintea/core';
+import { palette } from '../../lib/theme';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { Button, primaryInsetFocus, primarySurface, primaryText } from '../ui';
@@ -12,7 +13,7 @@ export const emphasis = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 export const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 
 export function Section({ children, ref }: { children: ReactNode; ref?: Ref<Text> }) {
-  return <Text ref={ref} tabIndex={ref ? -1 : undefined} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>;
+  return <Text ref={ref} tabIndex={ref ? -1 : undefined} accessibilityRole="header" aria-level={2} className="text-lg font-display web:font-bold tracking-tight text-ink-900 dark:text-ink-50">{children}</Text>;
 }
 
 export type CreditRefresh = { pending: boolean; retry: () => void };
@@ -92,17 +93,17 @@ export function ReportIllustration() {
     <FadeIn>
       <Svg viewBox="0 0 200 120" width={164} height={98}>
         <G transform="rotate(-16 90 59)">
-          <Rect x={22} y={18} width={121} height={79} rx={12} fill="#146049" stroke="#2F896B" />
-          <Rect x={32} y={30} width={34} height={7} rx={3.5} fill="#87F0BB" />
+          <Rect x={22} y={18} width={121} height={79} rx={12} fill={palette.mint[800]} stroke={palette.mint[600]} />
+          <Rect x={32} y={30} width={34} height={7} rx={3.5} fill={palette.mint[300]} />
         </G>
         <G transform="rotate(10 110 57)">
-          <Rect x={49} y={22} width={124} height={79} rx={13} fill="#B4F7D4" />
-          <Rect x={63} y={36} width={22} height={16} rx={4} fill="#278764" />
-          <Rect x={63} y={72} width={44} height={5} rx={2.5} fill="#176247" />
-          <Rect x={63} y={82} width={65} height={4} rx={2} fill="#67BC93" />
+          <Rect x={49} y={22} width={124} height={79} rx={13} fill={palette.mint[200]} />
+          <Rect x={63} y={36} width={22} height={16} rx={4} fill={palette.mint[600]} />
+          <Rect x={63} y={72} width={44} height={5} rx={2.5} fill={palette.mint[800]} />
+          <Rect x={63} y={82} width={65} height={4} rx={2} fill={palette.mint[500]} />
         </G>
-        <Circle cx={161} cy={83} r={28} fill="#143D32" stroke="#90F7BB" strokeWidth={2}/>
-        <Path d="M149 83 l8 8 16-18" strokeWidth={5} fill="none" stroke="#90F7BB" strokeLinecap="round" strokeLinejoin="round"/>
+        <Circle cx={161} cy={83} r={28} fill={palette.mint[900]} stroke={palette.mint[300]} strokeWidth={2}/>
+        <Path d="M149 83 l8 8 16-18" strokeWidth={5} fill="none" stroke={palette.mint[300]} strokeLinecap="round" strokeLinejoin="round"/>
       </Svg>
     </FadeIn>
   );
@@ -126,16 +127,16 @@ export function ScoreLine({ rows }: { rows: ScoreEntry[] }) {
           <Svg width="100%" height={106} viewBox={`0 0 ${width} 106`} preserveAspectRatio="none">
             <Defs>
               <LinearGradient id="creditTrend" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#73F5AE" stopOpacity={0.26}/>
-                <Stop offset="1" stopColor="#73F5AE" stopOpacity={0.015}/>
+                <Stop offset="0" stopColor={palette.mint[400]} stopOpacity={0.26}/>
+                <Stop offset="1" stopColor={palette.mint[400]} stopOpacity={0.015}/>
               </LinearGradient>
             </Defs>
-            {[6,53,100].map(y => <Line key={y} x1={0} x2={width} y1={y} y2={y} stroke="#356552" strokeWidth={1}/>)}
+            {[6,53,100].map(y => <Line key={y} x1={0} x2={width} y1={y} y2={y} stroke={palette.mint[700]} strokeWidth={1}/>)}
             <Path d={`M ${curve} L ${width - 6} 100 L 6 100 Z`} fill="url(#creditTrend)"/>
             <Polyline points={curve} fill="none"
-              stroke="#72EFB3" strokeWidth={2.5} strokeLinejoin="round" />
+              stroke={palette.mint[300]} strokeWidth={2.5} strokeLinejoin="round" />
             {points.map(({ x, y }, i) => (points.length <= 24 || i === points.length - 1 || !i) ?
-              <Circle key={i} r={i === points.length - 1 ? 4.2 : 3.2} cx={x} cy={y} fill="#CEFFE2" stroke="#104735" strokeWidth={1.2} /> : null)}
+              <Circle key={i} r={i === points.length - 1 ? 4.2 : 3.2} cx={x} cy={y} fill={palette.mint[100]} stroke={palette.mint[900]} strokeWidth={1.2} /> : null)}
           </Svg>
         </View>
       </View>

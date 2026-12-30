@@ -61,7 +61,7 @@ function syncErrorMessage(error: Error): string {
 function PlanNavigation({ section, select, cashFlowTab }: {
   section: Section; select: (section: Section) => void; cashFlowTab: RefObject<View | null>;
 }) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   return (
     <View role="group" accessibilityLabel="Planning tools" className="flex-row gap-1 rounded-2xl border border-ink-200 bg-white p-1 dark:border-ink-800 dark:bg-ink-900">
       {SECTIONS.map(({ value, label, icon }) => {
@@ -72,7 +72,7 @@ function PlanNavigation({ section, select, cashFlowTab }: {
             onPress={() => select(value)}
             className={`min-h-11 min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-1 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${active
               ? 'bg-mint-800 dark:bg-mint-200' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
-            <View className="hidden sm:flex"><DecorativeIcon name={icon} size={18} color={active ? isDark ? '#1A3C25' : '#FFFFFF' : colors.textMuted} /></View>
+            <View className="hidden sm:flex"><DecorativeIcon name={icon} size={18} color={active ? colors.onPrimary : colors.textMuted} /></View>
             <Text className={`shrink text-center text-sm font-semibold ${active ? 'text-white dark:text-mint-950' : 'text-ink-700 dark:text-ink-200'}`}>{label}</Text>
           </Pressable>
         );
