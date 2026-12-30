@@ -5,6 +5,12 @@ import { optionalEmailSchemaSql, recipientApplied, recipientMigration, recipient
 
 export { optionalEmailHeldSql } from './optional-email.mjs';
 
+// Reloading a dumped CHECK can flatten the nested BETWEEN. Only this
+// pair of complete definitions preserves every condition on an attempt.
+const admittedBounds = '(cardinality(admitted_attempts) >= 1) AND (cardinality(admitted_attempts) <= 5)';
+const admittedChecks = [`(${admittedBounds})`, admittedBounds].map(range =>
+  `'CHECK ((((admitted_attempts IS NULL) = (address_binding IS NULL)) AND ((admitted_attempts IS NULL) OR (${range} AND (admitted_attempts <@ ARRAY[1, 2, 3, 4, 5]) AND (admitted_attempts[cardinality(admitted_attempts)] = attempt)))))'`).join(',\n                ');
+
 const release = '20261228063000';
 const migration = `${release}_limit_optional_notification_email.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
@@ -382,9 +388,12 @@ export function notificationEmailGuard(migrationDigest) {
           and exists (select 1 from pg_catalog.pg_constraint c
             where c.conrelid = t.oid and c.contype = 'p' and c.convalidated
               and pg_get_constraintdef(c.oid) = 'PRIMARY KEY (recipient_id, delivery_id, version)')
+          and exists (select 1 from pg_catalog.pg_constraint c
+            where c.conrelid = t.oid and c.contype = 'c' and c.conname = 'mail_admitted'
+              and c.convalidated and not c.condeferrable and pg_get_constraintdef(c.oid) in (
+                ${admittedChecks}))
           and not exists (select 1 from (values
             ('UNIQUE (token_digest)'), ('UNIQUE (provider_id)'), ('UNIQUE (feedback_reference)'),
-            ('CHECK ((((admitted_attempts IS NULL) = (address_binding IS NULL)) AND ((admitted_attempts IS NULL) OR (((cardinality(admitted_attempts) >= 1) AND (cardinality(admitted_attempts) <= 5)) AND (admitted_attempts <@ ARRAY[1, 2, 3, 4, 5]) AND (admitted_attempts[cardinality(admitted_attempts)] = attempt)))))'),
             ('CHECK ((((feedback_reference IS NULL) = (address_binding IS NULL)) AND ((feedback_reference IS NULL) OR (feedback_reference = encode(sha256(convert_to((((''mintea-mail:v1:''::text || (delivery_id)::text) || '':''::text) || (version)::text), ''UTF8''::name)), ''hex''::text)))))'),
             ('CHECK ((version > 0))'), ('CHECK ((attempt >= 0))'), ('CHECK ((last_at >= first_at))'),
             ('CHECK ((octet_length(address_binding) = 32))'),

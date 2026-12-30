@@ -11,20 +11,24 @@ const relations = [
   ]],
 ];
 
+// PostgreSQL 17 can flatten a BETWEEN into the surrounding AND when it
+// re-parses a dumped CHECK. Compare both complete definitions, without
+// normalizing parentheses, operators or expressions from the live catalog.
+function senderLengthCheck(column, value, min, max, rule) {
+  const range = `(length(${value}) >= ${min}) AND (length(${value}) <= ${max})`;
+  const definitions = [`(${range})`, range].map(bounds => `CHECK ((${bounds} AND (${column} ${rule})))`);
+  return ['optional_sender_review', `${column}_check`, ...definitions];
+}
+
 const checks = [
   ['optional_sender_review', 'singleton_check', 'CHECK (singleton)'],
-  ['optional_sender_review', 'sender_check',
-    "CHECK ((((length(sender) >= 5) AND (length(sender) <= 254)) AND (sender !~ '[[:cntrl:]]'::text)))"],
-  ['optional_sender_review', 'reply_to_check',
-    "CHECK ((((length(reply_to) >= 5) AND (length(reply_to) <= 254)) AND (reply_to ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'::text)))"],
-  ['optional_sender_review', 'legal_name_check',
-    "CHECK ((((length(btrim(legal_name)) >= 2) AND (length(btrim(legal_name)) <= 180)) AND (legal_name !~ '[[:cntrl:]]'::text)))"],
-  ['optional_sender_review', 'postal_address_check',
-    "CHECK ((((length(btrim(postal_address)) >= 8) AND (length(btrim(postal_address)) <= 400)) AND (postal_address !~ '[[:cntrl:]]'::text)))"],
+  senderLengthCheck('sender', 'sender', 5, 254, "!~ '[[:cntrl:]]'::text"),
+  senderLengthCheck('reply_to', 'reply_to', 5, 254, "~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'::text"),
+  senderLengthCheck('legal_name', 'btrim(legal_name)', 2, 180, "!~ '[[:cntrl:]]'::text"),
+  senderLengthCheck('postal_address', 'btrim(postal_address)', 8, 400, "!~ '[[:cntrl:]]'::text"),
   ['optional_sender_review', 'app_origin_check', "CHECK ((app_origin ~ '^https://[a-z0-9.-]+$'::text))"],
   ['optional_sender_review', 'project_origin_check', "CHECK ((project_origin ~ '^https://[a-z0-9.-]+$'::text))"],
-  ['optional_sender_review', 'evidence_reference_check',
-    "CHECK ((((length(btrim(evidence_reference)) >= 8) AND (length(btrim(evidence_reference)) <= 180)) AND (evidence_reference !~ '[[:cntrl:]]'::text)))"],
+  senderLengthCheck('evidence_reference', 'btrim(evidence_reference)', 8, 180, "!~ '[[:cntrl:]]'::text"),
   ['optional_sender_review', 'reviewed_at_check', 'CHECK (isfinite(reviewed_at))'],
   ['optional_sender_review', 'check',
     "CHECK ((isfinite(approved_until) AND (approved_until > reviewed_at) AND (approved_until <= (reviewed_at + '744:00:00'::interval))))"],
@@ -40,8 +44,10 @@ const catalogTables = relations.map(([table, primaryKey, columns]) =>
   `('mintea_mail.${table}','${primaryKey}',${columns.length})`).join(',\n        ');
 const catalogColumns = relations.flatMap(([table, , columns]) => columns.map(([name, type, required = true]) =>
   `('mintea_mail.${table}','${name}','${type}',${required})`)).join(',\n        ');
-const catalogChecks = checks.map(([table, name, definition]) =>
-  `('mintea_mail.${table}','${table}_${name}',$optional_check$${definition}$optional_check$)`).join(',\n        ');
+const catalogChecks = checks.map(([table, name, ...definitions]) => {
+  const allowed = definitions.map(definition => `$optional_check$${definition}$optional_check$`).join(',');
+  return `('mintea_mail.${table}','${table}_${name}',array[${allowed}])`;
+}).join(',\n        ');
 
 export const optionalEmailSchemaSql = `
     not exists (select 1 from (values
@@ -73,10 +79,10 @@ export const optionalEmailSchemaSql = `
     ))
     and not exists (select 1 from (values
         ${catalogChecks}
-      ) expected(relation,name,definition) where not exists (
+      ) expected(relation,name,definitions) where not exists (
       select 1 from pg_catalog.pg_constraint c where c.conrelid = to_regclass(expected.relation)
         and c.conname = expected.name and c.contype = 'c' and c.convalidated and not c.condeferrable
-        and pg_get_constraintdef(c.oid) = expected.definition
+        and pg_get_constraintdef(c.oid) = any (expected.definitions)
     ))
     and not exists (select 1 from (values
         ('mintea_mail.optional_consent'), ('mintea_mail.handoffs')
