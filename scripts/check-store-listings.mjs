@@ -52,7 +52,7 @@ const unavailableActions = [
 
 function checkFreeExperience(listing, fields) {
   const description = fields.get(listing.description);
-  const review = fields.get(listing.review);
+  const review = fields.get(listing.review).replace(/\s+/g, ' ');
   assert(/\bMintea Free\b/.test(description) && /\b(?:manual(?:ly)?|by hand)\b/i.test(description) &&
     /\bimport\w*\b/i.test(description), `${listing.name} must explain manual entry and imports on Mintea Free.`);
   assert(/\bnew account registration is paused\b/i.test(description),
@@ -60,6 +60,10 @@ function checkFreeExperience(listing, fields) {
   assert(/\bHousehold plan\b/.test(review) && /\bMintea Free\b/.test(review) &&
     /\bimport\w*\b/i.test(review) && /\bReview account deletion\b/.test(review),
   `${listing.name} must direct reviewers to Free, import and deletion controls.`);
+  assert(/\bAdd manual account\b/i.test(review),
+    `${listing.name} must explain manual setup so reviewers can start with an empty household.`);
+  assert(/\bseparate deletion account\b/i.test(review),
+    `${listing.name} must reserve permanent deletion for a separate account.`);
   for (const [field, copy] of fields) {
     const normalized = copy.replace(/\s+/g, ' ');
     for (const [feature, pattern] of unavailableActions) {

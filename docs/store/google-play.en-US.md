@@ -58,14 +58,15 @@ Start with a manual account or review a supported statement before importing it.
 ## App access notes
 
 ```text
-New account registration is paused. Sign in with the App access credentials. In Accounts, choose Add manual account or Import statements. Open More > Credit center for fictional scores and report review dates. Settings > Profile > Household plan shows Mintea Free. For permanent deletion, use the separate deletion account and open Settings > Access > Review account deletion. Explore a sample household is available signed out.
+Tap Explore a sample household while signed out. Registration is paused. Use the App access login. If Accounts is empty, tap Add manual account. Name it Review Checking. Choose Cash or bank in USD and enter 500. Tap Add account, then Done. Use fictional data in Credit center and Settings > Tools > Import transactions. Settings > Profile > Household plan shows Mintea Free. Switch to the separate deletion account before Settings > Access > Review account deletion.
 ```
 
 Declare that **some functionality is restricted**. Provide usable, durable
 access to the signed-in paths even though the sample is public. In the
 console's secure form, supply a confirmed Mintea email and password for a
-dedicated review account with fictional records and no MFA challenge. Verify
-manual setup, statement preview, budgets and exports with that account. Label
+dedicated review account with an empty household or fictional records and
+no MFA challenge. Verify manual setup, statement preview, budgets and
+exports with a matching test fixture before sharing access. Label
 the separate, expendable Mintea account for permanent deletion testing.
 
 Use a separately labeled fictional fixture if review covers existing read-only

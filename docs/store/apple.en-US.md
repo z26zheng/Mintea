@@ -67,7 +67,11 @@ Explore a fictional household without signing in. Sign in with an existing Minte
 ```text
 From the welcome screen, tap Explore a sample household. The sample uses fictional data, opens without sign-in, and resets when you leave. Under Try a change, reviewers can categorize a purchase, adjust a budget limit, or mark a bill paid. Choose Try a savings contribution to compare how different monthly amounts change the projected goal date.
 
-New account registration is paused. Sign in with the dedicated email and password in the secure App Review fields. Open Settings > Tools > Import transactions. Choose the supplied fictional CSV and select the review checking account. Check “This file contains transactions for one account” and select “Deposits positive” before tapping Preview import. The two purchases total $23.00. Tap Import 2 transactions. If the rows already match, check the existing purchases in Activity.
+New account registration is paused. Sign in with the dedicated email and password in the secure App Review fields. Use only fictional data.
+
+Open Accounts. If it’s empty, tap Add manual account. Name it Review Checking, choose Cash or bank in USD and enter 500 as the opening balance. Tap Add account, then Done. If Review Checking already exists, use it again.
+
+Open Settings from More on a phone or the sidebar on a tablet. Go to Tools > Import transactions. Tap Choose statement file, pick the supplied fictional CSV and select Review Checking. Check “This file contains transactions for one account” and select “Deposits positive” before tapping Preview import. If both purchases are new, confirm the $23.00 total and tap Import 2 transactions once. If both already match, find Sample Bookshop and Sample Coffee in Activity for December 2026 (Transactions on the full sidebar). You don’t need to import them again.
 
 Open the checking account from Accounts to record a separate purchase using Record activity. Review Budget and create a goal under Plan, which opens from More on a phone or the sidebar on a tablet.
 
@@ -75,14 +79,14 @@ Open Credit center from More on a phone or the sidebar on a tablet. Add fictiona
 
 Settings > Profile > Household plan shows Mintea Free. Review can proceed without a bank login, a payment method, or an in-app purchase. Savings goals track recorded progress. The Free review scope excludes live credit pulls, money movement and staff-assisted bill services.
 
-In Settings > Access, open Privacy policy or Review account deletion. Use the separate expendable review account supplied in the secure fields for permanent deletion.
+Find the Privacy policy in Settings > Access. Leave the primary review account intact. To test permanent deletion, open Settings > Profile, tap Switch account and confirm. Sign in with the separate deletion account. Check its email at the top of Settings > Profile before opening Settings > Access > Review account deletion.
 ```
 
-Supply an already confirmed synthetic Free review account with a private USD
-checking account and keep the review backend available throughout review. Provide
-this [fictional statement](apple-review-statement.csv) for the Files picker. Use
-a dedicated review account with ordinary Free access. Verify the exact signed
-build and backend keep new Plaid enrollment restricted and Connect purchases,
+Supply a confirmed synthetic Free review account and keep the review backend
+available throughout review. Start with an empty household or a private USD
+account named Review Checking. Provide the [fictional statement](apple-review-statement.csv)
+for the Files picker. Verify the exact signed build and backend keep new
+Plaid enrollment restricted and Connect purchases,
 paid SimpleFIN access, live credit pulls, money movement and staffed bill
 requests unavailable to the Free reviewer. Keep credentials and contact details
 in the secure App Review fields. Obtain prior App Review approval to substitute a
