@@ -61,7 +61,7 @@ function sharedStorage(initialValue) {
   };
 }
 
-function mountTheme(window) {
+function mountTheme(window, native) {
   const initial = [];
   const effects = [];
   const changes = new EventTarget();
@@ -89,7 +89,7 @@ function mountTheme(window) {
   const modules = {
     react: { ...react, useLayoutEffect: react.useEffect },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'react-native': {
+    'react-native': native?.platform ?? {
       Platform: { OS: 'web' },
       Appearance: {
         getColorScheme: () => device,
@@ -99,7 +99,7 @@ function mountTheme(window) {
         },
       },
     },
-    nativewind: { colorScheme: { set: (scheme) => { applied = scheme; } } },
+    nativewind: native?.runtime ?? { colorScheme: { set: (scheme) => { applied = scheme; } } },
     '@react-native-async-storage/async-storage': {
       getItem: async (storageKey) => window.localStorage.getItem(storageKey),
       setItem: async (storageKey, value) => window.localStorage.setItem(storageKey, value),
@@ -122,6 +122,101 @@ function mountTheme(window) {
     get applied() { return applied; },
     setDevice(value) { device = value; changes.dispatchEvent(new Event('change')); },
   };
+}
+
+// Run NativeWind's installed appearance adapter with production behavior.
+// Its test-mode fallback always substitutes light when asked for System.
+function nativeDevice(os, initial) {
+  let device = initial;
+  let override = 'unspecified';
+  const requests = [];
+  const appearance = new Set();
+  const states = new Set();
+  const current = () => override === 'unspecified' ? device : override;
+  const change = (apply) => {
+    const before = current();
+    apply();
+    if (current() !== before) for (const listener of appearance) listener({ colorScheme: current() });
+  };
+  const subscribe = (listeners, handler) => {
+    listeners.add(handler);
+    return { remove: () => listeners.delete(handler) };
+  };
+  const platform = {
+    Platform: { OS: os, constants: { reactNativeVersion: { minor: Number(require('react-native/package.json').version.split('.')[1]) } } },
+    Appearance: {
+      getColorScheme: current,
+      setColorScheme: (scheme) => change(() => { requests.push(scheme); override = scheme; }),
+      addChangeListener: (listener) => subscribe(appearance, listener),
+    },
+    AppState: {
+      currentState: 'active',
+      addEventListener: (_, listener) => subscribe(states, listener),
+    },
+    AccessibilityInfo: { isReduceMotionEnabled: () => Promise.resolve(false), addEventListener() {} },
+  };
+  const file = require.resolve('react-native-css-interop/dist/runtime/native/appearance-observables');
+  const fromAdapter = createRequire(file);
+  const runtime = {};
+  new Function('exports', 'require', 'process', readFileSync(file, 'utf8'))(runtime,
+    name => name === 'react-native' ? platform : fromAdapter(name), { env: { NODE_ENV: 'production' } });
+  return {
+    platform, runtime, requests,
+    scheme: () => runtime.colorScheme.get(),
+    setDevice(value) { change(() => { device = value; }); },
+    setState(value) {
+      platform.AppState.currentState = value;
+      for (const listener of states) listener(value);
+    },
+  };
+}
+
+for (const os of ['ios', 'android']) {
+  test(os + ' System releases either native override and follows live and background changes', async () => {
+    for (const [initial, opposite] of [['dark', 'light'], ['light', 'dark']]) {
+      const storage = sharedStorage('system');
+      const phone = nativeDevice(os, initial);
+      const app = mountTheme(storage.open(), phone);
+      assert.equal(app.render().isReady, false);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(app.render().isReady, true);
+      assert.equal(phone.scheme(), initial);
+      phone.setDevice(opposite);
+      assert.equal(phone.scheme(), opposite, 'device changes must be visible without restarting');
+      await app.render().setPreference(initial);
+      assert.equal(app.render().preference, initial);
+      assert.equal(phone.scheme(), initial);
+      phone.setDevice(initial);
+      phone.setDevice(opposite);
+      assert.equal(phone.scheme(), initial);
+      await app.render().setPreference('system');
+      assert.equal(app.render().preference, 'system');
+      assert.equal(phone.scheme(), opposite);
+      phone.setState('background');
+      phone.setDevice(initial);
+      phone.setState('active');
+      assert.equal(phone.scheme(), initial);
+      phone.setDevice(opposite);
+      assert.equal(phone.scheme(), opposite);
+      assert.deepEqual(phone.requests, ['unspecified', initial, 'unspecified']);
+      assert.deepEqual(storage.writes, [initial, 'system']);
+    }
+  });
+
+  test(os + ' restores a saved appearance and releases it when System is selected', async () => {
+    const storage = sharedStorage('light');
+    const phone = nativeDevice(os, 'dark');
+    const app = mountTheme(storage.open(), phone);
+    app.render();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.render().preference, 'light');
+    assert.equal(phone.scheme(), 'light');
+    assert.deepEqual(storage.writes, []);
+    await app.render().setPreference('system');
+    assert.equal(app.render().preference, 'system');
+    assert.equal(phone.scheme(), 'dark');
+    assert.deepEqual(storage.writes, ['system']);
+  });
 }
 
 function renderAppearance(theme, platform = 'web') {
