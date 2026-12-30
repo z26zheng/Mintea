@@ -92,6 +92,21 @@ const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
 };
 
+// A long disclosure can take more than one screen at large type. Keep the
+// space above the reader's button when the alert gives way to a shorter
+// status. Only the height survives, never a previous message or action.
+function NativeRecoverySummary({ children, warning }: { children: ReactNode; warning: boolean }) {
+  const [minHeight, setMinHeight] = useState(0);
+  return (
+    <View className={warning ? 'gap-2' : 'justify-between gap-2'} style={{ minHeight }} onLayout={({ nativeEvent }) => {
+      const { height } = nativeEvent.layout;
+      if (Number.isFinite(height) && height > minHeight) setMinHeight(previous => Math.max(previous, height));
+    }}>
+      {children}
+    </View>
+  );
+}
+
 function SectionHeading({ title, detail, level = 2, headingRef }: {
   title: string; detail?: string; level?: 2 | 3; headingRef?: Ref<Text> | undefined;
 }) {
@@ -2005,6 +2020,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     ? activeReview?.verification ? 'Show comparison' : 'Show preview'
     : checkingRows ? 'Check for imported rows' : 'Retry preview';
 
+  const warningDetails = error ? (
+    <>
+      <ErrorNotice message={statementDisplayText(error, sourceNumber)} messageRef={importErrorMessage}
+        liveRegion={resultWarning ? 'none' : 'polite'} />
+      {pendingImportCheck ? activityAction : null}
+      {showPreviewRetry ? previewNotice : null}
+    </>
+  ) : null;
+
   // VoiceOver and TalkBack can move without a scroll or input focus event.
   // Announce only availability. Let the reader decide whether to move.
   useLayoutEffect(() => {
@@ -2152,10 +2176,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         <View className={`gap-4 pb-8 pt-5 ${sidePadding}`}>
           {error || showRetryControl ? <View ref={error ? focus.target('response', importErrorRegion, 'heading') : undefined}
             collapsable={false} tabIndex={-1} className="gap-2">
-            {error ? <ErrorNotice message={statementDisplayText(error, sourceNumber)} messageRef={importErrorMessage}
-              liveRegion={resultWarning ? 'none' : 'polite'} /> : null}
-            {error && pendingImportCheck ? activityAction : null}
-            {showPreviewRetry ? previewNotice : null}
+            {nativeFile && manualNavigation && showRetryControl ? (
+              <NativeRecoverySummary key={JSON.stringify([width, fontScale, reviewKey])} warning={!!error}>
+                {warningDetails ?? (retryPending ? (
+                  <>
+                    {previewNotice}
+                    <Text className={detailText}>{checkingRows ? 'Checking for matches…' : 'Loading the preview…'}</Text>
+                  </>
+                ) : (
+                  <>
+                    <Text className={detailText}>{`Mintea received ${fileMatchDetails} for matching.`}</Text>
+                    <Text className={detailText}>
+                      {activeReview?.verification
+                        ? 'Comparison ready. Viewing it won’t send the rows again.'
+                        : 'Preview ready. Viewing it won’t send the rows again.'}
+                    </Text>
+                  </>
+                ))}
+              </NativeRecoverySummary>
+            ) : warningDetails}
             {showRetryControl ? <Button label={recoveryLabel} variant="secondary" className="self-start" loading={retryPending}
               {...(showPreviewRetry ? previewAccessibility : {})}
               onPress={retryResult ? retryResult.onPress : () => submit(false, checkingRows ? 'check' : 'preview')} /> : null}

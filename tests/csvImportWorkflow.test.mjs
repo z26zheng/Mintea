@@ -6113,8 +6113,13 @@ async function checkRecoveryFocus(t, delayedDetection) {
   let selectAccount, confirm, setSign;
   // React owns reconciliation and refs. Replacing the focused button, even
   // with the same label, sends the in-memory host's focus back to its body.
-  const view = workflow([account], reviewerFile.text, undefined, 'ios', undefined, (type, props, key) => {
-    if (type.name === 'ImportWorkflow') return React.createElement(type, { ...props, key });
+  const dimensions = { width: 320, fontScale: 2 };
+  let summary;
+  const view = workflow([account], reviewerFile.text, dimensions, 'ios', undefined, (type, props, key) => {
+    if (type.name === 'ImportWorkflow' || type.name === 'NativeRecoverySummary') {
+      return React.createElement(type, { ...props, key });
+    }
+    if (type === 'View' && props.onLayout && props.style?.minHeight != null) summary = props;
     if (type === 'Button') {
       buttons.set(props.label, props);
       return React.createElement('button', { key, disabled: props.disabled || props.loading }, props.label);
@@ -6133,7 +6138,10 @@ async function checkRecoveryFocus(t, delayedDetection) {
     return React.createElement(React.Fragment, { key }, ...[props.children].flat());
   });
   const press = label => React.act(() => buttons.get(label).onPress());
-  const display = () => React.act(() => root.render(React.createElement(view.Import)));
+  const display = () => React.act(() => {
+    summary = undefined;
+    root.render(React.createElement(view.Import));
+  });
   const detection = Promise.withResolvers();
   view.setReaderStatus(delayedDetection ? detection.promise : Promise.resolve(true));
   await display();
@@ -6151,15 +6159,28 @@ async function checkRecoveryFocus(t, delayedDetection) {
   const label = 'Check for imported rows';
   const button = visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
   button.focus();
+  // Simulate measured large-type content taller than the entire viewport.
+  // With no reserved space, losing the warning would strand Check above it.
+  const measure = height => React.act(() => summary.onLayout({ nativeEvent: { layout: { height } } }));
+  assert.ok(summary, 'measure the content immediately above Check');
+  await measure(984);
+  const reservedAboveCheck = () => {
+    assert.equal(summary?.style.minHeight, 984);
+    assert.deepEqual(view.restoredFocus, []);
+  };
   for (const failed of [true, false]) {
     await press(label);
     await display();
     assert.equal(document.activeElement === button, true, 'the check must stay mounted while pending');
+    reservedAboveCheck();
+    await measure(300);
+    reservedAboveCheck();
     assert.equal(button.getAttribute('disabled') !== null, true);
     if (failed) await React.act(() => view.runRequest());
     else await React.act(() => view.complete({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false }));
     await display();
     assert.equal(document.activeElement === button, true, 'the result must update the control in place');
+    reservedAboveCheck();
     assert.equal(button.getAttribute('disabled'), null);
     assert.equal(button.textContent, failed ? label : 'Show comparison');
   }
@@ -6171,6 +6192,15 @@ async function checkRecoveryFocus(t, delayedDetection) {
     assert.deepEqual(view.announcements, ['Import result available. Use Show result in the header to go to it.']);
   }
   assert.deepEqual(view.restoredFocus, []);
+  reservedAboveCheck();
+  dimensions.width = 760;
+  await display();
+  assert.equal(summary.style.minHeight, 0, 'a wider screen needs a fresh measurement');
+  await measure(420);
+  dimensions.fontScale = 1;
+  await display();
+  assert.equal(summary.style.minHeight, 0, 'a text-size change needs a fresh measurement');
+  assert.equal(document.activeElement === button, true);
   await press('Show comparison');
   assert.match(view.restoredFocus[0].target.textContent, /2 of 2 selected rows now have an exact match/);
   assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false, false]);
