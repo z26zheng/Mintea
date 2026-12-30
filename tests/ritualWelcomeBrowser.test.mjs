@@ -248,6 +248,12 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.goBack();
   await closing.locator('a[data-landing-ritual]:focus').waitFor();
   await control('Resume tea animation').waitFor();
+  assert.ok(await closing.getByRole('link').evaluate(node => {
+    const { top, bottom } = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const margin = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+    return top >= margin && bottom + margin <= innerHeight;
+  }), 'the entire keyboard focus ring should be visible after Back');
   assert.equal(await water.count(), 0);
   assert.deepEqual(blocked, []);
 });
