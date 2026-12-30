@@ -20,7 +20,7 @@ import {
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
   type SampleEdits,
 } from '../lib/sample';
-import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../lib/sampleBudget';
+import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit, sampleUnplannedNotice } from '../lib/sampleBudget';
 import { previewPages, previewPanel, previewSession, previewStack, type PreviewPage } from '../lib/samplePreviewNavigation';
 import { MinteaLockup, MinteaMark } from '../components/BrandMark';
 import { ActivityGlyph } from '../components/ActivityGlyph';
@@ -64,7 +64,7 @@ function SampleActions({ width, readableWidth, onOpen }: {
         <Pressable key={page} accessibilityRole="button" accessibilityLabel={action} onPress={(event) => onOpen(page, event.currentTarget)}
           {...sampleMotion.control}
           className={`${touchSize} max-w-full flex-row items-center gap-1.5 rounded-full border border-mint-100 bg-mint-50 py-2 hover:bg-mint-100 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900 ${chipLayout} ${focus}`}>
-          {stacked || width >= 360 ? <Ionicons name={icon} size={shortLabels ? 16 : 18} color={colors.accent} accessible={false} /> : null}
+          {stacked || width >= 360 ? <Ionicons name={icon} size={shortLabels ? 16 : 18} color={colors.accent} accessible={false} aria-hidden /> : null}
           <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{shortLabels ? label : action}</Text>
         </Pressable>
       ))}
@@ -376,7 +376,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           ) : readableWidth < 360 ? <MinteaMark size={32} /> : <MinteaLockup compact />}
           <View className="max-w-full flex-row flex-wrap items-center gap-2 sm:gap-4">
             <Pressable accessibilityRole="button" accessibilityLabel="Reset demo" onPress={reset} className={`${touchSize} flex-row items-center gap-1 rounded-xl px-2 ${focus}`}>
-              <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} />
+              <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden />
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
             {headerAccountLink ? signInLink : null}
@@ -391,7 +391,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View className="min-w-[144px] flex-1 gap-1">
               <Text className="text-sm font-medium text-mint-700 dark:text-mint-300">Interactive demo · {formatFullDate(sampleDate)}</Text>
-              <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1} className="max-w-full self-start rounded-md text-3xl font-semibold tracking-[-1.35px] text-ink-900 dark:text-ink-50 sm:text-[42px] sm:leading-tight">{previewPages[page]}</Text>
+              <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1} className="max-w-full self-start rounded-md text-3xl font-display web:font-bold tracking-[-1.35px] text-ink-900 dark:text-ink-50 sm:text-[42px] sm:leading-tight">{previewPages[page]}</Text>
               <Text nativeID={showAccountSetup ? sampleNotice : undefined} className="text-sm leading-5 text-ink-500 dark:text-ink-400">
                 {showAccountSetup
                   ? 'Fictional data. Leaving for signup or sign-in clears sample edits.'
@@ -412,12 +412,12 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                 <Pressable onPress={(event) => inspect(needsReview.id, event.currentTarget)} accessibilityRole="button"
                   accessibilityLabel={`Choose a category for the ${formatMoney(Math.abs(needsReview.amountCents))} ${needsReview.name} purchase${showReviewLabel ? '. Review now' : ''}`}
                   className={`min-h-14 flex-row items-center gap-3 rounded-2xl bg-mint-100 px-4 py-3 hover:bg-mint-200 dark:bg-mint-950 sm:px-5 ${focus}`}>
-                  <Ionicons name="file-tray-outline" color={colors.accent} size={20} accessible={false} />
+                  <Ionicons name="file-tray-outline" color={colors.accent} size={20} accessible={false} aria-hidden />
                   <Text className="min-w-0 flex-1 text-sm font-medium leading-5 text-mint-900 dark:text-mint-100">
                     Choose a category for the {formatMoney(Math.abs(needsReview.amountCents))} {needsReview.name} purchase.
                   </Text>
                   {showReviewLabel ? <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">Review now</Text> : null}
-                  <Ionicons name="arrow-forward" color={colors.accent} size={17} accessible={false} />
+                  <Ionicons name="arrow-forward" color={colors.accent} size={17} accessible={false} aria-hidden />
                 </Pressable>
               ) : null}
               <View className={`gap-4 sm:gap-5 ${wide ? 'flex-row' : ''}`}>
@@ -554,10 +554,15 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           {page === 'budget' ? (
             <>
               <BudgetSnapshot total={budget} month="June" overLimitCount={overLimitCount} />
-              {needsReview ? <Button ref={reviewButton} variant="secondary" label="Review unplanned purchase"
-                onPress={(event) => inspect(needsReview.id, event.currentTarget)} /> : null}
+              {needsReview ? (
+                <View className="gap-2">
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{sampleUnplannedNotice(needsReview)}</Text>
+                  <Button ref={reviewButton} variant="secondary" label="Review unplanned purchase"
+                    onPress={(event) => inspect(needsReview.id, event.currentTarget)} />
+                </View>
+              ) : null}
               <Card className="gap-5 p-5 sm:p-7">
-                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Select a category to try a different limit. The amount above covers planned categories.</Text>
+                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Select a category to try a different limit.</Text>
                 {spending.map((item) => {
                   const progress = budgetProgress(item.plannedCents, item.spentCents);
                   const over = progress.status === 'over';
@@ -618,7 +623,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           {page === 'bills' ? (
             <>
               <View className="gap-2.5">
-                <View className="gap-4 rounded-[22px] bg-[#0B3D30] p-5 sm:flex-row sm:items-end sm:gap-9 sm:p-6">
+                <View className="gap-4 rounded-[24px] bg-mint-800 p-5 sm:flex-row sm:items-end sm:gap-9 sm:p-6">
                   <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1 sm:flex-1">
                     <Text className="text-sm font-medium leading-5 text-mint-100">Still expected in the next 30 days</Text>
                     <View key={dueCents} {...sampleMotion.result}>
@@ -681,7 +686,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           ) : null}
           {page === 'goal' ? (
             <Card className={goalSideBySide ? 'flex-row items-stretch overflow-hidden' : 'overflow-hidden'}>
-              <View className={`min-w-0 justify-between bg-[#0B3D30] ${goalSideBySide ? 'flex-1' : ''}`}>
+              <View className={`min-w-0 justify-between bg-mint-800 ${goalSideBySide ? 'flex-1' : ''}`}>
                 <View className={readableWidth < 380 ? 'gap-2 p-4' : 'gap-3 p-5 sm:p-6'}>
                   <Text accessibilityRole="header" aria-level={2} className="text-base font-medium text-mint-100">{sampleGoal.name}</Text>
                   <View className="flex-row flex-wrap items-baseline gap-x-2">

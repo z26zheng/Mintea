@@ -3,25 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { alertBrowserWithdrawalPublicPath, emailWithdrawalPageFile } from '../supabase/functions/_shared/withdrawalPaths.mjs';
 import { httpsSiteOrigin } from '../apps/mintea/lib/siteUrl.js';
-import { escapeHtml } from './web-html.mjs';
-
-const stylesheet = `
-  :root { color-scheme: light dark }
-  body { margin: 0; background: #f5f7f6; color: #17221e; font: 1rem/1.55 system-ui, sans-serif }
-  main { max-width: 38rem; margin: auto; padding: clamp(1rem, 5vw, 3rem); overflow-wrap: anywhere }
-  h1 { font-size: clamp(1.6rem, 6vw, 2.2rem); line-height: 1.19 }
-  button { background: #006342; color: white; font: inherit; font-weight: 650; padding: .7rem 1rem;
-    min-height: 44px; border: 2px solid transparent; border-radius: .55rem; cursor: pointer }
-  button:disabled { opacity: .78; cursor: default }
-  a { color: #006342; display: inline-flex; align-items: center; min-height: 44px }
-  :focus-visible { outline: .15rem solid currentColor; outline-offset: .22rem }
-  button:focus-visible { outline-color: #006342 }
-  @media (prefers-color-scheme: dark) {
-    body { background: #0d1411; color: #edfaf3 }
-    a { color: #8ce6bc }
-    button { background: #8ce6bc; color: #0e3725 }
-    button:focus-visible { outline-color: #8ce6bc }
-  }`;
+import { emailActionStyles as stylesheet, escapeHtml } from './web-html.mjs';
 
 // Runs in the standalone page. A tab can open several email links without
 // reloading the document. Never reuse the previous confirmation or its reply.
@@ -123,7 +105,7 @@ export function optionalEmailWithdrawalHtml({ projectUrl, supportEmail } = {}) {
     'connect-src ' + (origin ?? "'none'"),
   ].join('; ');
   const contact = supportEmail
-    ? `<p>Contact Mintea at <a href="mailto:${escapeHtml(encodeURIComponent(supportEmail).replace('%40', '@'))}">${escapeHtml(supportEmail)}</a>.</p>`
+    ? `<a href="mailto:${escapeHtml(encodeURIComponent(supportEmail).replace('%40', '@'))}">${escapeHtml(supportEmail)}</a>`
     : '';
   return `<!doctype html>
 <html lang="en"><head>
@@ -135,14 +117,18 @@ export function optionalEmailWithdrawalHtml({ projectUrl, supportEmail } = {}) {
 <title>Stop optional alert emails · Mintea</title>
 <style>${stylesheet}</style>
 </head><body><main>
+<strong>Mintea</strong>
 <h1>Stop optional alert emails</h1>
 <p>Turn off optional alert emails for free without signing in. This link works while the receiving address is your sign-in address and covers topics you have kept on since the email. Security and access notices continue.</p>
 <button id="withdraw" type="button" hidden>Turn off optional alert emails</button>
 <p id="result" role="status" tabindex="-1"></p>
 <noscript><p>Enable JavaScript to use this page or choose Unsubscribe in your inbox. For help, use the contact below.</p></noscript>
-<p>For an older link, a new address or a later email choice, <a href="/notifications?pane=preferences">sign in to manage email preferences</a>.</p>
-${contact}
+<footer>
+<p>Using an older link, a new email address or different alert settings?</p>
+<a href="/notifications?pane=preferences">Sign in to manage email preferences</a>
 <a href="/help">Get help with email preferences</a>
+${contact}
+</footer>
 </main><script>${script}</script></body></html>`;
 }
 

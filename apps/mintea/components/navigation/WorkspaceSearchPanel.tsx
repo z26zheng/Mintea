@@ -172,13 +172,13 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                         : 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700'
                     }`}>
                     <View className="h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink-100 dark:bg-ink-800">
-                      <Ionicons name={icon} size={18} color={colors.accent} accessible={false} />
+                      <Ionicons name={icon} size={18} color={colors.accent} accessible={false} aria-hidden />
                     </View>
                     <View className="min-w-0 flex-1 gap-0.5">
                       <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50 sm:text-base">{label}</Text>
                       <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{detail}</Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} />
+                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} accessible={false} aria-hidden />
                   </Pressable>
                 ))}
               </View>

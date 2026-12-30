@@ -283,11 +283,23 @@ test('spending evidence keeps Activity numbering for hidden and filtered account
   assert.doesNotMatch(render([first, { ...second, owner_user_id: 'different-reader' }]), /Willow Checking|Stale embedded name/);
 });
 
+test('compact toolbar buttons retain their full name and tap target when the label wraps', () => {
+  const props = { label: 'Review bill requests', variant: 'secondary', onPress() {} };
+  const button = ui.Button({ ...props, compact: true }).props;
+  assert.equal(button.accessibilityLabel, props.label);
+  assert.match(button.className, /min-h-12 min-w-11/);
+  assert.match(button.className, /android:min-h-\[48px\] .*android:min-w-\[48px\]/);
+  assert.match(button.className, /\bpx-2\b/);
+  assert.match(button.children[0].props.className, /\btext-sm\b/);
+  assert.equal(button.children[0].props.numberOfLines, undefined);
+  assert.match(ui.Button(props).props.children[0].props.className, /\btext-base\b/);
+});
+
 test('a busy button keeps the same label dimensions and one accessible busy action in every theme', () => {
-  for (const [variant, color] of [['primary', '#fff'], ['danger', '#fff'], ['secondary', 'foreground'], ['ghost', 'accent']]) {
+  for (const [variant, color] of [['primary', 'onPrimary'], ['danger', '#fff'], ['secondary', 'foreground'], ['ghost', 'accent']]) {
     const { Button } = loadComponent('ui.tsx', {
       'react-native': { ...reactNative, ActivityIndicator: () => null },
-      '../lib/theme': { useTheme: () => ({ colors: { text: 'foreground', accent: 'accent' } }) },
+      '../lib/theme': { useTheme: () => ({ colors: { text: 'foreground', accent: 'accent', onPrimary: 'onPrimary' } }) },
     });
     const props = { label: 'Save budget changes', variant, onPress() {} };
     const idle = Button(props).props;
@@ -318,6 +330,7 @@ test('tabbing through a budget category without transactions reaches only its ed
   assert.match(withoutTransactions, /No posted activity/);
   assert.match(withoutTransactions, /<button[^>]*aria-label="Edit Groceries limit"[^>]*tabindex="0"/);
   assert.equal(withoutTransactions.match(/tabindex="0"/g)?.length, 1);
+  assert.equal(withoutTransactions.match(/aria-hidden="true">\uE001/g)?.length, 1);
 
   const entry = { amountCents: 1550, transactions: [{ id: 'groceries' }] };
   const withTransactions = renderToStaticMarkup(createElement(BudgetSpendingRow, {
@@ -325,6 +338,7 @@ test('tabbing through a budget category without transactions reaches only its ed
   }));
   assert.match(withTransactions, /<button[^>]*aria-label="1 transaction for Groceries[^>]*tabindex="0"/);
   assert.equal(withTransactions.match(/tabindex="0"/g)?.length, 2);
+  assert.equal(withTransactions.match(/aria-hidden="true">\uE001/g)?.length, 2);
 });
 
 test('web loading preserves a named, visible indicator and busy action with reduced motion', () => {

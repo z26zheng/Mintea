@@ -2,18 +2,33 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The native builds embed the corresponding faces through expo-font. */
+@font-face {
+  font-family: "Manrope-SemiBold";
+  src: url("/assets/ritual/manrope-v1.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "InstrumentSerif-Italic";
+  src: url("/assets/ritual/instrument-serif-italic-v1.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
 @layer base {
   html,
   body,
   #root {
     min-height: 100%;
-    background: #f5f7f6;
+    background: #fffcf4;
   }
 
   body {
     margin: 0;
     font-family:
-      Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+      "Manrope-SemiBold", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
       sans-serif;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
@@ -22,7 +37,7 @@
   .dark,
   .dark body,
   .dark #root {
-    background: #0d1411;
+    background: #0d1810;
   }
 
   .dark {
@@ -30,22 +45,26 @@
   }
 
   :focus-visible {
-    outline: 2px solid #11ab70;
+    outline: 2px solid #326840;
     outline-offset: 3px;
   }
 
+  .dark :focus-visible {
+    outline-color: #bde39b;
+  }
+
   ::selection {
-    background: #a8eace;
-    color: #0c4635;
+    background: #d1ebad;
+    color: #1a3c25;
   }
 
   * {
-    scrollbar-color: #cdd7d1 transparent;
+    scrollbar-color: #c9d2bf transparent;
     scrollbar-width: thin;
   }
 
   .dark * {
-    scrollbar-color: #34453e transparent;
+    scrollbar-color: #354735 transparent;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -55,6 +74,43 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+.mintea-auth-art {
+  width: 51%;
+  position: relative;
+  isolation: isolate;
+  margin: 16px 16px 16px 0;
+  overflow: hidden;
+  border-radius: 36px;
+  background: #1a3c25;
+  display: flex;
+  align-items: flex-end;
+  padding: clamp(32px, 4.5vw, 86px);
+  font-family: "Manrope-SemiBold", system-ui, sans-serif;
+  font-size: clamp(48px, 5.45vw, 112px);
+  line-height: 1.06;
+  letter-spacing: -.06em;
+  font-weight: 650;
+  color: #fffcf4;
+}
+.mintea-auth-art img, .mintea-auth-art::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 90% 33%;
+  z-index: -1;
+}
+.mintea-auth-art::after {
+  content: "";
+  background: linear-gradient(185deg, transparent 20%, #11291730 45%, #112917df 78%, #112917);
+}
+.mintea-auth-art em {
+  font: italic 400 1.18em/.9 "InstrumentSerif-Italic", Georgia, serif;
+  color: #d9edba;
+  letter-spacing: -.03em;
 }
 
 /* Keep dialog controls and keyboard dismissal active throughout entry. */
@@ -108,8 +164,11 @@
   }
   [data-overview-grid] :is([data-overview-card="activity"], [data-overview-card="bills"]),
   [data-overview-grid="default"] [data-overview-card="budget"],
+  [data-overview-grid="no-activity"] :is([data-overview-card="budget"], [data-overview-card="cash"], [data-overview-card="goal"]),
   [data-overview-grid="summary"] [data-overview-card="goal"] { grid-column: 2; }
+  [data-overview-grid="no-activity"] [data-overview-card="bills"] { grid-column: 1; }
   [data-overview-grid="default"] :is([data-overview-card="spending"], [data-overview-card="bills"]) { padding-block-end: 0; }
+  [data-overview-grid="no-activity"] [data-overview-card="spending"],
   [data-overview-grid="summary"] [data-overview-card="spending"] {
     grid-column: 1 / -1;
     padding-block-end: 0;
@@ -121,8 +180,8 @@
   flex: 1;
   align-items: safe center;
   justify-content: center;
-  background: #f5f7f6;
-  color: #132c22;
+  background: #fffcf4;
+  color: #17271b;
   min-height: 0;
   padding: 24px;
   overflow: auto;
@@ -135,6 +194,7 @@
 }
 
 .mintea-recovery h1 {
+  font-family: "Manrope-SemiBold", system-ui, sans-serif;
   font-size: 1.65rem;
   font-weight: 650;
   letter-spacing: -0.04em;
@@ -164,18 +224,23 @@
   font: inherit;
   font-weight: 600;
   text-decoration: none;
-  border-radius: 16px;
+  border-radius: 999px;
   cursor: pointer;
 }
 
 .mintea-recovery-actions :is(button, a):first-child {
-  background: #007852;
+  background: #1a3c25;
   border-color: transparent;
   color: white;
 }
 
 .dark .mintea-recovery {
-  background: #0d1411;
-  color: #f1f9f6;
+  background: #0d1810;
+  color: #fffcf4;
+}
+
+.dark .mintea-recovery-actions :is(button, a):first-child {
+  background: #d1ebad;
+  color: #102b1b;
 }
 

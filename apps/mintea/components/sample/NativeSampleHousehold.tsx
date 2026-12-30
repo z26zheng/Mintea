@@ -14,7 +14,7 @@ import {
   changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContributions, sampleDate, sampleGoal, samplePace,
   sampleLimits, sampleRows, sampleSpending, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
-import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../../lib/sampleBudget';
+import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit, sampleUnplannedNotice } from '../../lib/sampleBudget';
 import { previewPanel, type PreviewPage } from '../../lib/samplePreviewNavigation';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useTheme } from '../../lib/theme';
@@ -143,7 +143,7 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue, 
       accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress}
       className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-2.5 rounded-xl px-2 py-2.5 active:bg-ink-100 dark:active:bg-ink-800 ${ring}`}>
       <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-mint-950">
-        <Ionicons name={icon} color={colors.accent} size={17} accessible={false} />
+        <Ionicons name={icon} color={colors.accent} size={17} accessible={false} aria-hidden />
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className={title}>{label}</Text>
@@ -152,7 +152,7 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue, 
       </View>
       {value && !stackValue ? <Text className={`${title} shrink text-right tabular-nums`}>{value}</Text> : null}
       <Ionicons name={expanded === undefined ? 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'}
-        color={colors.textMuted} size={15} accessible={false} />
+        color={colors.textMuted} size={15} accessible={false} aria-hidden />
     </Pressable>
   );
 }
@@ -412,7 +412,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
             <View className="flex-row flex-wrap items-center justify-between gap-2">
               <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={backLabel}
                 className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 rounded-xl px-1 ${ring}`}>
-                <Ionicons name="arrow-back" color={colors.accent} size={19} accessible={false} />
+                <Ionicons name="arrow-back" color={colors.accent} size={19} accessible={false} aria-hidden />
                 <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-300">{backLabel}</Text>
               </Pressable>
               {showMainAction || showSignIn ? (
@@ -424,7 +424,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
               ) : <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><MinteaMark size={32} /></View>}
             </View>
             <View className="gap-1">
-              <Text ref={heading} accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.2px] text-ink-950 dark:text-ink-50 ${tight ? 'text-[27px] leading-8' : 'text-[36px] leading-[42px]'}`}>
+              <Text ref={heading} accessibilityRole="header" aria-level={1} className={`font-display tracking-[-1.2px] text-ink-950 dark:text-ink-50 ${tight ? 'text-[27px] leading-8' : 'text-[36px] leading-[42px]'}`}>
                 {selectedPlan ? 'Edit June limit' : pages[page]}
               </Text>
               <Text className={detail}>{page === 'overview' ? 'Fictional data. Changes reset when you leave the sample.' : 'Sample household · Fictional data'}</Text>
@@ -478,7 +478,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                 icon={row.amountCents > 0 ? 'arrow-down-outline' : 'card-outline'} onPress={() => inspect(row.id)} />)}
             </Card> : null}
             {page === 'report' ? <>
-              <View className="gap-1 rounded-[26px] bg-[#0B3D30] p-4">
+              <View className="gap-1 rounded-[26px] bg-mint-800 p-4">
                 <Figure compact={tight} label="Net cash flow" cents={report.netCents} />
                 <Text className="text-sm leading-5 text-mint-100">Through {formatShortDate(sampleDate)}</Text>
               </View>
@@ -503,7 +503,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                   .filter(({ spentCents }) => spentCents !== 0).map(({ category, spentCents }) => (
                     <View key={category} className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <View className="max-w-full flex-row items-center gap-2">
-                        <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} size={17} color={colors.accent} accessible={false} />
+                        <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} size={17} color={colors.accent} accessible={false} aria-hidden />
                         <Text className={`shrink ${detail}`}>{category}</Text>
                       </View>
                       {spentCents < 0 ? (
@@ -518,7 +518,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
             </> : null}
 
             {page === 'review' ? <>
-              <View className="gap-2 rounded-[26px] bg-[#0B3D30] p-4">
+              <View className="gap-2 rounded-[26px] bg-mint-800 p-4">
                 <Figure compact={tight} label={selected.name} cents={selected.amountCents} />
                 <Text className="text-sm leading-5 text-mint-100">{formatFullDate(selected.date)} · {selected.account}</Text>
                 <Text className="text-sm font-semibold text-mint-200">Current category · {selected.category}</Text>
@@ -547,14 +547,14 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                           onPress={() => categorize(category)}
                           className={`min-h-[58px] flex-row items-center gap-3 px-3.5 py-2.5 ${ring} ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''} ${current ? 'bg-mint-50 dark:bg-mint-950' : 'active:bg-mint-50 dark:active:bg-ink-800'}`}>
                           <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-ink-800">
-                            <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} color={colors.accent} size={17} accessible={false} />
+                            <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} color={colors.accent} size={17} accessible={false} aria-hidden />
                           </View>
                           <View className="min-w-0 flex-1 gap-0.5">
                             <Text className={title}>{category}</Text>
                             <Text className={over ? "text-sm leading-5 text-orange-800 dark:text-orange-300" : detail}>{status}</Text>
                           </View>
                           <Ionicons name={current ? 'checkmark-circle' : 'chevron-forward'} color={current ? colors.accent : colors.textMuted}
-                            size={18} accessible={false} />
+                            size={18} accessible={false} aria-hidden />
                         </Pressable>
                       );
                     })}
@@ -585,11 +585,12 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                 </View>
               </>
             ) : page === 'budget' ? <>
-              <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
+              <View className="gap-3 rounded-[26px] bg-mint-800 p-4">
                 <Figure compact={tight} label={budget.remainingCents < 0 ? 'Over planned limits' : 'Room in planned categories'} cents={Math.abs(budget.remainingCents)} />
                 {categoryWarning ? <Text className="text-sm font-semibold leading-5 text-orange-200">{categoryWarning}</Text> : null}
                 <Progress ratio={budget.spentShare ?? 0} dark tone={budget.status === 'over' ? 'amber' : 'pale'} />
                 <Text className="text-sm leading-5 text-mint-100">{sampleSpentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
+                {purchase ? <Text className="text-sm leading-5 text-mint-100">{sampleUnplannedNotice(purchase)}</Text> : null}
               </View>
               {unplannedPurchase}
               <Text accessibilityRole="header" aria-level={2} className={title}>Category limits</Text>
@@ -608,7 +609,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
             </> : null}
 
             {page === 'bills' ? <>
-              <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
+              <View className="gap-3 rounded-[26px] bg-mint-800 p-4">
                 <Figure compact={tight} label="Still expected in the next 30 days" cents={activeBillTotal} />
                 <Progress ratio={paidCount / sampleBills.length} dark tone="pale" motion={motion} />
                 <Text className="text-sm leading-5 text-mint-100">{paidCount} of {sampleBills.length} bills marked paid · {formatMoney(paidCents)}</Text>
@@ -634,7 +635,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
             </> : null}
 
             {page === 'goal' ? <>
-              <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
+              <View className="gap-3 rounded-[26px] bg-mint-800 p-4">
                 <Figure compact={tight} label={`${sampleGoal.name} · To go`} cents={goal.remainingCents} />
                 <Progress ratio={goal.progress} dark tone="pale" />
                 <Text className="text-sm leading-5 text-mint-100">{formatMoney(sampleGoal.savedCents)} saved toward {formatMoney(sampleGoal.targetCents)}</Text>

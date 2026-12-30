@@ -61,7 +61,7 @@ function syncErrorMessage(error: Error): string {
 function PlanNavigation({ section, select, cashFlowTab }: {
   section: Section; select: (section: Section) => void; cashFlowTab: RefObject<View | null>;
 }) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   return (
     <View role="group" accessibilityLabel="Planning tools" className="flex-row gap-1 rounded-2xl border border-ink-200 bg-white p-1 dark:border-ink-800 dark:bg-ink-900">
       {SECTIONS.map(({ value, label, icon }) => {
@@ -71,8 +71,8 @@ function PlanNavigation({ section, select, cashFlowTab }: {
             accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }} aria-pressed={active}
             onPress={() => select(value)}
             className={`min-h-11 min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl px-1 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${active
-              ? 'bg-[#0A4937] dark:bg-mint-200' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
-            <View className="hidden sm:flex"><DecorativeIcon name={icon} size={18} color={active ? isDark ? '#0A4937' : '#FFFFFF' : colors.textMuted} /></View>
+              ? 'bg-mint-800 dark:bg-mint-200' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
+            <View className="hidden sm:flex"><DecorativeIcon name={icon} size={18} color={active ? colors.onPrimary : colors.textMuted} /></View>
             <Text className={`shrink text-center text-sm font-semibold ${active ? 'text-white dark:text-mint-950' : 'text-ink-700 dark:text-ink-200'}`}>{label}</Text>
           </Pressable>
         );
@@ -332,7 +332,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-4 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-7 lg:px-9">
           <View className="gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
             <View className="max-w-full flex-row flex-wrap items-center justify-between gap-3">
-              <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Plan</Text>
+              <Text accessibilityRole="header" aria-level={1} className="text-3xl font-display web:font-bold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Plan</Text>
               <ProfileShortcut placement="header" current="plan" />
             </View>
             <View className="w-full sm:max-w-[500px] lg:flex-1">

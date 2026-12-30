@@ -1625,7 +1625,10 @@ test('request history waits for a verified scope and remains reachable when sche
 });
 
 test('the narrow Bills header places refresh with the title and preserves the labeled actions', () => {
-  for (const [width, fontScale, markerWidth, compact] of [[320, 1, 16, true], [320, 2, 16, false], [560, 2, 16, false], [320, 1, 32, false]]) {
+  for (const [width, fontScale, markerWidth, compact] of [
+    [320, 1, 16, true], [390, 1, 16, true], [430, 1, 16, true], [560, 1, 16, true],
+    [320, 2, 16, false], [560, 2, 16, false], [320, 1, 32, false],
+  ]) {
     const ui = workspace({ platform: 'web', width, fontScale, historyStatus: 'ready' });
     ui.render().all('View').find(({ testID }) => testID === 'bills-text-scale')
       .onLayout({ nativeEvent: { layout: { width: markerWidth } } });
@@ -1650,7 +1653,8 @@ test('the narrow Bills header places refresh with the title and preserves the la
     assert.match(page.find('Pressable', 'Add subscription').className, /\bmin-h-12\b/);
     assert.equal(page.find('FamilyBillSchedules').compact, compact);
     assert.equal(page.parent('FamilyBillSchedules').className.includes('items-stretch'), compact);
-    assert.equal(page.find('Button', 'Bill requests').className, compact ? 'flex-1 !px-2' : undefined);
+    assert.equal(page.find('Button', 'Bill requests').compact, compact);
+    assert.equal(page.find('Button', 'Bill requests').className, compact ? 'flex-1' : undefined);
     for (const label of ['Upcoming', 'Calendar', 'Subscriptions', 'Manage']) {
       const mode = page.find('Pressable', label);
       assert.match(mode.className, /\bmin-h-11 min-w-11\b/);
@@ -1673,7 +1677,8 @@ test('the compact Bills follow-up cue and ordinary history share one trigger and
   const action = before.find('Button', 'Review bill requests');
   const target = ui.control();
   action.ref.current = target;
-  assert.equal(action.className, 'flex-[1.35] !px-2');
+  assert.equal(action.compact, true);
+  assert.equal(action.className, 'flex-[1.35]');
   assert.equal(before.find('Button', 'Bill requests'), undefined);
   assert.equal(before.parent('Button', 'Review bill requests'), before.parent('FamilyBillSchedules'));
   action.onPress();
@@ -2174,7 +2179,7 @@ test('Upcoming and Subscriptions agree on duplicate counts for the verified read
   assert.doesNotMatch(ui.render().text, /Possible duplicates/);
 });
 
-test('Upcoming offers one calendar action in both the compact and side-by-side empty states', () => {
+test('the first Bills visit offers one setup message, add action and calendar shortcut at both widths', () => {
   for (const [width, contentWidth] of [[320, 320], [1440, 1120]]) {
     const ui = workspace({ platform: 'web', width, historyStatus: 'ready' });
     ui.render().all('View').find(({ testID }) => testID === 'bills-workspace')
@@ -2183,11 +2188,13 @@ test('Upcoming offers one calendar action in both the compact and side-by-side e
     const inlineCalendar = contentWidth >= 1040;
     assert.equal(Boolean(page.find('BillCalendar')), inlineCalendar);
     assert.equal(page.all('Button').filter(({ label }) => label === 'Open calendar').length, 1);
-    if (inlineCalendar) {
-      assert.match(page.text, /Payments with a due date in this period appear here/);
-      assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Pressable', 'Add bill'));
-    } else assert.match(page.text, /browse dates on the calendar/);
-    assert.ok(page.find('Button', 'Add a bill'));
+    assert.equal(page.all('BillSummary').length, 1);
+    assert.equal(page.find('BillSummary').needsSetup, true);
+    assert.doesNotMatch(page.text, /Set up a bill reminder|Plan your next payment/);
+    assert.equal(page.find('Button', 'Add a bill'), undefined);
+    assert.ok(page.find('Pressable', 'Add bill'));
+    if (inlineCalendar) assert.equal(page.parent('Pressable', 'Refresh bills'), page.parent('Pressable', 'Add bill'));
+    else assert.equal(page.parent('Button', 'Open calendar'), page.find('BillSummary'));
     page.find('Button', 'Open calendar').onPress();
     assert.equal(ui.render().find('Pressable', 'Calendar').accessibilityState.selected, true);
   }

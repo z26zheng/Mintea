@@ -218,7 +218,7 @@ export function FamilyMoney({ client, readerId, workspace, accounts, accessPendi
           ))}
         </View>
       ) : null}
-      <View className="gap-2 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
+      <View className="gap-2 overflow-hidden rounded-[24px] bg-mint-800 p-4 sm:p-6">
         <LeafContours />
         <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-mint-100">Shared net balance</Text>
         {money.balances.length ? (

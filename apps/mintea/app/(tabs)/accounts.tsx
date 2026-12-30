@@ -40,12 +40,12 @@ import { Welcome } from '../../components/overview/Welcome';
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
 
-const groupColors = {
-  cash: '#12AD76', investments: '#7F8BDE', realEstate: '#F2B36E',
-  otherAssets: '#69B6CF', loans: '#BD87CB', credit: '#CC7E77', otherLiabilities: '#C7AC7A',
-} as const;
-
 function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitution[]; currency: string }) {
+  const { colors } = useTheme();
+  const groupColors = {
+    cash: colors.accent, investments: '#7F8BDE', realEstate: '#F2B36E',
+    otherAssets: '#69B6CF', loans: '#BD87CB', credit: '#CC7E77', otherLiabilities: '#C7AC7A',
+  };
   const { fontScale } = useWindowDimensions();
   const nativeScale = Math.max(1, fontScale);
   const web = Platform.OS === 'web';
@@ -431,7 +431,7 @@ export default function Accounts() {
                     {search ? <Pressable accessibilityRole="button" accessibilityLabel="Clear account search"
                       onPress={() => { setSearch(''); searchInput.current?.focus(); }}
                       className="h-10 w-10 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-mint-500">
-                      <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} />
+                      <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} aria-hidden />
                     </Pressable> : null}
                   </View>
                   {hidden.length ? (

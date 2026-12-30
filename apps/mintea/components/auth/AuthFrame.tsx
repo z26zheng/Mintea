@@ -7,10 +7,9 @@ import {
   Text, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, Ellipse, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 import { MinteaLockup, MinteaMark } from '../BrandMark';
-import { DecorativeIcon } from '../ui';
+import { DecorativeIcon, primarySurface, primaryText } from '../ui';
 import { useTheme } from '../../lib/theme';
 import { authKeyboardSubmission } from '../../lib/authFlow';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
@@ -42,6 +41,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
   children?: ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
+  const { colors } = useTheme();
   const measuredHeight = useUnobscuredWindowHeight(width, height, layoutHeight === undefined);
   const frameHeight = layoutHeight ?? measuredHeight;
   const heading = useRef<Text>(null);
@@ -86,7 +86,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                 {narrowWebForm ? (
                   <View className="max-w-full flex-row items-center gap-[8px]">
                     <View aria-hidden className="shrink-0"><MinteaMark size={32} /></View>
-                    <Text className="min-w-0 shrink text-[1.125rem] font-bold leading-[1.15] tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Mintea</Text>
+                    <Text className="min-w-0 shrink text-[1.125rem] font-display web:font-extrabold leading-[1.15] tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">Mintea</Text>
                   </View>
                 ) : <MinteaLockup compact />}
                 {!isNative || nativeHome ? (
@@ -101,7 +101,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                         narrowWebForm ? 'min-h-[44px] min-w-[44px] max-w-full gap-[6px] px-[8px]' : 'min-h-11 gap-1.5 px-2'
                       } ${homeDisabled ? 'opacity-60' : ''}`}
                     >
-                      <DecorativeIcon name="arrow-back" size={15} color="#138661" />
+                      <DecorativeIcon name="arrow-back" size={15} color={colors.accent} />
                       <Text className={`text-sm font-semibold text-ink-600 dark:text-ink-300 ${narrowWebForm ? 'min-w-0 shrink leading-[1.2] web:[overflow-wrap:anywhere]' : ''}`}>
                         Home
                       </Text>
@@ -116,7 +116,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                   {glyph ? <AuthGlyph name={glyph} compact={isShort} /> : null}
                   <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
                     accessibilityLabel={Platform.OS === 'ios' && headingNotice ? `${title}. ${headingNotice}` : undefined}
-                    className={`min-w-0 shrink font-semibold tracking-tight text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] web:focus-visible:outline-none ${
+                    className={`min-w-0 shrink font-display web:font-bold tracking-tight text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] web:focus-visible:outline-none ${
                       narrowWebForm ? 'text-[calc(16px_+_0.75rem)] leading-[1.1]' : compact ? 'text-[28px] leading-8'
                         : isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
                     }`}>
@@ -143,83 +143,19 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
 function AuthGlyph({ name, compact }: { name: Icon; compact: boolean }) {
   const { colors } = useTheme();
   return (
-    <View className={`shrink-0 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-900 ${compact ? 'h-10 w-10' : 'h-12 w-12'}`}>
+    <View className={`shrink-0 items-center justify-center rounded-full bg-mint-100 dark:bg-mint-900 ${compact ? 'h-10 w-10' : 'h-12 w-12'}`}>
       <DecorativeIcon name={name} size={compact ? 20 : 23} color={colors.accent} />
     </View>
   );
 }
 
+/** Only the wide web layout displays photography next to account forms. */
 function BrandPanel() {
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      aria-hidden
-      className="my-4 mr-4 w-[51%] overflow-hidden rounded-[36px] border border-mint-900 bg-mint-950"
-    >
-      <View className="flex-1 items-center justify-center px-8 py-7">
-        <View className="w-full max-w-[580px] flex-1">
-          <Svg width="100%" height="100%" viewBox="0 0 560 460">
-            <Defs>
-              <LinearGradient id="authLeaf" x1="12%" y1="90%" x2="88%" y2="8%">
-                <Stop stopColor="#087258" />
-                <Stop offset=".56" stopColor="#38B78E" />
-                <Stop offset="1" stopColor="#B4F4D8" />
-              </LinearGradient>
-              <LinearGradient id="authFold" x1="0%" y1="100%" x2="100%" y2="0%">
-                <Stop stopColor="#37CFA2" stopOpacity=".92" />
-                <Stop offset="1" stopColor="#106047" stopOpacity=".78" />
-              </LinearGradient>
-              <LinearGradient id="authCircuit" x1="0%" y1="100%" x2="100%" y2="0%">
-                <Stop stopColor="#56A990" stopOpacity=".18" />
-                <Stop offset=".6" stopColor="#8AE8C8" stopOpacity=".78" />
-                <Stop offset="1" stopColor="#C2F5DD" stopOpacity=".25" />
-              </LinearGradient>
-              <LinearGradient id="authMoon" x1="0%" y1="85%" x2="100%" y2="0%">
-                <Stop stopColor="#9D744C" />
-                <Stop offset="1" stopColor="#E5BA8C" />
-              </LinearGradient>
-            </Defs>
-            <Ellipse cx="281" cy="230" rx="236" ry="178" stroke="#285A4A" fill="none" />
-            <Ellipse cx="281" cy="230" rx="198" ry="145" stroke="#235142" fill="none" />
-            <Ellipse cx="281" cy="230" rx="158" ry="115" stroke="#214C3F" fill="none" />
-            <Path d="M85 230H475 M281 52V408" stroke="#2B574B" strokeOpacity=".55" strokeDasharray="3 7" />
-            <Circle cx="389" cy="124" r="42" fill="url(#authMoon)" />
-            <Circle cx="389" cy="124" r="51" stroke="#B6A080" strokeOpacity=".47" fill="none" />
-            <Path
-              d="M139 338C145 254 180 184 248 136C299 100 363 86 425 88C416 168 391 249 327 302C276 344 214 361 139 338Z"
-              fill="url(#authLeaf)"
-            />
-            <Path
-              d="M139 338C233 300 297 250 346 185L425 88C418 174 388 250 327 302C270 349 209 358 139 338Z"
-              fill="url(#authFold)"
-            />
-            <Path
-              d="M105 369C187 339 239 312 302 253C349 209 387 147 425 88M218 318C237 267 243 221 238 177M279 274C307 273 334 266 361 254M324 227C332 202 333 172 328 143"
-              stroke="#D1FFE7" strokeOpacity=".78" strokeWidth="1.9" fill="none" strokeLinecap="round"
-            />
-            <Path
-              d="M60 342H100Q108 342 114 334L150 289Q157 280 166 280H197M330 351H380Q389 351 395 343L425 307Q431 299 440 299H502M62 154H116Q124 154 129 161L157 193"
-              stroke="url(#authCircuit)" strokeWidth="1.7" fill="none" strokeLinecap="round"
-            />
-            <Circle cx="60" cy="342" r="4" fill="#80D8B7" />
-            <Circle cx="330" cy="351" r="4" fill="#80D8B7" />
-            <Circle cx="502" cy="299" r="4" fill="#80D8B7" />
-            <Circle cx="62" cy="154" r="3" fill="#80D8B7" />
-            <Rect x="433" y="229" width="6" height="6" rx="1" transform="rotate(45 436 232)" fill="#C1F9E0" />
-            <Rect x="126" y="227" width="6" height="6" rx="1" transform="rotate(45 129 230)" fill="#C1F9E0" />
-          </Svg>
-        </View>
-        <View className="w-full max-w-[510px] pb-8 pt-2">
-          <Text className="text-[46px] font-semibold leading-[1.05] tracking-tight text-mint-50">
-            Your money,{'\n'}in focus.
-          </Text>
-          <Text className="mt-4 max-w-[340px] text-base leading-6 text-mint-200">
-            Accounts, spending, and net worth in one place.
-          </Text>
-        </View>
-      </View>
-    </View>
+    <aside className="mintea-auth-art" aria-hidden="true">
+      <img alt="" src="/static/landing/ritual-mint-tea-v1.webp" width="1672" height="941" />
+      <div>Your money,<br />in a <em>minute.</em></div>
+    </aside>
   );
 }
 
@@ -244,27 +180,27 @@ export function AuthButton({ label, onPress, icon, secondary = false, loading = 
       aria-busy={loading}
       disabled={disabled || loading}
       onPress={onPress}
-      className={`min-h-[54px] flex-row items-center justify-center rounded-2xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 ${
+      className={`min-h-[54px] flex-row items-center justify-center rounded-full border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 ${
         narrowWebForm ? 'gap-[8px] px-[14px] py-[8px]' : 'gap-2 px-4 py-3'
       } ${
         secondary
           ? 'border-ink-300 bg-white hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800'
-          : 'border-mint-700 bg-mint-700 hover:bg-mint-800 active:bg-mint-900 dark:border-mint-300 dark:bg-mint-300 dark:hover:bg-mint-200 dark:active:bg-mint-100'
+          : `border-transparent ${primarySurface}`
       } ${disabled || loading ? 'opacity-60' : ''}`}
     >
-      {loading ? <ActivityIndicator size="small" color={secondary ? colors.accent : colors.surface}
+      {loading ? <ActivityIndicator size="small" color={secondary ? colors.accent : colors.onPrimary}
         animating={motion} hidesWhenStopped={false} aria-hidden accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants" /> : null}
       {icon && !loading ? (
         <Ionicons
           name={icon}
           size={19}
-          color={secondary ? colors.text : colors.surface}
-          accessible={false}
+          color={secondary ? colors.text : colors.onPrimary}
+          accessible={false} aria-hidden
         />
       ) : null}
-      <Text className={`min-w-0 shrink text-center text-base font-semibold web:[overflow-wrap:anywhere] ${narrowWebForm ? 'leading-[1.2]' : ''} ${
-        secondary ? 'text-ink-950 dark:text-ink-50' : 'text-white dark:text-mint-950'
+      <Text className={`min-w-0 shrink text-center text-base font-display web:font-bold web:[overflow-wrap:anywhere] ${narrowWebForm ? 'leading-[1.2]' : ''} ${
+        secondary ? 'text-ink-950 dark:text-ink-50' : primaryText
       }`}>
         {label}
       </Text>

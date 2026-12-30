@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 
@@ -79,7 +80,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     '../lib/routeModal': { useRememberRouteModal: () => (...args) => remembered.push(args) },
     '../lib/auth': { useAuth: () => ({ session }) },
     '../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: compact }) },
-    '../lib/theme': { useTheme: () => ({ colors: {}, preference: 'dark' }) },
+    '../lib/theme': { palette, useTheme: () => ({ colors: {}, preference: 'dark' }) },
     './BrandMark': { MinteaLockup: 'Brand', MinteaMark: 'Brand' },
     './navigation/usePageIntent': { usePageIntent: () => () => ({}) },
     './navigation/WorkspaceSearch': { WorkspaceSearchButton: 'Search' },
@@ -568,7 +569,7 @@ test('compact navigation reserves the same icon space and gives the selected des
       const [icon, label] = link.children;
       assert.match(icon.props.className, os === 'web' ? /h-\[28px\] w-\[44px\] max-w-full/ : /h-7 w-11 max-w-full/);
       assert.match(link.className, /min-h-\[54px\]/);
-      assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
+      assert.equal(icon.props.className.split(' ').includes('bg-mint-100'), link['aria-current'] === 'page');
       assert.equal(label.props.style.fontSize, os === 'web' ? undefined : 12);
       assert.equal(label.props.maxFontSizeMultiplier, os === 'web' ? undefined : 2);
       assert.equal(label.props.numberOfLines, os === 'web' ? undefined : 2);

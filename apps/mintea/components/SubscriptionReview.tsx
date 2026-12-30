@@ -459,7 +459,7 @@ export function SubscriptionReview({
   const overview = (
     <>
       {completeHistory ? (
-        <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
+        <View className="flex-row flex-wrap items-start gap-x-10 gap-y-5 overflow-hidden rounded-[24px] bg-mint-800 p-4 sm:p-6">
           <View className="min-w-0 max-w-full grow basis-[274px] gap-1">
             <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-white">Next 12 months</Text>
             <Text className="text-sm leading-5 text-mint-100">{rangeDate(today)} – {rangeDate(addBillDays(agenda.through, -1))}</Text>

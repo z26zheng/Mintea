@@ -41,7 +41,7 @@ function demoPreviewOrigin(env) {
 const siteOrigin = offlinePreview ? demoPreviewOrigin(process.env) : publishedMinteaOrigin();
 const siteUrl = siteOrigin ? siteOrigin + '/' : null;
 const socialImage = siteUrl ? siteUrl + 'og.png' : null;
-const socialImageAlt = 'Mintea — Your whole financial life, in focus.';
+const socialImageAlt = 'Mintea — Your money, in a minute. A phone showing a sample balance beside a cup of mint tea.';
 
 function pageMetadata(pageTitle, pageDescription, url = null) {
   const title = escapeHtml(pageTitle);
@@ -136,8 +136,8 @@ if (!html.includes('id="mintea-opening"')) {
       })();
     </script>
     <style>
-      html[data-mintea-opening-theme="light"] { background: #f5f7f6; color-scheme: light; }
-      html[data-mintea-opening-theme="dark"] { background: #0d1411; color-scheme: dark; }
+      html[data-mintea-opening-theme="light"] { background: #fffcf4; color-scheme: light; }
+      html[data-mintea-opening-theme="dark"] { background: #0d1810; color-scheme: dark; }
     </style>`;
   html = html.replace(headOpen, (open) => `${open}${theme}`);
   const opening = `
@@ -145,7 +145,7 @@ if (!html.includes('id="mintea-opening"')) {
       #mintea-opening {
         position: fixed; inset: 0; z-index: 10; display: grid; place-content: center;
         justify-items: center; gap: 14px; padding: 24px; text-align: center;
-        font: 500 16px/1.4 system-ui, sans-serif; background: #f5f7f6; color: #17382c;
+        font: 500 16px/1.4 system-ui, sans-serif; background: #fffcf4; color: #172e1c;
       }
       #mintea-opening img { border-radius: 14px; }
       #mintea-opening a {
@@ -153,9 +153,9 @@ if (!html.includes('id="mintea-opening"')) {
         visibility: hidden; animation: mintea-slow-start 0s 8s forwards;
       }
       @keyframes mintea-slow-start { to { visibility: visible; } }
-      html.dark #mintea-opening { background: #0d1411; color: #edfaf3; }
+      html.dark #mintea-opening { background: #0d1810; color: #fffcf4; }
       @media (prefers-color-scheme: dark) {
-        html:not([data-mintea-opening-theme]) #mintea-opening { background: #0d1411; color: #edfaf3; }
+        html:not([data-mintea-opening-theme]) #mintea-opening { background: #0d1810; color: #fffcf4; }
       }
     </style>
     <noscript><style>#mintea-opening { display: none; }</style></noscript>
@@ -199,21 +199,21 @@ function contactSection(route) {
 const fallbackStyle = `<style>
       /* The interactive app scrolls inside #root. Without JavaScript the
          browser owns scrolling, including on long privacy pages. */
-      html, body { height: auto; min-height: 100%; overflow: visible; background: #f6f9f6; color-scheme: light; }
+      html, body { height: auto; min-height: 100%; overflow: visible; background: #fffcf4; color-scheme: light; }
       #root { display: none; }
-      .mintea-resource { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; font: 1rem/1.55 system-ui, sans-serif; color: #172d24; overflow-wrap: anywhere; }
+      .mintea-resource { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; font: 1rem/1.55 system-ui, sans-serif; color: #172e1c; overflow-wrap: anywhere; }
       .mintea-resource h1 { font-size: clamp(2rem, 6vw, 3rem); letter-spacing: -.045em; font-weight: 650; line-height: 1.1; }
       .mintea-resource p, .mintea-resource nav { margin-top: 1rem; }
       .mintea-resource nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
       .mintea-resource nav a { display: flex; align-items: center; min-height: 44px; }
-      .mintea-resource a { color: #0a674a; text-decoration: underline; text-underline-offset: .18em; font-weight: 550; }
+      .mintea-resource a { color: #225330; text-decoration: underline; text-underline-offset: .18em; font-weight: 550; }
       .mintea-resource a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
       .mintea-resource h2 { margin-top: 1.8rem; font-size: 1.25rem; line-height: 1.3; font-weight: 600; }
       .mintea-resource #about { scroll-margin-top: 2rem; }
       @media (prefers-color-scheme: dark) {
-        html, body { background: #0d1411; color-scheme: dark; }
-        .mintea-resource { color: #edfaf3; }
-        .mintea-resource a { color: #9ceac8; }
+        html, body { background: #0d1810; color-scheme: dark; }
+        .mintea-resource { color: #fffcf4; }
+        .mintea-resource a { color: #c0e69e; }
       }
     </style>`;
 

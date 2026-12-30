@@ -74,7 +74,8 @@ test('the due summary shows amounts and a verified empty state with complete his
   assert.match(empty.text, /No upcoming payments found.*tracked bills and available estimates/);
   assert.equal(empty.buttons.length, 3);
   const setup = summary({ historyStatus: 'ready', count: 0, trackedCount: 0, needsSetup: true });
-  assert.match(setup.text, /Track billsNo bills tracked yetAdd a bill to see when your next payment is due/);
+  assert.match(setup.text, /^No bills tracked yetAdd a bill to track due dates and payments\.$/);
+  assert.equal(setup.region['aria-live'], 'polite');
   assert.equal(setup.buttons.length, 0);
 });
 

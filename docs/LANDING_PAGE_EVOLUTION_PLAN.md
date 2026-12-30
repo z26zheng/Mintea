@@ -1,28 +1,43 @@
 # Mintea Landing Page Evolution Plan
 
-Updated December 26, 2026 · [Product review](PRODUCT_REVIEW.md)
+Updated December 30, 2026 · [Product review](PRODUCT_REVIEW.md)
 
 ## Current implementation
 
-The configured homepage puts sign-in, free signup and a working demo on the first screen.
-The hosted site still served the August build at the December review. The demo at
-`/preview` uses fictional balances, purchases, scheduled bills and savings goals
-dated June 20, 2026. It has no bank or data-writing actions. Changes are held in
-memory until the preview is closed or reset.
+**Ritual (concept 13)** is the selected direction for the web, iOS and
+Android release candidate. The current hosted version can differ. The
+configured homepage offers the demo, existing account sign-in and signup
+status. New registrations are paused. A demo-only build offers the sample
+and Help without account actions.
 
-- The opening section follows the appearance saved in Mintea. With **System**
-  selected, the page uses the device theme. **Try the demo** opens a fictional
-  household without a login. **Create account** and **Sign in** are separate.
-  The chart, feature examples and frequently asked questions use the same theme.
-  Its period control and the demo read the same [sample household](../apps/mintea/lib/sample.ts).
+The [sample household](../apps/mintea/lib/sample.ts) is dated June 20,
+2026. Its balances, transactions, upcoming bills and goal are fictional.
+The preview has no bank or data-writing actions. Resetting or closing the
+preview discards its edits.
+
+- The opening scene uses a cup of clear mint tea, warm stone, a notebook
+  and a pen. Switch the phone between **Today**, **Budget** and **Bills**
+  by tapping or swiping. With a view button focused, Left and Right Arrow
+  move both focus and selection, wrapping at either end. The eye hides
+  amounts and the line chart within the phone. Screen readers receive
+  one “Phone amounts hidden” message. The rest of the sample stays available.
+- The appearance control uses the same device, light and dark preferences
+  as the app. The pause button stops the drifting light, steam and rotating
+  sun. Ambient motion also stops when the scene scrolls off screen or its
+  tab is hidden. Reduced motion removes those effects and the phone entrance.
+- **Try a morning check-in** leads to the detailed net-worth chart.
   Move across the line or use arrow keys to inspect a dated balance and
   its change from the first plotted day. Home and End reach the endpoints.
   Escape returns to the latest balance. Touch inspection leaves vertical
   scrolling available. The selected point follows input without a delay.
 - **Features** lets a visitor put the Cove Market purchase into Groceries,
   mark a sample bill paid or change a monthly contribution. The three budget
-  rows add up to all seven plans. The trip estimate shows both the number of months and the projected date.
-  Only the fixed fictional choices are accepted through a demo link.
+  rows add up to all seven plans. The category total excludes the $86.42
+  purchase until it is assigned. The phone, web demo and native sample
+  explain why. The phone’s privacy control hides the spending bar along
+  with the amounts. The trip estimate shows the number of
+  months and the projected date. The phone’s budget and bill views
+  reflect these edits. A demo link accepts only the fixed fictional choices.
 - **How it works** illustrates a checking balance, a receipt and the net
   cash flow. Each illustration links to the corresponding activity in the
   fictional household. The drawings use CSS and SVG with sample values.
@@ -35,6 +50,54 @@ memory until the preview is closed or reset.
   figure, plan purchase, or store link is used.
 
 ### Verification and next steps
+
+The December 30 local review covered the demo and a configured export
+with fictional data. At 320 and 390 pixels the demo action appeared
+before the interactive phone. In landscape the action stayed visible at
+620 × 360 and 667 × 375 even with double text size. The compact menu can
+scroll independently. A keyboard user can open a question without the
+focus ring obscuring the answer. The company and support columns stack
+when enlarging text leaves too little room. The tea stayed in frame in portrait
+and landscape tablet layouts. Light and dark appearances retained the
+balance, budget and bill controls.
+
+The interactive phone now keeps its three tab targets inside the frame
+on short landscape screens. At 620 × 360 the former layout clipped the
+right edge of **Bills**. The corrected layout left each tab at least
+44 × 44 pixels across 19 sizes. In WebKit with reduced motion, all three
+views fit the frame at seven sizes from 320 × 568 to 1440 × 860. Hiding
+amounts also removed the chart and budget bar after a category edit.
+On tall tablets, the headline and actions now come before the mint tea
+photograph. With signup paused, WebKit kept both entry actions in the
+top half and all phone tabs visible without scrolling at six portrait
+sizes from 768 × 1024 through 1024 × 1366.
+The shared-link preview uses the [same photograph and headline](design/landing-art.md#shared-links).
+
+On the six-month chart, Home reached December 20, 2025, Right Arrow
+reached December 21, and End returned to June 20, 2026. In the purchase
+planner, $5,250 take-home pay, $3,925 costs and a $2,100 purchase left
+$625 with three months to save and a $775 shortfall with one month.
+Component tests cover pausing ambient motion, hiding amounts and
+removing the interactive preview during interrupted sign-out.
+
+Repeat keyboard and screen-reader checks on the deployed release, including
+reduced motion, large text, sign-in and the path to finish signing out.
+
+For a local layout check, build the [fictional web export](PUBLIC_PRIVACY_RELEASE_CHECKS.md#run-against-a-local-export)
+and use the same Playwright Core installation with WebKit. From the repository
+root, keep `MINTEA_PRIVACY_WEB_REVISION` set to the revision used for the export.
+
+```sh
+MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_EMAIL_WEBKIT_QA=1 \
+  node --experimental-strip-types --test tests/ritualWelcomeBrowser.test.mjs
+```
+
+This checks the usable area of the phone controls, keyboard navigation,
+the effect of categorizing a purchase, privacy mode, the pause control
+and changes to the system motion preference while Mintea is open.
+Requests stay within the test fixture. No account is needed.
+
+### Earlier checks
 
 On December 26, local WebKit at `fe9c4e46` checked 21 viewport sizes at
 normal and double text size. The chart grew to fit its period buttons. At
@@ -58,7 +121,7 @@ and four months. Refresh kept the original sample. A fresh visit to
 `/#how` now opens the tour after the session check, and Tab reaches the
 first illustration.
 
-The latest web build uses Expo Router links with real destinations for the
+The December 26 web build used Expo Router links with real destinations for the
 demo, tour, sign-in and support pages. In a keyboard check, the $800 choice
 moved the estimate from October 31 to August 31, 2026. Enter opened the
 matching **Savings goal** heading. Back returned to the Goals section at
@@ -90,8 +153,10 @@ full visit on a throttled connection after deployment.
 ### Native handoff
 
 The [mobile sample](../apps/mintea/app/preview.native.tsx) uses the same
-fictional household. Its welcome screen offers a hands-on preview, sign-in
-and free signup. The web tour can put sample choices in the preview URL.
+fictional household. Its welcome screen offers a hands-on preview, existing
+account sign-in and signup status. The photo is anchored on the right,
+with an upright sample card that opens Accounts. At large text sizes and
+on short displays the actions come first. The web tour can put sample choices in the preview URL.
 The native sample starts from the original figures and keeps edits in memory.
 Test reset, leaving for sign-in and large-text task navigation separately
 on each mobile platform.
@@ -99,10 +164,12 @@ on each mobile platform.
 ### Preview without a backend
 
 Release previews use the full homepage, sample balance chart, interactive
-features and tour. Only the configured app offers account creation and
-sign-in. In the preview, Help, the sample and its own FAQ stay available.
+features and tour. Only the configured app offers sign-in and shows the
+current registration status. Help, the sample and a demo FAQ stay available.
 Private routes return to welcome. A local Expo development build with no
 configuration offers setup instructions.
+
+#### Earlier preview checks before the registration pause
 
 At 1,440, 390 and 320 pixels the preview stayed within the viewport.
 **Take a tour** opened the three sample tasks. Choosing the receipt opened
@@ -121,10 +188,9 @@ sample open.
 
 ### Artwork
 
-The [glass mint panel](../apps/mintea/public/static/landing/glass-mint-v1.webp)
-was generated with the built-in imagegen tool and encoded for web delivery.
-Its card, chart, text and controls are rendered by the application. The
-original prompt is preserved in [the asset notes](design/landing-art.md).
+The [mint tea still life](../apps/mintea/public/static/landing/ritual-mint-tea-v1.webp)
+is shared across the three clients. The application renders all text,
+amounts, charts and controls. See the [asset and font notes](design/landing-art.md).
 
 ## July 2026 release history
 

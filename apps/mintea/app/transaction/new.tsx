@@ -741,7 +741,7 @@ function NewTransaction() {
   const previewCurrencyNote = outsideBudgetCurrency
     ? ` The monthly budget counts only ${BUDGET_CURRENCY} activity, so this ${isRefund ? 'refund' : 'expense'} won’t change it.` : '';
   const preview = (
-    <View className="min-w-0 gap-2 overflow-hidden rounded-[22px] bg-[#0A4937] px-5 py-4 dark:bg-[#104734] sm:px-6 sm:py-5">
+    <View className="min-w-0 gap-2 overflow-hidden rounded-[24px] bg-mint-800 px-5 py-4 dark:bg-mint-900 sm:px-6 sm:py-5">
       <LeafContours />
       <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-white">
         {isTransfer ? 'Matched transfer' : isRefund ? 'Refund preview' : kind === 'income' ? 'Money in' : 'Money out'}

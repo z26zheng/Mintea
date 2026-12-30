@@ -29,9 +29,9 @@ export function CombinedBalanceLink({ onPress }: { onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="All currencies in Accounts" onPress={onPress}
       className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl px-3 py-2 hover:bg-mint-50 dark:hover:bg-mint-950 ${focus}`}>
-      <Ionicons name="globe-outline" color={colors.accent} size={18} accessible={false} />
+      <Ionicons name="globe-outline" color={colors.accent} size={18} accessible={false} aria-hidden />
       <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">All currencies in Accounts</Text>
-      <Ionicons name="arrow-forward" color={colors.accent} size={16} accessible={false} />
+      <Ionicons name="arrow-forward" color={colors.accent} size={16} accessible={false} aria-hidden />
     </Pressable>
   );
 }
@@ -89,7 +89,7 @@ export function TrendControls({
       aria-controls={panel === 'metric' ? id : undefined} onPress={() => toggle('metric')}
       className={`min-h-[44px] android:min-h-[48px] min-w-0 max-w-full flex-row items-center gap-1.5 rounded-xl px-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
       <Text className="min-w-0 shrink text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{definition.label}</Text>
-      <Ionicons name={panel === 'metric' ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={16} accessible={false} />
+      <Ionicons name={panel === 'metric' ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={16} accessible={false} aria-hidden />
     </Pressable>
   );
 
@@ -120,7 +120,7 @@ export function TrendControls({
             onPress={() => toggle('currency')} className={`min-h-[44px] android:min-h-[48px] max-w-full items-center justify-center rounded-full ${focus}`}>
             <View className={`flex-row items-center gap-1 rounded-full px-2.5 py-2 ${panel === 'currency' ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-50 hover:bg-ink-100 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
               <Text className="text-xs font-semibold text-ink-700 dark:text-ink-100">{currency}</Text>
-              <Ionicons name={panel === 'currency' ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} accessible={false} />
+              <Ionicons name={panel === 'currency' ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} accessible={false} aria-hidden />
             </View>
           </Pressable>
         ) : currency !== 'USD' ? (
@@ -143,7 +143,7 @@ export function TrendControls({
                 onPress={() => chooseDisplay({ metric, chart: key })}
                 className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-lg border px-3 py-2 ${focus} ${chart === key
                   ? 'border-mint-200 bg-white dark:border-mint-800 dark:bg-ink-800' : 'border-transparent hover:bg-ink-100 dark:hover:bg-ink-900'}`}>
-                <Ionicons name={icon} color={chart === key ? colors.accent : colors.textMuted} size={17} accessible={false} />
+                <Ionicons name={icon} color={chart === key ? colors.accent : colors.textMuted} size={17} accessible={false} aria-hidden />
                 <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{label}</Text>
               </Pressable>
             ))}
@@ -154,12 +154,12 @@ export function TrendControls({
               aria-pressed={option === metric} accessibilityState={{ selected: option === metric }}
               onPress={() => chooseDisplay({ metric: option, chart })}
               className={`min-h-11 flex-row items-center gap-3 rounded-xl px-3 py-2 ${focus} ${option === metric ? 'bg-white shadow-sm dark:bg-ink-800' : 'hover:bg-ink-100 dark:hover:bg-ink-900'}`}>
-              <Ionicons name={descriptions[option][0]} color={option === metric ? colors.accent : colors.textMuted} size={18} accessible={false} />
+              <Ionicons name={descriptions[option][0]} color={option === metric ? colors.accent : colors.textMuted} size={18} accessible={false} aria-hidden />
               <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{FINANCIAL_METRIC_DEFINITIONS[option].label}</Text>
                 <Text className="min-w-0 shrink text-xs leading-4 text-ink-600 dark:text-ink-300">{descriptions[option][1]}</Text>
               </View>
-              {option === metric ? <Ionicons name="checkmark" color={colors.accent} size={18} accessible={false} /> : null}
+              {option === metric ? <Ionicons name="checkmark" color={colors.accent} size={18} accessible={false} aria-hidden /> : null}
             </Pressable>
           ))}
         </View>
@@ -177,7 +177,7 @@ export function TrendControls({
                 onPress={() => { onCurrency(code); close(); }}
                 className={`min-h-11 min-w-11 flex-row items-center justify-center gap-1.5 rounded-xl px-3 ${focus} ${code === currency ? 'bg-white shadow-sm dark:bg-ink-800' : 'hover:bg-ink-100 dark:hover:bg-ink-900'}`}>
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{code}</Text>
-                {code === currency ? <Ionicons name="checkmark" color={colors.accent} size={16} accessible={false} /> : null}
+                {code === currency ? <Ionicons name="checkmark" color={colors.accent} size={16} accessible={false} aria-hidden /> : null}
               </Pressable>
             ))}
           </View>

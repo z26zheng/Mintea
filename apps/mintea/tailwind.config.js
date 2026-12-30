@@ -14,6 +14,10 @@ module.exports = {
   theme: {
     extend: {
       colors: require('./lib/palette.json'),
+      fontFamily: {
+        display: ['Manrope-SemiBold'],
+        editorial: ['InstrumentSerif-Italic'],
+      },
       fontVariant: {
         tabular: ['tabular-nums'],
       },

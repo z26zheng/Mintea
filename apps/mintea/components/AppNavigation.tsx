@@ -11,7 +11,7 @@ import { daily, destinationHref, help, inbox, more, phone, planning, profileIden
 import { useRememberRouteModal } from '../lib/routeModal';
 import { useAuth } from '../lib/auth';
 import { useBreakpoint } from '../lib/breakpoints';
-import { useTheme } from '../lib/theme';
+import { palette, useTheme } from '../lib/theme';
 import { MinteaLockup, MinteaMark } from './BrandMark';
 import { usePageIntent } from './navigation/usePageIntent';
 import { WorkspaceSearchButton } from './navigation/WorkspaceSearch';
@@ -290,7 +290,7 @@ export function AppNavigation({ current }: { current?: string }) {
     const active = isCurrentPage || isCurrentSection;
     const badge = count > 0 && (dest === inbox || (isCompact && dest === more));
     const label = rail ? dest.short ?? dest.label : dest.label;
-    const color = active ? (isDark ? '#A3EFC7' : '#006342') : colors.textMuted;
+    const color = active ? (isDark ? palette.mint[200] : palette.mint[700]) : colors.textMuted;
     const webLabelSize = isCompact && !narrowPhone ? 'text-xs' : isCompact || rail ? 'text-[0.6875rem]'
       : footerHelp ? 'text-[0.8125rem]' : 'text-[0.9375rem]';
     const nativeLabelSize = isCompact ? (narrowPhone ? 11 : 12) : rail ? 11 : footerHelp ? 13 : 15;
@@ -299,7 +299,7 @@ export function AppNavigation({ current }: { current?: string }) {
     const tabFlex = web ? `grow shrink-0 gap-[2px] px-[2px] py-[4px] ${tabBasis}`
       : wrapTabs ? `grow shrink-0 gap-0.5 px-0.5 py-1 ${tabBasis}` : 'flex-1 gap-0.5 px-0.5 py-1';
     const surface = active
-      ? 'bg-mint-100/70 dark:bg-mint-900/80'
+      ? 'bg-mint-100 dark:bg-mint-900'
       : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700';
     const glyph = (
       <View className="relative shrink-0">
@@ -329,7 +329,7 @@ export function AppNavigation({ current }: { current?: string }) {
           {...(web && !isCompact ? { dataSet: { navigationDestination: dest.route } } : {})}
           accessibilityState={{ selected: web ? isCurrentPage : active }}
           aria-current={isCurrentPage ? 'page' : web && isCurrentSection ? 'location' : undefined}
-          className={`items-center rounded-2xl ${focus} ${isCompact
+          className={`items-center rounded-full ${focus} ${isCompact
             ? `min-h-[54px] min-w-0 justify-center active:bg-ink-100 dark:active:bg-ink-800 ${tabFlex}`
             : `${surface} ${footerHelp ? 'min-h-11 min-w-11 web:!min-h-[44px] flex-row justify-center gap-1 px-1' : sideItem} ios:min-h-[44px] android:min-h-[48px]`}`}
         >

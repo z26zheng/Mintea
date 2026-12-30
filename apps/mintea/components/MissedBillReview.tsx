@@ -36,14 +36,14 @@ function PaycheckRow({ income, busy, dismiss, openTransaction }: {
         onPress={() => setExpanded(!expanded)}
         className={`min-h-[62px] flex-row items-center gap-2.5 px-3.5 py-2.5 hover:bg-ink-50 dark:hover:bg-ink-800 ${FOCUS}`}>
         <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-mint-950/70">
-          <Ionicons name="arrow-down-outline" size={17} color={colors.accent} accessible={false} />
+          <Ionicons name="arrow-down-outline" size={17} color={colors.accent} accessible={false} aria-hidden />
         </View>
         <View className="min-w-0 flex-1">
           <Text numberOfLines={2} className="text-sm font-semibold text-ink-900 dark:text-ink-100">{name}</Text>
           <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-400">Estimated deposit · {formatFullDate(date)}</Text>
         </View>
         <Money cents={amountCents} currency={currency} size="sm" />
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
       </Pressable>
       {expanded ? (
         <View className={`gap-3 bg-ink-50/70 px-4 pb-4 pt-3 dark:bg-ink-950/60 ${BORDER}`}>
@@ -55,7 +55,7 @@ function PaycheckRow({ income, busy, dismiss, openTransaction }: {
                 className={`min-h-11 flex-row items-center justify-between gap-2 px-3 hover:bg-ink-50 dark:hover:bg-ink-800 ${FOCUS} ${index ? BORDER : ''}`}>
                 <Text className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-200">{formatFullDate(payment.date)}</Text>
                 <Money cents={payment.amountCents} currency={currency} size="sm" />
-                <Ionicons size={15} name="chevron-forward" color={colors.textMuted} accessible={false} />
+                <Ionicons size={15} name="chevron-forward" color={colors.textMuted} accessible={false} aria-hidden />
               </Pressable>
             ))}
           </View>

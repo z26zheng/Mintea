@@ -241,7 +241,7 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
                 if (!setMode.isPending && (Platform.OS === 'web' || !active)) setMode.mutate(key);
               }}
               className={`min-h-12 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 web:motion-safe:transition-colors web:motion-safe:duration-150 sm:flex-row sm:gap-2 ${active ? 'bg-white dark:bg-ink-700' : 'hover:bg-white/50 active:bg-white/75 dark:hover:bg-ink-700/50 dark:active:bg-ink-700'}`}>
-              <Ionicons name={icon} color={active ? colors.accent : colors.textMuted} size={17} accessible={false} />
+              <Ionicons name={icon} color={active ? colors.accent : colors.textMuted} size={17} accessible={false} aria-hidden />
               <Text className="text-center text-sm font-medium text-ink-800 dark:text-ink-100">{label}</Text>
             </Pressable>
           );

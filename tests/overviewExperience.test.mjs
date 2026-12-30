@@ -7,6 +7,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { Activity, act, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
@@ -50,6 +51,9 @@ function loadOverview(file, modules, globals = {}) {
   }).outputText;
   const require = createRequire(import.meta.url);
   const exports = {};
+  if (file === 'MonthlyCards.tsx' || file === 'PrivateOverview.tsx') {
+    modules['../../lib/theme'] = { palette, ...modules['../../lib/theme'] };
+  }
   if (file === 'TrendPanel.tsx') {
     modules['../accounts/FittedAccountBalance'] ??= { FittedAccountBalance: modules['../ui'].Money };
     modules['../../lib/useMotionAllowed'] ??= loadMotionHook({ react: require('react'), ...modules });
@@ -728,6 +732,8 @@ test('phone quick actions keep their visible names and tap targets when the row 
       assert.deepEqual([...buttons.keys()], review ? ['Add transaction', '3+ to review in Activity'] : ['Add transaction']);
       const add = buttons.get('Add transaction');
       assert.match(add.className, /max-w-full shrink-0.*grow/);
+      assert.equal(add.className.includes('basis-full'), !!review && width / scale < 330);
+      assert.equal(add.className.includes('basis-24'), !!review && width / scale >= 330 && width / scale < 414);
       assert.match(add.children[1].props.className, /overflow-wrap:anywhere.*web:!leading-5/);
       assert.ok([...buttons.values()].every(({ className, style }) => style === undefined &&
         /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\] /.test(className)));
@@ -2843,6 +2849,23 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.match(recorded, /data-overview-card="goal">.*Set a savings goal/);
     assert.match(recorded, /Purchase 5/);
 
+    const populated = { activity: reads.activity, reports: reads.reports };
+    reads.activity = successful({ pages: [{ transactions: [], nextPage: null }] });
+    reads.reports = successful({ transactions: [], categories: [], groups: [] });
+    const balancesOnly = render();
+    assert.match(balancesOnly, /data-overview-grid="no-activity"/);
+    assert.deepEqual(cardOrder(balancesOnly), defaultOrder);
+    assert.deepEqual(cardGroups, defaultGroups);
+    for (const activity of [{ isError: true }, { ...reads.activity, isPlaceholderData: true },
+      successful({ pages: [{ transactions: [], nextPage: 1 }] }), populated.activity]) {
+      reads.activity = activity;
+      assert.doesNotMatch(render(), /data-overview-grid="no-activity"/);
+    }
+    reads.activity = successful({ pages: [{ transactions: [], nextPage: null }] });
+    reads.reports = populated.reports;
+    assert.doesNotMatch(render(), /data-overview-grid="no-activity"/);
+    reads.activity = populated.activity;
+
     reads.chart = { ...successful([closingDay]), isPlaceholderData: true };
     assert.doesNotMatch(render(), /data-overview-grid="summary"/);
     reads.chart = successful([closingDay]);
@@ -3846,7 +3869,7 @@ test('the first-visit artwork is one static decorative vector with light and dar
       createElement('div', { 'aria-hidden': hidden, 'data-pointer-events': pointerEvents }, children) },
     'react-native-svg': { __esModule: true, default: 'svg', Circle: 'circle', Defs: 'defs',
       Ellipse: 'ellipse', G: pass, LinearGradient: 'linearGradient', Path: 'path', Rect: 'rect', Stop: 'stop' },
-    '../../lib/theme': { useTheme: () => ({ isDark }) },
+    '../../lib/theme': { palette, useTheme: () => ({ isDark }) },
   });
   const render = () => renderToStaticMarkup(createElement('section', null, createElement(WelcomeIllustration), createElement(WelcomeIllustration)));
   const light = render();
@@ -3856,9 +3879,9 @@ test('the first-visit artwork is one static decorative vector with light and dar
   assert.equal(new Set(finishes).size, 2);
   for (const id of finishes) assert.ok(light.includes('fill="url(#' + id + ')"'));
   assert.doesNotMatch(light, /<image|<animate|aria-label=/);
-  assert.match(light, /stop-color="#FAFFFC"/);
+  assert.ok(light.includes(`stop-color="${palette.ink[50]}"`));
   isDark = true;
-  assert.match(render(), /stop-color="#DBF8E9"/);
+  assert.ok(render().includes(`stop-color="${palette.mint[100]}"`));
 });
 
 test('the empty activity prompt needs a settled empty page and an owned eligible ledger for Import', () => {

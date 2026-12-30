@@ -3,7 +3,7 @@
 December 2026 update for the development branch. The July release
 notes and original brief are retained for context.
 Owner: Product and frontend
-Design review updated December 26, 2026
+Design review updated December 30, 2026
 Target: Web, iOS, and Android
 Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 [implementation plan](IMPLEMENTATION_PLAN.md) and
@@ -229,6 +229,83 @@ try the product, add one balance or set a limit, and open the records behind
 each number. Keep access verification, focus return and failed reads in the
 design review. Check shared interactions on web before platform-specific
 verification. [Product and design review](PRODUCT_REVIEW.md)
+
+### Ritual across web, iOS and Android
+
+The team selected concept 13 for the next release. The [artwork and type
+notes](design/landing-art.md) describe the shared assets. Use the
+[semantic palette](../apps/mintea/lib/palette.json) for navigation, cards,
+forms and chart colors. Warm ivory, forest green and a light leaf accent
+carry through the signed-in experience. Preserve distinct warning, loss
+and category colors. The dark appearance uses deep green surfaces with
+light type.
+
+Use Manrope for headings and primary actions. Reserve Instrument Serif
+Italic for short editorial emphasis on welcome and entry pages. Keep
+tabular figures, native text scaling and operating-system fallbacks for
+transactions and financial tables. Only use decorative images where
+they leave the text and controls clear.
+
+The web welcome screen includes a pause control and a reduced-motion
+layout. Its sample phone, interactive examples and preview refer to the
+same fictional household. The selected view stays highlighted during
+keyboard, swipe and tap navigation. On iOS and Android, the balance
+card opens sample accounts on release, with optional press feedback.
+Verify large text, short screens, theme changes and sign-out recovery
+before rollout.
+
+Cash, spending and credit consent controls follow the active appearance.
+The [shareable report image](roadmap/P2-reports.md#follow-on-slices)
+uses a fixed ivory and green palette to match the saved picture to the
+preview. It contains only local artwork and system type. The switch to
+include exact totals starts off each time the preview opens.
+
+Confirmation and optional email preference links open self-contained
+pages that use the same light and dark colors. Keep the system font and
+inline leaf on these pages so opening a link does not fetch brand assets.
+The sign-in, Help and support links have individual keyboard focus rings
+and touch targets.
+
+The December 30 local web review used a fictional household with five
+accounts. With balance history and no transactions, the wide Overview
+showed the import action, budget setup and cash flow beside the chart.
+Adding 18 transactions restored the recent activity list without changing
+the order of the cards for keyboard users. With a pending review, the
+375 and 390 pixel layouts fit **Add transaction** on one line. At 320
+pixels and at double text size the toolbar wrapped without losing actions.
+
+At 390 pixels, hiding Overview details removed the figures and merchant
+names from both the screen and the accessibility tree. Focus stayed on
+the control to show them again. Opening Profile focused **Switch account**
+next to **Sign out**. Confirming the switch returned to sign-in with
+empty email and password fields. A transaction amount dialog opened
+at desktop width still fit at 320 pixels, and Escape returned focus to
+the amount filter.
+
+The report review covered 15 window widths from 320 to 1440 pixels with
+browser text at 200%. Cash flow, Trends with an expanded purchase and
+the spending calendar fit the available width. Check two-digit dates
+visually as well as measuring overflow. A clipped date can still pass
+a width check. Tab reached **Download PNG** and Escape returned focus
+to **Share image**. Opening the preview again hid the three totals.
+During a delayed account check the preview stayed open with sharing
+paused. After the check, the reader could choose to show totals again.
+
+The first Bills visit now has a single setup message, an **Add bill**
+action and access to the calendar. The review also covered Reports,
+Budget, Accounts and Transactions. In the web accessibility tree, each
+budget category exposed its activity and edit controls without the
+decorative arrow or pencil characters. Verify speech and focus with
+VoiceOver and TalkBack on the final builds.
+
+On the iPhone 17 simulator with iOS 27, raising Dynamic Type while the
+welcome screen was open clipped **Sign in**, the wordmark and the
+introduction. The welcome content now measures again at the new text
+size. A second run showed the full introduction, wordmark and button at
+Accessibility Large. Returning to the original size brought the balance
+card back above the sample action. The live light and dark switches also
+worked on this screen. The [mobile checklist](IOS_ANDROID_PLAN.md#ritual-on-ios-and-android)
+separately covers changing appearance while the app is in the background.
 
 ### Current design decisions
 
@@ -1551,7 +1628,7 @@ Track hosted, native and performance checks in the
 | Decision | Current status |
 |---|---|
 | Final mark/wordmark direction | **Resolved for this release:** the shipped mark and one-word “Mintea” lockup are the production identity |
-| Typeface | **Open:** retain the current system/serif pairing until native and web performance are evaluated |
+| Typeface | Ritual uses Manrope for headings and primary actions, Instrument Serif Italic for short accents and tabular figures for money. |
 | Reports in primary navigation | Reports is in the wide sidebar and in More on phones. |
 | Desktop compact/comfortable density | **Open:** ship one stable default before adding a preference |
 | Merchant and institution logos | **Open:** require reliable sourcing and monogram fallbacks |

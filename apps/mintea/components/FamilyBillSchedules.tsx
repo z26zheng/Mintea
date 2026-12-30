@@ -170,7 +170,7 @@ function FamilyBillSection({ client, readerId, householdId, compact, focused, di
 
   return (
     <View className={compact ? 'min-w-11 flex-1' : 'self-start'}>
-      <Button ref={trigger} label="Family bills" variant="secondary" className={compact ? 'flex-1 !px-2' : undefined} disabled={disabled} onPress={() => {
+      <Button ref={trigger} label="Family bills" variant="secondary" compact={compact} className={compact ? 'flex-1' : undefined} disabled={disabled} onPress={() => {
         clearDecision(listStep);
         setEpoch((previous) => previous + 1);
         setOpened(true);

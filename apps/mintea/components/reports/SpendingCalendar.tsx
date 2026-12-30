@@ -6,6 +6,7 @@ import {
 } from '@mintea/core';
 
 import { billCalendarKey } from '../billCalendarView';
+import { useTheme } from '../../lib/theme';
 import { calendarMonth, clampDate, monthStart, shiftChooserDate } from '../dateChooser';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { Card, IconButton, Money, SegmentedControl } from '../ui';
@@ -17,6 +18,7 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const windows = [{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }] as const;
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 const hint = 'text-xs leading-5 text-ink-600 dark:text-ink-300';
+const stepButton = 'web:!h-[44px] web:!w-[44px]';
 const spendTones = [
   'bg-mint-50 dark:bg-mint-950',
   'bg-mint-100 dark:bg-mint-900',
@@ -45,11 +47,12 @@ function cellTone(day: ReportSpendingDay | undefined, peak: number) {
   return spendTones[Math.min(3, Math.floor(day.netCents / peak * spendTones.length))];
 }
 
-export function SpendingCalendar({ days, range, currency, today }: {
+export function SpendingCalendar({ days, range, currency, today, webTextScale = 1 }: {
   days: ReadonlyMap<string, ReportSpendingDay>;
   range: DateRange;
   currency: string;
   today: string;
+  webTextScale?: number;
 }) {
   const id = useId();
   const [selected, setSelected] = useState(() => defaultSpendingDay(days, range));
@@ -58,12 +61,21 @@ export function SpendingCalendar({ days, range, currency, today }: {
   const [mode, setMode] = useState<'day' | 'week'>('day');
   const [width, setWidth] = useState(0);
   const [gridWidth, setGridWidth] = useState(0);
-  const { fontScale } = useWindowDimensions();
+  const { isDark } = useTheme();
+  const { fontScale: deviceScale } = useWindowDimensions();
+  const fontScale = Math.max(1, deviceScale, webTextScale);
   const month = monthStart(focusedDay);
   const web = Platform.OS === 'web';
   const wide = width / fontScale >= 792;
+  const stacked = width / fontScale < 272;
   const readableGridWidth = gridWidth / fontScale;
   const showAmounts = readableGridWidth >= 460;
+  // Seven two-digit days must fit the month. React Native Web ignores
+  // adjustsFontSizeToFit and otherwise turns 28, 29 and 30 into “2…”, “2…” and “3…”.
+  const dayWidth = (gridWidth - 6 * 2) / 7 - 2; // six gaps and the two cell borders
+  const daySize = web && gridWidth > 0 && webTextScale > 1
+    ? Math.min(14 * webTextScale, Math.max(12, Math.floor(dayWidth / 1.4)))
+    : undefined;
   const week = spendingCalendarWeek(selected, range);
   const detailStart = mode === 'week' ? week.start : selected;
   const detailEnd = mode === 'week' ? week.end : selected;
@@ -113,38 +125,45 @@ export function SpendingCalendar({ days, range, currency, today }: {
     setFocusRequest(next);
   }
 
+  const activePeriod = (
+    <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite"
+      className={`text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 sm:text-lg ${stacked ? 'text-center' : ''}`}>
+      {reportRangeLabel({ start: detailStart, end: detailEnd })}
+    </Text>
+  );
+
   return (
     <View className={`gap-4 ${wide ? 'flex-row items-start' : ''}`} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
-      <Card className={`min-w-0 gap-3 p-3 sm:p-5 ${wide ? 'flex-[1.4]' : ''}`}>
+      <Card className={`min-w-0 gap-3 p-3 sm:p-5 ${wide ? 'flex-[1.4]' : ''} ${stacked ? '!px-[8px]' : ''}`}>
         {oneMonth ? (
           <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Text accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">
               {formatMonthLabel(month)}
             </Text>
-            <View className="gap-0.5">
+            <View className="max-w-full gap-0.5">
               <Text className="text-xs text-ink-600 dark:text-ink-300">{monthTotal.label} · {reportRangeLabel(visible)}</Text>
               <Text className="text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50">{monthTotal.amount}</Text>
             </View>
           </View>
         ) : (
           <>
-            <View className="flex-row items-center justify-between gap-1.5">
+            <View className="flex-row items-center justify-between gap-1.5 web:!gap-[6px]">
               <IconButton name="chevron-back" label="Previous calendar month" disabled={month === monthStart(range.start)}
-                onPress={() => turnPage(-1)} className="min-h-11 min-w-11" />
+                onPress={() => turnPage(-1)} className={stepButton} />
               <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite"
                 className="min-w-0 flex-1 text-center text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{formatMonthLabel(month)}</Text>
               <IconButton name="chevron-forward" label="Next calendar month" disabled={month === monthStart(range.end)}
-                onPress={() => turnPage(1)} className="min-h-11 min-w-11" />
+                onPress={() => turnPage(1)} className={stepButton} />
             </View>
             <View className="flex-row flex-wrap items-baseline justify-between gap-x-2 rounded-xl bg-ink-50 px-2.5 py-2 dark:bg-ink-950/70">
-              <Text className={hint}>{monthTotal.label} · {reportRangeLabel(visible)}</Text>
+              <Text className={`max-w-full ${hint}`}>{monthTotal.label} · {reportRangeLabel(visible)}</Text>
               <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">{monthTotal.amount}</Text>
             </View>
           </>
         )}
         <View accessibilityLabel="Spending calendar, Monday through Sunday" role="group" className="gap-1"
           onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}>
-          <View aria-hidden className="flex-row gap-0.5">
+          <View aria-hidden className="flex-row gap-0.5 web:!gap-[2px]">
             {weekdays.map((day) => (
               <Text key={day} className="min-w-0 flex-1 text-center text-[11px] font-medium text-ink-600 dark:text-ink-300">
                 {readableGridWidth >= 320 ? day : day[0]}
@@ -152,7 +171,7 @@ export function SpendingCalendar({ days, range, currency, today }: {
             ))}
           </View>
           {weeks.map((row, index) => (
-            <View key={index} className="flex-row gap-0.5">
+            <View key={index} className="flex-row gap-0.5 web:!gap-[2px]">
               {row.map((date, column) => {
                 if (!date) return <View key={column} className="flex-1" />;
                 const available = date >= range.start && date <= range.end;
@@ -172,15 +191,16 @@ export function SpendingCalendar({ days, range, currency, today }: {
                   <Pressable key={column} nativeID={`${id}-${date}`} accessibilityRole="button" accessibilityLabel={label}
                     accessibilityState={{ selected: active, disabled: !available }} aria-pressed={active} disabled={!available}
                     onPress={() => selectDate(date)}
-                    className={`min-h-11 min-w-0 flex-1 items-center justify-center rounded-lg border px-0.5 py-1 ${tone} ${edge} ${focus}`}
+                    className={`min-h-11 web:!min-h-[44px] min-w-0 flex-1 items-center justify-start rounded-lg border py-1 ${showAmounts ? 'px-0.5' : ''} ${tone} ${edge} ${focus}`}
                     {...(web ? {
                       tabIndex: (available && focusedDay === date ? 0 : -1) as 0 | -1,
                       'aria-current': date === today ? 'date' as const : undefined,
                       onFocus: () => setFocusedDay(date),
                       onKeyDown: (event: { key: string; preventDefault(): void }) => navigateDays(event, date, column),
                     } : {})}>
-                    <Text className={`text-sm font-semibold tabular-nums ${active ? 'text-white dark:text-ink-950'
-                      : available ? 'text-ink-900 dark:text-ink-50' : 'text-ink-400 dark:text-ink-500'}`}>{Number(date.slice(8))}</Text>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={daySize ? { fontSize: daySize } : undefined}
+                      className={`max-w-full text-sm font-semibold tabular-nums ${active ? 'text-white dark:text-ink-950'
+                      : available ? 'text-ink-900 dark:text-ink-50' : 'text-ink-500 dark:text-ink-400'}`}>{Number(date.slice(8))}</Text>
                     {showAmounts && display?.valid ? (
                       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}
                         className={`w-full text-center text-[10px] tabular-nums ${active ? 'text-white dark:text-ink-950' : 'text-ink-800 dark:text-ink-100'}`}>
@@ -197,32 +217,33 @@ export function SpendingCalendar({ days, range, currency, today }: {
             </View>
           ))}
         </View>
-        <Text className={hint}>{days.size ? 'Darker green means higher spending. Blue + marks a net credit.'
+        <Text className={hint}>{days.size ? `${isDark ? 'Brighter' : 'Darker'} green means higher spending. Blue + marks a net credit.`
           : 'No posted expenses or credits in these dates.'}</Text>
       </Card>
       <Card className={`min-w-0 overflow-hidden ${wide ? 'flex-1' : ''}`}>
-        <View className="gap-3 p-3 sm:p-5">
-          <SegmentedControl options={[...windows]} value={mode} onChange={setMode} className="w-full max-w-[220px]" />
-          <View className="flex-row items-center gap-2">
+        <View className={`gap-3 p-3 sm:p-5 ${stacked ? 'web:!px-[12px]' : ''}`}>
+          <SegmentedControl options={[...windows]} value={mode} onChange={setMode} compact={stacked}
+            className={stacked ? 'w-full' : 'w-full max-w-[220px]'} />
+          {stacked ? activePeriod : null}
+          <View className="flex-row items-center gap-2 web:!gap-[8px]">
             <IconButton name="chevron-back" label={`Previous spending ${mode}`} disabled={detailStart === range.start}
-              onPress={() => stepPeriod(-1)} />
-            <View accessibilityLiveRegion="polite" aria-live="polite" className="min-w-0 flex-1 gap-0.5">
-              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 sm:text-lg">
-                {reportRangeLabel({ start: detailStart, end: detailEnd })}
-              </Text>
-              <Text className={hint}>{detailRows.length ? `${detailRows.length} posted ${detailRows.length === 1 ? 'entry' : 'entries'}` : 'No posted expenses or credits.'}</Text>
+              className={stepButton} onPress={() => stepPeriod(-1)} />
+            <View className="min-w-0 flex-1 gap-0.5">
+              {stacked ? null : activePeriod}
+              <Text className={`${hint} ${stacked ? 'text-center' : ''}`}>{detailRows.length
+                ? `${detailRows.length} posted ${detailRows.length === 1 ? 'entry' : 'entries'}` : 'No posted expenses or credits.'}</Text>
             </View>
             <IconButton name="chevron-forward" label={`Next spending ${mode}`} disabled={detailEnd === range.end}
-              onPress={() => stepPeriod(1)} />
+              className={stepButton} onPress={() => stepPeriod(1)} />
           </View>
           {detailRows.length ? (
-            <View className="flex-row flex-wrap gap-x-3 gap-y-2">
-              <View className="min-w-[86px] flex-1 gap-0.5">
+            <View className={stacked ? 'gap-2' : 'flex-row flex-wrap gap-x-3 gap-y-2'}>
+              <View className={stacked ? 'flex-row flex-wrap items-baseline justify-between gap-x-2' : 'min-w-[86px] flex-1 gap-0.5'}>
                 <Text className={hint}>{selectionTotal.label}</Text>
                 <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">{selectionTotal.amount}</Text>
               </View>
               {([['Charges', detail.chargesCents], ['Credits', detail.creditsCents]] as const).map(([label, value]) => (
-                <View key={label} className="min-w-[72px] flex-1 gap-0.5">
+                <View key={label} className={stacked ? 'flex-row flex-wrap items-baseline justify-between gap-x-2' : 'min-w-[72px] flex-1 gap-0.5'}>
                   <Text className={hint}>{label}</Text>
                   <Money cents={value} currency={currency} size="sm" />
                 </View>

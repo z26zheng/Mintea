@@ -2,6 +2,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { comparePeriods, formatMoney, type DateRange, type PeriodSummary, type ReportActivity } from '@mintea/core';
 
+import { useTheme } from '../../lib/theme';
 import { Button, Card, DecorativeIcon } from '../ui';
 import { LeafContours } from '../overview/MonthlyCards';
 import { SpendingTransactions } from '../SpendingTransactions';
@@ -50,7 +51,7 @@ const comparisonStatusText: Partial<Record<ReportComparisonStatus, string>> = {
   failed: 'Could not load the previous period.',
 };
 
-export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, savingsInReview = false, incomeReview, spendingExplanation }: {
+export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, savingsInReview = false, incomeReview, spendingExplanation, webTextScale = 1 }: {
   current: PeriodSummary;
   activity: ReportActivity;
   previous: PeriodSummary | null;
@@ -62,16 +63,19 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   savingsInReview?: boolean;
   incomeReview?: ReactNode;
   spendingExplanation?: ReactNode;
+  webTextScale?: number;
 }) {
   const [width, setWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
+  const { colors } = useTheme();
   const [selected, select] = useState<ReportMetric | null>(null);
   const [showComparison, setComparison] = useState(false);
   const evidenceId = useId();
   const comparisonId = useId();
-  const readableWidth = width / Math.max(1, fontScale);
+  const readableWidth = width / Math.max(1, fontScale, webTextScale);
   const wide = readableWidth >= 760;
-  const singleColumn = readableWidth < 272;
+  // Web text zoom also scales the padding on each of the two metric tiles.
+  const singleColumn = readableWidth < (webTextScale > 1 ? 300 : 272);
   const evidence = useMemo(() => selected ? reportMetricEntries(activity, selected) : [], [activity, selected]);
   const canCompare = comparisonStatus === 'ready' && previous && previousRange;
   const comparedPeriods = canCompare ? [
@@ -91,7 +95,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   const netMeaning = !netAvailable ? 'Exact amount unavailable'
     : current.netCents < 0 ? 'Net outflow' : current.netCents > 0 ? 'Net inflow' : 'Inflow and outflow balance';
   const netTone = !netAvailable || current.netCents === 0 ? 'bg-ink-800 active:bg-ink-700'
-    : current.netCents < 0 ? 'bg-[#592F27] active:bg-[#683C32]' : 'bg-[#0A4937] active:bg-[#125440]';
+    : current.netCents < 0 ? 'bg-[#592F27] active:bg-[#683C32]' : 'bg-mint-800 active:bg-mint-700';
   const netValue = metricAmount('netCents', current, currency);
   const entryCount = `${current.countedTransactions.toLocaleString()} posted ${current.countedTransactions === 1 ? 'entry' : 'entries'}`;
   const selectedLabel = REPORT_METRICS.find(({ value }) => value === selected)?.label;
@@ -137,7 +141,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
                   ? 'bg-mint-50 dark:bg-mint-950' : 'bg-ink-50 hover:bg-ink-100 active:bg-ink-100 dark:bg-ink-800/50 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}>
                 <View className="flex-row items-center justify-between gap-1">
                   <Text className={`flex-1 ${metricLabel}`}>{label}</Text>
-                  <DecorativeIcon name={active ? 'chevron-up' : 'chevron-down'} size={13} color="#598174" />
+                  <DecorativeIcon name={active ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} />
                 </View>
                 <Text className={metricValue}>{displayedAmount}</Text>
                 {change ? <Text className={metricLabel}>{change}</Text> : null}
@@ -176,7 +180,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{showComparison ? 'Hide period comparison' : 'Compare periods'}</Text>
               <Text className={metricLabel}>{comparisonChange(current.netCents, previous.netCents, currency)} vs {reportRangeLabel(previousRange)}</Text>
             </View>
-            <DecorativeIcon name={showComparison ? 'chevron-up' : 'chevron-down'} size={14} color="#598174" />
+            <DecorativeIcon name={showComparison ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
           </Pressable>
           {showComparison ? (
             <View nativeID={comparisonId} className="mb-3 mt-1 overflow-hidden rounded-xl border border-ink-100 dark:border-ink-800">

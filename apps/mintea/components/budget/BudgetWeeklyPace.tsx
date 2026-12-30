@@ -68,7 +68,7 @@ export function BudgetWeeklyPace({ weeks, today, canPlan, openTarget, trigger, c
                 <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300">{monthlyConstraint}</Text>
               ) : null}
             </View>
-            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} accessible={false} />
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} accessible={false} aria-hidden />
           </Pressable>
         ) : (
           <View className="min-w-0 flex-1 gap-0.5">

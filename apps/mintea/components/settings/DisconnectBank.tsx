@@ -69,7 +69,7 @@ export function DisconnectBank({
               className={`flex-row items-start gap-3 rounded-2xl border p-3 focus-visible:ring-2 focus-visible:ring-mint-600 ${selected
                 ? 'border-mint-600 bg-mint-50 dark:border-mint-400 dark:bg-mint-950'
                 : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>
-              <Ionicons name={selected ? 'radio-button-on' : 'radio-button-off'} accessible={false}
+              <Ionicons name={selected ? 'radio-button-on' : 'radio-button-off'} accessible={false} aria-hidden
                 color={selected ? colors.accent : colors.textMuted} size={20} />
               <View className="min-w-0 flex-1 gap-1">
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{option.title}</Text>

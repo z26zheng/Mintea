@@ -51,7 +51,7 @@ export function SubscriptionTimeline({ series, onOpen, initialCharge, chargeTrig
       accessibilityLabel={step < 0 ? 'Previous charge month' : 'Next charge month'}
       onPress={() => { if (nearest) choose(nearest.month); }}
       className={`h-11 w-11 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 ${focus}`}>
-      <DecorativeIcon name={step < 0 ? 'chevron-back' : 'chevron-forward'} size={17} color="#D8F6E5" />
+      <DecorativeIcon name={step < 0 ? 'chevron-back' : 'chevron-forward'} size={17} color="#FFFFFF" />
     </Pressable>;
   };
   return (
@@ -87,7 +87,7 @@ export function SubscriptionTimeline({ series, onOpen, initialCharge, chargeTrig
               <Pressable key={row.month} accessibilityRole="radio" accessibilityState={{ checked }} aria-checked={checked}
                 accessibilityLabel={`${monthTitle(row)}, ${money(row.cents)}, ${countLabel(row)}`} tabIndex={checked ? 0 : -1}
                 onPress={() => choose(row.month)} className={`h-full min-w-0 flex-1 justify-end rounded-t-lg px-0.5 hover:bg-white/10 sm:px-1 ${focus}`}>
-                <View aria-hidden className={`w-full rounded-t-md ${checked ? 'bg-[#C1FBD6]' : 'bg-[#55B994]'}`}
+                <View aria-hidden className={`w-full rounded-t-md ${checked ? 'bg-mint-100' : 'bg-mint-400'}`}
                   style={{ height: row.cents ? Math.max(3, Math.round(70 * row.cents / peak)) : checked ? 2 : 0 }} />
               </Pressable>
             );
@@ -104,7 +104,7 @@ export function SubscriptionTimeline({ series, onOpen, initialCharge, chargeTrig
           accessibilityState={{ expanded }} aria-expanded={expanded} onPress={() => setExpanded(!expanded)}
           className={`min-h-11 flex-row items-center justify-between gap-2 rounded-xl bg-white/10 px-3 hover:bg-white/20 ${focus}`}>
           <Text className="min-w-0 flex-1 py-1.5 text-sm font-semibold text-mint-50">{expanded ? 'Hide' : 'View'} {countLabel(selected)}</Text>
-          <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color="#D8F6E5" />
+          <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color="#FFFFFF" />
         </Pressable>
       ) : <Text className="py-3 text-sm text-mint-100">No charges scheduled for these dates.</Text>}
       {expanded ? selected.charges.map(({ bill, date, amountCents, nominalDate, hasPossibleMatch, hasPossibleUnusualCharge }) => {
@@ -121,7 +121,7 @@ export function SubscriptionTimeline({ series, onOpen, initialCharge, chargeTrig
               <Text className="text-xs leading-4 text-mint-100">{[formatShortDate(date), bill.accountName, detail].filter(Boolean).join(' · ')}</Text>
             </View>
             <Text className="max-w-full text-sm font-semibold tabular-nums text-white web:[overflow-wrap:anywhere]">{money(amountCents)}</Text>
-            <DecorativeIcon name="calendar-outline" size={16} color="#D8F6E5" />
+            <DecorativeIcon name="calendar-outline" size={16} color="#FFFFFF" />
           </Pressable>
         );
       }) : null}

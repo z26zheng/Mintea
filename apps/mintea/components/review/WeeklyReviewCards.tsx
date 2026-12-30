@@ -39,7 +39,7 @@ function FlowMeasure({ label, current, previous, compare, maximum, currency }: {
       <Text className={`${currencyText} text-lg sm:text-2xl`}>{reviewAmount(current, currency)}</Text>
       {maximum !== null && current !== null ? (
         <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" className="gap-1">
-          <View className="h-1.5 overflow-hidden rounded-full bg-white/15"><View className="h-full rounded-full bg-[#A2EBC5]" style={{ width: `${current / maximum * 100}%` }} /></View>
+          <View className="h-1.5 overflow-hidden rounded-full bg-white/15"><View className="h-full rounded-full bg-mint-200" style={{ width: `${current / maximum * 100}%` }} /></View>
           {compare && previous !== null ? <View className="h-1.5 overflow-hidden rounded-full bg-white/15"><View className="h-full rounded-full bg-[#A9B6FF]" style={{ width: `${previous / maximum * 100}%` }} /></View> : null}
         </View>
       ) : null}
@@ -62,7 +62,7 @@ export function WeeklyFlow({ model, currency, currentRange, previousRange, compa
   const amounts = [current.inflowCents, current.outflowCents, ...(compare && previous ? [previous.inflowCents, previous.outflowCents] : [])];
   const maximum = amounts.some((amount) => amount === null) ? null : amounts.reduce<number>((max, amount) => Math.max(max, amount ?? 0), 1);
   return (
-    <View className="gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 dark:bg-[#104734] sm:gap-4 sm:p-6">
+    <View className="gap-3 overflow-hidden rounded-[24px] bg-mint-800 p-4 dark:bg-mint-900 sm:gap-4 sm:p-6">
       <LeafContours />
       <View className="gap-1">
         <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-mint-100">Net cash flow</Text>
@@ -73,7 +73,7 @@ export function WeeklyFlow({ model, currency, currentRange, previousRange, compa
           <Text className="min-w-0 max-w-full shrink text-sm leading-5 text-mint-100">{reviewDateLabel(currentRange)} · {currency}</Text>
           <Pressable accessibilityRole="button" onPress={openReport} className="min-h-[44px] min-w-[44px] max-w-full flex-row items-center gap-2 rounded-lg px-2 py-1 hover:bg-white/10 active:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 android:min-h-[48px]">
             <Text className="min-w-0 shrink text-sm font-semibold text-mint-100 web:[overflow-wrap:anywhere]">Open latest 7 days in Reports</Text>
-            <DecorativeIcon name="arrow-forward" size={15} color="#A2EBC5" />
+            <DecorativeIcon name="arrow-forward" size={15} color="#FFFFFF" />
           </Pressable>
         </View>
       </View>

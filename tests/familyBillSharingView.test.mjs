@@ -86,10 +86,12 @@ test('the Family bills trigger keeps its dialog and return target when the heade
   const screen = familyBillView();
   screen.render(true);
   const compact = screen.button('Family bills').props;
-  assert.equal(compact.className, 'flex-1 !px-2');
+  assert.equal(compact.compact, true);
+  assert.equal(compact.className, 'flex-1');
   compact.onPress();
   screen.render(false);
   const wide = screen.button('Family bills').props;
+  assert.equal(wide.compact, false);
   assert.equal(wide.className, undefined);
   assert.equal(wide.ref, compact.ref);
   assert.equal(screen.find(({ type }) => type === 'DialogFocusReturn').props.fallback, compact.ref);

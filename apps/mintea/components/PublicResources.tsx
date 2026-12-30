@@ -35,10 +35,10 @@ export function PublicResourceLink({ href, label, primary = false, onPress }: {
     <Link href={href} asChild>
       <Pressable accessibilityRole="link" onPress={onPress}
         className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 self-start px-3 py-2.5 ${publicFocus} ${primary
-          ? 'rounded-xl bg-mint-800 hover:bg-mint-900 dark:bg-mint-300 dark:hover:bg-mint-200'
+          ? 'rounded-full bg-mint-800 hover:bg-mint-900 dark:bg-mint-300 dark:hover:bg-mint-200'
           : 'rounded-lg hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
         <Text className={`min-w-0 shrink text-base font-semibold web:[overflow-wrap:anywhere] ${primary ? 'text-white dark:text-ink-950' : publicAccent}`}>{label}</Text>
-        <DecorativeIcon name="arrow-forward" color={primary ? (isDark ? '#0D1411' : '#FFFFFF') : colors.accent} size={17} />
+        <DecorativeIcon name="arrow-forward" color={primary ? (isDark ? colors.background : colors.surface) : colors.accent} size={17} />
       </Pressable>
     </Link>
   );

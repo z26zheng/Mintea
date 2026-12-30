@@ -7,6 +7,7 @@ import { Children, createElement, isValidElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
@@ -16,6 +17,7 @@ import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
+import * as themePreference from '../apps/mintea/lib/themePreference.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
@@ -44,7 +46,7 @@ const pass = ({ children }) => children;
 const empty = () => null;
 const unexpected = () => { throw new Error('An unconfigured build accessed a private provider'); };
 const Wrapper = ({ children }) => children;
-const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
+const theme = { palette, useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
   '@mintea/core': { creditProtectionDirectory, creditReportSite, creditScoreGuideSite },
@@ -1840,6 +1842,7 @@ test('signed-out credit report Help opens only the public report site on an expl
       Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }), Linking: { openURL: unexpected },
     };
     const creditParts = loadRoute('components/credit/CreditParts.tsx', {
+      '../../lib/theme': theme,
       'expo-router': expo, 'react-native': native, 'react-native-svg': {}, '@mintea/core': {},
       '../../lib/choiceKeyboard': choiceKeyboard, '../../lib/useMotionAllowed': {}, '../ui': { Button: unexpected },
     });
@@ -2641,6 +2644,18 @@ const publicCompany = loadRoute('components/landing/PublicCompany.web.tsx', {
   '../../lib/publicResources': publicResources, './LandingLink.web': landingLink, './MoneyStories.web': { Arrow: empty },
 });
 
+function loadRitual(react = require('react'), globals = {}) {
+  return loadRoute('components/landing/RitualScene.web.tsx', {
+    react, '../BrandMark': { MinteaMark: empty },
+    '../../lib/theme': { useTheme: () => ({ preference: 'system' }) }, '../../lib/themePreference': themePreference,
+    './sampleGraph': graph, '../../lib/sample': sample,
+    '@mintea/core': { ...budget, ...money, ...dates },
+  }, globals);
+}
+
+const ritual = loadRitual();
+const initialSampleState = (initial) => [typeof initial === 'function' ? initial() : initial, unexpected];
+
 function loadLanding(overrides = {}, globals = {}) {
   return loadRoute('components/landing/LandingPage.web.tsx', {
     'expo-router': { useFocusEffect: empty },
@@ -2651,7 +2666,7 @@ function loadLanding(overrides = {}, globals = {}) {
     './LandingLink.web': landingLink,
     './PublicCompany.web': publicCompany,
     './PurchasePlanner.web': { PurchasePlanner: () => 'purchase calculator' },
-    '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
+    '../../landing.css': {}, '../BrandMark': { MinteaMark: empty }, './RitualScene.web': ritual,
     './sampleGraph': graph, '../../lib/sample': sample,
     '@mintea/core': { ...money, ...dates },
     './MoneyStories.web': { Arrow: empty, MoneyStories: () => 'interactive examples' },
@@ -2661,6 +2676,119 @@ function loadLanding(overrides = {}, globals = {}) {
   }, globals).LandingPage;
 }
 
+test('Ritual keeps fictional amounts hidden across views and ignores vertical or cancelled swipes', () => {
+  const states = [];
+  let cursor = 0;
+  const { RitualPhone } = loadRitual({
+    useId: () => 'spark', useMemo: (make) => make(),
+    useRef(initial) { return states[cursor++] ??= { current: initial }; },
+    useState(initial) {
+      const index = cursor++;
+      states[index] ??= initial;
+      return [states[index], (next) => { states[index] = next; }];
+    },
+  });
+  const { edits } = sample.landingSample('/preview?section=bills&basket=1&paid=music');
+  function render(current = edits) {
+    cursor = 0;
+    const tree = RitualPhone({ edits: current });
+    return {
+      html: renderToStaticMarkup(tree),
+      press: (name) => findElement(tree, 'button', props => props['aria-label'] === name ||
+        Array.isArray(props.children) && props.children.includes(name)).props.onClick(),
+      swipe: findElement(tree, 'div', props => props.className === 'mt-phone-pages').props,
+    };
+  }
+  assert.match(render().html, /Net worth.*\$76,502\.68.*\+\$4,519\.45 in 30 days.*Income.*\$6,496\.00/);
+  assert.equal(render().swipe['aria-live'], undefined, 'shared edits are announced by the interactive example');
+  assert.equal(render().swipe['aria-label'], 'Today preview');
+  render().press('Hide phone amounts');
+  assert.doesNotMatch(render().html, /\$|mt-phone-chart/);
+  assert.match(render().html, /role="status">Phone amounts hidden<\/span>/);
+  assert.equal(render().html.match(/<span aria-hidden="true">•••••<\/span>/g).length, 5);
+  render().press('Bills');
+  assert.match(render().html, /Upcoming bills.*•••••.*3 due/);
+  assert.doesNotMatch(render().html, /\$|Radio Wave/);
+  render().press('Show phone amounts');
+  assert.doesNotMatch(render().html, /Phone amounts hidden|•••••/);
+  assert.match(render().html, /\$1,920\.99.*Beacon Internet/);
+  const start = { isPrimary: true, pointerType: 'touch', pointerId: 4, clientX: 60, clientY: 55 };
+  for (const [dx, dy, cancelled] of [[4, 3, false], [60, 80, false], [56, 4, true]]) {
+    const { swipe } = render();
+    swipe.onPointerDown(start);
+    if (cancelled) swipe.onPointerCancel();
+    swipe.onPointerUp({ ...start, clientX: start.clientX + dx, clientY: start.clientY + dy });
+    assert.match(render().html, /Upcoming bills/);
+  }
+  const { swipe } = render();
+  swipe.onPointerDown(start);
+  swipe.onPointerUp({ ...start, clientX: 115 });
+  assert.match(render().html, /June budget.*\$781\.90.*Across 7 categories.*\$2,763\.10 of \$3,545\.00 spent.*Groceries.*\$120\.42/);
+  const initial = sample.createSampleEdits();
+  assert.match(render(initial).html, /Left in category plans.*\$868\.32.*Excludes \$86\.42 to review.*\$2,676\.68 of \$3,545\.00 spent/);
+  render().press('Hide phone amounts');
+  assert.doesNotMatch(render(initial).html, /\$|mt-phone-budget/);
+  assert.doesNotMatch(render().html, /\$|mt-phone-budget/);
+  render().press('Show phone amounts');
+  render().press('Today');
+  assert.match(render().html, /Good morning, Alex/);
+});
+
+test('Ritual stops off screen and in hidden tabs without resetting a manual pause', () => {
+  const doc = new EventTarget();
+  const desk = { ownerDocument: doc };
+  const states = [];
+  let cursor = 0, intersect, cleanup, disconnected = false;
+  const { RitualScene } = loadRitual({
+    useRef: () => ({ current: desk }),
+    useState(initial) {
+      const index = cursor++;
+      states[index] ??= initial;
+      return [states[index], (value) => { states[index] = value; }];
+    },
+    useEffect(setup) { cleanup ??= setup(); },
+  }, {
+    IntersectionObserver: class {
+      constructor(receive) { intersect = (isIntersecting) => receive([{ isIntersecting }]); }
+      observe(node) { assert.equal(node, desk); }
+      disconnect() { disconnected = true; }
+    },
+  });
+  const render = () => {
+    cursor = 0;
+    return RitualScene({ edits: sample.createSampleEdits() });
+  };
+  assert.equal(render().props['data-paused'], false);
+  intersect(false);
+  assert.equal(render().props['data-paused'], true);
+  doc.hidden = true;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  intersect(true);
+  assert.equal(render().props['data-paused'], true);
+  doc.hidden = false;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(render().props['data-paused'], false);
+  findElement(render(), 'button', props => props['aria-label'] === 'Pause morning animation').props.onClick();
+  intersect(false);
+  intersect(true);
+  assert.equal(render().props['data-paused'], true);
+  cleanup();
+  assert.equal(disconnected, true);
+});
+
+test('Ritual respects reduced motion, has a pause control, and stays out of sign-out recovery', () => {
+  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.mt-photo svg path \{ animation: mt-steam/);
+  assert.match(css, /\.mt-ritual\[data-paused=true\].*\.mt-desk::after \{ animation-play-state: paused;/);
+  const Landing = loadLanding();
+  const home = renderToStaticMarkup(createElement(Landing));
+  assert.match(home, /Mintea appearance.*Use system appearance.*Light appearance.*Dark appearance/);
+  assert.match(home, /ritual-mint-tea-v1\.webp.*Pause morning animation/);
+  assert.match(home, /href="#morning".*id="morning".*href="\/preview\?section=accounts"/);
+  const exit = renderToStaticMarkup(createElement(Landing, { isAuthenticated: true, interruptedSignOut: true }));
+  assert.doesNotMatch(exit, /ritual-mint-tea|mt-phone|#morning/);
+});
+
 test('narrow Welcome balances text scaling with reachable account and demo controls', () => {
   const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
   const phone = css.split('@media (max-width: 700px)')[1].split('@media (max-width: 580px)')[0];
@@ -2669,8 +2797,9 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(landscape, /\.mt-hero \{[^}]*align-items: start;/);
   assert.match(css, /container: landing \/ inline-size;/);
   assert.match(css, /@container landing \(max-width: 61rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
-  assert.match(landscape, /@container landing \(max-width: 30rem\) \{\s*\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
-  assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.875rem; \}/);
+  assert.match(landscape, /@container landing \(max-width: 30rem\) \{[\s\S]*?\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.5rem; line-height: 1\.12; \}/);
+  assert.match(landscape, /\.mt-intro p \{ line-height: 1\.36; \}/);
   assert.match(css, /@container landing \(max-width: 27rem\) \{[^}]*\.mt-account \.mt-plain \+ \.mt-pill \{ display: none; \}/);
   assert.match(css, /@container landing \(max-width: 13rem\) \{\s*\.mt-hero h1 \{ font-size: 1\.75rem; \}\s*\.mt-balance \{ width: calc\(100% - 8px\);/);
   // An aspect ratio on the clipping parent hid the period buttons on
@@ -2688,7 +2817,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(css, /\.mintea-landing \.mt-hero-secondary:is\(:hover, :focus-visible\) \{[^}]*border-color: var\(--green\);/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.mintea-landing, \.mintea-landing \*[^}]*transition: none !important;[^}]*animation: none !important;[^}]*scroll-behavior: auto !important;/);
   assert.match(css, /\.mt-intro p \{ font-size: 1\.0625rem;/);
-  assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
+  assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 12\.75vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
   const header = welcome.match(/<header[^>]*>.*?<\/header>/)?.[0] ?? '';
   assert.match(header, /href="\/sign-in"[^>]*>Sign in/);
@@ -2707,13 +2836,14 @@ test('Welcome describes the demo separately from signup and uses the resolved th
     assert.match(page, /stroke="var\(--spark-line\)"/);
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
     if (configured) {
-      assert.match(hero, /No bank login needed\./);
+      assert.match(hero, /Your money,<br\/> in a <em>minute\.<\/em>/);
+      assert.match(hero, /Check your spending, see upcoming bills.*tea cools/);
       assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Sign in/);
       assert.match(hero, /class="mt-demo-note mt-signup-note">New accounts are paused\. <a href="\/sign-in\?mode=sign-up"[^>]*>Check signup status/);
       assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
     } else {
       assert.doesNotMatch(hero, /data-entry-actions|Check signup status|Bank linking/);
-      assert.match(hero, /id="demo-note"[^>]*>No account needed to try the demo\./);
+      assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No account needed to try the demo\./);
     }
   }
   for (const interruptedSignOut of [true, false]) {
@@ -2889,7 +3019,7 @@ for (const section of ['about', 'pricing']) test('a direct ' + section + ' fragm
     scrollIntoView: (options) => visits.push(['scroll', options]),
   };
   const LandingPage = loadLanding({
-    react: { useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect), useRef: (current) => ({ current }) },
+    react: { useState: initialSampleState, useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect), useRef: (current) => ({ current }) },
     '../../lib/publicResources': { getPublicSupportContact: () => publicResources.getPublicSupportContact({
       publisherName: 'Fixture & Company LLC', email: 'help@example.test',
     }) },
@@ -3091,7 +3221,7 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   assert.match(pending, publicDemo);
 
   const inspectLanding = loadLanding({ react: {
-    ...require('react'), useEffect: empty, useRef: (current) => ({ current }), useCallback: (fn) => fn,
+    ...require('react'), useState: initialSampleState, useEffect: empty, useRef: (current) => ({ current }), useCallback: (fn) => fn,
   } });
   const heroLinks = (props) => Children.toArray(findElement(inspectLanding(props), 'div', ({ className }) => className === 'mt-actions').props.children);
   const pendingDemo = heroLinks(pendingProps)[0];
@@ -3259,7 +3389,7 @@ test('returning from preview, Help or an account form restores the exact Welcome
   const help = new Element();
   const document = {};
   const LandingPage = loadLanding({
-    react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
+    react: { ...require('react'), useState: initialSampleState, useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
     'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
     '../../lib/modalRouteFocus': { focusReturnedControl: (target, doc) => { assert.equal(doc, document); restored.push(target.opener); } },
   }, { Element, document, requestAnimationFrame: (run) => { frames.set(++frame, run); return frame; },
@@ -3313,7 +3443,7 @@ test('a remounted welcome page only restores the initiating link on the same bro
     closest() { return this; }
   }
   const LandingPage = loadLanding({
-    react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
+    react: { ...require('react'), useState: initialSampleState, useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
     'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
     '../../lib/modalRouteFocus': { focusReturnedControl: (target) => { if (target.opener) restored.push(target.opener); } },
   }, { Element, document, window, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: () => {} });
@@ -3390,7 +3520,7 @@ test('Back to Welcome restores story and pricing links over browser fragment foc
   document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
   let focus;
   const LandingPage = loadLanding({ react: {
-    ...require('react'), useRef: (current) => ({ current }), useCallback: (callback) => callback,
+    ...require('react'), useState: initialSampleState, useRef: (current) => ({ current }), useCallback: (callback) => callback,
     useEffect: (effect) => effects.push(effect),
   }, 'expo-router': { useFocusEffect: (effect) => { focus = effect; } }, './MoneyStories.web': { Arrow: empty, MoneyStories } }, {
     Element: Control, window, document,
@@ -3537,7 +3667,7 @@ test('Welcome restores the matching route link or the heading after the reset no
   }
   document.defaultView = { HTMLElement: Anchor, getComputedStyle: () => ({ visibility: 'visible' }) };
   const LandingPage = loadLanding({
-    react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
+    react: { ...require('react'), useState: initialSampleState, useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
     'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
   }, { Element: Anchor, document, window, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: empty });
 
@@ -3639,7 +3769,7 @@ test('Welcome moves focus to the heading when a live sign-in change removes the 
   const refs = [];
   let refIndex = 0;
   const LandingPage = loadLanding({ react: {
-    ...require('react'), useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect),
+    ...require('react'), useState: initialSampleState, useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect),
     useRef: (current) => refs[refIndex++] ??= { current },
   } }, { window: { location: { hash: '' } } });
   const headline = new Element();
@@ -3757,8 +3887,8 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   });
   const main = findElement(LandingPage({}), 'main');
   const firstStoryHook = hook;
-  const [hero] = Children.toArray(main.props.children);
-  const [, story] = Children.toArray(hero.props.children);
+  const morning = findElement(main, 'section', ({ id }) => id === 'morning');
+  const [, story] = Children.toArray(morning.props.children);
   const history = sample.sampleHistory();
   const fixture = (period) => graph.sampleGraph(history,
     dates.resolveRange(period, { todayIso: sample.sampleDate, earliest: sample.sampleStart }).start);
@@ -3772,7 +3902,7 @@ test('landing sample net worth reveals the plotted date, amount and change for m
     cleanup?.();
     hook = firstStoryHook;
     const tree = story.type();
-    const [, card] = Children.toArray(tree.props.children);
+    const card = findElement(tree, 'div', ({ className }) => className === 'mt-balance');
     const children = Children.toArray(card.props.children);
     const plot = children.find(({ props }) => props.className === 'mt-spark-control');
     plot.props.ref.current = chartElement;
@@ -3914,7 +4044,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
   const { SetupScreen } = loadRoute('components/SetupScreen.tsx', {
     ...hosts,
     './BrandMark': { MinteaLockup: empty },
-    '../assets/welcome-mint.jpg': 1,
+    '../public/static/landing/ritual-mint-tea-v1.webp': 1,
     'expo-router': { Link },
   });
   const welcome = renderToStaticMarkup(createElement(SetupScreen));
@@ -3993,7 +4123,9 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
   });
   const render = (returnHref) => {
     slot = 0;
-    const tree = MoneyStories({ returnHref });
+    const { section, edits } = sample.landingSample(returnHref);
+    states[1] ??= edits;
+    const tree = MoneyStories({ initialSection: section, edits: states[1], onChange(next) { states[1] = next(states[1]); } });
     const stage = findElement(tree, 'div', ({ id }) => id === 'feature-example');
     const pages = Children.toArray(Children.toArray(stage.props.children).at(-1).props.children);
     const detail = findElement(tree, 'div', ({ id }) => id === 'feature-detail');
@@ -4866,11 +4998,11 @@ test('sample budget keeps exact overages available after leaving the editor and 
     const screen = webPreview('overview', width, { fontScale });
     screen.render();
     screen.pressSummary('budget');
-    screen.render();
+    assert.match(screen.render(), /Your plan excludes the \$86\.42 at Cove Market until you choose a category/);
     screen.press('Review unplanned purchase');
     screen.render();
     screen.actions.get('Groceries').onPress();
-    screen.render();
+    assert.doesNotMatch(screen.render(), /Your plan excludes/);
     const edit = value => {
       screen.press('Edit Groceries limit');
       screen.render();

@@ -95,7 +95,7 @@ export function CsvColumnMapping({
                     {selected === undefined ? (role === 'currency' ? 'Use account currency' : role === 'direction' ? 'Use amount signs'
                       : role === 'sourceAccount' ? 'Single-account file' : 'Choose column') : title(selected)}
                   </Text>
-                  {!locked ? <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} /> : null}
+                  {!locked ? <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
                 </View>
               </Pressable>
               {open ? (

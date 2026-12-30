@@ -7,6 +7,7 @@ import test from 'node:test';
 import { cloneElement, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 
 import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
@@ -34,7 +35,7 @@ class AuthActionError extends Error {
   }
 }
 
-function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
+function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', platformVersion, width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
   familyScope = { familyInvitationsOpen: true }, // Prior approved-flow fixture; the held tests pass the actual build.
   deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox(), readRegistration = async () => true,
@@ -53,10 +54,12 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const focus = [];
   const accessibilityEvents = [];
   const headingLabels = [];
+  const headingStyles = [];
   const liveNotices = [];
   const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
+  const scrollContentKeys = [];
   const activityRowBounds = new Map();
   let onSampleScroll;
   const viewport = { width, height, fontScale };
@@ -170,7 +173,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         setParams: (next) => { calls.push(['setParams', next]); params = { ...params, ...next }; } }),
     },
     'react-native': {
-      useWindowDimensions: () => viewport, Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
+      useWindowDimensions: () => viewport, Platform: { OS: platform, Version: platformVersion }, Image: (props) => { images.push(props); return null; },
       Dimensions: { get: () => viewport, addEventListener: listen },
       BackHandler: { addEventListener: listen },
       AppState: { addEventListener: () => ({ remove: empty }) },
@@ -186,15 +189,19 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         return button(props);
       },
       KeyboardAvoidingView: pass, ScrollView: ({ children, ref, onLayout, onScroll }) => {
+        scrollContentKeys.push(children?.key);
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
         onSampleScroll = onScroll;
         onLayout?.({ nativeEvent: { layout: viewport } });
         return children;
       },
-      Text: ({ children, className, ref, accessibilityRole, accessibilityLabel, 'aria-live': live }) => {
+      Text: ({ children, className, style, ref, accessibilityRole, accessibilityLabel, 'aria-live': live }) => {
         if (live === 'polite') liveNotices.push(children);
         if (ref) ref.current = platform === 'web' ? { focus: empty } : accessibilityLabel ?? children;
-        if (accessibilityRole === 'header') headingLabels.push(accessibilityLabel ?? children);
+        if (accessibilityRole === 'header') {
+          headingLabels.push(accessibilityLabel ?? children);
+          headingStyles.push(style);
+        }
         classes.push(className);
         return children;
       },
@@ -238,7 +245,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     'react-native-svg': { __esModule: true, default: pass, Circle: empty, Defs: pass, Ellipse: empty, LinearGradient: pass, Path: empty, Rect: empty, Stop: empty },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning, addBillDays, addBillMonths },
-    '../../lib/formKeyboard': keyboard, '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
+    '../../lib/formKeyboard': keyboard, '../../lib/theme': { palette, useTheme: () => ({ colors: {} }) }, '../../lib/sample': sample,
     '../../lib/auth': { AuthActionError, useAuth: () => ({
       providers: platform === 'web' ? ['google'] : [], authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth,
     }) },
@@ -259,7 +266,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         { applyThrottle: () => false }),
     },
     '../../components/ui': { Field: field, Loading: empty },
-    '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
+    '../../public/static/landing/ritual-mint-tea-v1.webp': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
     '../auth/AuthFrame': { AuthTextButton: button },
     '../overview/TrendPanel': { TrendPanel: ({ data, preset, onPreset, openAccounts }) => {
       actions.set('Trend', { data, preset, onPreset });
@@ -342,6 +349,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     const { AuthTextButton } = load('components/auth/AuthFrame.tsx');
     module['../auth/AuthFrame'] = { AuthTextButton };
     const card = load('components/sample/SampleBalanceCard.tsx', { ...module, '../landing/sampleGraph': graph });
+    card.SampleBalanceCard = isolated('sample balance', card.SampleBalanceCard);
     module['../sample/SampleBalanceCard'] = card;
     module['./SampleBalanceCard'] = card;
   }
@@ -370,7 +378,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const exports = load(path);
   return {
     actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices, liveNotices,
-    listeners, browserListeners, frames, expiryTimers,
+    listeners, browserListeners, frames, expiryTimers, scrollContentKeys, headingStyles,
     moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
     setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
     resize(next) {
@@ -401,6 +409,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       classes.length = 0;
       images.length = 0;
       headingLabels.length = 0;
+      headingStyles.length = 0;
       liveNotices.length = 0;
       hiddenNotices.length = 0;
       const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
@@ -500,7 +509,7 @@ test('native welcome offers a sample, existing account sign-in and a separate si
   }
 
   const standard = view('components/landing/LandingPage.tsx');
-  assert.match(standard.render(), /Your money,\s*in focus\./);
+  assert.match(standard.render(), /Your money,\s*in a minute\./);
   const portrait = standard.render();
   assert.match(portrait, /^Sign in.*Sample net worth\$76,502\.68\+\$9,392\.27 since Dec 20, 2025.*Explore a sample household/s);
   assert.equal(portrait.match(/Sign in/g)?.length, 1);
@@ -512,6 +521,81 @@ test('native welcome offers a sample, existing account sign-in and a separate si
   const landscape = view('components/landing/LandingPage.tsx', { width: 844, height: 390, insets: { left: 42, right: 42 } });
   assert.equal(landscape.render().match(/Sign in/g)?.length, 1);
   assert.equal(landscape.classes.includes('flex-row items-center gap-7'), true);
+});
+
+test('the balance card releases on a cancelled touch and stops feedback when Reduce Motion changes', async () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/landing/LandingPage.tsx', { platform });
+    const balance = () => {
+      screen.render();
+      return screen.tapTargets.find(target => target.accessibilityLabel?.startsWith('Sample net worth,'));
+    };
+    balance().onPressIn();
+    assert.deepEqual(screen.animations, [], 'wait for the OS setting before animating');
+    screen.setReduceMotion(false);
+    await Promise.resolve();
+    const card = balance();
+    card.onPressIn();
+    card.onPressOut();
+    assert.deepEqual(screen.animations, [['start', 0.98], ['stop', 0.98], ['start', 1]]);
+    assert.deepEqual(screen.calls, []);
+    screen.setReduceMotion(true);
+    const still = balance();
+    still.onPressIn();
+    still.onPressOut();
+    assert.deepEqual(screen.animations.slice(3), [['stop', 1]]);
+    still.onPress();
+    assert.deepEqual(screen.calls, [['push', { pathname: '/preview', params: { section: 'accounts' } }]]);
+    screen.unmount();
+  }
+});
+
+test('native welcome remeasures text on live font changes and keeps the sign-in and sample routes', () => {
+  for (const platform of ['ios', 'android']) {
+    const phone = view('components/landing/LandingPage.tsx', { platform });
+    let previousKey;
+    for (const fontScale of [1, 2, 2.4, 1, 0.9]) {
+      phone.resize({ fontScale });
+      const welcome = phone.render();
+      const key = phone.scrollContentKeys.at(-1);
+      assert.notEqual(key, previousKey, 'discard measurements even within the same layout');
+      previousKey = key;
+      assert.match(welcome, /Check your spending, see upcoming bills and plan the day before your tea cools\./);
+      assert.match(welcome, fontScale > 1
+        ? /Explore a sample household.*Sample net worth/s
+        : /Sample net worth.*Explore a sample household/s);
+      phone.actions.get('Sign in').onPress();
+      phone.actions.get('Explore a sample household').onPress();
+      assert.deepEqual(phone.calls.slice(-2), [['push', '/(auth)/sign-in'], ['push', '/preview']]);
+    }
+    phone.resize({ width: 375 });
+    phone.render();
+    assert.equal(phone.scrollContentKeys.at(-1), previousKey, 'rotation or resize keeps the subtree mounted');
+  }
+});
+
+test('Android 14+ keeps the welcome heading readable when the system scales body text more than titles', () => {
+  for (const platformVersion of [34, 36]) {
+    const phone = view('components/landing/LandingPage.tsx', { platform: 'android', platformVersion });
+    phone.render();
+    const regular = phone.headingStyles[0];
+    phone.resize({ fontScale: 2 });
+    assert.match(phone.render(), /^Sign in.*Explore a sample household.*Sample net worth/s);
+    const large = phone.headingStyles[0];
+    assert.equal(large.fontSize, regular.fontSize);
+    assert.equal(large.letterSpacing * 2, regular.letterSpacing);
+    phone.resize({ width: 320 });
+    phone.render();
+    assert.ok(phone.headingStyles[0].fontSize < large.fontSize, 'a narrower screen still gets a smaller heading');
+  }
+  for (const platform of ['ios', 'android']) {
+    const phone = view('components/landing/LandingPage.tsx', { platform, platformVersion: 33, width: 320 });
+    phone.render();
+    const regular = phone.headingStyles[0];
+    phone.resize({ fontScale: 2 });
+    phone.render();
+    assert.ok(phone.headingStyles[0].fontSize < regular.fontSize, 'fit the heading when scaling is linear');
+  }
 });
 
 test('offline releases keep the native chart and sample without personal account actions', () => {
@@ -2823,6 +2907,8 @@ test('cash flow and budget can review an unplanned purchase in place without cha
     const page = section === 'report' ? 'June cash flow' : 'June budget';
     if (section === 'report') {
       assert.match(before, /Net spending\$2,763\.10.*Where it went.*Groceries\$343\.16.*Uncategorized\$86\.42/);
+    } else {
+      assert.match(before, /Your plan excludes the \$86\.42 at Cove Market until you choose a category/);
     }
     screen.actions.get('Review unplanned purchase').onPress();
     assert.match(screen.render(), /Review a transaction.*Cove Market.*Uncategorized/);
@@ -2835,6 +2921,7 @@ test('cash flow and budget can review an unplanned purchase in place without cha
     const after = screen.render();
     assert.equal(screen.focus.at(-1), page);
     assert.match(after, /Cove Market categorized as Groceries\. \$429\.58/);
+    assert.doesNotMatch(after, /Your plan excludes/);
     assert.equal(screen.actions.has('Review unplanned purchase'), false);
     if (section === 'report') {
       assert.match(after, /Net spending\$2,763\.10.*Where it went.*Groceries\$429\.58/);

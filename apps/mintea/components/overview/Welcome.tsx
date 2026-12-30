@@ -38,7 +38,7 @@ export function Welcome({ householdId, page, nextFocus, recovery, headerAction, 
           <View className="mb-3 flex-row flex-wrap items-center justify-between gap-2 sm:mb-4">
             <Text ref={nextFocus} tabIndex={nextFocus && Platform.OS === 'web' ? -1 : undefined}
               accessibilityRole="header" aria-level={1}
-              className="max-w-full text-base font-semibold text-ink-700 dark:text-ink-200">
+              className="max-w-full text-base font-display web:font-bold text-ink-700 dark:text-ink-200">
               {page}
             </Text>
             {headerAction}
@@ -104,7 +104,7 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
           <View className="min-w-0 flex-1 gap-1.5">
             <Text ref={headingRef} tabIndex={headingRef && Platform.OS === 'web' ? -1 : undefined}
               accessibilityRole="header" aria-level={2}
-              className={`font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]
+              className={`font-display web:font-bold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]
                 ${phoneOverview ? 'text-lg leading-6' : compact ? 'text-2xl' : 'text-3xl'}`}>
               {phoneOverview ? 'Account setup' : firstAccount ? 'Add your first account' : 'Add an account'}
             </Text>

@@ -16,7 +16,7 @@ export function SaveSummary({ label, amount, title, details, note, children }: {
   return (
     <View className="mb-2 min-w-0 gap-3">
       <View className="min-w-0 overflow-hidden rounded-[24px] border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900">
-        <View className="min-w-0 gap-1 overflow-hidden bg-[#0A4937] p-5 dark:bg-[#104734] sm:p-6">
+        <View className="min-w-0 gap-1 overflow-hidden bg-mint-800 p-5 dark:bg-mint-900 sm:p-6">
           <LeafContours />
           <View className="mb-2 flex-row items-center gap-2.5">
             <SavedMark />

@@ -1,3 +1,4 @@
+import palette from '../../apps/mintea/lib/palette.json' with { type: 'json' };
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -57,6 +58,7 @@ export function mountPlanner(t, { platform, draftState, prepareHandoff, today = 
   const node = (type, props) => ({ type, props });
   const core = { ...calendar, addBillDays, todayIso: today, formatFullDate, formatShortDate };
   const runtime = {
+    '../../lib/theme': { palette, useTheme: () => ({ colors: { accent: palette.mint[600] } }) },
     react: {
       useEffect, useLayoutEffect: useEffect, useCallback: callback => callback, useId: () => 'fixture-planner',
       useRef: current => hooks[index++] ??= { current },

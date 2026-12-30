@@ -126,7 +126,7 @@ function ReportOpening({ error, retry }: { error?: string; retry?: () => void })
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <View className="w-full max-w-[1272px] gap-4 self-center px-4 pt-4 sm:px-7 sm:pt-9 lg:px-9">
         <View className="flex-row flex-wrap items-center justify-between gap-3">
-          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-display web:font-bold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
             Reports
           </Text>
           <ProfileShortcut placement="header" current="reports" />
@@ -147,7 +147,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const { client, mfaStatus } = useAuth();
   const router = useRouter();
   const { colors } = useTheme();
-  const { width, isCompact, fontScale = 1 } = useBreakpoint();
+  const { width, isCompact, fontScale: deviceScale = 1 } = useBreakpoint();
+  const [webTextScale, setWebTextScale] = useState(1);
+  const fontScale = Math.max(1, deviceScale, webTextScale);
   const params = useLocalSearchParams<{ currency?: string; fromOverview?: string; reportStart?: string; reportEnd?: string }>();
   const navigation = useNavigation<{ setParams(next: Partial<typeof params>): void }>();
   const { fromOverview, reportStart, reportEnd } = params;
@@ -516,15 +518,19 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     manualActivityAccounts(visibleAccounts, householdId, userId).eligible.some((account) =>
       account.is_manual && reportCurrencyCode(account.currency) === currency);
   const native = Platform.OS !== 'web';
-  const sideBySide = reportWidth >= 960;
-  const compact = width < 460;
+  // Measure inside the page padding. The web rail, safe areas and rem
+  // gutters can each change the space available without a window resize.
+  const reportBody = reportWidth || Math.max(1, width - 32);
+  const readableWidth = reportBody / fontScale;
+  const sideBySide = readableWidth >= 900;
+  const compact = readableWidth < 428;
   // Keep Cash flow, Calendar and Business intact at phone widths. Allow
-  // pairs, then a single column, as native text scales past the available room.
-  const controlWidth = Math.min(456, (reportWidth || width) - (compact ? 32 : 56)) - 8;
-  const labelSpace = controlWidth / Math.max(1, fontScale);
+  // pairs, then a single column, as text scales past the available room.
+  const controlWidth = Math.min(456, reportBody) - 8 * webTextScale;
+  const labelSpace = controlWidth / fontScale;
   const reportColumns = labelSpace < 152 ? 1 : labelSpace < 276 ? 2 : undefined;
   const groupingChoice = !viewingFamily && !viewingBusiness && reportAnalysis !== 'calendar' ? (
-    <View className="flex-row items-center gap-2">
+    <View className="max-w-full flex-row flex-wrap items-center gap-2">
       <Text className="text-sm text-ink-600 dark:text-ink-300">Group by</Text>
       <ReportChoice title="Group activity by" value={grouping} options={GROUPINGS} icon="layers-outline"
         onChange={setGrouping} />
@@ -543,8 +549,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     (viewingBusiness ? filters.tagIds.length > 0 && businessStatement !== null : hasReportContent);
   const showResults = hasResults && loadEnabled && !error && !familyError && !offline && !loading;
   const keepResults = hasResults && (showResults || (loading && canRetainResults));
-  const canSaveView = online && mfaStatus === 'ready' && loadEnabled && !error && !offline &&
-    !scope.isFetching && current.isSuccess && !current.isFetching && !current.data?.truncated && (!viewingBusiness || businessStatement !== null);
+  const hasCompleteView = online && mfaStatus === 'ready' && loadEnabled && !error && !offline &&
+    current.isSuccess && !current.isFetching && !current.data?.truncated && (!viewingBusiness || businessStatement !== null);
+  const canSaveView = hasCompleteView && !scope.isFetching;
   const showFamilyHeading = viewingFamily && enabled && !error && !familyError && !offline && !loading;
   const comparisonStatus: ReportComparisonStatus = !bounds.previous ? 'none' : previous.isPaused ? 'offline' : previous.isError ? 'failed'
     : previous.isPending || (!viewingFamily && (previous.isFetching || current.isFetching)) ? 'loading' : previous.data?.truncated ? 'partial' : 'ready';
@@ -561,7 +568,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   } : null;
   const spendingExplanation = askProps?.previous && comparison && (report?.activity.spending.length || comparison.countedTransactions)
     ? <AskMintea key={askKey} {...askProps} entry="spending-change" /> : null;
-  const canShareImage = personal && (analysis === 'flow' || analysis === 'trend') && canSaveView &&
+  // The periodic account check can keep the dialog mounted. The action
+  // covers the image and blocks handoff until every source is current.
+  const showImageAction = personal && (analysis === 'flow' || analysis === 'trend') && hasCompleteView &&
     !dateOpener && !showSaved && !current.isPlaceholderData;
   const compactTools = isCompact && compact && !viewingFamily;
   const toolsOpen = compactTools && showTools;
@@ -615,14 +624,14 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
       role={compactTools ? 'group' : undefined} accessibilityLabel={compactTools ? 'Report tools' : undefined}
       className={compactTools
         ? 'flex-row flex-wrap items-center gap-2 rounded-2xl border border-ink-200 bg-white p-2 dark:border-ink-800 dark:bg-ink-900'
-        : 'flex-row items-center gap-2'}>
+        : 'max-w-full flex-row flex-wrap items-center gap-2'}>
       {compactTools
         ? <Button label="Refresh" accessibilityLabel="Refresh reports" variant="ghost" disabled={!enabled || loading}
           onPress={() => { closeTools(); refresh(); }} className="!px-3" />
         : <IconButton name="refresh-outline" label="Refresh reports" disabled={loading} onPress={refresh} className={native ? 'min-h-12 min-w-12' : undefined} />}
-      {canShareImage && report ? (
+      {showImageAction && report ? (
         <ReportImageAction key={JSON.stringify([askKey, analysis, current.dataUpdatedAt])}
-          range={bounds.current} currency={currency} filtered={filtered} summary={report.summary} compact={!compactTools && width < 740}
+          range={bounds.current} currency={currency} filtered={filtered} summary={report.summary} compact={!compactTools && readableWidth < 740}
           hasIncome={report.activity.income.length > 0} hasSpending={report.activity.spending.length > 0}
           sources={[
             { queryKey: profileKey, data: profile },
@@ -630,7 +639,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
             { queryKey: currentKey, data: current.data },
           ]} />
       ) : null}
-      {compactTools || width >= 640 ? (
+      {compactTools || readableWidth >= 640 ? (
         <Button ref={savedAction} label="Saved reports" variant={compactTools ? 'ghost' : 'secondary'}
           className={compactTools ? '!px-3' : undefined} disabled={!enabled} onPress={() => setShowSaved(true)} />
       ) : <IconButton ref={savedAction} name="bookmark-outline" label="Saved reports" onPress={() => setShowSaved(true)} className={native ? 'min-h-12 min-w-12' : undefined} />}
@@ -639,17 +648,19 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
 
   return <SpendingEvidenceAccounts accounts={accountCatalog?.accounts} viewerId={userId} householdId={householdId}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      {/* Browser text zoom changes rem units without changing RN's fontScale. */}
+      {!native ? <View testID="reports-text-scale" pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+        onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} /> : null}
       <ScrollView ref={scroll} contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
-          onLayout={({ nativeEvent }) => setReportWidth(nativeEvent.layout.width)}>
-          <View className="gap-3 sm:gap-4">
+        <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9 ${width < 640 ? 'web:!px-[16px] web:!pt-[16px]' : ''}`}>
+          <View className="gap-3 sm:gap-4" onLayout={({ nativeEvent }) => setReportWidth(nativeEvent.layout.width)}>
             <View {...(toolsOpen ? inlineEscape(closeTools) : {})} onAccessibilityEscape={toolsOpen ? closeTools : undefined}
               className="gap-2">
-              <View className={`flex-row items-center justify-between ${compactTools ? 'gap-2' : 'gap-3'} ${isCompact || native || (viewingFamily && compact) ? 'flex-wrap' : ''}`}>
-                <View className={`${viewingFamily && compact && !isCompact ? 'w-full' : 'flex-1'} ${compactTools
-                  ? 'min-w-[110px]' : isCompact || native ? 'min-w-[134px]' : 'min-w-0'}`}>
-                  <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+              <View className={`flex-row flex-wrap items-center justify-between ${compactTools ? 'gap-2' : 'gap-3'}`}>
+                <View className={readableWidth < 278 || (viewingFamily && compact)
+                  ? 'w-full' : `flex-1 ${compactTools ? 'min-w-[110px]' : isCompact || native ? 'min-w-[134px]' : 'min-w-0'}`}>
+                  <Text accessibilityRole="header" aria-level={1} className="text-3xl font-display web:font-bold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
                     {viewingFamily ? showFamilyHeading ? family.data?.name ?? 'Family report' : 'Family report' : 'Reports'}
                   </Text>
                   {!viewingFamily || showFamilyHeading ? <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">
@@ -684,7 +695,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                     className={`${native ? 'min-h-12 active:bg-ink-100 dark:active:bg-ink-800' : 'min-h-11'} flex-row items-center justify-center rounded-full border ${compact ? 'gap-1.5 px-2.5' : 'gap-2 px-4'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${showFilters || filtered
                       ? 'border-mint-300 bg-mint-100 dark:border-mint-700 dark:bg-mint-950'
                       : 'border-ink-200 bg-white hover:bg-ink-100 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
-                    {!compact || width >= 375 ? <Ionicons name="options-outline" accessible={false} size={16} color={filtered ? colors.accent : colors.textMuted} /> : null}
+                    {!compact || width >= 375 ? <Ionicons name="options-outline" accessible={false} aria-hidden size={16} color={filtered ? colors.accent : colors.textMuted} /> : null}
                     <Text className="text-sm font-medium text-ink-900 dark:text-ink-100">Filters{filtered ? ` · ${filterCount}` : ''}</Text>
                   </Pressable> : null}
                   {!viewingBusiness && filtered && !showFilters ? (
@@ -812,6 +823,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                 {reportAnalysis !== 'calendar' ? (
                   <ReportSummary
                     key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
+                    webTextScale={webTextScale}
                     current={report.summary}
                     activity={report.activity}
                     previous={comparison}
@@ -829,13 +841,14 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                 {reportAnalysis === 'flow' ? (
                   <ReportCashFlow
                     key={JSON.stringify([familyReportId, bounds.current, currency, grouping, visibilityKey, filters])}
+                    webTextScale={webTextScale}
                     flow={report.flow} currency={currency} groupPicker={groupingChoice} onRevealEvidence={revealCashFlowEvidence}
                   />
                 ) : null}
                 {report.calendar ? (
                   <SpendingCalendar
                     key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
-                    days={report.calendar} range={bounds.current} currency={currency} today={today}
+                    webTextScale={webTextScale} days={report.calendar} range={bounds.current} currency={currency} today={today}
                   />
                 ) : null}
                 {report.breakdown ? (
@@ -843,11 +856,13 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                     {report.trend ? (
                       <View className="min-w-0 flex-[1.12]">
                         <ReportTrends key={JSON.stringify([familyReportId, bounds.current, currency, visibilityKey, filters])}
+                          stacked={readableWidth < 320} webTextScale={webTextScale}
                           trend={report.trend} range={bounds.current} currency={currency} />
                       </View>
                     ) : null}
                     <View className="min-w-0 flex-1">
                       <ReportBreakdown key={JSON.stringify([familyReportId, bounds.current, currency, grouping, visibilityKey, filters])}
+                        stacked={readableWidth < 280}
                         breakdown={report.breakdown} currency={currency} groupPicker={report.trend ? groupingChoice : null} />
                     </View>
                   </View>

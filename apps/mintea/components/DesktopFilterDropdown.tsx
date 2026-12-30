@@ -425,7 +425,7 @@ export function DesktopAmountDropdown({
             />
           </View>
 
-          <Text className="pb-2.5 text-ink-400">–</Text>
+          <Text className="pb-2.5 text-ink-500 dark:text-ink-400">–</Text>
 
           <View className="flex-1">
             <Text className="mb-1.5 text-xs font-medium text-ink-600 dark:text-ink-300">
@@ -444,7 +444,7 @@ export function DesktopAmountDropdown({
           </View>
         </View>
 
-        <Text className="mt-3 text-xs leading-4 text-ink-400 dark:text-ink-500">
+        <Text className="mt-3 text-xs leading-4 text-ink-500 dark:text-ink-400">
           Uses the transaction size, regardless of whether money moved in or out.
         </Text>
       </View>

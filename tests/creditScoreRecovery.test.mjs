@@ -1,3 +1,4 @@
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import assert from 'node:assert/strict';
 import { resolveObjectURL } from 'node:buffer';
 import { readFileSync } from 'node:fs';
@@ -72,6 +73,7 @@ function workspace(journal = initial, continuity = {}, platform = 'web', fontSca
   };
   const inlineFocus = load('../apps/mintea/lib/useInlineFocus.ts', runtime, document);
   const { CreditScores } = load('../apps/mintea/components/credit/CreditScores.tsx', {
+    '../../lib/theme': { palette },
     ...runtime,
     'react/jsx-runtime': { jsx: node, jsxs: node },
     '@mintea/core': { ...journalDomain, formatFullDate: (value) => value },
@@ -253,6 +255,7 @@ test('credit option groups have one tab stop only while enabled on web', () => {
   const instructions = 'Choose how often you want to check.';
   for (const platform of ['web', 'ios', 'android']) {
     const { CreditOptions } = load('../apps/mintea/components/credit/CreditParts.tsx', {
+      '../../lib/theme': { palette },
       react: { useId: () => 'credit-options-instructions' }, 'react/jsx-runtime': { jsx: node, jsxs: node },
       'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
       'react-native-svg': {}, 'expo-router': {}, '@mintea/core': {},
@@ -279,6 +282,7 @@ test('the official report link names its public destination and leaves journal d
   const screen = reportWorkspace();
   const node = (type, props) => ({ type, props });
   const { OfficialLink } = load('../apps/mintea/components/credit/CreditParts.tsx', {
+    '../../lib/theme': { palette },
     react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node }, 'react-native': {}, 'react-native-svg': {},
     'expo-router': { Link: 'Link' }, '@mintea/core': {}, '../../lib/choiceKeyboard': {},
     '../../lib/useMotionAllowed': {}, '../ui': {},
@@ -439,6 +443,7 @@ async function testReportWorkspace(responses, platform = 'ios') {
     '../../lib/fileHandoff': fileHandoff,
     '../../lib/receiptFile': receiptFile,
     '../../lib/requestDeadline': requestDeadline,
+    '../../lib/theme': { useTheme: () => ({ colors: { accent: palette.mint[400], textMuted: palette.ink[400] } }) },
     '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', Field: 'Field' },
     './CreditParts': { CreditOptions: 'CreditOptions', OfficialLink: 'OfficialLink', Section: 'Section' },
   }, document, window);
@@ -554,11 +559,15 @@ test('Sandbox explains that the score is optional and availability is a request 
   assert.ok(text('Spinwheel’s standard authorization'));
   assert.ok(text('from any consumer reporting agency'));
   assert.equal(screen.query('OfficialLink', 'Spinwheel End User Agreement').url, 'https://spinwheel.io/legal/end-user-agreement');
+  const consentIcon = () => findProps(screen.render(), element => element.type === 'DecorativeIcon');
+  assert.equal(consentIcon().color, palette.ink[400]);
   assert.equal(screen.query('Button', 'Send verification text').disabled, true);
   screen.query('CreditOptions', 'Test bureau').change('Equifax');
   await screen.press('Pressable', 'checkbox');
+  assert.equal(consentIcon().color, palette.mint[400]);
   assert.equal(screen.query('Button', 'Send verification text').disabled, false);
   screen.query('CreditOptions', 'Test bureau').change('TransUnion');
+  assert.equal(consentIcon().color, palette.ink[400]);
   assert.equal(screen.query('Button', 'Send verification text').disabled, true);
   const simulation = await testReportWorkspace([reportStatus(reportMode)]);
   await simulation.press('Button', 'Review test access');
@@ -2610,6 +2619,7 @@ test('score Help returns to the current control when the private workspace remou
   const node = (type, props) => ({ type, props });
   let destination;
   const { CreditScoreHelp } = load('../apps/mintea/components/credit/CreditScores.tsx', {
+    '../../lib/theme': { palette },
     react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': { Pressable: 'Pressable', Text: 'Text' }, 'expo-router': { Link: 'Link' },
     '@mintea/core': journalDomain, '../budget/BudgetDialog': {}, '../DateInput': {}, '../DialogFocusReturn': {},

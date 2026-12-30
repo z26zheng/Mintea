@@ -131,7 +131,7 @@ export function PortfolioAccount({
             <Pressable accessibilityRole="button" accessibilityLabel={`View holdings in ${accountLabel}`} onPress={onScope}
               className={`min-h-10 flex-row items-center gap-2 self-start rounded-lg pr-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
               {accountName}
-              <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
+              <Ionicons name="chevron-forward" size={15} color={colors.textMuted} accessible={false} aria-hidden />
             </Pressable>
           ) : accountName}
           {matchingValue !== null ? <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">

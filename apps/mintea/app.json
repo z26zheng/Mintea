@@ -37,7 +37,7 @@
       "output": "single",
       "favicon": "./assets/favicon.png",
       "description": "Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.",
-      "themeColor": "#07110e"
+      "themeColor": "#0d1810"
     },
     "plugins": [
       [
@@ -45,6 +45,19 @@
         {
           "asyncRoutes": { "web": "production", "default": false }
         }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Manrope-SemiBold.ttf",
+            "./assets/fonts/InstrumentSerif-Italic.ttf"
+          ]
+        }
+      ],
+      [
+        "expo-asset",
+        { "assets": ["./public/assets/ritual/font_licenses.json"] }
       ],
       "expo-secure-store",
       [
@@ -86,9 +99,9 @@
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#F7F9F7",
+          "backgroundColor": "#FFFCF4",
           "dark": {
-            "backgroundColor": "#0E1513"
+            "backgroundColor": "#0D1810"
           }
         }
       ],

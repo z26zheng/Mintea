@@ -6,6 +6,7 @@ import {
   type CreditModel, type ScoreChange, type ScoreEntry, type ScoreInput, type ScoreRecheck,
 } from '@mintea/core';
 
+import { palette } from '../../lib/theme';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useInlineFocus } from '../../lib/useInlineFocus';
@@ -326,10 +327,10 @@ function ScoreHero({ history, today, add, addOther, addRef, otherRef, disabled }
   return (
     <View className="overflow-hidden rounded-[26px] bg-mint-950 p-5 sm:p-6">
       <View className="flex-row items-center justify-between gap-2">
-        <Text accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-base font-semibold tracking-tight text-mint-50">
+        <Text accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-base font-display web:font-bold tracking-tight text-mint-50">
           {source ?? 'Score history'}
         </Text>
-        <DecorativeIcon name="lock-closed-outline" size={18} color="#BAF7D7" />
+        <DecorativeIcon name="lock-closed-outline" size={18} color={palette.mint[200]} />
       </View>
       {latest && history ? (
         <View className="mt-4 gap-3">
@@ -357,7 +358,7 @@ function ScoreHero({ history, today, add, addOther, addRef, otherRef, disabled }
       ) : (
         <View className="mt-4 flex-row items-center gap-1">
           <View className="min-w-0 flex-1 gap-2">
-            <Text className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Track your credit</Text>
+            <Text className="text-3xl font-display web:font-bold tracking-tight text-white sm:text-4xl">Track your credit</Text>
             <Text className="max-w-sm text-sm leading-5 text-mint-100">Add a score from a statement and follow it over time. Mintea keeps a separate history for each bureau and model.</Text>
           </View>
           {width / Math.max(1, fontScale) >= 550 ? <ReportIllustration /> : null}
@@ -370,8 +371,8 @@ function ScoreHero({ history, today, add, addOther, addRef, otherRef, disabled }
         <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={source ? `${addLabel} for ${source}` : addLabel}
           accessibilityState={{ disabled }} onPress={add} disabled={disabled}
           className={`${action} bg-mint-200 hover:bg-mint-100`}>
-          <DecorativeIcon name="add" color="#0C2E24" size={19} />
-          <Text className="min-w-0 shrink text-sm font-semibold text-mint-950 web:[overflow-wrap:anywhere]">{addLabel}</Text>
+          <DecorativeIcon name="add" color={palette.mint[950]} size={19} />
+          <Text className="min-w-0 shrink text-sm font-display web:font-bold text-mint-950 web:[overflow-wrap:anywhere]">{addLabel}</Text>
         </Pressable>
         {source ? (
           <Pressable ref={otherRef} accessibilityRole="button" accessibilityLabel="Add for another bureau or model"
@@ -552,7 +553,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       {history ? (
         <Card className="gap-3 p-4 sm:p-5">
           <View className="flex-row flex-wrap items-center justify-between gap-2">
-            <Text accessibilityRole="header" aria-level={2} ref={heading} tabIndex={-1} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Your scores</Text>
+            <Text accessibilityRole="header" aria-level={2} ref={heading} tabIndex={-1} className="text-lg font-display web:font-bold tracking-tight text-ink-900 dark:text-ink-50">Your scores</Text>
             <View className="min-w-0 max-w-full flex-row flex-wrap gap-1">
               {history.prior ? <Button ref={compareTrigger} label="Compare scores" variant="secondary" disabled={!canCompare}
                 onPress={openComparison} /> : null}

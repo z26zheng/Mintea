@@ -1,6 +1,10 @@
 import { budgetProgress, budgetTotal, formatMoney } from '@mintea/core';
 import type { sampleSpending } from './sample';
 
+export function sampleUnplannedNotice(purchase: { name: string; amountCents: number }) {
+  return `Your plan excludes the ${formatMoney(Math.abs(purchase.amountCents))} at ${purchase.name} until you choose a category.`;
+}
+
 export function sampleSpentAgainstLimit(spentCents: number, plannedCents: number) {
   return spentCents < 0
     ? `${formatMoney(-spentCents)} net credit · ${formatMoney(plannedCents)} limit`

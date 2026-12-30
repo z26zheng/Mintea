@@ -10,7 +10,7 @@ import {
   type DateRange,
   type PeriodSummary,
 } from '@mintea/core';
-import { useTheme } from '../../lib/theme';
+import { palette, useTheme } from '../../lib/theme';
 import { cashFlowBars } from '../../lib/overview';
 import { spendingDisplay } from '../reports/spendingDisplay';
 import { SavingsRateDetails } from '../reports/SavingsRateDetails';
@@ -27,7 +27,7 @@ export function LeafContours({ quiet = false }: { quiet?: boolean } = {}) {
           <Path key={i} d={quiet
             ? `M 78 170 Q ${209 - i * 7} ${164 - i * 8}, 264 -24`
             : `M ${-90 + i * 14} 254 Q ${178 + i * 6} ${272 - i * 9}, 272 ${-80 + i * 15}`}
-            stroke={quiet ? '#169562' : '#82EDAC'} fill="none" strokeWidth={quiet ? 1.35 : 0.85} />
+            stroke={quiet ? '#52804C' : '#DEEDAA'} fill="none" strokeWidth={quiet ? 1.35 : 0.85} />
         ))}
       </Svg>
     </View>
@@ -55,11 +55,11 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, overLimi
   const overview = variant === 'overview';
   const heading = overview || open ? { accessibilityRole: 'header' as const, 'aria-level': 2 } : {};
   return (
-    <View className={`relative min-w-0 grow justify-between gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] sm:p-6 ${overview ? 'p-5' : 'min-h-[160px] p-4'}`}>
+    <View className={`relative min-w-0 grow justify-between gap-3 overflow-hidden rounded-[24px] bg-mint-800 dark:bg-mint-900 sm:p-6 ${overview ? 'p-5' : 'min-h-[160px] p-4'}`}>
       <LeafContours />
       <View className="flex-row items-center justify-between gap-2">
-        <Text {...heading} className="flex-1 text-lg font-semibold tracking-tight text-white">{month} budget</Text>
-        {open ? <Ionicons name="arrow-forward" size={18} color="#B4FADA" accessible={false} aria-hidden /> : null}
+        <Text {...heading} className="flex-1 text-lg font-display web:font-bold tracking-tight text-white">{month} budget</Text>
+        {open ? <Ionicons name="arrow-forward" size={18} color={palette.mint[200]} accessible={false} aria-hidden /> : null}
       </View>
       {hasPlan ? (
         <>
@@ -155,7 +155,7 @@ export function CashSnapshot({ month, report, range, currency, onPress, variant 
         <View className={denseFlow ? 'gap-1' : 'gap-2'}>
           <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Text accessibilityRole="header" aria-level={2}
-              className="min-w-0 max-w-full basis-28 grow text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+              className="min-w-0 max-w-full basis-28 grow text-lg font-display web:font-bold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
               {month} cash flow
             </Text>
             {onPress ? (

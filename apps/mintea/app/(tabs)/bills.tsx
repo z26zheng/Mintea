@@ -79,7 +79,7 @@ import {
 } from '../../components/SubscriptionReview';
 import { SubscriptionRateReviewDialog } from '../../components/SubscriptionRateReviewDialog';
 import { subscriptionReviewQueue } from '../../components/subscriptionSavingsComparison';
-import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconButton, Loading } from '../../components/ui';
+import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconButton, Loading, primaryInsetFocus, primarySurface, primaryText } from '../../components/ui';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 
 const SURFACE = 'overflow-hidden rounded-[22px]';
@@ -229,7 +229,8 @@ export default function Bills() {
   const fontScale = Math.max(1, deviceScale, webTextScale);
   const [contentWidth, setContentWidth] = useState(0);
   const layoutWidth = contentWidth || width;
-  const stackHeader = layoutWidth < 400 * fontScale;
+  // Keep Refresh by the title until all four toolbar actions can fit together.
+  const stackHeader = layoutWidth < 640 * fontScale;
   const fitCompactControls = width < 640 && fontScale <= 1.25 && layoutWidth - 32 >= 280 * fontScale;
   const compactActions = stackHeader && fitCompactControls;
   const sideBySide = contentWidth >= 1040 && fontScale <= 1.25;
@@ -1842,6 +1843,13 @@ export default function Bills() {
       <DecorativeIcon name="refresh" size={18} color={colors.accent} />
     </Pressable>
   );
+  const dueSummary = mode === 'upcoming' && data && !recurring.isError && due ? (
+    <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
+      trackedCount={due.trackedCount} needsSetup={needsBillSetup} days={days} historyStatus={summaryHistoryStatus} onDays={setDays}
+      onRetry={() => void recurring.refetch()}>
+      {needsBillSetup && !showCalendar ? <Button label="Open calendar" variant="secondary" onPress={() => setMode('calendar')} /> : null}
+    </BillSummary>
+  ) : null;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
@@ -1871,7 +1879,7 @@ export default function Bills() {
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
             <View className={stackHeader ? 'flex-row flex-wrap items-center justify-between gap-3' : 'min-w-0 max-w-full shrink flex-row flex-wrap items-center gap-3'}>
-              <Text ref={billsHeading} tabIndex={-1} accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+              <Text ref={billsHeading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={`min-w-0 max-w-full shrink text-3xl font-display web:font-bold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px] ${stackHeader ? 'grow' : ''}`}>
                 {width < 1024 ? 'Bills' : 'Bills & subscriptions'}
               </Text>
               {stackHeader ? refresh : null}
@@ -1879,16 +1887,16 @@ export default function Bills() {
             </View>
             <View className={`max-w-full flex-row flex-wrap gap-2 ${compactActions ? 'items-stretch' : 'items-center'}`}>
               {recurring.hasScope ? <Button ref={requestsTrigger} label={billFollowUp.hasFollowUp ? 'Review bill requests' : 'Bill requests'}
-                className={compactActions ? billFollowUp.hasFollowUp ? 'flex-[1.35] !px-2' : 'flex-1 !px-2' : undefined}
+                compact={compactActions} className={compactActions ? billFollowUp.hasFollowUp ? 'flex-[1.35]' : 'flex-1' : undefined}
                 variant="secondary" disabled={!requestsReady} onPress={() => {
                   if (requestsReady && isCurrentSession()) openDialog({ kind: 'assisted-history', initialFollowUp: billFollowUp.hasFollowUp });
                 }} /> : null}
               <FamilyBillSchedules compact={compactActions} focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
-                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${compactActions ? 'flex-1 px-2' : stackHeader ? 'grow px-3' : 'px-3'} ${FOCUS}`}>
-                {!stackHeader ? <DecorativeIcon name="add" size={19} color="#fff" /> : null}
-                <Text className="min-w-0 shrink text-center text-sm font-semibold text-white web:[overflow-wrap:anywhere]">{addLabel}</Text>
+                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-full py-2.5 ${primarySurface} disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${compactActions ? 'flex-1 px-2' : stackHeader ? 'grow px-3' : 'px-3.5'} ${primaryInsetFocus}`}>
+                {!stackHeader ? <DecorativeIcon name="add" size={19} color={colors.onPrimary} /> : null}
+                <Text className={`min-w-0 shrink text-center text-sm font-display web:font-bold ${primaryText} web:[overflow-wrap:anywhere]`}>{addLabel}</Text>
               </Pressable>
               {!stackHeader ? refresh : null}
             </View>
@@ -1963,11 +1971,7 @@ export default function Bills() {
                 )
               ) : null}
 
-              {mode === 'upcoming' && due ? (
-                <BillSummary headingRef={upcomingHeading} totals={due.totals} start={data.today} end={due.end} count={due.upcoming.length}
-                  trackedCount={due.trackedCount} needsSetup={needsBillSetup} days={days} historyStatus={summaryHistoryStatus} onDays={setDays}
-                  onRetry={() => void recurring.refetch()} />
-              ) : null}
+              {!needsBillSetup ? dueSummary : null}
 
               {mode === 'subscriptions' && subscriptionAgenda ? (
                 <>
@@ -2046,6 +2050,7 @@ export default function Bills() {
                     <View className={sideBySide && mode === 'upcoming' ? 'min-w-0 flex-[1.15] gap-4' : 'w-full gap-4'}>
                       {mode === 'upcoming' ? (
                         <>
+                          {needsBillSetup ? dueSummary : null}
                           {overdueEstimates.length ? (
                             <Card className={SURFACE}>
                               <View className="gap-1 px-4 py-3">
@@ -2108,11 +2113,10 @@ export default function Bills() {
                             <Card className={SURFACE}>
                               <BillEvents events={due.upcoming} today={data.today} completeHistory={completeHistory} agenda {...actions} />
                             </Card>
-                          ) : summaryHistoryStatus === 'ready' ? (
+                          ) : summaryHistoryStatus === 'ready' && !needsBillSetup ? (
                             <Card className="items-start gap-2 p-4 sm:p-5">
                               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                                {needsBillSetup ? 'Set up a bill reminder'
-                                  : days < 30 && data.upcoming.length ? 'Look a little further ahead' : 'Plan your next payment'}
+                                {days < 30 && data.upcoming.length ? 'Look a little further ahead' : 'Plan your next payment'}
                               </Text>
                               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
                                 {days < 30 && data.upcoming.length ? 'There are payments later in the next 30 days.'

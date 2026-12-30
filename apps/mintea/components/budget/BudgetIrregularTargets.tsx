@@ -154,7 +154,7 @@ function IrregularTarget({ target, category, active, month, today, accessReady, 
             onPress={() => setExpanded((open) => !open)}
             className={`min-h-11 min-w-0 flex-1 flex-row items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
             {caption}
-            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} />
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} accessible={false} aria-hidden />
           </Pressable>
         ) : caption}
         {category ? <IconButton name="pencil-outline" label={`Edit ${name} target`} onPress={() => onEdit(target)} /> : null}

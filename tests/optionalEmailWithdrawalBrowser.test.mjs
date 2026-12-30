@@ -18,7 +18,8 @@ test('withdrawal offers a free signed-out stop and a fixed sign-in fallback in s
     const html = optionalEmailWithdrawalHtml(options);
     assert.match(html, /for free without signing in/);
     assert.match(html, /while the receiving address is your sign-in address/);
-    assert.match(html, /For an older link, a new address or a later email choice, <a href="\/notifications\?pane=preferences">sign in to manage email preferences<\/a>/);
+    assert.match(html, /older link, a new email address or different alert settings\?/);
+    assert.match(html, /<a href="\/notifications\?pane=preferences">Sign in to manage email preferences<\/a>/);
     assert.match(html, /<a href="\/help">Get help with email preferences<\/a>/);
   }
 });

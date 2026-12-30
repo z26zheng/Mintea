@@ -9,6 +9,7 @@ import { dismissalHarness } from './support/iosDismissal.mjs';
 import { formatCompactDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
+import * as reportImage from '../apps/mintea/components/reports/reportImage.ts';
 import { focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
 
 function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false, motion = false, onRevealEvidence } = {}) {
@@ -90,14 +91,14 @@ function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false
   const exports = {};
   new Function('require', 'exports', outputText)((module) => modules[module] ?? require(module), exports);
   return {
-    render(flow) {
+    render(flow, webTextScale = 1) {
       index = 0;
       endpoints.length = 0;
       graphics.length = 0;
       markerStyles.length = 0;
       animations.length = 0;
       actions.clear();
-      const markup = renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD', onRevealEvidence }));
+      const markup = renderToStaticMarkup(createElement(exports.ReportCashFlow, { flow, currency: 'USD', onRevealEvidence, webTextScale }));
       effects.splice(0).forEach((run) => run());
       return markup;
     },
@@ -259,6 +260,8 @@ test('phone-width cash flow matches every band to an exact, wrapping breakdown r
   const wide = chart.render(flow);
   assert.match(wide, /data-direct-label="1">A merchant with a long descriptive name in/);
   assert.match(wide, /class="gap-4 flex-row items-start"/);
+  assert.doesNotMatch(chart.render(flow, 2), /data-direct-label|class="gap-4 flex-row items-start"/,
+    'browser text size changes the layout even if the device still reports a scale of one');
   chart.fontScale(1.6);
   assert.doesNotMatch(chart.render(flow), /data-direct-label|class="gap-4 flex-row items-start"/);
 });
@@ -286,8 +289,9 @@ test('stacked cash-flow lists take their content height when a taller outflow li
     const collapsed = chart.render(flow);
     assert.deepEqual(laneStyles(collapsed), ['min-w-0', 'min-w-0']);
     assert.match(collapsed, /Gross inflow.*Gross outflow.*Gross inflow includes expense credits.*Gross outflow includes income reversals.*Electric.*Income reversals/);
-    assert.ok(collapsed.includes(width === 252
-      ? 'class="gap-x-3 gap-y-2 px-3.5"' : 'class="gap-x-3 gap-y-2 px-3.5 flex-row"'));
+    const totals = collapsed.match(/class="([^"]+)"><div class="[^"]+"><span>Gross inflow<\/span>/);
+    assert.ok(totals);
+    assert.equal(totals[1].split(' ').includes('flex-row'), width !== 252);
     assert.match(collapsed, /Gross inflow<\/span>\$840\.00.*Gross outflow<\/span>\$840\.00/);
 
     chart.actions.get(rent)();
@@ -350,6 +354,7 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   const base = {
     react,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
+    '../../lib/theme': { useTheme: () => ({ colors: { textMuted: 'muted' } }) },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
     'react-native': {
       Platform: { OS: options.platform ?? 'web' }, useWindowDimensions: () => ({ fontScale: options.fontScale ?? 1 }),
@@ -422,6 +427,95 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       }
     },
   };
+}
+
+for (const platform of ['web', 'ios', 'android']) {
+  test(`${platform} report preview hides totals and cancels handoff across account checks`, async () => {
+    const data = { rows: [] };
+    const source = { status: 'success', fetchStatus: 'idle', isInvalidated: false, data };
+    const saves = [];
+    const { render, suspendLayout } = reportComponent('../apps/mintea/components/reports/ReportImageAction.tsx', 'ReportImageAction', {
+      '@mintea/core': { formatMoney },
+      '@tanstack/react-query': {
+        useQueryClient: () => ({ getQueryState: () => source }),
+        onlineManager: { isOnline: () => true },
+      },
+      'react-native-svg': { SvgXml: 'SvgXml' },
+      '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => true }) },
+      '../../lib/saveReportImage': {
+        saveReportImage: (xml, _preview, canSend) => new Promise((resolve) => saves.push({ xml, canSend, resolve })),
+      },
+      '../LedgerActionDialog': { LedgerActionDialog: 'Dialog' },
+      '../PickerModal': { usePickerReturnFocus: () => () => {} },
+      '../Switch': { Switch: 'Switch' },
+      './reportFocus': { focusReportControl() {} },
+      './reportImage': reportImage,
+    }, { platform, runLayoutEffects: true });
+    const props = {
+      range: { start: '2026-11-01', end: '2026-11-30' }, currency: 'USD',
+      summary: { incomeCents: 90000, spendingCents: 25000, netCents: 65000, countedTransactions: 2 },
+      sources: [{ queryKey: ['accounts'], data }], hasIncome: true, hasSpending: true,
+    };
+    const view = () => render(props);
+    const preview = (tree) => tree.find('SvgXml');
+    const save = (tree) => tree.find('Button', platform === 'web' ? 'Download PNG' : 'Share PNG');
+    view().find('Button', 'Share image').onPress();
+    const masked = view();
+    assert.equal(masked.find('Dialog').concealBackground, true);
+    assert.match(preview(masked).xml, /Amounts hidden/);
+    assert.equal(preview(masked).override['aria-hidden'], true);
+    assert.ok(masked.find('View', 'Amounts hidden'));
+    masked.find('Switch').onValueChange(true);
+    const visible = view();
+    assert.match(preview(visible).xml, /\$650\.00/);
+    assert.ok(visible.find('View', 'Net cash flow $650.00'));
+    preview(visible).override.ref.current = {};
+    save(visible).onPress();
+    assert.equal(saves[0].xml, preview(visible).xml);
+    assert.equal(saves[0].canSend(), true);
+    assert.equal(view().find('Switch')['aria-disabled'], true);
+    source.fetchStatus = 'fetching';
+    const paused = view();
+    assert.equal(paused.find('Dialog').visible, true);
+    assert.equal(preview(paused), undefined);
+    assert.equal(paused.find('View', 'Net cash flow'), undefined);
+    assert.equal(paused.find('Switch').value, false);
+    assert.equal(paused.find('Switch')['aria-disabled'], true);
+    assert.equal(paused.find('Switch').disabled, platform !== 'web');
+    assert.equal(save(paused).disabled, true);
+    paused.find('Switch').onValueChange(true);
+    save(paused).onPress();
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].canSend(), false);
+    source.fetchStatus = 'idle';
+    const verified = view();
+    assert.match(preview(verified).xml, /Amounts hidden/);
+    assert.equal(verified.find('Switch').value, false);
+    assert.equal(save(verified).disabled, false);
+    assert.equal(saves[0].canSend(), false, 'a delayed export cannot re-enable itself');
+    saves[0].resolve();
+    await Promise.resolve();
+    verified.find('Switch').onValueChange(true);
+    save(view()).onPress();
+    assert.match(saves[1].xml, /\$650\.00/);
+    suspendLayout();
+    const restored = view();
+    assert.equal(saves[1].canSend(), false, 'detaching the screen cancels an unfinished handoff');
+    assert.match(preview(restored).xml, /Amounts hidden/);
+    assert.equal(save(restored).loading, false);
+    save(restored).onPress();
+    assert.equal(saves[2].canSend(), true);
+    saves[1].resolve();
+    await Promise.resolve();
+    assert.equal(save(view()).loading, true, 'the first handoff cannot clear a newer save');
+    source.isInvalidated = true;
+    assert.equal(view().find('Dialog').visible, false);
+    assert.equal(saves[2].canSend(), false);
+    saves[2].resolve();
+    await Promise.resolve();
+    source.isInvalidated = false;
+    assert.equal(view().find('Dialog').visible, false, 'a new review must be opened explicitly');
+  });
 }
 
 test('an interrupted iOS report choice can be repeated without applying the interrupted selection', () => {
@@ -743,6 +837,18 @@ test('calendar cross-month navigation moves focus while retaining evidence until
     range: { start: november, end: '2026-12-04' }, currency: 'USD', today: december,
   };
   const date = (day) => render(props).find('Pressable', day);
+  render(props).find('View').onLayout({ nativeEvent: { layout: { width: 460 } } });
+  assert.equal(render(props).find('SegmentedControl', 'Week').compact, false);
+  const enlarged = render({ ...props, webTextScale: 2 });
+  assert.equal(enlarged.find('SegmentedControl', 'Week').compact, true);
+  assert.ok(enlarged.find('IconButton', 'Next spending day'));
+  assert.deepEqual(enlarged.find('SpendingTransactions').transactions, props.days.get(november).transactions);
+  const grid = enlarged.find('View', 'Spending calendar');
+  const dayText = () => render({ ...props, webTextScale: 2 }).find('Text', undefined, ({ children }) => children === 30);
+  grid.onLayout({ nativeEvent: { layout: { width: 270 } } });
+  assert.ok(dayText().style.fontSize >= 24 && dayText().style.fontSize * 1.4 < 36);
+  grid.onLayout({ nativeEvent: { layout: { width: 800 } } });
+  assert.equal(dayText().style.fontSize, 28);
   assert.equal(date(november).tabIndex, 0);
   assert.equal(date(november)['aria-pressed'], true);
   date(november).onKeyDown({ key: 'ArrowRight', preventDefault() {} });
@@ -881,6 +987,10 @@ test('summary pairs each exact current and prior amount at phone width and prese
   assert.match(render(props).find('Pressable', 'Net spending').className, /flex-1/);
   assert.match(render(props).text, /Savings rate 120%/);
   assert.doesNotMatch(render({ ...props, savingsInReview: true }).text, /Savings rate|120%/);
+  render(props).find('View').onLayout({ nativeEvent: { layout: { width: 580 } } });
+  assert.match(render(props).find('Pressable', 'Net spending').className, /flex-1/);
+  assert.doesNotMatch(render({ ...props, webTextScale: 2 }).find('Pressable', 'Net spending').className, /flex-1/,
+    'leave enough room for complete amounts when the browser enlarges text and tile padding');
   render(props).find('View').onLayout({ nativeEvent: { layout: { width: 358 } } });
   render(props).find('Pressable', 'Compare periods').onPress();
   const stacked = render(props);
@@ -992,6 +1102,12 @@ test('trend chart, date steps and supporting entries share a selected bucket and
   assert.equal(render(props).find('ReportChoice').value, points[1].date);
   render(props).find('Pressable').onPress();
   assert.equal(render(props).find('SpendingTransactions').transactions[0].id, 'credit');
+  const enlarged = render({ ...props, webTextScale: 2, stacked: true });
+  assert.equal(enlarged.find('FinancialChart').webTextScale, 2);
+  assert.equal(enlarged.find('SegmentedControl', 'Net spending').columns, 1);
+  assert.equal(enlarged.find('ReportChoice').wrapLabel, true);
+  assert.equal(enlarged.find('ReportChoice').value, points[1].date);
+  assert.equal(enlarged.find('SpendingTransactions').transactions[0].id, 'credit');
   render(props).find('IconButton', 'Previous day').onPress();
   assert.equal(render(props).find('FinancialChart').pointControl.date, points[0].date);
   assert.equal(render(props).find('SpendingTransactions'), undefined);
@@ -1008,6 +1124,10 @@ test('breakdown isolates net credits without changing the scoped total or losing
     { id: 'store', label: 'Returns', amountCents: -1000, share: 0, transactionCount: 1, transactions: [{ id: 'credited' }] },
   ] } };
   assert.match(render(props).text, /Net spending across all groups \$40\.00.*Groceries.*100% of positive spending/);
+  const stacked = render({ ...props, stacked: true });
+  assert.equal(stacked.find('SegmentedControl').columns, 1);
+  assert.match(stacked.find('Pressable', 'Groceries').className, /flex-wrap/);
+  assert.equal(stacked.find('Pressable', 'Groceries').accessibilityLabel, render(props).find('Pressable', 'Groceries').accessibilityLabel);
   render(props).find('SegmentedControl').onChange('credit');
   assert.doesNotMatch(render(props).text, /Groceries/);
   assert.match(render(props).text, /\$40\.00.*Returns.*\+\$10\.00.*Net credit/);

@@ -62,7 +62,7 @@ export function SpendingTransactions({ transactions, openTransaction, showContex
   }, [limit, transactions]);
 
   return (
-    <View className="border-t border-ink-100 bg-ink-50/70 px-3 py-1 dark:border-ink-800 dark:bg-ink-950/40">
+    <View className="border-t border-ink-100 bg-ink-50/70 px-3 py-1 web:!px-[12px] dark:border-ink-800 dark:bg-ink-950/40">
       {transactions.slice(0, limit).map((transaction, index) => {
         const unit = currency ?? transaction.currency;
         const amount = Number.isSafeInteger(transaction.amount_cents)
@@ -90,10 +90,10 @@ export function SpendingTransactions({ transactions, openTransaction, showContex
               else openModal({ pathname: '/transaction/[id]', params: { id } }, event.currentTarget,
                 () => firstRow.current ?? returnFocusFallback?.());
             }}
-            className="min-h-12 flex-row items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500"
+            className="min-h-12 flex-row flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2.5 py-2 web:!px-[10px] hover:bg-ink-100 dark:hover:bg-ink-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500"
           >
-            <View className="min-w-0 flex-1">
-              <Text numberOfLines={1} className="text-sm font-medium text-ink-800 dark:text-ink-100">
+            <View className="min-w-0 max-w-full grow shrink basis-36">
+              <Text numberOfLines={2} className="text-sm font-medium text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">
                 {transaction.merchant?.name ?? transaction.description}
               </Text>
               <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
@@ -102,8 +102,10 @@ export function SpendingTransactions({ transactions, openTransaction, showContex
                 {context.length ? ` · ${context.join(' · ')}` : null}
               </Text>
             </View>
-            <Money cents={transaction.amount_cents} currency={unit} size="sm" colorize="income-only" />
-            <Ionicons name="chevron-forward" size={14} color={colors.textMuted} aria-hidden accessible={false} />
+            <View className="min-w-0 max-w-full flex-row items-center gap-2">
+              <Money cents={transaction.amount_cents} currency={unit} size="sm" colorize="income-only" />
+              <Ionicons name="chevron-forward" size={14} color={colors.textMuted} aria-hidden accessible={false} />
+            </View>
           </Pressable>
         );
       })}

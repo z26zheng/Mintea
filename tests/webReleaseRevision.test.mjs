@@ -28,7 +28,7 @@ const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
 const withdrawalUrl = origins[0] + emailWithdrawalPagePath;
-const landingImages = new Map(['glass-mint-v1.webp', 'tea-still-v1.webp'].map((file) => {
+const landingImages = new Map(['ritual-mint-tea-v1.webp', 'tea-still-v1.webp'].map((file) => {
   const path = `/static/landing/${file}`;
   return [path, readFileSync(new URL(`../apps/mintea/public${path}`, import.meta.url))];
 }));
@@ -324,7 +324,7 @@ test('the standalone confirmation page must match the reviewed bytes before prom
 test('the prebuilt manifest verifies the pinned WebP for each immutable URL', (t) => {
   const directory = writeExport(t);
   const env = { GITHUB_SHA: revision };
-  const referenced = ['LandingPage.web.tsx', 'FinalTeaScene.web.tsx'].flatMap((file) => {
+  const referenced = ['RitualScene.web.tsx', 'FinalTeaScene.web.tsx'].flatMap((file) => {
     const source = readFileSync(new URL(`../apps/mintea/components/landing/${file}`, import.meta.url), 'utf8');
     return [...source.matchAll(/<img\b[^>]*\bsrc="(\/static\/landing\/[^"\s]+\.webp)"/g)].map((match) => match[1]);
   });

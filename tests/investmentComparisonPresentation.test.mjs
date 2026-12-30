@@ -52,6 +52,7 @@ function fixture(t, available = accounts) {
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../budget/BudgetDialog': { BudgetDialog: 'Dialog' },
     '../DateInput': { DateInput: 'DateInput' },
+    '../../lib/theme': { useTheme: () => ({ colors: { accent: 'accent', textMuted: 'muted' } }) },
     '../ui': { Button: 'Button', DecorativeIcon: 'Icon', Money: 'Money' },
     './InvestmentReturn': { formatReturn: bps => `${(bps / 100).toFixed(2)}%`, timeWeightedUnavailable: result => `${result.kind} ${result.date ?? ''}` },
   };

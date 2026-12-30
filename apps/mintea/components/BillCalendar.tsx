@@ -8,7 +8,7 @@ import { DecorativeIcon } from './ui';
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const MARKERS = [
-  { key: 'due', active: 'bg-[#B4FADA]', color: 'bg-mint-600 dark:bg-mint-400' },
+  { key: 'due', active: 'bg-mint-200', color: 'bg-mint-600 dark:bg-mint-400' },
   { key: 'estimated', active: 'bg-[#C8D1FF]', color: 'bg-[#7A89DE] dark:bg-[#A0AFFF]' },
   { key: 'paid', active: 'border-white', color: 'border-ink-500 dark:border-ink-300' },
   { key: 'skipped', active: 'bg-white', color: 'bg-ink-500 dark:bg-ink-300' },
@@ -174,7 +174,7 @@ export function BillCalendar({
                     .filter(Boolean).join(', ')}
                   onPress={() => onSelect(day)}
                   className={`min-h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-[10px] ${FOCUS} ${isSelected
-                    ? 'bg-[#0A4937] dark:border dark:border-mint-500 dark:bg-[#164E3B]'
+                    ? 'bg-mint-800 dark:border dark:border-mint-500 dark:bg-mint-900'
                     : isToday ? 'border border-mint-300 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                       : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
                   <Text numberOfLines={1} className={`text-sm tabular-nums ${isSelected ? 'font-semibold text-white'

@@ -537,12 +537,18 @@ test('transaction confirmation activates Escape before the web surface animates 
   const options = { title: 'Remove this transaction?', onClose() { closed++; } };
   const dialog = LedgerActionDialog(options);
   assert.equal(dialog.props.animationType, 'none');
+  assert.equal(dialog.props.surface, 'bg-ink-950/45');
   assert.ok(find(dialog, (props) => props.dataSet?.ledgerDialog === 'surface'));
   dialog.props.onRequestClose();
   assert.equal(closed, 1);
+  const share = () => LedgerActionDialog({ ...options, title: 'Share report image', concealBackground: true });
+  const shield = 'bg-ink-100 dark:bg-ink-950';
+  assert.equal(find(share(), (props) => props.className?.startsWith('absolute inset-0')).className, `absolute inset-0 ${shield}`);
   for (const os of ['ios', 'android']) {
     Platform.OS = os;
     assert.equal(LedgerActionDialog(options).props.animationType, 'fade');
+    assert.equal(share().props.surface, shield);
+    assert.equal(share().props.animationType, 'none');
   }
   assert.equal(dialog.props['aria-label'], 'Remove this transaction?');
   assert.equal(find(dialog, ({ accessibilityRole }) => accessibilityRole === 'header')['aria-level'], 2);

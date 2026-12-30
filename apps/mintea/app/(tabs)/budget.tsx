@@ -790,7 +790,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
           <View className={isCompact ? compactPageRow : 'flex-row flex-wrap items-center justify-between gap-3'}>
             <View className={isCompact ? 'min-w-0 max-w-full grow' : 'min-w-0'}>
               <Text ref={budgetHeading} tabIndex={-1} accessibilityRole="header" aria-level={1}
-                className={isCompact ? compactPageTitle : 'text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]'}>Budget</Text>
+                className={isCompact ? compactPageTitle : 'text-[30px] font-display web:font-bold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]'}>Budget</Text>
               <Text className={muted}>Posted spending · USD</Text>
             </View>
             <ProfileShortcut placement="header" current="budget" />

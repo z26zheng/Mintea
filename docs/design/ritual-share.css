@@ -1,0 +1,23 @@
+/* Apply only to a local demo export when taking the 1200 × 630 link preview. */
+@media (width: 1200px) and (height: 630px) {
+  .mintea-landing { overflow: hidden; --bar-height: 0px; --bar-gap: 0px; }
+  .mintea-landing *, .mintea-landing *::after { animation: none !important; }
+  .mintea-landing .mt-topbar {
+    position: absolute;
+    top: 169px;
+    left: 72px;
+    margin: 0;
+    padding: 0;
+    background: none;
+    backdrop-filter: none;
+    border: 0;
+    box-shadow: none;
+  }
+  .mt-topbar .mt-brand { font-size: 40px; gap: 11px; }
+  .mt-topbar .mt-brand svg { width: 55px; height: 55px; }
+  .mt-topbar > :not(.mt-brand), .mt-intro > :not(h1), .mt-morning-rail { display: none; }
+  .mt-hero { --phone: 245px; padding: 79px 0 0 76px; grid-template-columns: 585px 1fr; }
+  .mt-hero h1 { font-size: 94px; line-height: 1.02; }
+  .mt-tray { top: 50%; left: 64.6%; }
+  .mt-photo svg { display: none; }
+}

@@ -6,6 +6,7 @@ import {
   type AccountRow, type InvestmentBalanceSnapshot, type MinteaClient,
 } from '@mintea/core';
 import { withQueryDeadline } from '../../lib/requestDeadline';
+import { useTheme } from '../../lib/theme';
 import { accountChoiceLabel, type AccountQualifiers } from '../../lib/accountDisambiguation';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
@@ -33,6 +34,7 @@ export function InvestmentComparison({ accounts, qualifiers, client, currency, t
   accounts: AccountRow[]; client: MinteaClient; currency: string; today: string;
   isCurrentSession: () => boolean; close: () => void;
 }) {
+  const { colors } = useTheme();
   const eligible = accounts.filter(account => account.currency === currency);
   const [selected, select] = useState(() => eligible.length === 2 ? eligible.map(({ id }) => id) : []);
   const [checked, setChecked] = useState<CheckedAccount[] | null>(null);
@@ -127,7 +129,7 @@ export function InvestmentComparison({ accounts, qualifiers, client, currency, t
           return <Pressable key={account.id} accessibilityRole="checkbox" accessibilityState={{ checked: chosen, disabled }} aria-checked={chosen}
             accessibilityLabel={label} disabled={disabled} onPress={() => toggle(account.id)}
             className={`min-h-12 flex-row items-center gap-2 rounded-lg px-2 py-1 ${focus} ${disabled ? 'opacity-60' : ''}`}>
-            <DecorativeIcon name={chosen ? 'checkbox' : 'square-outline'} size={19} color={chosen ? '#25805F' : '#68746E'} />
+            <DecorativeIcon name={chosen ? 'checkbox' : 'square-outline'} size={19} color={chosen ? colors.accent : colors.textMuted} />
             <Text className={`min-w-0 flex-1 ${heading}`}>{label}</Text>
           </Pressable>;
         })}
@@ -178,7 +180,7 @@ export function InvestmentComparison({ accounts, qualifiers, client, currency, t
               <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: confirmed, disabled: busy }} aria-checked={confirmed}
                 disabled={busy} onPress={() => setConfirmed(!confirmed)}
                 className={`min-h-12 flex-row items-center gap-2 rounded-lg px-2 ${focus}`}>
-                <DecorativeIcon name={confirmed ? 'checkbox' : 'square-outline'} size={19} color={confirmed ? '#25805F' : '#68746E'} />
+                <DecorativeIcon name={confirmed ? 'checkbox' : 'square-outline'} size={19} color={confirmed ? colors.accent : colors.textMuted} />
                 <Text className={`min-w-0 flex-1 ${heading}`}>I verified the end-of-day balances and all external cash flows for the available returns.</Text>
               </Pressable>
               <Button label="Compare returns" disabled={!confirmed || busy} loading={busy && confirmed} onPress={() => void check(true)} />

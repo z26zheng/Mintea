@@ -4,12 +4,12 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: #f5f7f6;
+  background: #fffcf4;
   outline-offset: -3px;
 }
 
 .dark .mintea-detail-scene {
-  background: #0d1411;
+  background: #0d1810;
 }
 
 .mintea-detail-loading {
@@ -23,7 +23,7 @@
   min-height: 0;
   overflow: auto;
   padding: 24px;
-  color: #495851;
+  color: #465643;
 }
 
 .mintea-detail-loading > div {
@@ -31,8 +31,8 @@
   gap: 4px;
   min-width: min(13rem, 100%);
   padding: 16px 20px;
-  border: 1px solid #d6e5de;
-  border-radius: 16px;
+  border: 1px solid #e0e4d7;
+  border-radius: 22px;
   background: #fff;
   font-size: 0.875rem;
   line-height: 1.45;
@@ -41,20 +41,20 @@
 }
 
 .mintea-detail-loading span:first-child {
-  color: #093e30;
+  color: #1a3c25;
   font-size: 1rem;
   font-weight: 650;
 }
 
 .dark .mintea-detail-loading {
-  color: #c6d0cb;
+  color: #c9d2bf;
 }
 
 .dark .mintea-detail-loading > div {
-  border-color: #2a3d35;
-  background: #14201b;
+  border-color: #354735;
+  background: #17271b;
 }
 
 .dark .mintea-detail-loading span:first-child {
-  color: #dbf6e9;
+  color: #e2f0cd;
 }

@@ -1,14 +1,8 @@
-import { useId } from 'react';
 import { Text, View } from 'react-native';
-import Svg, {
-  Defs,
-  LinearGradient,
-  Path,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 
-import { leaf, monogram } from '../assets/mintea-mark.json';
+import { filledLeaf, monogram } from '../assets/mintea-mark.json';
+import { useTheme } from '../lib/theme';
 
 export function MinteaMark({
   size = 44,
@@ -17,47 +11,25 @@ export function MinteaMark({
   size?: number;
   accessibilityLabel?: string;
 }) {
-  const gradient = `mark-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const { isDark } = useTheme();
+  const color = isDark ? '#BDE39B' : '#377C45';
   return (
     <Svg
       width={size}
       height={size}
-      viewBox="0 0 64 64"
+      viewBox="9 5 48 44"
       accessibilityRole="image"
       accessibilityLabel={accessibilityLabel}
     >
-      <Defs>
-        <LinearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor="#2CC596" />
-          <Stop offset="0.55" stopColor="#138661" />
-          <Stop offset="1" stopColor="#0C5A46" />
-        </LinearGradient>
-      </Defs>
-
-      <Rect
-        x="1"
-        y="1"
-        width="62"
-        height="62"
-        rx="18"
-        fill={`url(#${gradient})`}
-      />
       <Path
         d={monogram.path}
         fill="none"
-        stroke={monogram.color}
+        stroke={color}
         strokeWidth={monogram.width}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <Path
-        d={leaf.path}
-        fill="none"
-        stroke={leaf.color}
-        strokeWidth={leaf.width}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <Path d={filledLeaf} fill={color} />
     </Svg>
   );
 }
@@ -70,11 +42,11 @@ export function MinteaLockup({
   subtitle?: string;
 }) {
   return (
-    <View className="flex-row items-center gap-3">
-      <MinteaMark size={compact ? 36 : 48} />
+    <View className="flex-row items-center gap-1.5">
+      <View aria-hidden><MinteaMark size={compact ? 30 : 40} /></View>
       <View>
         <Text
-          className={`font-bold tracking-tight text-ink-900 dark:text-ink-50 ${
+          className={`font-display web:font-extrabold tracking-[-0.9px] text-ink-900 dark:text-ink-50 ${
             compact ? 'text-xl' : 'text-2xl'
           }`}
         >

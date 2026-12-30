@@ -46,7 +46,7 @@ export function TagChip({
           accessibilityRole="button"
           accessibilityLabel={`Remove tag ${tag.name}`}
         >
-          <Ionicons name="close" size={compact ? 11 : 13} color="#74808E" />
+          <Ionicons name="close" size={compact ? 11 : 13} color="#74808E" accessible={false} aria-hidden />
         </Pressable>
       ) : null}
     </View>
@@ -75,7 +75,7 @@ export function TagList({
         <TagChip key={tag.id} tag={tag} size={size} />
       ))}
       {hidden > 0 ? (
-        <Text className="text-xs text-ink-400 dark:text-ink-500">
+        <Text className="text-xs text-ink-500 dark:text-ink-400">
           +{hidden}
         </Text>
       ) : null}
