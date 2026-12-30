@@ -91,7 +91,7 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
   const title = 'Mintea — Free budgeting and personal finance';
   const description = 'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Explore Mintea with sample data. No bank login needed.';
   const url = 'https://mintea-ai.app/';
-  const alt = 'Mintea — Your whole financial life, in focus.';
+  const alt = 'Mintea — Your money, in a minute. A phone showing a sample balance beside a cup of mint tea.';
   const expected = {
     description,
     'application-name': 'Mintea', 'apple-mobile-web-app-title': 'Mintea',

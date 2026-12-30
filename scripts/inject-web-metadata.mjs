@@ -41,7 +41,7 @@ function demoPreviewOrigin(env) {
 const siteOrigin = offlinePreview ? demoPreviewOrigin(process.env) : publishedMinteaOrigin();
 const siteUrl = siteOrigin ? siteOrigin + '/' : null;
 const socialImage = siteUrl ? siteUrl + 'og.png' : null;
-const socialImageAlt = 'Mintea — Your whole financial life, in focus.';
+const socialImageAlt = 'Mintea — Your money, in a minute. A phone showing a sample balance beside a cup of mint tea.';
 
 function pageMetadata(pageTitle, pageDescription, url = null) {
   const title = escapeHtml(pageTitle);

@@ -17,6 +17,17 @@ The still has an immutable URL. If the art changes, version the filename,
 run `node scripts/landing-webp.mjs --print`, update the release pins and
 export fixtures, then run `node scripts/landing-webp.mjs` with dwebp.
 
+## Shared links
+
+The [link preview](../../apps/mintea/public/og.png) is a 1200 × 630
+capture of the light welcome page with the sample phone on **Today**.
+To refresh it, apply [the capture stylesheet](ritual-share.css) after
+the landing styles in a local demo export only. Choose Light, use a
+1200 × 630 viewport with a device scale of one and wait for the image
+and both fonts. Capture the viewport as PNG. Keep personal accounts and
+interactive navigation out of the image. Update the alternative text in
+`scripts/inject-web-metadata.mjs` if the message or composition changes.
+
 ## Type
 
 Manrope and Instrument Serif are bundled under the SIL Open Font License
