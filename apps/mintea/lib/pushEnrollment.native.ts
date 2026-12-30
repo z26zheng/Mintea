@@ -125,6 +125,7 @@ export const pushEnrollment = createPushEnrollment({
     const response = await withPushTimeout((signal) => fetch(
       `${url.replace(/\/$/, '')}/rest/v1/rpc/revoke_native_push_device`, {
         method: 'POST',
+        ...(Platform.OS === 'android' ? { credentials: 'omit' as const } : {}),
         headers: { 'Content-Type': 'application/json', apikey: key },
         body: JSON.stringify({ p_id: binding.id, p_proof: binding.proof }),
         signal,
