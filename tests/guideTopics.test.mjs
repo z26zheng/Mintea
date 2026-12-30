@@ -681,6 +681,11 @@ test('privacy search explains how Plaid phone labels and access tokens are used 
   const plaid = guideTopic('privacy', 'providers');
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);
   const text = plaid.paragraphs.join(' ');
+  assert.match(text, /Plaid can send spending categories.*correct it if needed.*Older records.*original category/);
+  for (const [guide, topic] of [['privacy', 'storage'], ['help', 'import']]) {
+    assert.match(guideTopic(guide, topic).paragraphs.join(' '),
+      /can reveal medical care, donations.*Leave those rows out before Preview.*shared account/);
+  }
   assert.match(text, /connect or reconnect a bank.*sends your Mintea user ID to Plaid/);
   assert.match(text, /bank username, password or verification code only in the Plaid or bank sign-in flow.*Mintea does not receive those details/);
   assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner/);

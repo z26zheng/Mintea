@@ -232,6 +232,7 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
         added: [
           { account_id: 'withdrawn', transaction_id: 'must-not-import', unofficial_currency_code: 'invalid' },
           { account_id: 'keep', transaction_id: 'permitted', amount: 1.25, name: 'Lunch', iso_currency_code: 'USD',
+            personal_finance_category: { primary: 'MEDICAL', detailed: 'MEDICAL_OTHER_MEDICAL', confidence_level: 'HIGH' },
             date: '2026-01-02', pending: false },
           { account_id: 'keep', transaction_id: 'redacted', amount: 2.5, name: cardLabel, iso_currency_code: 'USD',
             date: '2026-01-03', pending: false, logo_url: 'https://fixture.example.test/image' },
@@ -313,6 +314,11 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
       assert.equal(completed.added, 4);
       assert.equal(completed.removed, 0);
       assert.equal(completed.accountsUpdated, 1);
+      const purchase = checked(await service.from('transactions').select('amount_cents,category_id,plaid_category')
+        .eq('household_id', household_id).eq('plaid_transaction_id', 'permitted').single());
+      const fallback = checked(await service.from('categories').select('id').eq('household_id', household_id)
+        .eq('system_key', 'uncategorized').single());
+      assert.deepEqual(purchase, { amount_cents: -125, category_id: fallback.id, plaid_category: null });
       assert.deepEqual(checked(await service.from('accounts').select('plaid_account_id,current_balance_cents')
         .eq('plaid_item_id', id).order('plaid_account_id')), [
         { plaid_account_id: 'keep', current_balance_cents: 1234 },

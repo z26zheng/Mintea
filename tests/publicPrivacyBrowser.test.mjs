@@ -14,7 +14,7 @@ const resources = {
     homeLink: 'Privacy policy',
     sections: [
       ['How will I know if this policy changes?', 'Before a material change to how Mintea collects, uses or shares personal information takes effect'],
-      ['Where does Mintea keep my information?', 'Mintea uses Supabase for sign-in and to store your profile',
+      ['Where does Mintea keep my information?', 'Leave those rows out before Preview.', 'Mintea uses Supabase for sign-in and to store your profile',
         'including original statement text', 'Import sends the included rows again with your choices',
         'Check for imported rows sends those details again', 'Skipping a row after preview does not undo sending it for matching.',
         'Skip rows with possible card numbers', 'Older versions may send the text before the server refuses a new entry.',
@@ -23,6 +23,7 @@ const resources = {
         'Use Privacy policy → Privacy contact to email the Privacy and Security Lead', 'You don’t need an account or any financial details to ask.'],
       ['What does Mintea use site storage and service data for?', 'Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there.'],
       ['How does Mintea use Plaid and bank data?', 'Enter any bank username, password or verification code only in the Plaid or bank sign-in flow.',
+        'Plaid can send spending categories along with transaction descriptions.',
         'Mintea keeps an access token on its server to sync the connection.'],
       ['How do I correct data, withdraw permission or make a privacy request?', 'You can ask about a Family invitation even if you never joined Mintea.'],
       ['How long does Mintea keep my records?', 'The 30-day window for eligible manual accounts only limits how long you can restore them.',

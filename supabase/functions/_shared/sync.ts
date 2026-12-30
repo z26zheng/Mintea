@@ -25,7 +25,7 @@ import { plaidTransactionCurrency } from './plaidTransactionCurrency.ts';
 import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import type { SupabaseClient } from './supabase.ts';
-import { buildCategoryLookup, resolveCategoryId } from './categoryMap.ts';
+import { buildCategoryLookup, ledgerCategoryEvidence, resolveCategoryId } from './categoryMap.ts';
 import { readDatabasePages } from './readDatabasePages.ts';
 import {
   BALANCE_REFRESH_COOLDOWN_SECONDS,
@@ -235,7 +235,7 @@ export async function syncTransactions(
           ? null : transaction.logo_url,
         bank_category_id: resolveCategoryId(transaction.personal_finance_category, categories),
         is_pending: transaction.pending,
-        plaid_category: transaction.personal_finance_category,
+        plaid_category: ledgerCategoryEvidence(transaction.personal_finance_category),
       };
     });
 

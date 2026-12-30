@@ -61,14 +61,12 @@ const DETAILED: Record<string, string> = {
   HOME_IMPROVEMENT_SECURITY: 'Home Improvement',
   HOME_IMPROVEMENT_OTHER_HOME_IMPROVEMENT: 'Home Improvement',
 
-  // Medical
+  // Use a specific, unambiguous match. Generic medical or an unavailable
+  // household label (including Pets) does not identify a doctor visit.
   MEDICAL_PRIMARY_CARE: 'Doctor',
-  MEDICAL_EYE_CARE: 'Doctor',
-  MEDICAL_NURSING_CARE: 'Doctor',
   MEDICAL_DENTAL_CARE: 'Dentist',
   MEDICAL_PHARMACIES_AND_SUPPLEMENTS: 'Pharmacy',
   MEDICAL_VETERINARY_SERVICES: 'Pets',
-  MEDICAL_OTHER_MEDICAL: 'Doctor',
 
   // Personal care
   PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS: 'Fitness',
@@ -119,7 +117,6 @@ const PRIMARY: Record<string, string> = {
   FOOD_AND_DRINK: 'Restaurants',
   GENERAL_MERCHANDISE: 'Miscellaneous',
   HOME_IMPROVEMENT: 'Home Improvement',
-  MEDICAL: 'Doctor',
   PERSONAL_CARE: 'Personal Care',
   GENERAL_SERVICES: 'Miscellaneous',
   GOVERNMENT_AND_NON_PROFIT: 'Taxes',
@@ -127,6 +124,31 @@ const PRIMARY: Record<string, string> = {
   TRAVEL: 'Vacation',
   RENT_AND_UTILITIES: 'Gas & Water',
 };
+
+type ProviderCategory = { primary: string; detailed: string; confidence_level?: string };
+
+// Categorization uses the provider response in memory. Only the movement
+// and card-payment signals are needed by later ledger comparisons. Never
+// spread the provider object here, as future fields can contain more detail.
+export function ledgerCategoryEvidence(category: ProviderCategory | null) {
+  if (!category) return null;
+  const { primary, detailed, confidence_level } = category;
+  const movement = primary === 'TRANSFER_IN' || primary === 'TRANSFER_OUT' || primary === 'LOAN_PAYMENTS';
+  if (detailed !== 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT') return movement ? { primary } : null;
+
+  // The card matcher treats missing confidence differently from low or
+  // unknown confidence. An unrecognized value must not strengthen a match.
+  const confidence = confidence_level == null || confidence_level === ''
+    ? undefined
+    : ['VERY_HIGH', 'HIGH', 'MEDIUM', 'LOW', 'VERY_LOW', 'UNKNOWN'].includes(confidence_level)
+    ? confidence_level
+    : 'UNKNOWN';
+  return {
+    ...(movement ? { primary } : {}),
+    detailed,
+    ...(confidence ? { confidence_level: confidence } : {}),
+  };
+}
 
 export type CategoryLookup = {
   byName: Map<string, string | null>;
@@ -150,7 +172,7 @@ export function buildCategoryLookup(
 }
 
 export function resolveCategoryId(
-  pfc: { primary: string; detailed: string } | null,
+  pfc: ProviderCategory | null,
   lookup: CategoryLookup,
 ): string | null {
   const uncategorized = lookup.bySystemKey.get('uncategorized') ?? null;

@@ -18,6 +18,7 @@ export type GuideTopic = {
 
 const statementPreview = 'Mintea reads statement files on your device. Preview sends the selected account details and currency to Mintea’s server to check for matches. For each included row, Mintea sends dates, amount and descriptions, including original statement text, plus any hidden, transfer or card payment flags. Apple Card includes both transaction and clearing dates. Only transactions you approve are added to Activity.';
 const statementFollowUp = 'Import sends the included rows again with your choices, even if you skipped some rows after preview. If the result is uncertain, Check for imported rows sends those details again for matching, without approval to save. This check adds no transactions. To review the account without sending the rows again, open Activity instead.';
+const statementSensitivity = 'A merchant name, note or category can reveal medical care, donations or other private details. Leave those rows out before Preview. On a shared account, other members can see saved transactions.';
 const statementCardNumbers = 'Remove full payment card numbers before choosing a file. Mintea checks both descriptions on this device, but it can miss a number or flag a reference by mistake. If you see a warning, choose Skip rows with possible card numbers or remove the numbers from both descriptions in a copy and choose the corrected file. Rows you omit before preview stay out of Preview, Import and Check.';
 const statementOmissions = 'For other references, choose Skip flagged rows when offered. Keep full text sends those references for matching. It cannot override the card warning. To leave out other entries, use a narrower export or remove the entry from a copy of your CSV. With Apple Card you can also deselect individual entries before previewing.';
 const bankCoverageHelp = 'When Mintea’s support address is configured, Settings → Banks → Can’t find your bank? offers Prepare bank coverage email. Fill in the institution’s public name, country or market, and account type in your email app. Review the draft before sending and leave out personal financial details.';
@@ -62,6 +63,7 @@ const help: readonly GuideTopic[] = [
       'File imports are free and work without bank linking. In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements in Overview or from an account.',
       statementPreview,
       statementFollowUp,
+      statementSensitivity,
       statementCardNumbers,
       statementOmissions,
       'Use a transaction CSV from your bank, Monarch Money or Rocket Money. For a file with several accounts, match and review one account at a time. Add a manual account while the file is open if you need one. You can keep matching categories after preview. Notes and tags stay in your file. Enter balances separately in Accounts.',
@@ -496,7 +498,7 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
-    aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
+    aliases: 'sensitive purchases medical care donations privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
     exactAliases: ['account email', 'password reset email', 'email delivery', 'security email',
       'statement data', 'how is my statement processed', 'statement privacy', 'what does preview send'],
     paragraphs: [
@@ -504,6 +506,7 @@ const privacy: readonly GuideTopic[] = [
       statementPreview,
       statementFollowUp,
       'A description can include an account or reference number. Skipping a row after preview does not undo sending it for matching.',
+      statementSensitivity,
       statementCardNumbers,
       statementOmissions,
       'Don’t put full card numbers in names, notes, searches or support messages. Older versions may send the text before the server refuses a new entry. These checks don’t remove earlier records. Use Privacy contact to ask about a correction without sending the number.',
@@ -542,6 +545,7 @@ const privacy: readonly GuideTopic[] = [
       'New live connections and reconnecting are paused. When bank linking is available and you connect or reconnect a bank, Mintea sends your Mintea user ID to Plaid. Enter any bank username, password or verification code only in the Plaid or bank sign-in flow. Mintea does not receive those details. Mintea uses the connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
       'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner.',
       'On an existing connection, you can add, change or remove your phone label in Settings → Banks → Edit phone. The change is saved in Mintea and doesn’t update your number with Plaid or your bank.',
+      'Plaid can send spending categories along with transaction descriptions. Mintea uses them to assign a spending category. Check it in Activity and correct it if needed. Older records can still contain the bank’s original category.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
       'Mintea keeps an access token on its server to sync the connection. A completed disconnection removes the token and the phone label from your active Mintea records. Use Settings → Banks to review what happens to saved history. Plaid and your bank handle their own records under their own policies.',
       'To stop future access, disconnect in Settings → Banks. Follow any steps to revoke access with Plaid or your bank. Withdrawal does not by itself erase data already received. Ask the Privacy contact for help if you cannot access Mintea or need to review saved records.',
