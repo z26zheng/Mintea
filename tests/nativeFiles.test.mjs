@@ -41,11 +41,20 @@ class File {
   bytes() { return Promise.resolve(device.storage.get(this.uri)); }
 }
 Object.assign(device, { File, Directory, cache: { uri: root } });
+device.privateShare = {
+  async shareAsync(folder, filename) {
+    const uri = root + 'mintea-exports/' + folder + '/' + filename;
+    device.shared.push({ channel: 'android', folder, filename, uri, content: device.storage.get(uri) });
+    if (device.failed) throw new Error('sensitive file path');
+    await device.shareGate;
+  },
+};
 const fakes = {
+  expo: 'export const requireOptionalNativeModule = name => name === "MinteaPrivateShare" ? d.privateShare : null;',
   'expo-crypto': 'export const randomUUID = () => "00000000-0000-4000-8000-" + String(++d.sequence).padStart(12, "0");',
   'expo-sharing': `export const isAvailableAsync = () => d.availabilityGate ?? Promise.resolve(d.available);
     export const shareAsync = async (uri, options) => {
-      d.shared.push({ uri, options, content: d.storage.get(uri) });
+      d.shared.push({ channel: 'expo', uri, options, content: d.storage.get(uri) });
       if (d.failed) throw new Error("sensitive file path");
       await d.shareGate;
     };`,
@@ -72,6 +81,9 @@ function mockNativeModules() {
         const source = 'const d = globalThis.minteaFileDevice;\n' + fakes[specifier];
         return { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true };
       }
+      if (specifier === '../../lib/nativeFiles' || specifier === '../components/reports/reportImage') {
+        return nextResolve(specifier + '.ts', context);
+      }
       if (['./filePolicy', './fileHandoff', './requestDeadline', './nativeFiles', './receiptCameraAccess', './webDownload', './webAuthStorage'].includes(specifier)) {
         return nextResolve(specifier + '.ts', context);
       }
@@ -87,6 +99,8 @@ const restoreNativeModules = mockNativeModules();
 const { pickCsvFile, pickStatementFile } = await import('../apps/mintea/lib/pickCsvFile.ts');
 const webCsv = await import('../apps/mintea/lib/pickCsvFile.web.ts');
 const { saveTextFile } = await import('../apps/mintea/lib/saveFile.ts');
+const { saveInvestmentStatement } = await import('../apps/mintea/components/holdings/saveInvestmentStatement.ts');
+const { saveReportImage } = await import('../apps/mintea/lib/saveReportImage.ts');
 const { pickReceiptFile, prepareReceiptView, saveReceiptFile } = await import('../apps/mintea/lib/receiptFile.ts');
 const webReceipt = await import('../apps/mintea/lib/receiptFile.web.ts');
 const { canReadReceiptImage, createReceiptTextReader, receiptTextFromRegions } = await import('../apps/mintea/lib/receiptScanData.ts');
@@ -963,11 +977,14 @@ test('native bill request templates reach the share sheet as plain text and remo
         const shared = device.shared.at(-1);
         assert.ok(shared.uri.endsWith(`/${filename}`));
         assert.equal(shared.content, content);
-        assert.equal(shared.options.mimeType, 'text/plain');
-        assert.equal(shared.options.UTI, 'public.plain-text');
         if (platform === 'android') {
+          assert.equal(shared.channel, 'android');
           assert.equal(device.storage.get(shared.uri), content);
           t.mock.timers.tick(60_001);
+        } else {
+          assert.equal(shared.channel, 'expo');
+          assert.equal(shared.options.mimeType, 'text/plain');
+          assert.equal(shared.options.UTI, 'public.plain-text');
         }
         assert.equal(device.storage.size, 0);
       }
@@ -1087,7 +1104,140 @@ test('a transient failed native check cannot skip verification and then present 
   assert.equal(device.shared.at(-1).content, 'fresh');
 });
 
-test('Android file access remains valid briefly after chooser dismissal, then expires', async (t) => {
+test('Android disables the sole-app shortcut on the system chooser and grants only the selected file for reading', () => {
+  const module = new URL('../apps/mintea/modules/private-share/', import.meta.url);
+  const read = path => readFileSync(new URL(path, module), 'utf8');
+  const android = 'android/src/main/';
+  const sources = android + 'java/expo/modules/privateexport/';
+  const config = JSON.parse(read('expo-module.config.json'));
+  assert.deepEqual(config.platforms, ['android']);
+  assert.deepEqual(config.android.modules, ['expo.modules.privateexport.PrivateShareModule']);
+  assert.doesNotMatch(read(android + 'AndroidManifest.xml'), /permission|queries|provider|activity/i);
+  const bridge = read(sources + 'PrivateShareModule.kt');
+  const chooser = read(sources + 'PrivateShare.kt');
+  assert.match(bridge, /Name\("MinteaPrivateShare"\)/);
+  assert.match(bridge, /Lifecycle\.State\.RESUMED/);
+  assert.match(bridge, /PrivateShare\.chooser\(activity, folder, filename\)\s+launcher\.launch\(0\)/);
+  assert.match(chooser, /Intent\.createChooser\(send, [^)]+\)\s*\.putExtra\("android\.intent\.extra\.AUTO_LAUNCH_SINGLE_CHOICE", false\)/);
+  assert.match(chooser, /FileProvider\.getUriForFile\(context, context\.packageName \+ "\.SharingFileProvider", file\)/);
+  assert.match(chooser, /putExtra\(Intent\.EXTRA_STREAM, uri\)/);
+  assert.match(chooser, /ClipData\.Item\(uri\)/);
+  assert.match(chooser, /addFlags\(Intent\.FLAG_GRANT_READ_URI_PERMISSION\)/);
+  assert.doesNotMatch(bridge + chooser, /grantUriPermission|queryIntentActivities|packageManager|setPackage|startActivity|FLAG_GRANT_(WRITE|PERSISTABLE|PREFIX)/);
+  const formats = [...chooser.matchAll(/"(\w+)" -> "([^"]+)"/g)];
+  assert.equal(formats.length, 7);
+  for (const [, extension, mime] of formats) assert.equal(shareOptions('mintea-test.' + extension, mime).mimeType, mime);
+});
+
+test('all Android exports use the explicit chooser, including before the API 29 public constant', async (t) => {
+  const original = { ...device.platform };
+  t.after(() => Object.assign(device.platform, original));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  device.platform.OS = 'android';
+  for (const api of [26, 28, 29, 36]) {
+    device.platform.Version = api;
+    const pdf = new TextEncoder().encode('%PDF-1.7\n');
+    const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 1);
+    const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0);
+    const report = Buffer.from(png).toString('base64');
+    for (const [filename, content, save] of [
+      ['mintea-accounts.csv', 'a', () => saveTextFile('mintea-accounts.csv', 'a')],
+      ['mintea-archive.json', '{}', () => saveTextFile('mintea-archive.json', '{}', 'application/json')],
+      ['mintea-reminders.ics', 'b', () => saveTextFile('mintea-reminders.ics', 'b', 'text/calendar')],
+      ['mintea-cancellation-request.txt', 'c', () => saveTextFile('mintea-cancellation-request.txt', 'c', 'text/plain')],
+      ['mintea-recorded-sales-2026.csv', 'd', () => saveInvestmentStatement('mintea-recorded-sales-2026.csv', 'd', () => true)],
+      ['mintea-receipt-aabbccdd.pdf', pdf, () => saveReceiptFile('mintea-receipt-aabbccdd.pdf', new Blob([pdf]), 'application/pdf')],
+      ['mintea-receipt-aabbccdd.jpg', jpeg, () => saveReceiptFile('mintea-receipt-aabbccdd.jpg', new Blob([jpeg]), 'image/jpeg')],
+      ['mintea-receipt-aabbccdd.png', png, () => saveReceiptFile('mintea-receipt-aabbccdd.png', new Blob([png]), 'image/png')],
+      ['mintea-report.png', report, () => saveReportImage('', { toDataURL: done => done(report) }, () => true)],
+    ]) {
+      const before = device.shared.length;
+      await save();
+      assert.equal(device.shared.length, before + 1);
+      const sent = device.shared.at(-1);
+      assert.equal(sent.channel, 'android');
+      assert.match(sent.folder, /^\d+-[a-f0-9-]{36}$/);
+      assert.equal(sent.filename, filename);
+      assert.deepEqual(sent.content, content);
+      t.mock.timers.tick(60_000);
+      assert.equal(device.storage.size, 0);
+    }
+  }
+});
+
+test('Android rejects a missing or failing chooser without a fallback, file leak or stuck lock', async (t) => {
+  const chooser = device.privateShare;
+  const original = { ...device.platform };
+  t.after(() => {
+    device.privateShare = chooser;
+    device.failed = false;
+    Object.assign(device.platform, original);
+  });
+  Object.assign(device.platform, { OS: 'android', Version: 26 });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const before = device.shared.length;
+  const staged = device.sequence;
+  for (const missing of [null, {}]) {
+    device.privateShare = missing;
+    await assert.rejects(saveTextFile('mintea-accounts.csv', 'fictional'), /sharing availability/);
+    assert.equal(device.shared.length, before);
+    assert.equal(device.sequence, staged);
+  }
+  device.privateShare = chooser;
+  device.failed = true;
+  await assert.rejects(saveTextFile('mintea-accounts.csv', 'fictional'), /Check storage space/);
+  assert.equal(device.shared.length, before + 1);
+  assert.equal(device.shared.at(-1).channel, 'android');
+  assert.equal(device.storage.size, 0);
+  device.failed = false;
+  assert.equal(await saveTextFile('mintea-accounts.csv', 'retry'), true);
+  assert.equal(device.shared.at(-1).content, 'retry');
+  t.mock.timers.tick(60_000);
+});
+
+test('Android cannot open a destination or stage bytes after verification loses access, focus or time', async (t) => {
+  const original = { ...device.platform };
+  t.after(() => {
+    device.appState.currentState = 'active';
+    Object.assign(device.platform, original);
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  Object.assign(device.platform, { OS: 'android', Version: 26 });
+  const before = device.shared.length;
+  const staged = device.sequence;
+  for (const end of ['account', 'background', 'cancel', 'timeout']) {
+    let current = true;
+    const controller = new AbortController();
+    const verifying = Promise.withResolvers();
+    const late = Promise.withResolvers();
+    const pending = saveTextFile('mintea-accounts.csv', 'fictional', 'text/csv', () => current, (signal) => {
+      verifying.resolve(signal);
+      return late.promise;
+    }, { signal: controller.signal, timeoutMs: 30_000, onHandoff: () => assert.fail('Unexpected handoff') });
+    const signal = await verifying.promise;
+    assert.equal(device.storage.size, 0);
+    if (end === 'cancel' || end === 'timeout') {
+      const rejected = assert.rejects(pending, end === 'cancel' ? /export check ended/ : /took too long/);
+      if (end === 'cancel') controller.abort();
+      else t.mock.timers.tick(30_000);
+      await rejected;
+      assert.equal(signal.aborted, true);
+      late.resolve();
+      await nextTurn();
+    } else {
+      if (end === 'account') current = false;
+      else device.appState.currentState = 'background';
+      late.resolve();
+      assert.equal(await pending, false);
+      device.appState.currentState = 'active';
+    }
+    assert.equal(device.sequence, staged);
+    assert.equal(device.shared.length, before);
+    assert.equal(device.storage.size, 0);
+  }
+});
+
+test('Android removes the staged copy after the read window following chooser dismissal', async (t) => {
   device.platform.OS = 'android';
   t.mock.timers.enable({ apis: ['setTimeout'] });
   await saveTextFile('mintea-business-statement-USD-2026-01-01-to-2026-01-31.csv', 'contents');
