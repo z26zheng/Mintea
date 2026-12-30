@@ -81,7 +81,7 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
             {title}
           </Text>
           <Pressable {...closeFocus} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose}
-            className="h-11 w-11 android:min-h-[48px] android:min-w-[48px] web:!h-[44px] web:!w-[44px] items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
+            className="h-[44px] w-[44px] android:min-h-[48px] android:min-w-[48px] items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
             <Ionicons name="close" size={20} color={colors.textMuted} accessible={false} aria-hidden />
           </Pressable>
         </View>
@@ -117,7 +117,7 @@ export function LedgerActionChoice({ label, detail, disabled = false, onPress }:
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-      className="min-h-11 justify-center rounded-xl border border-ink-200 px-3 py-2 hover:bg-ink-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:hover:bg-ink-800">
+      className="min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center rounded-xl border border-ink-200 px-3 py-2 hover:bg-ink-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700 dark:hover:bg-ink-800">
       <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
       {detail ? <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-400">{detail}</Text> : null}
     </Pressable>

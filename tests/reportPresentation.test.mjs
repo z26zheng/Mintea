@@ -535,7 +535,9 @@ test('an interrupted iOS report choice can be repeated without applying the inte
   ];
   const props = { title: 'Report period', value: 'thisMonth', options, icon: 'calendar-outline',
     onChange: (value) => selected.push(value) };
-  choice.render(props).find('Pressable').onPress();
+  const control = choice.render(props).find('Pressable');
+  assert.match(control.className, /ios:min-h-\[44px\] android:min-h-\[48px\]/);
+  control.onPress();
   let panel = choice.render(props).find('ChoiceSheet');
   panel.onChange('custom');
   panel.onClose();

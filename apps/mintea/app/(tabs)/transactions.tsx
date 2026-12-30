@@ -2216,6 +2216,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
               <TextInput
                 ref={searchField}
                 accessibilityLabel="Search transactions"
+                {...(Platform.OS === 'android' ? { underlineColorAndroid: 'transparent' } : {})}
                 role="searchbox"
                 {...(searchInput ? inlineEscape(clearSearch) : {})}
                 value={searchInput}

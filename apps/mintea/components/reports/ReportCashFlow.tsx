@@ -274,7 +274,7 @@ function LaneList({
               accessibilityState={{ expanded }}
               accessibilityLabel={`${name}, ${amount} ${side === 'in' ? 'in' : 'out'}, ${lane.transactions.length} posted ${lane.transactions.length === 1 ? 'entry' : 'entries'}`}
               onPress={() => choose(lane.id)}
-              className={`min-h-12 flex-row items-center gap-2 web:!gap-[8px] rounded-lg border-l-[3px] px-2 web:!px-[8px] py-2 ${webColorMotion} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${expanded
+              className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-2 web:!gap-[8px] rounded-lg border-l-[3px] px-2 web:!px-[8px] py-2 ${webColorMotion} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${expanded
                 ? 'bg-ink-50 dark:bg-ink-800/70' : 'hover:bg-ink-50 dark:hover:bg-ink-800/60'}`} style={{ borderLeftColor: expanded ? point.color : 'transparent' }}>
               <LaneMarker number={point.number} color={point.color} selected={expanded} />
               <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">

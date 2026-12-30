@@ -175,7 +175,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
             aria-controls={showComparison ? comparisonId : undefined}
             accessibilityLabel={`Compare periods, net cash flow ${comparisonChange(current.netCents, previous.netCents, currency)} compared with ${reportRangeLabel(previousRange)}`}
             onPress={() => setComparison((open) => !open)}
-            className={`min-h-11 flex-row items-center justify-between gap-2 rounded-lg px-1 py-2 ${focusRing}`}>
+            className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center justify-between gap-2 rounded-lg px-1 py-2 ${focusRing}`}>
             <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{showComparison ? 'Hide period comparison' : 'Compare periods'}</Text>
               <Text className={metricLabel}>{comparisonChange(current.netCents, previous.netCents, currency)} vs {reportRangeLabel(previousRange)}</Text>

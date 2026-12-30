@@ -19,7 +19,7 @@ export function SectionTop({ title, action, onPress, heading, onLayout, compactS
     <View onLayout={onLayout} className={`flex-row flex-wrap items-center justify-between gap-1 px-5 sm:px-6 ${compactSpacing ? 'pt-1' : 'pb-1 pt-3'}`}>
       <Text ref={heading} tabIndex={heading ? -1 : undefined} accessibilityRole="header" aria-level={2} className="min-w-[120px] flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
       {onPress ? <Pressable onPress={onPress} accessibilityLabel={`${action}, ${title}`} accessibilityRole="button"
-        className={`min-h-11 min-w-11 items-center justify-center rounded-lg px-1 ${focus}`}>
+        className={`min-h-11 min-w-11 ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px] items-center justify-center rounded-lg px-1 ${focus}`}>
         <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">{action}</Text>
       </Pressable> : null}
     </View>
@@ -314,7 +314,7 @@ export function ComingUp({ entries, today, onPress, onDay, onAdd, hasTrackedBill
               : 'No tracked or estimated payments in the next 30 days.'}
           </Text>
           {onAdd ? (
-            <Pressable onPress={onAdd} accessibilityRole="button" className={`min-h-11 justify-center self-start rounded-lg ${focus}`}>
+            <Pressable onPress={onAdd} accessibilityRole="button" className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg ${focus}`}>
               <Text className="text-sm font-semibold text-mint-700 dark:text-mint-300">+ Track a bill</Text>
             </Pressable>
           ) : null}

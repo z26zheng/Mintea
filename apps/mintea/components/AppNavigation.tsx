@@ -316,8 +316,10 @@ export function AppNavigation({ current }: { current?: string }) {
         ) : null}
       </View>
     );
+    // Use half the actual height for the radius. Very large radii can leave
+    // square corners when Android redraws the indicator on a tab change.
     const icon = isCompact ? (
-      <View className={`${web ? 'h-[28px] w-[44px]' : 'h-7 w-11'} max-w-full items-center justify-center rounded-full ${active ? surface : ''}`}>{glyph}</View>
+      <View className={`h-[28px] w-[44px] max-w-full items-center justify-center rounded-[14px] ${active ? surface : ''}`}>{glyph}</View>
     ) : glyph;
     return (
       <Link key={dest.route} href={href} asChild>

@@ -125,6 +125,37 @@ test('shared buttons, fields, modal close and retries keep native minimum target
   }
 });
 
+test('the Android switch keeps the native control, theme and 48 dp touch area together', () => {
+  const colors = { textMuted: 'muted', accent: 'green', surface: 'paper', onPrimary: 'contrast' };
+  const style = { marginLeft: 6 };
+  const onValueChange = () => {};
+  for (const OS of ['android', 'ios']) {
+    const { Switch } = loadComponent('Switch.tsx', {
+      'react-native': { Platform: { OS }, Switch: 'NativeSwitch' },
+      '../lib/theme': { useTheme: () => ({ colors }) },
+    });
+    for (const value of [false, true]) {
+      const field = Switch({ accessibilityLabel: 'Include exact amounts', value, onValueChange, style });
+      assert.equal(field.type, 'NativeSwitch');
+      assert.equal(field.props.accessibilityLabel, 'Include exact amounts');
+      assert.equal(field.props.onValueChange, onValueChange);
+      assert.equal(field.props.value, value);
+      assert.deepEqual(field.props.trackColor, { false: 'muted', true: 'green' });
+      if (OS === 'android') {
+        assert.deepEqual(Object.assign({}, ...field.props.style), { ...style, minWidth: 48, minHeight: 48 });
+        assert.equal(field.props.thumbColor, value ? 'contrast' : 'paper');
+      } else {
+        assert.equal(field.props.style, style);
+        assert.equal(field.props.thumbColor, undefined);
+      }
+    }
+    const locked = Switch({ disabled: true, trackColor: { true: 'custom' }, thumbColor: 'thumb' });
+    assert.equal(locked.props.disabled, true);
+    assert.equal(locked.props.thumbColor, 'thumb');
+    assert.deepEqual(locked.props.trackColor, { false: 'muted', true: 'custom' });
+  }
+});
+
 test('the final action links its visible warning on web and passes the hint on native', () => {
   for (const os of ['web', 'android', 'ios']) {
     const { Button } = loadComponent('ui.tsx', { 'react-native': { ...reactNative, Platform: { OS: os } } });
@@ -229,6 +260,7 @@ test('amount inputs have distinct names and segments can wrap while retaining fo
   assert.doesNotMatch(control.props.children[1].props.className, /bg-mint-800|bg-mint-200/);
   assert.match(control.props.children[1].props.className, /web:motion-safe:transition-colors/);
   for (const choice of control.props.children) {
+    assert.match(choice.props.className, /ios:min-h-\[44px\] ios:min-w-\[44px\]/);
     assert.match(choice.props.className, /android:min-h-\[48px\] android:min-w-\[48px\]/);
   }
 });

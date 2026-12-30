@@ -5725,6 +5725,7 @@ test('Budget month arrows cross the year boundary and the picker can return to t
   view.buttons.get('Previous month').onPress();
   view.buttons.get('Next month').onPress();
   const open = [...view.buttons].find(([label]) => label.startsWith('Choose a month'));
+  assert.match(open[1].className, /ios:min-h-\[44px\] android:min-h-\[48px\]/);
   open[1].onPress();
   render('2026-12-01');
   view.buttons.get('Go to current month').onPress();
@@ -5745,6 +5746,10 @@ test('the compact Budget month picker focuses the selected month and browses unt
   assert.equal(dialog.focusTarget, current.ref);
   const layout = dialog.children[0].props;
   const groupProps = layout.children[1].props;
+  assert.equal(groupProps.children.length, 12);
+  for (const month of groupProps.children) {
+    assert.match(month.props.className, /ios:min-h-\[44px\] android:min-h-\[48px\]/);
+  }
   assert.equal(layout.onKeyDownCapture, enterPickerResults);
   assert.equal(groupProps.onKeyDown, movePickerRadioFocus);
 

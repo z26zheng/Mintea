@@ -96,7 +96,7 @@ export function ReportTrends({ trend, currency, range, stacked = false, webTextS
             {evidence.length ? (
               <Pressable accessibilityRole="button" accessibilityState={{ expanded: showingEntries }} aria-expanded={showingEntries}
                 onPress={() => setOpenEvidence(showingEntries ? null : evidenceKey)}
-                className="min-h-11 self-start justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600">
+                className="min-h-11 ios:min-h-[44px] android:min-h-[48px] self-start justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600">
                 <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
                   {showingEntries ? 'Hide trend entries' : `View ${evidence.length.toLocaleString()} posted ${evidence.length === 1 ? 'entry' : 'entries'}`}
                 </Text>

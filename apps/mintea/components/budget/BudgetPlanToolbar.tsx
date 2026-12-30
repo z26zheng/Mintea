@@ -13,7 +13,7 @@ const panels = [
 ] as const;
 type Panel = typeof panels[number][0];
 const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
-const action = 'min-h-11 min-w-11 android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-ink-100 dark:hover:bg-ink-800';
+const action = 'min-h-11 min-w-11 ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-ink-100 dark:hover:bg-ink-800';
 const actionLabel = 'min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]';
 
 export function BudgetPlanToolbar({

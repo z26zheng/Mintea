@@ -11,7 +11,7 @@ import { BudgetDialog } from './BudgetDialog';
 
 const longMonth = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shortMonth = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
-const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+const monthControl = 'min-h-11 ios:min-h-[44px] android:min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 const monthDate = (month: string) => new Date(`${month}T00:00:00Z`);
 export const budgetMonthLabel = (month: string) => longMonth.format(monthDate(month));
 
@@ -40,7 +40,7 @@ function YearPicker({ selected, currentMonth, close, onPick }: {
               return (
                 <Pressable ref={checked ? selectedMonth : undefined} key={month} accessibilityRole="radio" accessibilityLabel={budgetMonthLabel(month)} aria-checked={checked}
                   accessibilityState={{ checked }} onPress={() => onPick(month)}
-                  className={`min-h-11 min-w-0 basis-[29%] grow items-center justify-center rounded-xl border px-2 py-2 ${focus} ${checked
+                  className={`${monthControl} min-w-0 basis-[29%] grow items-center justify-center rounded-xl border px-2 py-2 ${checked
                     ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                     : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>
                   <Text className="max-w-full shrink text-center text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{shortMonth.format(monthDate(month))}</Text>
@@ -71,7 +71,7 @@ export function BudgetMonthNavigation({ month, currentMonth, disabled, onPick }:
           onPress={() => onPick(shiftBudgetMonth(month, -1))} /> : null}
         <Pressable ref={opener} accessibilityRole="button" accessibilityLabel={`Choose a month, ${budgetMonthLabel(month)}`}
           accessibilityState={{ expanded: open, disabled }} aria-expanded={open} disabled={disabled} onPress={() => setOpen(true)}
-          className={`min-h-11 min-w-[90px] flex-row items-center justify-center gap-1 rounded-xl px-1 sm:min-w-[125px] sm:gap-2 sm:px-3 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+          className={`${monthControl} min-w-[90px] flex-row items-center justify-center gap-1 rounded-xl px-1 sm:min-w-[125px] sm:gap-2 sm:px-3 hover:bg-ink-50 dark:hover:bg-ink-800`}>
           <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-900 dark:text-ink-50">{compact ? `${shortMonth.format(monthDate(month))} ${month.slice(0, 4)}` : budgetMonthLabel(month)}</Text>
           <DecorativeIcon name="chevron-down" size={14} color={colors.textMuted} />
         </Pressable>
