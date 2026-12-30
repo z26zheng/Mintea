@@ -462,8 +462,11 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     if (platform !== 'web') {
       const minimum = platform === 'ios' ? 44 : 48;
       const search = fields.get('Search settings');
-      for (const target of [search, ...['Profile', 'Banks', 'Tools', 'Access'].map((section) => buttons.get(section))]) {
-        assert.ok(target.className.split(' ').includes(`${platform}:min-h-[${minimum}px]`));
+      // The editable area sits inside two 2 pt borders on iOS. Check the
+      // larger input box separately from the section buttons.
+      assert.ok(search.className.split(' ').includes(`${platform}:min-h-[48px]`));
+      for (const section of ['Profile', 'Banks', 'Tools', 'Access']) {
+        assert.ok(buttons.get(section).className.split(' ').includes(`${platform}:min-h-[${minimum}px]`), section);
       }
     }
     fields.get('Search settings').onChangeText('hide balances');
