@@ -19,8 +19,8 @@ preview discards its edits.
   and a pen. Switch the phone between **Today**, **Budget** and **Bills**
   by tapping or swiping. With a view button focused, Left and Right Arrow
   move both focus and selection, wrapping at either end. The eye hides
-  amounts and the line chart within the phone. It leaves the rest of the
-  sample available.
+  amounts and the line chart within the phone. Screen readers receive
+  one “Phone amounts hidden” message. The rest of the sample stays available.
 - The appearance control uses the same device, light and dark preferences
   as the app. The pause button stops the drifting light, steam and rotating
   sun. Ambient motion also stops when the scene scrolls off screen or its
@@ -93,7 +93,8 @@ MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_EMAIL_WEBKIT_QA=1 \
 ```
 
 This checks the usable area of the phone controls, keyboard navigation,
-the effect of categorizing a purchase, privacy mode and reduced motion.
+the effect of categorizing a purchase, privacy mode, the pause control
+and changes to the system motion preference while Mintea is open.
 Requests stay within the test fixture. No account is needed.
 
 ### Earlier checks

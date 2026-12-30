@@ -79,10 +79,12 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.getByRole('button', { name: 'Add to Groceries' }).click();
   assert.match(await phone.innerText(), /\$781\.90[\s\S]+\$2,763\.10 of \$3,545\.00 spent/);
   await button('Hide phone amounts').click();
+  await phone.getByRole('status').filter({ hasText: 'Phone amounts hidden' }).waitFor({ state: 'attached' });
   for (const view of ['Budget', 'Today', 'Bills']) {
     await button(view).click();
     assert.doesNotMatch(await phone.textContent(), /\$/);
     assert.equal(await phone.locator('.mt-phone-budget, .mt-phone-chart').count(), 0);
+    assert.doesNotMatch(await phone.ariaSnapshot(), /\$|•••••/);
   }
   await button('Show phone amounts').click();
   assert.match(await phone.innerText(), /\$1,935\.98/);
@@ -102,5 +104,27 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
     assert.ok(layout.actions <= height / 2 && layout.actions < layout.top && layout.tabs <= height + 1,
       JSON.stringify({ width, height, layout }));
   }
+
+  // With animations enabled, pausing should keep the sample interactive
+  // and stop every continuous motion, including the sunlight pseudo-element.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const pause = page.getByRole('button', { name: 'Pause morning animation' });
+  const resume = page.getByRole('button', { name: 'Resume morning animation' });
+  const ambient = () => page.locator('.mt-ritual').evaluate(node => [
+    ...Array.from(node.querySelectorAll('.mt-photo path, .mt-morning-rail a svg:first-child'), element => getComputedStyle(element)),
+    getComputedStyle(node.querySelector('.mt-desk'), '::after'),
+  ].map(style => [style.animationName, style.animationPlayState]));
+  await pause.click();
+  const paused = await ambient();
+  assert.deepEqual(paused.map(([name]) => name).sort(), ['mt-rotate', 'mt-steam', 'mt-steam', 'mt-sunlight']);
+  assert.ok(paused.every(([, state]) => state === 'paused'));
+  await button('Budget').click();
+  assert.equal(await button('Budget').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await ambient(), paused);
+  await resume.click();
+  assert.ok((await ambient()).every(([, state]) => state === 'running'));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.ok((await ambient()).every(([name]) => name === 'none'));
+  assert.equal(await pause.count(), 0);
   assert.deepEqual(blocked, []);
 });

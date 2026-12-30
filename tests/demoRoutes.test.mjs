@@ -2704,10 +2704,13 @@ test('Ritual keeps fictional amounts hidden across views and ignores vertical or
   assert.equal(render().swipe['aria-label'], 'Today preview');
   render().press('Hide phone amounts');
   assert.doesNotMatch(render().html, /\$|mt-phone-chart/);
+  assert.match(render().html, /role="status">Phone amounts hidden<\/span>/);
+  assert.equal(render().html.match(/<span aria-hidden="true">•••••<\/span>/g).length, 5);
   render().press('Bills');
   assert.match(render().html, /Upcoming bills.*•••••.*3 due/);
   assert.doesNotMatch(render().html, /\$|Radio Wave/);
   render().press('Show phone amounts');
+  assert.doesNotMatch(render().html, /Phone amounts hidden|•••••/);
   assert.match(render().html, /\$1,920\.99.*Beacon Internet/);
   const start = { isPrimary: true, pointerType: 'touch', pointerId: 4, clientX: 60, clientY: 55 };
   for (const [dx, dy, cancelled] of [[4, 3, false], [60, 80, false], [56, 4, true]]) {

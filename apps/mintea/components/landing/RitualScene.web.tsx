@@ -59,7 +59,10 @@ type Row = { label: string; cents: number; icon: IconName; detail?: string };
 function PhoneSummary({ view, masked, edits, graph }: {
   view: View; masked: boolean; edits: SampleEdits; graph: ReturnType<typeof sampleGraph>;
 }) {
-  const amount = (cents: number) => masked ? '•••••' : formatMoney(cents);
+  // Announce privacy once for the phone, without reading five bullets
+  // aloud for each concealed amount.
+  const hidden = <span aria-hidden="true">•••••</span>;
+  const amount = (cents: number) => masked ? hidden : formatMoney(cents);
   const purchases = sampleRows(edits.assignments);
   const cash = sampleCashFlow(purchases);
   const spending = sampleSpending(purchases, edits.limits);
@@ -83,12 +86,12 @@ function PhoneSummary({ view, masked, edits, graph }: {
         {view === 'Today' ? <>
           Net worth
           <b>{amount(graph.last)}</b>
-          <span><Icon name="trend" />{masked ? '•••••' : formatMoney(graph.delta, { signDisplay: 'exceptZero' })} in 30 days</span>
+          <span><Icon name="trend" />{masked ? hidden : formatMoney(graph.delta, { signDisplay: 'exceptZero' })} in 30 days</span>
           {masked ? null : <PhoneGraph graph={graph} />}
         </> : view === 'Budget' ? <>
           Left in category plans
           <b>{amount(budget.remainingCents)}</b>
-          <span>{unassigned ? `Excludes ${amount(unassigned)} to review` : `Across ${spending.length} categories`}</span>
+          <span>{unassigned ? <>Excludes {amount(unassigned)} to review</> : `Across ${spending.length} categories`}</span>
           {!masked && (
             <div className="mt-phone-budget">
               <div aria-hidden="true"><i style={{ width: `${Math.min(1, budget.spentShare ?? 0) * 100}%` }} /></div>
@@ -143,6 +146,7 @@ export function RitualPhone({ edits }: { edits: SampleEdits }) {
           <button type="button" aria-label={masked ? 'Show phone amounts' : 'Hide phone amounts'}
             onClick={() => setMasked(!masked)}><Icon name={masked ? 'hide' : 'eye'} /></button>
         </div>
+        <span className="mt-chart-a11y" role="status">{masked ? 'Phone amounts hidden' : ''}</span>
         {/* The interactive examples announce their own edits. Avoid a second
             announcement from this off-screen copy of the same totals. */}
         <div className="mt-phone-pages" id={panelId} role="group" aria-label={`${view} preview`}
