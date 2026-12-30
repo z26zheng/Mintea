@@ -15,6 +15,8 @@ const resources = {
     sections: [
       ['How will I know if this policy changes?', 'Before a material change to how Mintea collects, uses or shares personal information takes effect'],
       ['Where does Mintea keep my information?', 'Leave those rows out before Preview.', 'Mintea uses Supabase for sign-in and to store your profile',
+        'ImprovMX keeps delivery logs for seven days.', 'Messages can stay in mailboxes longer.',
+        'When Mintea uses Resend for a support reply', 'any quoted messages and delivery information.',
         'including original statement text', 'Import sends the included rows again with your choices',
         'Check for imported rows sends those details again', 'Skipping a row after preview does not undo sending it for matching.',
         'Skip rows with possible card numbers', 'Older versions may send the text before the server refuses a new entry.',
@@ -133,7 +135,7 @@ async function assertResource(page, origin, path, { javaScriptEnabled, answers =
   const support = scope.getByRole('link', { name: mailbox, exact: true });
   await support.waitFor({ state: 'visible' });
   assert.equal(await support.getAttribute('href'), `mailto:${mailbox}`);
-  await scope.getByText(/Service providers outside Canada.*Privacy and Security Lead.*written policies and practices/)
+  await scope.getByText(/Service providers outside Canada.*Privacy and Security Lead.*written policies and practices.*Use a general subject line because email providers can log it/)
     .waitFor({ state: 'visible' });
   await scope.getByText('Keep passwords, verification codes and financial details out of email.', { exact: true })
     .waitFor({ state: 'visible' });

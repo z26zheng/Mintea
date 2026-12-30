@@ -500,6 +500,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
     aliases: 'sensitive purchases medical care donations privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
     exactAliases: ['account email', 'password reset email', 'email delivery', 'security email',
+      'support email privacy', 'email logs', 'support replies',
       'statement data', 'how is my statement processed', 'statement privacy', 'what does preview send'],
     paragraphs: [
       'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. We use these records to provide the features you choose, protect access to your account and answer support requests.',
@@ -513,6 +514,8 @@ const privacy: readonly GuideTopic[] = [
       'If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
       'Supabase handles account email for sign-up, password resets, address changes and security alerts. When Mintea uses Resend for delivery, Resend processes the recipient address, message and delivery status. Turning off reminders does not stop account email.',
       'Email to Mintea support is forwarded through ImprovMX to a Gmail inbox. These services handle your address, message and anything you attach. Keep financial details, passwords and verification links out of support email.',
+      'ImprovMX keeps delivery logs for seven days. These logs include the subject line, message ID, sender, recipient and forwarding address. The seven days apply only to these logs. Messages can stay in mailboxes longer.',
+      'When Mintea uses Resend for a support reply, Resend handles your email address, the reply, any quoted messages and delivery information.',
       'For an email change, Supabase sends a confirmation to your current inbox and your proposed address. Both must confirm before the new address becomes your sign-in email.',
     ], command: 'session',
   },
