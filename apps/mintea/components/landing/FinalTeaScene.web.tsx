@@ -14,15 +14,31 @@ function TeaMotion({ visible }: { visible: boolean }) {
     if (!surface) return;
     let disposed = false;
     let scene: TeaAnimation | null = null;
+    const lost = () => {
+      scene?.dispose();
+      scene = null;
+      setAnimation(null);
+    };
+    let restore: (() => void) | undefined;
     // The photograph always stays in place. Late loads and unsupported
     // canvas implementations must never cover it with a second cup.
     void import('./finalTeaRuntime.web').then(({ createTeaAnimation }) => {
       if (disposed) return;
-      scene = createTeaAnimation(surface);
-      setAnimation(scene);
+      // Memory pressure can reset the canvas transform even when its size
+      // stays unchanged. Recreate the light layer, retaining a manual pause.
+      restore = () => {
+        if (disposed || scene) return;
+        scene = createTeaAnimation(surface);
+        setAnimation(scene);
+      };
+      surface.addEventListener('contextlost', lost);
+      surface.addEventListener('contextrestored', restore);
+      restore();
     }).catch(() => { /* The still is the complete composition. */ });
     return () => {
       disposed = true;
+      surface.removeEventListener('contextlost', lost);
+      if (restore) surface.removeEventListener('contextrestored', restore);
       scene?.dispose();
     };
   }, []);
@@ -63,7 +79,7 @@ export function FinalTeaScene() {
     (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-data: reduce)').matches));
   const [allowMotion, setAllowMotion] = useState(false);
   const [visibility, setVisibility] = useState<'waiting' | 'playing' | 'hidden'>('waiting');
-  const [loaded, setLoaded] = useState(false);
+  const [photo, setPhoto] = useState<'waiting' | 'ready' | 'missing'>('waiting');
   const [useSmall, setUseSmall] = useState(false);
   useEffect(() => {
     const target = frame.current;
@@ -100,17 +116,21 @@ export function FinalTeaScene() {
   }, []);
 
   return (
-    <div className="landing-final-tea-scene" ref={frame}>
+    <div className="landing-final-tea-scene" data-missing={photo === 'missing' || undefined} ref={frame}>
       <div className="mt-tea-frame">
         <picture>
           {!saveData && !useSmall && (
             <source media="(min-width: 1024px), (min-resolution: 1.25dppx)" srcSet="/static/landing/tea-still-v2.webp" />
           )}
           <img className="landing-final-tea-poster" alt="" width="1672" height="941" decoding="async" loading="lazy"
-            src="/static/landing/tea-still-small-v2.webp" onLoad={() => setLoaded(true)}
-            onError={() => { setLoaded(false); setUseSmall(true); }} />
+            src="/static/landing/tea-still-small-v2.webp" onLoad={() => setPhoto('ready')}
+            onError={({ currentTarget }) => {
+              const retry = !useSmall && currentTarget.currentSrc.endsWith('/tea-still-v2.webp');
+              setPhoto(retry ? 'waiting' : 'missing');
+              if (retry) setUseSmall(true);
+            }} />
         </picture>
-        {loaded && allowMotion && !saveData && visibility !== 'waiting' && <TeaMotion visible={visibility === 'playing'} />}
+        {photo === 'ready' && allowMotion && !saveData && visibility !== 'waiting' && <TeaMotion visible={visibility === 'playing'} />}
       </div>
     </div>
   );

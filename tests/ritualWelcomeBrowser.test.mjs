@@ -175,9 +175,29 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   const pausedFrame = await canvas.screenshot();
   assert.deepEqual(await canvas.screenshot(), pausedFrame);
   assert.equal(await photo.getAttribute('src'), still);
+  // Simulate the surface recycling at the same width. The photograph and
+  // user's pause survive it, even though the drawing transform was lost.
+  const transform = () => canvas.evaluate(node => {
+    const { a, d, e } = node.getContext('2d').getTransform();
+    return [a, d, e];
+  });
+  const original = await transform();
+  assert.ok(original[2] < 0);
+  await canvas.evaluate(node => {
+    node.dispatchEvent(new Event('contextlost'));
+    node.width = node.width;
+  });
+  await control('Resume tea animation').waitFor({ state: 'detached' });
+  assert.ok(await photo.isVisible());
+  await canvas.evaluate(node => node.dispatchEvent(new Event('contextrestored')));
+  await control('Resume tea animation').waitFor();
+  assert.deepEqual(await transform(), original);
+  assert.equal(await water.count(), 0);
+  const restoredFrame = await canvas.screenshot();
+  assert.deepEqual(await canvas.screenshot(), restoredFrame);
   await control('Resume tea animation').click();
   await water.click();
-  assert.notDeepEqual(await canvas.screenshot(), pausedFrame);
+  assert.notDeepEqual(await canvas.screenshot(), restoredFrame);
   await page.setViewportSize({ width: 390, height: 844 });
   await center();
   await water.click();
@@ -186,5 +206,11 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await canvas.waitFor({ state: 'detached' });
   assert.equal(await closing.getByRole('button').count(), 0);
   assert.ok(await photo.isVisible());
+  // If the network loses both photographs the call to action should
+  // still fit on a small display, without an empty picture frame.
+  await photo.evaluate(node => node.dispatchEvent(new Event('error')));
+  await closing.locator('.landing-final-tea-scene').waitFor({ state: 'hidden' });
+  assert.ok(await closing.getByRole('link').isVisible());
+  assert.ok((await closing.boundingBox()).height < 400);
   assert.deepEqual(blocked, []);
 });

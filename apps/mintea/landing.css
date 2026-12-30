@@ -1270,6 +1270,18 @@
   background: #0b1c10ad;
 }
 .mintea-landing .mt-tea-toggle:hover { background: #112b18; }
+.landing-final-tea-scene[data-missing] { display: none; }
+.landing-final-cta:has([data-missing]) {
+  padding-block: clamp(36px, 6vw, 84px);
+  min-height: 0;
+  background: radial-gradient(ellipse at 88% 115%, #38502c, #0a2015 74%);
+}
+.landing-final-cta:has([data-missing]) .mt-last-copy {
+  width: 100%;
+  padding-block: 0;
+  text-align: center;
+}
+.landing-final-cta:has([data-missing]) .mt-bright { margin-inline: auto; }
 @container landing (max-width: 46rem) {
   .landing-final-cta {
     display: block;

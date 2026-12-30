@@ -194,10 +194,11 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
     frame = 0;
     last = undefined;
   };
+  let backingWidth = 0;
   const size = () => {
     const width = Math.round(Math.min(1120, canvas.clientWidth * (window.devicePixelRatio || 1)));
-    if (!width || disposed) return;
-    if (width === canvas.width && canvas.height === Math.round(width * 941 / (1672 - crop))) return;
+    if (!width || disposed || width === backingWidth) return;
+    backingWidth = width;
     canvas.width = width;
     canvas.height = Math.round(width * 941 / (1672 - crop));
     const scale = width / (1672 - crop);
