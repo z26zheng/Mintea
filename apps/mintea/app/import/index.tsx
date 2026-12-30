@@ -1983,7 +1983,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const resultController = currentRun && focused && !fileAccessBlocked && !busy && !exit.confirmation &&
     (resultWarning || done?.scope === currentRun.scope ||
       (activeReview && reviewAttempt !== currentRun.attempt)) ? currentRun.controller : null;
-  const showResult = resultController && screenReader ? {
+  // Until detection completes, a reader may already be on the recovery
+  // button. Keep its explicit navigation available and defer any auto-jump.
+  const manualNavigation = screenReader !== false;
+  const showResult = resultController && manualNavigation ? {
     label: 'Show result',
     onPress: () => {
       const shortcut = resultShortcut.current;
@@ -1993,7 +1996,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   // Keep the focused recovery button in the same place, including while the
   // check is pending. Once it succeeds the button only navigates to the result.
-  const readerRetry = screenReader && !fileAccessBlocked && currentRun?.recovery;
+  const readerRetry = manualNavigation && !fileAccessBlocked && currentRun?.recovery;
   const retryPending = !!readerRetry && run.isPending;
   const retryResult = readerRetry && !error && showResult;
   const showRetryControl = showPreviewRetry || retryPending || retryResult;
@@ -2007,7 +2010,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   useLayoutEffect(() => {
     if (!nativeFile || !focused || fileAccessBlocked || exit.confirmation) return cancelResponseFeedback();
     if (run.variables && run.variables.scope.key !== reviewKey) return cancelResponseFeedback();
-    if (!resultController || screenReader === null) return;
+    if (!resultController) return;
     const message = resultWarning ? importErrorMessage : done ? receiptHeading
       : activeReview?.verification ? comparisonMessage : reviewHeading;
     const anchor = resultWarning ? importErrorRegion : message;
@@ -2018,13 +2021,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     let active = true;
     const canReveal = () => active && !activeRequest.current && anchor.current === target && message.current === text &&
       currentReview.current === reviewAttempt && bridgeAccessIsCurrent() && AppState.currentState === 'active';
-    const jump = () => {
+    const jump = (explicit = true) => {
       if (!canReveal()) return;
-      const request = { controller: resultController, explicit: screenReader };
+      const request = { controller: resultController, explicit };
       revealRequest.current = request;
       const reveal = (top?: number) => {
         if (!active || revealRequest.current !== request) return;
-        cancelReveal();
+        // Retire the notice only when the matching measurement completes.
+        // A reader enabled before then cancels motion and still hears it.
+        cancelResponseFeedback();
         if (!canReveal() || formContent.current !== content) return;
         if (top !== undefined && Number.isFinite(top)) formScroll.current?.scrollTo({ y: Math.max(0, top - 12), animated: false });
         AccessibilityInfo.sendAccessibilityEvent(text, 'focus');
@@ -2032,18 +2037,20 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (content) target.measureLayout(content, (_, top) => reveal(top), () => reveal());
       else reveal();
     };
-    if (screenReader) resultShortcut.current = { controller: resultController, jump };
-    // Moving in the form cancels an automatic jump, not this one notice.
+    if (manualNavigation) resultShortcut.current = { controller: resultController, jump };
+    // Moving within the form cancels motion. Losing access also cancels speech.
     if (pendingAnnouncement.current === resultController) {
-      pendingAnnouncement.current = null;
-      if (screenReader && canReveal()) {
+      if (!canReveal()) cancelResponseFeedback();
+      else if (screenReader) {
+        pendingAnnouncement.current = null;
         AccessibilityInfo.announceForAccessibility('Import result available. Use Show result in the header to go to it.');
       }
     }
     const pending = revealRequest.current;
     if (pending?.controller === resultController) {
-      if (!canReveal() || (screenReader && !pending.explicit)) cancelReveal();
-      else jump();
+      if (!canReveal()) cancelResponseFeedback();
+      else if (pending.explicit || screenReader === false) jump(pending.explicit);
+      else if (screenReader) cancelReveal();
     }
     return () => { active = false; resultShortcut.current = null; };
   });
