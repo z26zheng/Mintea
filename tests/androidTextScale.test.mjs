@@ -23,25 +23,19 @@ function compile(platform, filename, src = readFileSync(filename, 'utf8')) {
   }).ast).code;
 }
 
-// Mount the installed Text and use the real Fabric prop diff. Only the native
-// event source, final drawing surface and unrelated platform services are stubs.
+// Run the installed Dimensions, Text and Fabric prop diff. Simulate the
+// Android metrics, final drawing surface and unrelated platform services.
 function phone() {
   const listeners = new Set();
   const views = new Map();
-  let fontScale = 1;
+  const metrics = (fontScale, height = 1920) => ({
+    windowPhysicalPixels: { width: 1080, height, scale: 2.625, fontScale },
+    screenPhysicalPixels: { width: 1080, height: 1920, scale: 2.625, fontScale },
+  });
   const host = {
     'react-native-css-interop/jsx-runtime': require('react/jsx-runtime'),
     '../Utilities/Platform': { OS: 'android', select: x => x.android },
-    '../Utilities/Dimensions': {
-      default: {
-        get: name => { assert.equal(name, 'window'); return { fontScale }; },
-        addEventListener(name, listener) {
-          assert.equal(name, 'change');
-          listeners.add(listener);
-          return { remove: () => listeners.delete(listener) };
-        },
-      },
-    },
+    './NativeDeviceInfo': { getConstants: () => ({ Dimensions: metrics(1) }) },
     '../Pressability/PressabilityDebug': {},
     '../Pressability/usePressability': () => null,
     '../StyleSheet/flattenStyle': value => value,
@@ -71,14 +65,23 @@ function phone() {
     );
     return module.exports;
   }
+  const emitter = load(join(library, 'vendor/emitter/EventEmitter.js'));
+  const device = new emitter.default();
+  host['../vendor/emitter/EventEmitter'] = emitter;
+  host['../EventEmitter/RCTDeviceEventEmitter'] = device;
+  const dimensions = load(join(library, 'Utilities/Dimensions.js'));
+  const subscribe = dimensions.default.addEventListener.bind(dimensions.default);
+  dimensions.default.addEventListener = (name, listener) => {
+    const entry = subscribe(name, listener);
+    listeners.add(entry);
+    return { remove() { listeners.delete(entry); entry.remove(); } };
+  };
+  host['../Utilities/Dimensions'] = dimensions;
   host['./TextNativeComponent'] = load(config);
   const { diff } = load(join(library, 'ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload.js'));
   return {
     Text: load(text).default, views, listeners, diff,
-    resize(value) {
-      fontScale = value;
-      for (const refresh of [...listeners]) refresh({ window: { fontScale } });
-    },
+    resize: (scale, height) => device.emit('didUpdateDimensions', metrics(scale, height)),
   };
 }
 
@@ -102,13 +105,15 @@ test('Android changes a measured paragraph prop on every real scale change, pres
     assert.equal(node, ref.current);
     assert.equal(document.activeElement, node);
     const count = renders.length;
-    await React.act(() => resize(scale));
-    assert.equal(renders.length, count, 'a same-scale event must not invalidate text');
+    await React.act(() => resize(scale, 1120));
+    assert.equal(renders.length, count, 'opening the keyboard alone must not invalidate text');
   }
   await display('hidden');
+  assert.equal(listeners.size, 0);
   await React.act(() => resize(1.75));
   assert.ok(!visibleNodes().includes(node));
   await display('visible');
+  assert.equal(listeners.size, 1);
   assert.equal(renders.at(-1).fontSizeMultiplier, 1.75);
   assert.equal(ref.current, node);
   await React.act(() => root.render(null));
@@ -117,12 +122,13 @@ test('Android changes a measured paragraph prop on every real scale change, pres
 
 test('Android preserves selectable, pressable and embedded text, including explicit font limits', async t => {
   const { root } = mountDomFixture(t);
-  const { Text, views, resize } = phone();
+  const { Text, views, listeners, resize } = phone();
   const nested = React.createElement(Text, null, 'Mintea');
   await React.act(() => root.render(React.createElement(Text, {
     selectable: true, maxFontSizeMultiplier: 1.35, onPress() {}, numberOfLines: 1,
   }, 'Sign in to ', nested)));
   await React.act(() => resize(2));
+  assert.equal(listeners.size, 1, 'an embedded label inherits the outer paragraph scale');
   const outer = views.get('RCTSelectableText');
   assert.equal(outer.validAttributes.fontSizeMultiplier, true);
   const props = outer.renders.at(-1);
@@ -143,6 +149,9 @@ test('the text compatibility fix is scoped to the supported Android modules', ()
       assert.doesNotMatch(compile(platform, file), /minteaTextScale|fontSizeMultiplier/);
     }
     assert.throws(() => compile('android', file, 'export default 1;'), /Review.*Android text/);
+  }
+  for (const file of ['TextInput.js', 'AndroidTextInputNativeComponent.js']) {
+    assert.doesNotMatch(compile('android', join(library, 'Components/TextInput', file)), /minteaTextScale/);
   }
   assert.equal(compile('ios', app + 'app/dummy.js', 'export default 1;'),
     compile('android', app + 'app/dummy.js', 'export default 1;'));

@@ -33,17 +33,31 @@ account and select **Deposits positive**. Preview should show two purchases
 totaling $23.00. Canceling a replacement keeps the original selection.
 Switching accounts must discard the pending file.
 
-**Changing Android text size.** With the file and destination selected,
-change system text from 100% to 150% and back while Mintea is visible.
-Repeat at 200% and while the app is in the background. Check the full
-labels on **Choose another file** and **Change account**, the explanation
-and the confirmation row. Compare their text and touch targets with a
-fresh start at the same size. Nothing should clip or require leaving the
-screen. Confirm the same choices remain after access is verified. No
-statement request should run until you tap **Preview import**. Repeat the
-size changes after previewing and verify that no rows are sent again or
-saved. Switch users and check that the previous review is gone. Android
-can discard an unsaved selection if it terminates the process.
+**Changing Android text size.** Change the system text size from 100% to
+150%, then 200% and back while Mintea is visible. Repeat while away from
+the app. Compare the text and touch targets with a fresh start at each
+size. Read the actual screen as well as the accessibility labels.
+
+- On both **Sign in** and **Switch account**, check the full Mintea name,
+  Home, password visibility, sign-in and recovery actions. Both forms
+  should stay on the current screen with empty fields.
+- With a statement and destination selected, check **Choose another file**,
+  **Change account**, **Add manual account**, the explanation and the
+  confirmation row. Nothing should clip or require leaving the screen.
+  Confirm the same choices remain after access is verified. No statement
+  request should run until you tap **Preview import**. Resize after preview
+  and verify that no rows are sent again or saved.
+- Enter a short fictional account name and leave the keyboard open. During
+  a live resize, verify focus, the cursor, the full draft and the keyboard.
+  After a background change, verify access before showing the same draft.
+  Nothing should create an account. Discard the draft and switch users.
+  Neither the draft nor the previous import should appear for the new user.
+
+Android can discard unsaved changes if it terminates the process. Do not
+persist statement contents to restore the review. When updating React
+Native or Expo, rerun the [paragraph checks](../tests/androidTextScale.test.mjs)
+and repeat this installed test. The Android adjustment depends on how the
+installed renderer measures text.
 
 **Interrupted import.** With a fictional account, drop the reply after
 the server commits. Separately test a timeout on a reused connection and
