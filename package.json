@@ -29,5 +29,20 @@
   },
   "engines": {
     "node": ">=22.15.0"
+  },
+  "dependencies": {
+    "decode-uri-component": "file:./compat/query-string-decoder"
+  },
+  "overrides": {
+    "@expo/fingerprint@0.20.17": {
+      "minimatch": "11.0.28"
+    },
+    "@expo/metro": "56.1.0",
+    "query-string@7.1.3": {
+      "decode-uri-component": "$decode-uri-component"
+    },
+    "react-native-svg@15.15.4": {
+      "css-select": "7.0.0"
+    }
   }
 }
