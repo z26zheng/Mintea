@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire, registerHooks } from 'node:module';
+import { createRequire, findPackageJSON, registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const app = createRequire(new URL('../apps/mintea/package.json', import.meta.url));
+
+// css-select and decode-uri-component don't export their package manifests.
+// Start at the importing file to catch a stale nested copy of any override.
+function resolvedVersion(name, importer) {
+  return JSON.parse(readFileSync(findPackageJSON(name, importer), 'utf8')).version;
+}
 
 // Resolve through each consumer. A working top-level copy can mask a stale
 // nested copy in a workspace install.
@@ -15,6 +21,7 @@ test('Expo Router can read encoded callback parameters through query-string', ()
   const queryRequire = createRequire(router.resolve('query-string'));
   const adapter = fileURLToPath(new URL('../compat/query-string-decoder/index.cjs', import.meta.url));
   assert.equal(queryRequire.resolve('decode-uri-component'), adapter);
+  assert.equal(resolvedVersion('decode-uri-component-esm', adapter), '0.5.1');
   const query = router('query-string');
   const data = query.parse('code=test%2Bvalue%3D&return=%2Freset-password&label=caf%C3%A9+time');
   assert.equal(data.code, 'test+value=');
@@ -26,6 +33,7 @@ test('Expo Router can read encoded callback parameters through query-string', ()
 
 test('Expo fingerprints include native inputs and ignore excluded files', async (t) => {
   const expo = createRequire(app.resolve('expo'));
+  assert.equal(resolvedVersion('minimatch', expo.resolve('@expo/fingerprint')), '11.0.28');
   const { createProjectHashAsync } = expo('@expo/fingerprint');
   const project = mkdtempSync(join(tmpdir(), 'mintea-fingerprint-'));
   t.after(() => rmSync(project, { recursive: true, force: true }));
@@ -52,6 +60,7 @@ test('Expo fingerprints include native inputs and ignore excluded files', async 
 
 test('React Native SVG applies CSS only to the matching path', () => {
   const svg = createRequire(app.resolve('react-native-svg'));
+  assert.equal(resolvedVersion('css-select', svg.resolve('./css/css')), '7.0.0');
   // Use the installed XML parser and CSS adapter. Stand in for device-only
   // rendering and file loading so the same markup runs under Node.
   const stubs = new Map([
@@ -86,22 +95,41 @@ test('Expo, its CLI and React Native resolve the same Metro implementation', () 
   const expoCli = createRequire(expo.resolve('@expo/cli'));
   const config = createRequire(expo.resolve('@expo/metro-config'));
   for (const consumer of [expo, expoCli, config]) {
-    const bundler = createRequire(consumer.resolve('@expo/metro/package.json'));
+    const wrapper = consumer.resolve('@expo/metro/package.json');
+    assert.equal(consumer(wrapper).version, '56.1.0');
+    assert.equal(resolvedVersion('metro', wrapper), '0.84.6');
+    const bundler = createRequire(wrapper);
     assert.equal(bundler.resolve('metro/package.json'), expected);
   }
 });
 
-test('Metro reads app icon dimensions from the file and its bytes', async () => {
+test('Metro reads PNG icon and WebP welcome art dimensions from files and bytes', async () => {
   const expo = createRequire(app.resolve('expo'));
   const bundler = createRequire(expo.resolve('@expo/metro/package.json'));
   const { getAssetData, getAssetSize } = bundler('metro/private/Assets');
-  const path = fileURLToPath(new URL('../apps/mintea/assets/icon.png', import.meta.url));
-  const content = readFileSync(path);
-  const width = content.readUInt32BE(16);
-  const height = content.readUInt32BE(20);
-  assert.ok(width > 0 && height > 0);
-  assert.deepEqual(getAssetSize('png', content, path), { width, height });
-  const asset = await getAssetData(path, 'icon.png', [], 'ios', '/assets');
-  assert.equal(asset.width, width);
-  assert.equal(asset.height, height);
+  for (const [relative, type] of [
+    ['assets/icon.png', 'png'],
+    ['public/static/landing/ritual-mint-tea-v1.webp', 'webp'],
+  ]) {
+    const path = fileURLToPath(new URL('../apps/mintea/' + relative, import.meta.url));
+    const content = readFileSync(path);
+    // Check the headers independently of Metro. The bundled WebP uses a
+    // lossy VP8 key frame with 14-bit dimensions and two scaling bits.
+    let width, height;
+    if (type === 'webp') {
+      assert.equal(content.toString('ascii', 8, 16), 'WEBPVP8 ');
+      assert.equal(content.toString('hex', 23, 26), '9d012a');
+      width = content.readUInt16LE(26) & 0x3fff;
+      height = content.readUInt16LE(28) & 0x3fff;
+    } else {
+      assert.equal(content.toString('ascii', 12, 16), 'IHDR');
+      width = content.readUInt32BE(16);
+      height = content.readUInt32BE(20);
+    }
+    assert.ok(width > 0 && height > 0);
+    assert.deepEqual(getAssetSize(type, content, path), { width, height });
+    const asset = await getAssetData(path, relative, [], 'ios', '/assets');
+    assert.equal(asset.width, width);
+    assert.equal(asset.height, height);
+  }
 });
