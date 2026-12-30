@@ -89,6 +89,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Statement imports', 'Data exports']);
   const importHelp = guide.getByRole('link', { name: 'Statement imports guide' });
   assert.equal(await importHelp.getAttribute('href'), '/help?topic=import');
+  await search.press('Enter');
+  assert.ok(await guide.getByRole('group', { name: 'Feature results' }).evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Tab');
+  assert.ok(await importHelp.evaluate(node => node === document.activeElement));
   await search.press('Escape');
   assert.equal(await search.inputValue(), '');
   await search.fill('does-not-exist');

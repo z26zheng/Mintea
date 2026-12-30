@@ -147,7 +147,7 @@ function words(value: string) {
 export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
   const terms = words(query)
-    .filter(term => !['a', 'the', 'my', 'to', 'can', 'how', 'do', 'i', 'and'].includes(term))
+    .filter(term => !['a', 'the', 'my', 'to', 'can', 'how', 'do', 'i', 'and', 'get', 'where'].includes(term))
     .map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
   if (!terms.length) return [];
   return featureGuide.map(group => ({

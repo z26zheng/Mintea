@@ -310,6 +310,8 @@
   overflow-wrap: anywhere;
 }
 .mt-index-intro { position: sticky; top: 36px; }
+#feature-groups { scroll-margin-top: 20px; }
+#feature-groups:focus-visible { outline-offset: 7px; border-radius: 8px; }
 .mt-index-intro em {
   font: italic 400 1.12em/.96 "InstrumentSerif-Italic", Georgia, serif;
   color: var(--green);
@@ -394,11 +396,6 @@
 .mintea-landing .mt-index-group p, .mt-index-group > div { margin: 4px 0 0 41px; font-size: 1rem; }
 .mt-index-group p { line-height: 1.62; }
 .mt-index-group { position: relative; }
-.mt-index-group h3 button[aria-expanded=false]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
 .mt-index-group dt a {
   display: inline-flex;
   align-items: center;
@@ -482,7 +479,35 @@
   0%, 38% { transform: translateX(-120%) skew(-12deg); }
   74%, 100% { transform: translateX(120%) skew(-12deg); }
 }
+@keyframes mt-enter-paper {
+  from { translate: 4% 17%; scale: .82; rotate: 9deg; }
+  to { translate: 0 0; scale: 1; rotate: 0deg; }
+}
+@keyframes mt-pass-ribbon {
+  from { translate: 1% 7%; }
+  to { translate: -3% -5%; }
+}
+@keyframes mt-guide-arrive {
+  from { translate: 0 18px; opacity: .38; }
+}
 @media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .mt-example-stage { view-timeline-name: --mt-paper; }
+    .mt-stories[data-paused=false] .mt-feature-art {
+      animation-name: mt-enter-paper, mt-pass-ribbon;
+      animation-duration: auto;
+      animation-fill-mode: both;
+      animation-timing-function: cubic-bezier(.17,.72,.2,1), linear;
+      animation-timeline: --mt-paper;
+      animation-range: entry 0% entry 80%, cover 0% cover 100%;
+      animation-composition: replace, add;
+    }
+    .mt-index-group:has([aria-expanded=false]):not(:focus-within) > p {
+      animation: mt-guide-arrive linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+  }
   .mt-stories[data-playing]::before { transition: color .66s var(--settle); }
   .mt-stories[data-playing] .mt-foil { animation: mt-wave 7s ease-in-out infinite alternate; }
   .mt-stories[data-playing] .mt-foil-halo { animation: mt-halo 9s ease-in-out infinite alternate; }
@@ -542,6 +567,10 @@
   .mt-index-group:has([aria-expanded=true]) dl > div:nth-child(2) { animation-delay: .04s; }
   .mt-index-group:has([aria-expanded=true]) dl > div:nth-child(n+3) { animation-delay: .08s; }
   .mt-index-group:has([aria-expanded=true]) dl > div:nth-child(n+4) { animation-delay: .12s; }
+  .mt-index-group > div:focus-within, .mt-index-group dl > div:focus-within {
+    transform: none !important;
+    opacity: 1 !important;
+  }
 }
 .mt-stories[data-paused=true] *, .mt-stories[data-paused=true] *::after,
 .mt-stories[data-paused=true] + .mt-index *, .mt-stories[data-paused=true] + .mt-index *::after {

@@ -36,6 +36,7 @@ test('the directory supports compound terms, file extensions and service availab
   assert.deepEqual(results('log out'), ['Session controls']);
   assert.deepEqual(results('Switch users'), ['Session controls']);
   assert.deepEqual(results('How do I import my Rocket Money CSV?'), ['Statement imports']);
+  assert.deepEqual(results('Where can I get my credit score?'), ['Score history']);
   assert.deepEqual(results('Monarch'), ['Statement imports']);
   assert.deepEqual(results('paychecks'), ['Cash forecast']);
   assert.deepEqual(results('fraud alert'), ['Official resources']);

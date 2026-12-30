@@ -48,18 +48,23 @@ export function FeatureIndex({ onExplore, returnGroup }: {
     <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
       <div className="mt-index-intro">
         <h2 id="feature-index-title">All <em>{featureCount} features.</em></h2>
-        <p>Find a tool, check availability or jump back to a sample. No sign-in needed to explore.</p>
+        <p>Search for a task or open a category. Follow the arrows to step-by-step guides.</p>
         <div className="mt-index-search">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
           </svg>
           <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
-            aria-label="Search all features" placeholder="Find a feature" value={search}
+            aria-label="Search all features" placeholder="Find a feature" value={search} aria-controls="feature-groups"
             onChange={event => setSearch(event.currentTarget.value)}
             onKeyDown={event => {
-              if (event.key === 'Escape' && search && !event.nativeEvent.isComposing) {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Escape' && search) {
                 event.preventDefault();
                 clear();
+              }
+              if (event.key === 'Enter' && filtered && count) {
+                event.preventDefault();
+                jumpToFeature('feature-groups');
               }
             }} />
           {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
@@ -78,7 +83,7 @@ export function FeatureIndex({ onExplore, returnGroup }: {
           </button>}
         </div>
       </div>
-      <div id="feature-groups">
+      <div id="feature-groups" tabIndex={-1} role="group" aria-label="Feature results">
         {groups.map(({ key, name, tools }) => {
           const open = filtered || expanded.includes(key);
           const title = <><FeatureIcon name={key} /><span>{name}</span></>;

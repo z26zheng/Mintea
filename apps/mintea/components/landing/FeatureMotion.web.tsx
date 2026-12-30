@@ -9,11 +9,14 @@ export function useFeatureMotion(paused: boolean) {
     const stage = root.current;
     if (!stage || paused) return;
     const art = stage.querySelector<HTMLElement>('.mt-feature-art');
-    if (!art) return;
+    const example = stage.querySelector<HTMLElement>('.mt-example-stage');
+    if (!art || !example) return;
     const doc = stage.ownerDocument;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let inView = typeof IntersectionObserver !== 'function';
     let frame = 0;
+    let pointerX = 0;
+    let pointerY = 0;
     const reset = () => {
       cancelAnimationFrame(frame);
       frame = 0;
@@ -21,12 +24,16 @@ export function useFeatureMotion(paused: boolean) {
       art.style.removeProperty('--drift-y');
     };
     const move = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse' || frame) return;
+      if (event.pointerType !== 'mouse') return;
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+      if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         const bounds = stage.getBoundingClientRect();
-        const x = (event.clientX - bounds.left) / bounds.width - .5;
-        const y = (event.clientY - bounds.top) / bounds.height - .5;
+        if (!bounds.width || !bounds.height) return;
+        const x = (pointerX - bounds.left) / bounds.width - .5;
+        const y = (pointerY - bounds.top) / bounds.height - .5;
         art.style.setProperty('--drift-x', (x * 38).toFixed(1) + 'px');
         art.style.setProperty('--drift-y', (y * 28).toFixed(1) + 'px');
       });
@@ -43,11 +50,16 @@ export function useFeatureMotion(paused: boolean) {
       stage.addEventListener('pointermove', move, { passive: true });
       stage.addEventListener('pointerleave', reset);
     };
+    // The controls can fill a short screen. Start the entrance when part
+    // of the illustration arrives, not when its navigation first appears.
+    // Keep it stable near the edge until it has actually left the screen.
     const observer = inView ? null : new IntersectionObserver(entries => {
-      inView = entries.at(-1)?.isIntersecting ?? false;
+      const last = entries.at(-1);
+      if (!last?.isIntersecting) inView = false;
+      else if (last.intersectionRatio >= .12) inView = true;
       sync();
-    });
-    observer?.observe(stage);
+    }, { threshold: [0, .12] });
+    observer?.observe(example);
     doc.addEventListener('visibilitychange', sync);
     motion.addEventListener('change', sync);
     sync();
