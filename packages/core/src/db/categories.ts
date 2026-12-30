@@ -155,14 +155,18 @@ export async function updateCategoryGroup(
   client: MinteaClient,
   id: string,
   changes: { name?: string; type?: CategoryType },
-  expected?: Pick<CategoryGroupRow, 'name' | 'type'>,
+  expected: Pick<CategoryGroupRow, 'name' | 'type'>,
 ): Promise<CategoryGroupRow> {
   rejectPaymentCardText(changes.name);
-  let query = client.from('category_groups').update(changes).eq('id', id);
-  if (expected) query = query.eq('name', expected.name).eq('type', expected.type);
-  const { data, error } = await query.select().maybeSingle();
+  if (!id || typeof expected?.name !== 'string' || typeof expected.type !== 'string') {
+    throw new Error('This group changed. Refresh and reopen it before saving.');
+  }
+  const { data, error } = await client.rpc('update_reviewed_category_group', {
+    p_group_id: id, p_expected_name: expected.name, p_expected_type: expected.type,
+    p_name: changes.name ?? expected.name, p_type: changes.type ?? expected.type,
+  }).maybeSingle();
   if (error) throw new Error(error.message);
-  if (!data) throw new Error('This group changed. Refresh and reopen it before saving.');
+  if (data?.id !== id) throw new Error('This group changed. Refresh and reopen it before saving.');
   return data;
 }
 

@@ -30,6 +30,7 @@ import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { statementCutoverWorkers, statementTextGuardSql } from './release/statement-text.mjs';
+import { ledgerLabelGuardSql } from './release/ledger-labels.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
 import { checkProductionClientTarget } from './public-client.cjs';
 import { checkWorkers, clientFunctions, legacyFunctions, publicSignupHeld, release, releaseRevision, upstreamSignupHeld, waitForRelease } from './verify-production-readiness.mjs';
@@ -469,6 +470,7 @@ export const releasedSchemaSql = `
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
     (${distributionGuardSql}) as distribution_guard,
     (${statementTextGuardSql}) as statement_text_guard,
+    (${ledgerLabelGuardSql}) as ledger_label_guard,
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
     ((${receiptBudgetGuard(migrationDigest)}) and (${receiptPrivacyGuard(migrationDigest)})) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
@@ -2115,6 +2117,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].statement_text_guard !== true) {
     throw new DeploymentError('Could not verify the statement text storage check. Keep the current workers in place.');
+  }
+  if (schema[0].ledger_label_guard !== true) {
+    throw new DeploymentError('Could not verify the ledger label functions. Keep the current workers in place.');
   }
   if (schema[0].distribution_guard !== true) {
     throw new DeploymentError('Could not verify the distribution check. Keep the current workers in place.');

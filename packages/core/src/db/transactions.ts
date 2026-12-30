@@ -15,7 +15,7 @@ import type {
 } from '../types/database';
 import type { IsoDate } from '../domain/dates';
 import type { Cents } from '../domain/money';
-import { transactionChangeExpression, transactionSearchExpression } from '../domain/transactionList';
+import { transactionChangeExpression } from '../domain/transactionList';
 import { isActivityCurrency, type OpenActivitySearch } from '../domain/activitySavedSearch';
 export {
   canBulkChangeVisibility, ledgerBulkMessage, ledgerBulkUndo, transactionSelectionIsCurrent,
@@ -24,7 +24,7 @@ export {
 import type { BulkMerchantChoice, LedgerBulkOperation, LedgerRevision } from '../domain/transactionList';
 
 export type TransactionFilters = {
-  /** Literal case-insensitive match for merchant, descriptions, or notes. */
+  /** Activity search for merchant, descriptions or notes. Unavailable on raw split reports. */
   search?: string;
   accountIds?: string[];
   categoryIds?: string[];
@@ -36,7 +36,7 @@ export type TransactionFilters = {
   assignedReview?: boolean;
   startDate?: IsoDate;
   endDate?: IsoDate;
-  /** Bounds on the absolute amount, in cents. */
+  /** Absolute amounts in cents. Activity only, including when currency is unset. */
   minCents?: Cents;
   maxCents?: Cents;
   /** Match the stored transaction currency, independent of the account currency. */
@@ -129,7 +129,6 @@ type LedgerPageRow = TransactionRow & {
   ledger_merchant?: MerchantRow | null;
   transaction_tags?: { tag_id: string }[];
   tag_search?: unknown;
-  merchant_search?: unknown;
   family_attribution?: unknown;
   review_assignment?: unknown;
 };
@@ -166,9 +165,19 @@ export async function fetchTransactionsPage(
   if (searchTerm && hasPaymentCardNumber(searchTerm)) {
     throw new Error('Search with the last four digits instead of a full payment card number.');
   }
+  // Activity amounts and text belong in POST bodies. Raw reports require
+  // both the original purchase and each allocation, which this RPC cannot return together.
+  const hasAmount = filters.minCents !== undefined || filters.maxCents !== undefined;
+  if (filters.includeSplitChildren && (searchTerm || hasAmount)) {
+    throw new Error('Search in Activity. Reports with split rows don’t support text or amount filters.');
+  }
+  // Non-finite numbers serialize as null, which means no bound in the RPC.
+  if ([filters.minCents, filters.maxCents].some(value => value !== undefined && !Number.isSafeInteger(value))) {
+    throw new Error('Choose a valid amount in Activity.');
+  }
   if (filters.currency !== undefined && !isActivityCurrency(filters.currency)) throw new Error('Choose a valid Activity currency.');
   const splitAware = !filters.includeSplitChildren && (filters.hiddenOnly || filteringByTag || filteringByCategory ||
-    Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
+    hasAmount || Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
   if (splitAware) {
     const args: Database['public']['Functions']['read_ledger_transaction_page_v3']['Args'] = {
       p_limit: pageSize,
@@ -197,11 +206,9 @@ export async function fetchTransactionsPage(
     const rows = unwrap(await query.overrideTypes<LedgerPageRow[], { merge: false }>());
     return ledgerPage(client, rows, page, pageSize, signal, true);
   }
-  const search = transactionSearchExpression(filters.search ?? '');
   const columns = [
     '*',
     ...referenceColumns,
-    ...(search ? ['merchant_search:merchants()'] : []),
     ...(filteringByTag ? ['tag_search:transaction_tags()'] : []),
     ...(filters.familyMemberId ? ['family_attribution:family_attribution_for_entry!inner()'] : []),
     ...(filters.assignedReview ? ['review_assignment:family_review_assigned_to_me!inner()'] : []),
@@ -249,22 +256,6 @@ export async function fetchTransactionsPage(
   if (filters.direction === 'income') query = query.gt('amount_cents', 0);
   if (filters.direction === 'expense') query = query.lt('amount_cents', 0);
 
-  if (search) {
-    query = query.filter('merchant_search.name', 'imatch', search.pattern).or(search.or);
-  }
-
-  // Amount bounds are on magnitude, so "between $20 and $50" catches both a
-  // $30 expense and $30 of income.
-  if (filters.minCents !== undefined) {
-    const min = Math.abs(filters.minCents);
-    query = query.or(`amount_cents.gte.${min},amount_cents.lte.${-min}`);
-  }
-
-  if (filters.maxCents !== undefined) {
-    const max = Math.abs(filters.maxCents);
-    query = query.gte('amount_cents', -max).lte('amount_cents', max);
-  }
-
   if (filteringByTag) {
     // Filtering an embedded column alone only trims the embedded array; the
     // `not.is.null` is what promotes the join to an inner one so untagged
@@ -304,7 +295,7 @@ async function ledgerPage(
   const merchants: MerchantRow[] = [];
   const tagIdsByTransaction = new Map<string, string[]>();
   const transactions = rows.map(({ activity_recorded_at: _recordedAt, activity_purchase_id: _purchaseId,
-    ledger_merchant, transaction_tags, tag_search: _tags, merchant_search: _merchant,
+    ledger_merchant, transaction_tags, tag_search: _tags,
     family_attribution: _attribution, review_assignment: _assignment, ...transaction }) => {
     if (ledger_merchant) merchants.push(ledger_merchant);
     if (transaction_tags?.length) tagIdsByTransaction.set(transaction.id, transaction_tags.map(({ tag_id }) => tag_id));

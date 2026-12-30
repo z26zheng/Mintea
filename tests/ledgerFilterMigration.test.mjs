@@ -168,6 +168,28 @@ test('split-aware ledger pages match report allocations and preserve original re
       assert.deepEqual(ids(await page({ p_search: 'removed allocation' })), []);
     });
 
+    await t.test('Activity searches match punctuation literally in the database', async () => {
+      await db.exec('begin');
+      try {
+        await db.query("update transactions set description='Standalone entry' where id=$1", [standalone]);
+        for (const [term, match, miss] of [
+          ['café, inc ("A")', 'Café, Inc ("a") receipt', 'CAFÉ INC A receipt'],
+          ['%_*', 'Discount %_* approved', 'Discount XYZ approved'],
+          ['A\\B', 'Transfer A\\B', 'Transfer AB'],
+          ['a|b.', 'Shop a|b.', 'Shop ab.'],
+          ['^Plus+$', 'Plan ^Plus+$', 'Plan Plus'],
+        ]) {
+          await db.query('update transactions set notes = $1 where id = $2', [match, standalone]);
+          await db.query('update transactions set notes = $1 where id = $2', [miss, unclassified]);
+          const found = ids(await page({ p_search: term }, member, true));
+          assert.ok(found.includes(standalone), term);
+          assert.ok(!found.includes(unclassified), term);
+        }
+      } finally {
+        await db.exec('rollback');
+      }
+    });
+
     await t.test('plain terms match across fields of one eligible row and references stay literal', async () => {
       await db.exec('begin');
       try {

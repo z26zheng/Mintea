@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PGlite } from '@electric-sql/pglite';
 import {
   normalizeBulkMerchantName,
   reviewBulkMerchantSelection,
   transactionChangeExpression,
-  transactionSearchExpression,
   transactionSelectionIsCurrent,
 } from '../packages/core/src/domain/transactionList.ts';
 
@@ -28,42 +26,6 @@ test('merchant names normalize spacing and reject blank, control, or overlong in
   assert.equal(normalizeBulkMerchantName('a'.repeat(81)), null);
   assert.equal(normalizeBulkMerchantName(' \n '), null);
   assert.equal(normalizeBulkMerchantName('Unsafe\u0000name'), null);
-});
-
-test('PostgREST search has separate merchant matching and quoted ledger operands', () => {
-  const formatted = transactionSearchExpression('  Café, Inc ("A") \\ %_*  ');
-  const operand = formatted.or.match(/^description\.imatch\.("(?:[^"\\]|\\.)*")/u)?.[1];
-  assert.ok(operand);
-  assert.equal(JSON.parse(operand), formatted.pattern);
-  assert.equal(formatted.or, [
-    `description.imatch.${operand}`,
-    `original_description.imatch.${operand}`,
-    `notes.imatch.${operand}`,
-    'merchant_search.not.is.null',
-  ].join(','));
-  assert.equal(transactionSearchExpression('   '), null);
-});
-
-test('PostgreSQL matches search text literally and case-insensitively', async () => {
-  const db = new PGlite();
-  try {
-    for (const [term, match, miss] of [
-      ['café, inc ("A")', 'Café, Inc ("a") receipt', 'CAFÉ INC A receipt'],
-      ['%_*', 'Discount %_* approved', 'Discount XYZ approved'],
-      ['A\\B', 'Transfer A\\B', 'Transfer AB'],
-      ['a|b.', 'Shop a|b.', 'Shop ab.'],
-      ['^Plus+$', 'Plan ^Plus+$', 'Plan Plus'],
-    ]) {
-      const { pattern } = transactionSearchExpression(term);
-      const { rows } = await db.query(
-        'select $1::text ~* $3::text as matching, $2::text ~* $3::text as missing',
-        [match, miss, pattern],
-      );
-      assert.deepEqual(rows, [{ matching: true, missing: false }], term);
-    }
-  } finally {
-    await db.close();
-  }
 });
 
 test('bulk change conditions skip rows that already match the action', () => {

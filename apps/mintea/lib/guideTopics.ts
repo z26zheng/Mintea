@@ -534,10 +534,13 @@ const privacy: readonly GuideTopic[] = [
   {
     id: 'site-storage', group: 'Data and services', title: 'What does Mintea use site storage and service data for?',
     aliases: 'cookie cookies tracking advertising pixels analytics diagnostics ip address local storage secure storage site data',
-    exactAliases: ['cookies', 'tracking', 'advertising', 'site storage', 'session storage', 'do not track', 'cross-site tracking'],
+    exactAliases: ['cookies', 'tracking', 'advertising', 'site storage', 'session storage', 'do not track', 'cross-site tracking',
+      'request logs', 'search privacy'],
     paragraphs: [
       'Mintea uses browser storage to remember your appearance preferences and keep you signed in. You can sign out under Settings → Access. Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there. The mobile apps keep your sign-in session in device secure storage.',
       'Hosting, sign-in and delivery services can process network, device and delivery information such as an IP address or whether a message bounced. These records help load the service, protect access and troubleshoot delivery. Mintea does not sell your financial records or use them for targeted advertising.',
+      'When you edit a tag or category group, Supabase checks the previous label before saving your changes. When you search by amount, it uses your filters to find matching transactions.',
+      'Service logs can include the URL used for a request. Earlier versions could put a tag name, group name or amount in that URL. Keep private URLs and screenshots of private information out of support messages.',
       'Mintea does not add advertising trackers to follow you across other websites. The website uses the same sign-in and preference storage whether or not your browser sends a Do Not Track signal. External sites you open, such as a sign-in provider or your bank, have their own policies.',
     ],
   },

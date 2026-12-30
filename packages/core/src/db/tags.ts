@@ -53,16 +53,29 @@ export async function createTag(
   return unwrap(await request.single());
 }
 
+type ReviewedTag = Pick<TagRow, 'id' | 'name' | 'color'>;
+
+function reviewedTag(tag: ReviewedTag) {
+  if (!tag?.id || typeof tag.name !== 'string' || typeof tag.color !== 'string') {
+    throw new Error('This tag changed. Refresh and reopen it before continuing.');
+  }
+  return { p_tag_id: tag.id, p_expected_name: tag.name, p_expected_color: tag.color };
+}
+
 export async function updateTag(
   client: MinteaClient,
-  tag: Pick<TagRow, 'id' | 'name' | 'color'>,
+  tag: ReviewedTag,
   patch: Partial<Pick<TagRow, 'name' | 'color'>>,
 ): Promise<TagRow> {
   rejectPaymentCardText(patch.name);
-  const { data, error } = await client.from('tags').update(patch)
-    .eq('id', tag.id).eq('name', tag.name).eq('color', tag.color).select().maybeSingle();
+  // URL filters can outlive the request in access logs. Compare the reviewed
+  // values inside the same database write, including for color-only edits.
+  const { data, error } = await client.rpc('update_reviewed_tag', {
+    ...reviewedTag(tag),
+    p_name: patch.name ?? tag.name, p_color: patch.color ?? tag.color,
+  }).maybeSingle();
   if (error) throw new Error(error.message);
-  if (!data) throw new Error('This tag changed. Refresh and reopen it before saving.');
+  if (data?.id !== tag.id) throw new Error('This tag changed. Refresh and reopen it before saving.');
   return data;
 }
 
@@ -72,12 +85,11 @@ export async function updateTag(
  */
 export async function deleteTag(
   client: MinteaClient,
-  tag: Pick<TagRow, 'id' | 'name' | 'color'>,
+  tag: ReviewedTag,
 ): Promise<void> {
-  const { data, error } = await client.from('tags').delete()
-    .eq('id', tag.id).eq('name', tag.name).eq('color', tag.color).select('id').maybeSingle();
+  const { data, error } = await client.rpc('delete_reviewed_tag', reviewedTag(tag));
   if (error) throw new Error(error.message);
-  if (!data) throw new Error('This tag changed. Refresh before deleting it.');
+  if (data !== true) throw new Error('This tag changed. Refresh before deleting it.');
 }
 
 export async function fetchTransactionTagIds(

@@ -1705,6 +1705,10 @@ export type Database = {
         Args: { p_category_id: string; p_expected_updated_at: string; p_reassign_to: string | null };
         Returns: undefined;
       };
+      update_reviewed_category_group: {
+        Args: { p_group_id: string; p_expected_name: string; p_expected_type: CategoryType; p_name: string; p_type: CategoryType };
+        Returns: CategoryGroupRow[];
+      };
       delete_reviewed_category_group: {
         Args: { p_group_id: string; p_move_to_group_id: string | null; p_expected_name: string; p_expected_type: CategoryType; p_expected_count: number };
         Returns: number;
@@ -1825,6 +1829,14 @@ export type Database = {
       read_card_statement_payment_matches: {
         Args: { p_household_id: string };
         Returns: CardStatementPayment[];
+      };
+      update_reviewed_tag: {
+        Args: { p_tag_id: string; p_expected_name: string; p_expected_color: string; p_name: string; p_color: string };
+        Returns: TagRow[];
+      };
+      delete_reviewed_tag: {
+        Args: { p_tag_id: string; p_expected_name: string; p_expected_color: string };
+        Returns: boolean;
       };
       tag_usage_counts: {
         Args: Record<string, never>;
