@@ -248,9 +248,17 @@ they leave the text and controls clear.
 
 The web welcome screen includes a pause control and a reduced-motion
 layout. Its sample phone, interactive examples and preview refer to the
-same fictional household. On iOS and Android, an upright card opens the
-sample accounts directly. Verify large text, short screens, theme changes
-and sign-out recovery before rollout.
+same fictional household. The selected view stays highlighted during
+keyboard, swipe and tap navigation. On iOS and Android, the balance
+card opens sample accounts on release, with optional press feedback.
+Verify large text, short screens, theme changes and sign-out recovery
+before rollout.
+
+Cash, spending and credit consent controls follow the active appearance.
+The [shareable report image](roadmap/P2-reports.md#follow-on-slices)
+uses a fixed ivory and green palette to match the saved picture to the
+preview. It contains only local artwork and system type. The switch to
+include exact totals starts off each time the preview opens.
 
 Confirmation and optional email preference links open self-contained
 pages that use the same light and dark colors. Keep the system font and

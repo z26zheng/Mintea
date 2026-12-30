@@ -161,9 +161,18 @@ export function RitualPhone({ edits }: { edits: SampleEdits }) {
           }}>
           <PhoneSummary key={view} view={view} masked={masked} edits={edits} graph={graph} />
         </div>
-        <div className="mt-phone-tabs" role="group" aria-label="Change phone view">
-          {views.map((name) => (
-            <button key={name} type="button" aria-controls={panelId} aria-pressed={view === name} onClick={() => setView(name)}>
+        <div className="mt-phone-tabs" data-view={view} role="group" aria-label="Change phone view">
+          {views.map((name, index) => (
+            <button key={name} type="button" aria-controls={panelId} aria-pressed={view === name} onClick={() => setView(name)}
+              onKeyDown={event => {
+                if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+                if (!step) return;
+                event.preventDefault();
+                const next = (index + step + views.length) % views.length;
+                event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+                setView(views[next]!);
+              }}>
               <Icon name={name} />{name}
             </button>
           ))}

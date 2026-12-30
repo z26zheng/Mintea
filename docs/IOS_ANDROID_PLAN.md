@@ -89,8 +89,10 @@ action and never requests a bank login.
 
 Regenerate both projects when adopting [the new typefaces and artwork](design/landing-art.md).
 The phones use the same mint tea photograph and headline as the web.
-Tapping the balance opens sample accounts directly. The welcome screen
-moves the actions above the photo on short screens and at large text sizes.
+Tapping the balance opens sample accounts directly. The balance card
+shrinks slightly under a finger and returns to full size on release or
+scroll. Reduce Motion removes that movement. The welcome screen moves
+the actions above the photo on short screens and at large text sizes.
 Both Home Screen widgets take their panel, tile and icon colors from
 the app palette at build time. The widgets show shortcuts only.
 The launcher icons and existing release restrictions stay in place.
@@ -112,6 +114,10 @@ Repeat these checks on each release build with fictional data.
    clear labels. Check that the decorative photo and icons are skipped.
    Use a fictional login to check Overview, Budget and switching accounts.
    Capture new store images from the final build before submitting.
+4. In Reports, open the image preview for a period with activity. Confirm
+   that it describes cash flow without revealing totals. Turn on **Include
+   exact amounts** and compare all three figures with the report. Dismiss
+   the preview and open it again. The amounts should be hidden again.
 
 ### Starting without a bank connection
 

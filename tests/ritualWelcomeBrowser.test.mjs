@@ -35,6 +35,18 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   assert.equal(await phone.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   assert.equal(await page.getByRole('button', { name: 'Pause morning animation' }).count(), 0);
 
+  await button('Today').focus();
+  for (const [key, expected] of [
+    ['ArrowLeft', 'Bills'], ['ArrowRight', 'Today'], ['ArrowRight', 'Budget'], ['ArrowLeft', 'Today'],
+  ]) {
+    await page.keyboard.press(key);
+    await phone.getByRole('group', { name: expected + ' preview' }).waitFor();
+    assert.equal(await button(expected).evaluate(el => document.activeElement === el), true);
+    assert.equal(await button(expected).getAttribute('aria-pressed'), 'true');
+    assert.equal(await phone.locator('.mt-phone-tabs').getAttribute('data-view'), expected);
+    assert.equal(await phone.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  }
+
   for (const view of ['Today', 'Bills', 'Budget']) {
     await button(view).click();
     for (const [width, height] of [[320, 568], [390, 844], [620, 360], [667, 375], [820, 1180], [1024, 768], [1440, 860]]) {
@@ -44,7 +56,14 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
         const controls = Array.from(frame.querySelectorAll('button'));
         // Measure before the decorative rotation. The glass is the clipping box.
         const clipped = controls.filter(control => {
-          const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = control;
+          const { offsetWidth: w, offsetHeight: h } = control;
+          let x = 0, y = 0;
+          for (let item = control; item !== frame; item = item.offsetParent) {
+            if (!item) return true;
+            x += item.offsetLeft;
+            y += item.offsetTop;
+            if (item !== control) { x += item.clientLeft; y += item.clientTop; }
+          }
           return w < 44 || h < 44 || x < 0 || y < 0 || x + w > frame.clientWidth + 1 || y + h > frame.clientHeight + 1;
         });
         return {

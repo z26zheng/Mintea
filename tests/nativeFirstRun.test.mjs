@@ -349,6 +349,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     const { AuthTextButton } = load('components/auth/AuthFrame.tsx');
     module['../auth/AuthFrame'] = { AuthTextButton };
     const card = load('components/sample/SampleBalanceCard.tsx', { ...module, '../landing/sampleGraph': graph });
+    card.SampleBalanceCard = isolated('sample balance', card.SampleBalanceCard);
     module['../sample/SampleBalanceCard'] = card;
     module['./SampleBalanceCard'] = card;
   }
@@ -520,6 +521,33 @@ test('native welcome offers a sample, existing account sign-in and a separate si
   const landscape = view('components/landing/LandingPage.tsx', { width: 844, height: 390, insets: { left: 42, right: 42 } });
   assert.equal(landscape.render().match(/Sign in/g)?.length, 1);
   assert.equal(landscape.classes.includes('flex-row items-center gap-7'), true);
+});
+
+test('the balance card releases on a cancelled touch and stops feedback when Reduce Motion changes', async () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/landing/LandingPage.tsx', { platform });
+    const balance = () => {
+      screen.render();
+      return screen.tapTargets.find(target => target.accessibilityLabel?.startsWith('Sample net worth,'));
+    };
+    balance().onPressIn();
+    assert.deepEqual(screen.animations, [], 'wait for the OS setting before animating');
+    screen.setReduceMotion(false);
+    await Promise.resolve();
+    const card = balance();
+    card.onPressIn();
+    card.onPressOut();
+    assert.deepEqual(screen.animations, [['start', 0.98], ['stop', 0.98], ['start', 1]]);
+    assert.deepEqual(screen.calls, []);
+    screen.setReduceMotion(true);
+    const still = balance();
+    still.onPressIn();
+    still.onPressOut();
+    assert.deepEqual(screen.animations.slice(3), [['stop', 1]]);
+    still.onPress();
+    assert.deepEqual(screen.calls, [['push', { pathname: '/preview', params: { section: 'accounts' } }]]);
+    screen.unmount();
+  }
 });
 
 test('native welcome remeasures text on live font changes and keeps the sign-in and sample routes', () => {

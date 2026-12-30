@@ -16,9 +16,11 @@ The preview has no bank or data-writing actions. Resetting or closing the
 preview discards its edits.
 
 - The opening scene uses a cup of clear mint tea, warm stone, a notebook
-  and a pen. The phone is interactive. Switch between **Today**, **Budget**
-  and **Bills** by tapping or swiping. The eye hides amounts and the line
-  chart within the phone. It leaves the rest of the sample available.
+  and a pen. Switch the phone between **Today**, **Budget** and **Bills**
+  by tapping or swiping. With a view button focused, Left and Right Arrow
+  move both focus and selection, wrapping at either end. The eye hides
+  amounts and the line chart within the phone. It leaves the rest of the
+  sample available.
 - The appearance control uses the same device, light and dark preferences
   as the app. The pause button stops the drifting light, steam and rotating
   sun. Ambient motion also stops when the scene scrolls off screen or its
@@ -90,9 +92,9 @@ MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_EMAIL_WEBKIT_QA=1 \
   node --experimental-strip-types --test tests/ritualWelcomeBrowser.test.mjs
 ```
 
-This checks the usable area of the phone controls, the effect of categorizing
-a purchase, privacy mode and reduced motion. Requests stay within the test
-fixture. No account is needed.
+This checks the usable area of the phone controls, keyboard navigation,
+the effect of categorizing a purchase, privacy mode and reduced motion.
+Requests stay within the test fixture. No account is needed.
 
 ### Earlier checks
 

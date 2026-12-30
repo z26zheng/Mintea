@@ -514,11 +514,34 @@
 .mt-phone-rows > div:nth-of-type(2) > span { background: #faeada; color: #93502f; }
 .mt-phone-rows > div:nth-of-type(3) > span { background: #eff1b6; color: #555e15; }
 .mt-phone-rows svg { width: 1.15em; height: 1.15em; }
-.mt-phone-tabs { padding: 0 .98em; height: max(44px, 4.35em); border-top: 1px solid var(--rule); }
+.mt-phone-tabs {
+  position: relative;
+  isolation: isolate;
+  padding: 0 .98em;
+  height: max(44px, 4.35em);
+  border-top: 1px solid var(--rule);
+}
+/* Keep the indicator inside the three full-size targets, like the app's bottom bar. */
+.mt-phone-tabs::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: .3em auto .3em .98em;
+  width: calc((100% - 1.96em) / 3);
+  border-radius: 1.45em;
+  background: #e2f0cd;
+}
+.dark .mt-phone-tabs::before { background: #25442b; }
+.mt-phone-tabs[data-view="Budget"]::before { transform: translateX(100%); }
+.mt-phone-tabs[data-view="Bills"]::before { transform: translateX(200%); }
 .mintea-landing .mt-phone-tabs button { flex: 1; font-size: .83em; font-weight: 655; gap: .25em; color: var(--muted); }
 .mt-phone-tabs svg { width: 1.85em; height: 1.85em; }
 .mintea-landing .mt-phone-tabs [aria-pressed=true] { color: var(--green); font-weight: 800; }
 .mt-phone-tabs [aria-pressed=true] svg { fill: #a9cb8466; stroke-width: 2.25; }
+@media (forced-colors: active) {
+  .mt-phone-tabs [aria-pressed=true] { text-decoration: underline; }
+}
 @keyframes mt-steam {
   0% { opacity: 0; transform: translate(4%, 8%) scale(.84); }
   40% { opacity: .48; }
@@ -536,6 +559,7 @@
   .mt-morning-rail a svg:first-child { animation: mt-rotate 55s linear infinite; }
   .mt-tray { animation: mt-place 1.12s var(--settle); }
   .mt-phone-view { animation: mt-settle .35s var(--settle); }
+  .mt-ritual[data-paused=false] .mt-phone-tabs::before { transition: transform .24s var(--settle); }
   .mt-phone-budget i { transition: width .35s var(--settle); }
   .mt-phone-chart path[stroke] { stroke-dasharray: 1; animation: mt-draw 1.3s var(--settle) .22s backwards; }
   .mt-ritual[data-paused=true] :is(.mt-photo path, .mt-morning-rail svg),
