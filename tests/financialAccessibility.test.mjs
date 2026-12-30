@@ -228,6 +228,9 @@ test('amount inputs have distinct names and segments can wrap while retaining fo
   assert.match(control.props.children[0].props.children.props.className, /text-white dark:text-mint-950/);
   assert.doesNotMatch(control.props.children[1].props.className, /bg-mint-800|bg-mint-200/);
   assert.match(control.props.children[1].props.className, /web:motion-safe:transition-colors/);
+  for (const choice of control.props.children) {
+    assert.match(choice.props.className, /android:min-h-\[48px\] android:min-w-\[48px\]/);
+  }
 });
 
 test('spending evidence names the actual entry, omits unsafe numbers and announces how many remain', () => {

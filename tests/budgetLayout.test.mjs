@@ -23,6 +23,7 @@ import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import { activateChoiceWithSpace, enterPickerResults, moveInlineRadio, movePickerFocus, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import { keyboardFocus } from './support/keyboardFocus.mjs';
@@ -4414,6 +4415,7 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   const buttons = new Map();
   const view = budgetView('BudgetPlanToolbar', {
     '../../lib/choiceKeyboard': { movePickerFocus },
+    '../../lib/segmentStyles': segmentStyles,
     'react-native': {
       Platform: { OS: 'web' }, useWindowDimensions: () => ({ width: 320, fontScale }),
       View: ({ onLayout, children, ...rest }) => {
@@ -4423,7 +4425,7 @@ test('Budget plan controls keep their visible actions on compact screens and ada
       },
       Text: pass,
       Pressable: ({ children, ...props }) => {
-        buttons.set(props.accessibilityLabel, props);
+        buttons.set(props.accessibilityLabel, { ...props, labelStyle: children?.props?.className });
         return children;
       },
     },
@@ -4437,6 +4439,15 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   assert.equal(group.onKeyDown, movePickerFocus);
   assert.equal(buttons.get('Categories')['aria-pressed'], true);
   assert.equal(buttons.get('Tag plans')['aria-pressed'], false);
+  const checkSelection = active => {
+    for (const [name, button] of buttons) {
+      assert.match(button.className, /android:min-h-\[48px\]/, name);
+      if (!['Categories', 'Irregular targets', 'Tag plans'].includes(name)) continue;
+      assert.ok(button.className.includes(segmentStyles.segmentSurface(name === active)), name);
+      assert.ok(button.labelStyle.includes(segmentStyles.segmentLabel(name === active)), name);
+    }
+  };
+  checkSelection('Categories');
   buttons.get('Filter categories, All categories').onPress();
   assert.equal(buttons.get('Budget tools')['aria-controls'], 'budget-tools');
   buttons.get('Budget tools').onPress();
@@ -4452,6 +4463,7 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   assert.doesNotMatch(group.className, /flex-row/);
   assert.equal(buttons.get('More plan options').disabled, true);
   assert.equal(buttons.get('Tag plans')['aria-pressed'], true);
+  checkSelection('Tag plans');
 });
 
 function categoryPlanView({ compact = false, params = {}, webFocus = false,

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 
 import { movePickerFocus } from '../../lib/choiceKeyboard';
+import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { useTheme } from '../../lib/theme';
 import { DecorativeIcon } from '../ui';
 
@@ -12,7 +13,7 @@ const panels = [
 ] as const;
 type Panel = typeof panels[number][0];
 const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
-const action = 'min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-ink-100 dark:hover:bg-ink-800';
+const action = 'min-h-11 min-w-11 android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center justify-center gap-1.5 rounded-xl px-2.5 hover:bg-ink-100 dark:hover:bg-ink-800';
 const actionLabel = 'min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]';
 
 export function BudgetPlanToolbar({
@@ -47,9 +48,8 @@ export function BudgetPlanToolbar({
           return (
             <Pressable key={value} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }}
               aria-pressed={active} onPress={() => onPanel(value)}
-              className={`min-h-11 min-w-0 justify-center rounded-lg ${stacked ? vertical ? 'px-2' : 'flex-1 px-0.5' : 'px-3'} ${ring}
-                ${active ? 'bg-white shadow-sm dark:bg-ink-700' : 'hover:bg-white/60 dark:hover:bg-ink-700/60'}`}>
-              <Text className="text-center text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{title}</Text>
+              className={`min-h-11 min-w-0 justify-center rounded-lg ${stacked ? vertical ? 'px-2' : 'flex-1 px-0.5' : 'px-3'} ${segmentSurface(active)}`}>
+              <Text className={`text-center text-sm font-semibold web:[overflow-wrap:anywhere] ${segmentLabel(active)}`}>{title}</Text>
             </Pressable>
           );
         })}
