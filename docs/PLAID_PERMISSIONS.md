@@ -110,9 +110,13 @@ qualify a payment as a strong match. This restriction applies to the raw
 provider category field. Local categories, merchant names, original text
 and user choices can still reveal sensitive information.
 
+The worker also omits merchant image URLs from added and modified payments.
+The ledger matches a merchant by account and name. This leaves earlier
+merchant records and the separate bank institution logo unchanged.
+
 There is no historical cleanup. Older rows may still have the full provider
-category. Review prior records, allowed purposes, retention and provider
-terms separately. The worker still receives categories from the provider.
+category or merchant URL. Review prior records, allowed purposes, retention
+and provider terms separately. The worker still receives those fields.
 Do not treat this change as permission to open enrollment or expand sharing.
 
 ## Local verification and rollout
@@ -125,7 +129,7 @@ node --experimental-strip-types --test --test-concurrency=1 \
   tests/plaidPermissions.test.mjs tests/legacyPlaidPermissionCutover.test.mjs tests/connectionHealth.test.mjs
 deno test --no-lock --cached-only --node-modules-dir=none --allow-env \
   supabase/functions/plaid-webhook/ supabase/functions/plaid-sync/ \
-  supabase/functions/_shared/sync_test.ts
+  supabase/functions/_shared/sync_test.ts supabase/functions/_shared/categorySync_test.ts
 MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_PLAID_PERMISSION_WORKERS=1 \
   node --experimental-strip-types --test tests/plaidPermissionsLocal.test.mjs
 ```

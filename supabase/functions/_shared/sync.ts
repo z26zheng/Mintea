@@ -230,9 +230,8 @@ export async function syncTransactions(
         // A null original cannot match a cleanup rule. The ledger supplies
         // a display label only after the rule and merchant checks.
         original_description: original,
+        // Merchant matching uses the name. Leave the provider's image URL out of the ledger.
         merchant_name: withholdMerchant ? null : merchant,
-        merchant_logo: withholdMerchant || (transaction.logo_url && hasPaymentCardNumber(transaction.logo_url))
-          ? null : transaction.logo_url,
         bank_category_id: resolveCategoryId(transaction.personal_finance_category, categories),
         is_pending: transaction.pending,
         plaid_category: ledgerCategoryEvidence(transaction.personal_finance_category),

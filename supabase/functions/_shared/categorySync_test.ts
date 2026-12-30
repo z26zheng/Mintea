@@ -10,6 +10,7 @@ Deno.test('transaction sync sends the selected category and only the required mo
   const entry = (transaction_id: string, primary: string, detailed: string) => ({
     transaction_id, account_id: 'sample-account', date: '2026-12-18', amount: 12.34, iso_currency_code: 'USD',
     name: 'Sample transaction', pending: false,
+    logo_url: `https://images.example.test/provider/${transaction_id}.png`,
     personal_finance_category: { primary, detailed, confidence_level: 'LOW', extra_field: 'unused-provider-detail' },
   });
   const admin = createClient('https://db.example.test', 'synthetic-key', {
@@ -73,5 +74,6 @@ Deno.test('transaction sync sends the selected category and only the required mo
     card: ['added', -1234, 'payment', payment],
     store: ['modified', -1234, 'shop', null],
   });
-  assert.doesNotMatch(JSON.stringify(rows), /unused-provider-detail|MEDICAL/);
+  assert.ok(rows.every(row => row.merchant_name === 'Sample transaction' && !Object.hasOwn(row, 'merchant_logo')));
+  assert.doesNotMatch(JSON.stringify(rows), /unused-provider-detail|MEDICAL|images\.example\.test/);
 });
