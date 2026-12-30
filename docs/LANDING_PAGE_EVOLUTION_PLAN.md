@@ -54,17 +54,19 @@ preview discards its edits.
   “debt payoff” and “switch users”. A result explains any service limits.
   Press Enter to focus the results. Open a guide for instructions or jump
   to the example for that category. Each example also links straight to
-  its related tools. The search stays on the page. Links
-  contain only fixed public topics. A direct link to `/#feature-index`
-  opens the whole directory.
+  its related tools. The 48 guide links cover 37 public topics, with
+  separate entry points when one article explains several tools.
+  Browser Back returns to the originating tool and keeps the fictional
+  choices and pause setting. Neither the search nor those choices are
+  sent to a guide. A direct link to `/#feature-index` opens the directory.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
   draw as their values appear. On large screens a pocket ledger opens
-  and turns a page as you scroll past the categories. Pause the scene
-  to stop its motion. Turning
-  on reduced motion keeps the information and the controls, with no
-  animation. Decorative movement stops off screen and in hidden tabs.
+  and turns a page as you scroll past the categories in browsers with
+  scroll timelines. Pause the tour to stop its motion. Reduced motion
+  keeps the information and controls in place without animation.
+  Decorative movement stops off screen and in hidden tabs.
 - **How it works** illustrates a checking balance, a receipt and the net
   cash flow. Each illustration links to the corresponding activity in the
   fictional household. The drawings use CSS and SVG with sample values.

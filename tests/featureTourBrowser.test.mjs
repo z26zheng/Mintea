@@ -143,6 +143,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.goBack();
   await scoreHelp.waitFor();
   await guide.locator('a[data-landing-guide="credit"]:focus').waitFor();
+  await choose('Goals');
+  assert.match(await card.innerText(), /2 months/);
+  await choose('Budget');
+  assert.match(await card.innerText(), /\$781\.90/);
   // The same article covers reminders, duplicate entries and imports.
   // Back must find the exact originating tool, even after filtering.
   await page.goto(canonicalMinteaOrigin + '/#feature-index');
@@ -155,5 +159,17 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.goBack();
   await reminderHelp.waitFor();
   await guide.locator('a[data-landing-tool="Import reminders"]:focus').waitFor();
+  await button(guide, 'See the transactions & imports example').click();
+  await selected('Activity');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await choose('Pause feature animation');
+  await choose('Investing');
+  await tour.getByRole('link').click();
+  await page.waitForURL(canonicalMinteaOrigin + '/help?topic=holdings');
+  await page.goBack();
+  await tour.locator('a[data-landing-story]:focus').waitFor();
+  await selected('Investing');
+  await button(tour, 'Resume feature animation').waitFor();
+  assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   assert.deepEqual(issues, []);
 });

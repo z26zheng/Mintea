@@ -10,7 +10,7 @@ import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { nearestPlotMarker } from '../../lib/plot';
 import { getPublicSupportContact, publicSiteMode, publicWebSignInMode } from '../../lib/publicResources';
-import { landingSample, sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
+import { landingSample, sampleDate, sampleHistory, sampleStart, type SampleEdits } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { RitualScene } from './RitualScene.web';
 import { HowItWorks } from './HowItWorks.web';
@@ -358,16 +358,23 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
 }
 
 const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
-const returnFragments = {
-  '#features': 'data-landing-story', '#feature-index': 'data-landing-guide', '#pricing': 'data-landing-pricing',
-} as const;
-type ReturnFragment = keyof typeof returnFragments;
+type ReturnFragment = '#features' | '#feature-index' | '#pricing';
+
+function returnFragment(node: HTMLAnchorElement, hash?: string): ReturnFragment | null {
+  // Following an example to the directory (or back) moves focus in-page.
+  // The original fragment can still be either section when leaving for Help.
+  if (hash === '#features' || hash === '#feature-index') {
+    return node.getAttribute('data-landing-story') !== null || node.getAttribute('data-landing-guide') !== null ? hash : null;
+  }
+  return hash === '#pricing' && node.getAttribute('data-landing-pricing') !== null ? hash : null;
+}
 type ReturnLink = {
   href: string; action: string | null; position: number; fragment: ReturnFragment | null;
   story: boolean; guide: string | null; tool: string | null;
 };
-// Browser Back can remount Welcome. Store the link details for that entry.
-let pendingReturn: { entry: string; link: ReturnLink } | undefined;
+// Browser Back can remount Welcome. Keep the fictional choices in memory for
+// this history entry only. Guide URLs never carry edits or search text.
+let pendingReturn: { entry: string; link: ReturnLink; edits: SampleEdits; paused: boolean } | undefined;
 
 function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<ReturnLink, 'position'>): node is HTMLAnchorElement {
   return node !== undefined && node.getAttribute('href') === link.href &&
@@ -375,8 +382,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
     node.getAttribute('data-landing-guide') === link.guide &&
     node.getAttribute('data-landing-tool') === link.tool &&
     node.getAttribute('data-landing-account') === link.action &&
-    (!link.fragment || (link.fragment === '#features' && Boolean(link.guide)) ||
-      node.getAttribute(returnFragments[link.fragment]) !== null);
+    (!link.fragment || returnFragment(node, link.fragment) === link.fragment);
 }
 
 function landingFragment() {
@@ -406,7 +412,11 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   // Any demo link can carry sample edits. Only a tour link may select
   // a non-demo chapter when it shares a URL with Help or the footer.
   const [sample] = useState(() => landingSample(initialReturn.current?.link.href));
-  const [edits, onChange] = useState(sample.edits);
+  const [edits, onChange] = useState(() => {
+    const back = initialReturn.current;
+    return back && !back.link.href.startsWith('/preview?') ? back.edits : sample.edits;
+  });
+  const [tourPaused, pauseTour] = useState(initialReturn.current?.paused ?? false);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
@@ -524,10 +534,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         if (!node) return;
         const href = node.getAttribute('href');
         if (!href) return;
-        const hash = origin?.hash;
         const guide = node.getAttribute('data-landing-guide');
-        const fragment: ReturnFragment | null = (hash === '#features' || hash === '#feature-index' || hash === '#pricing') &&
-          (node.getAttribute(returnFragments[hash]) !== null || (hash === '#features' && guide)) ? hash : null;
+        const fragment = returnFragment(node, origin?.hash);
         const destination = {
           href, action: node.getAttribute('data-landing-account'), fragment, guide, tool: node.getAttribute('data-landing-tool'),
           story: node.getAttribute('data-landing-story') !== null,
@@ -539,7 +547,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         if (position < 0) return;
         const link = { ...destination, position };
         routeOpener.current = { node, link };
-        if (origin?.entry) pendingReturn = { entry: origin.entry, link };
+        if (origin?.entry) pendingReturn = { entry: origin.entry, link, edits, paused: tourPaused };
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
@@ -649,7 +657,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         )}
         {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
         {resumeExit ? null : <>
-          <MoneyStories initialSection={sample.section} edits={edits} onChange={onChange}
+          <MoneyStories initialSection={sample.section} edits={edits} onChange={onChange} paused={tourPaused} pause={pauseTour}
             returnHref={storyHref} returnGroup={initialReturn.current?.link.guide} />
           <HowItWorks />
         </>}
