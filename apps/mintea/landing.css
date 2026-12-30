@@ -494,6 +494,25 @@
 }
 .mt-phone-total > span { display: flex; align-items: center; gap: .25em; color: var(--green); font-weight: 680; font-size: .87em; }
 .mt-phone-total > span svg { width: 1.26em; height: 1.26em; }
+.mt-phone-total[data-masked] {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #1a3c25;
+  color: #fffcf4;
+}
+.mt-phone-total[data-masked] b { color: inherit; }
+.mt-phone-total[data-masked] > span { color: #d1ebad; }
+.mt-phone-leaf {
+  position: absolute;
+  z-index: -1;
+  width: 60%;
+  right: -.45em;
+  bottom: -1.2em;
+  color: #bde39b;
+  opacity: .32;
+  stroke-width: 1.6;
+}
 .mt-phone-chart { width: 100%; height: 6em; display: block; margin: .6em 0 -.15em; color: var(--spark-line); }
 .mt-phone-rows { margin-top: 1.37em; }
 .mt-phone-rows strong { font-size: 1.02em; letter-spacing: -.04em; font-weight: 780; display: block; margin-bottom: .46em; }

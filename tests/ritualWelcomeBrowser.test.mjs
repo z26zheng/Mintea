@@ -76,6 +76,10 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
     }
   }
   assert.match(await phone.innerText(), /\$868\.32[\s\S]+\$2,676\.68 of \$3,545\.00 spent/);
+  await button('Hide phone amounts').click();
+  assert.match(await phone.ariaSnapshot(), /Excludes unassigned spending/);
+  assert.doesNotMatch(await phone.ariaSnapshot(), /\$|•••••/);
+  await button('Show phone amounts').click();
   await page.getByRole('button', { name: 'Add to Groceries' }).click();
   assert.match(await phone.innerText(), /\$781\.90[\s\S]+\$2,763\.10 of \$3,545\.00 spent/);
   await button('Hide phone amounts').click();
@@ -84,7 +88,9 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
     await button(view).click();
     assert.doesNotMatch(await phone.textContent(), /\$/);
     assert.equal(await phone.locator('.mt-phone-budget, .mt-phone-chart').count(), 0);
-    assert.doesNotMatch(await phone.ariaSnapshot(), /\$|•••••/);
+    const spoken = await phone.ariaSnapshot();
+    assert.doesNotMatch(spoken, /\$|•••••|in 30 days|Excludes/);
+    assert.equal(spoken.match(/amounts hidden/gi)?.length, 1);
   }
   await button('Show phone amounts').click();
   assert.match(await phone.innerText(), /\$1,935\.98/);

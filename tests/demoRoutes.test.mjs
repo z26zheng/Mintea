@@ -2703,14 +2703,15 @@ test('Ritual keeps fictional amounts hidden across views and ignores vertical or
   assert.equal(render().swipe['aria-live'], undefined, 'shared edits are announced by the interactive example');
   assert.equal(render().swipe['aria-label'], 'Today preview');
   render().press('Hide phone amounts');
-  assert.doesNotMatch(render().html, /\$|mt-phone-chart/);
+  assert.doesNotMatch(render().html, /\$|mt-phone-chart|in 30 days/);
   assert.match(render().html, /role="status">Phone amounts hidden<\/span>/);
-  assert.equal(render().html.match(/<span aria-hidden="true">•••••<\/span>/g).length, 5);
+  assert.match(render().html, /class="mt-phone-leaf"[^>]+aria-hidden="true"/);
+  assert.equal(render().html.match(/<span aria-hidden="true">•••••<\/span>/g).length, 4);
   render().press('Bills');
   assert.match(render().html, /Upcoming bills.*•••••.*3 due/);
   assert.doesNotMatch(render().html, /\$|Radio Wave/);
   render().press('Show phone amounts');
-  assert.doesNotMatch(render().html, /Phone amounts hidden|•••••/);
+  assert.doesNotMatch(render().html, /Phone amounts hidden|•••••|mt-phone-leaf/);
   assert.match(render().html, /\$1,920\.99.*Beacon Internet/);
   const start = { isPrimary: true, pointerType: 'touch', pointerId: 4, clientX: 60, clientY: 55 };
   for (const [dx, dy, cancelled] of [[4, 3, false], [60, 80, false], [56, 4, true]]) {
@@ -2728,6 +2729,8 @@ test('Ritual keeps fictional amounts hidden across views and ignores vertical or
   assert.match(render(initial).html, /Left in category plans.*\$868\.32.*Excludes \$86\.42 to review.*\$2,676\.68 of \$3,545\.00 spent/);
   render().press('Hide phone amounts');
   assert.doesNotMatch(render(initial).html, /\$|mt-phone-budget/);
+  assert.match(render(initial).html, /Excludes unassigned spending/);
+  assert.match(render().html, /Across 7 categories/);
   assert.doesNotMatch(render().html, /\$|mt-phone-budget/);
   render().press('Show phone amounts');
   render().press('Today');
