@@ -12,6 +12,16 @@ export function useDialogEntryFocus() {
   return useContext(DialogEntryFocus);
 }
 
+// React Native Web mounts the modal in a sibling of the app root. Its focus
+// trap handles Tab, but browser search and virtual cursors can still reach
+// covered figures. Tie isolation to the actual portal, including suspension.
+function concealWebPage(marker: HTMLSpanElement | null) {
+  const page = marker?.ownerDocument.getElementById('root');
+  if (!page || page.inert || page.contains(marker)) return;
+  page.inert = true;
+  return () => { page.inert = false; };
+}
+
 export function LedgerActionDialog({ title, onClose, children, visible = true, onDismiss, onShow, titleRef,
   contentKey, headingLevel = 2, dismissOnBackdrop = true, concealBackground = false, form = false }: {
   title: string;
@@ -50,6 +60,7 @@ export function LedgerActionDialog({ title, onClose, children, visible = true, o
       <View accessibilityViewIsModal
         {...(Platform.OS === 'web' ? { dataSet: { ledgerDialog: 'surface' } } : {})}
         className={`w-full max-w-md overflow-hidden rounded-2xl border border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900 ${form ? 'max-h-full min-h-0 shrink' : 'max-h-[80%]'}`}>
+        {Platform.OS === 'web' && concealBackground && visible ? <span hidden ref={concealWebPage} /> : null}
         {/* Let the heading scale without also doubling the gutters and
             close icon's hit area at 200% browser text size. */}
         <View className="flex-row items-center justify-between gap-2 border-b border-ink-100 px-4 py-2 dark:border-ink-800 web:!gap-[8px] web:!px-[16px] web:!py-[8px]">
