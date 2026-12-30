@@ -118,6 +118,19 @@ Repeat these checks on each release build with fictional data.
    that it describes cash flow without revealing totals. Turn on **Include
    exact amounts** and compare all three figures with the report. Dismiss
    the preview and open it again. The amounts should be hidden again.
+5. Measure the controls in the installed app. In particular, check **See
+   all** under Recent activity, **Choose a month** and its month buttons,
+   **Report filters**, **Compare periods** and the exact amounts switch.
+   Allow 48 dp on Android and 44 points for iOS buttons. Scroll partially
+   visible rows into view before measuring them. NativeWind uses a different
+   default rem size on mobile, so the web measurements alone can miss a
+   short button.
+6. Switch tabs twice and inspect the selected icon after each change.
+   Check the search field before, during and after a search in Activity.
+   The field should have one outline at rest. A focus indicator appears
+   while editing. Check the thumb and track of **Include exact amounts**
+   in both appearances. Then choose **Profile** → **Switch account** and
+   confirm the next reader starts with empty sign-in fields.
 
 ### Starting without a bank connection
 

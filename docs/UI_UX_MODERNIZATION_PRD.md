@@ -297,7 +297,11 @@ With a masked preview open, a WebKit accessibility snapshot once exposed
 the cash-flow buttons behind it. The report now stays out of keyboard
 navigation and the accessibility tree until the preview closes. A local
 check at 320, 390 and 1232 pixels covered Escape, the Close button and
-the downloaded 1680 × 1200 PNG.
+the downloaded 1680 × 1200 PNG. In both WebKit and Chromium, a second
+check changed every total as well as the viewport and appearance. With
+the dates, currency, activity and flow direction held constant, each
+browser produced two byte-for-byte identical private images.
+
 During a delayed account check the preview stayed open with sharing
 paused. After the check, the reader could choose to show totals again.
 

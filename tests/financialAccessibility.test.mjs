@@ -10,6 +10,7 @@ import { budgetProgress } from '../packages/core/src/domain/budget.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { formSubmitProps } from '../apps/mintea/lib/formKeyboard.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { activityAccountCatalog } from '../apps/mintea/lib/accountDisambiguation.ts';
 
@@ -126,13 +127,14 @@ test('shared buttons, fields, modal close and retries keep native minimum target
 });
 
 test('the Android switch keeps the native control, theme and 48 dp touch area together', () => {
-  const colors = { textMuted: 'muted', accent: 'green', surface: 'paper', onPrimary: 'contrast' };
+  const colors = { textMuted: 'muted', accent: 'green' };
   const style = { marginLeft: 6 };
   const onValueChange = () => {};
-  for (const OS of ['android', 'ios']) {
+  for (const OS of ['android', 'ios', 'web']) {
+    let isDark = false;
     const { Switch } = loadComponent('Switch.tsx', {
       'react-native': { Platform: { OS }, Switch: 'NativeSwitch' },
-      '../lib/theme': { useTheme: () => ({ colors }) },
+      '../lib/theme': { palette, useTheme: () => ({ colors, isDark }) },
     });
     for (const value of [false, true]) {
       const field = Switch({ accessibilityLabel: 'Include exact amounts', value, onValueChange, style });
@@ -143,16 +145,22 @@ test('the Android switch keeps the native control, theme and 48 dp touch area to
       assert.deepEqual(field.props.trackColor, { false: 'muted', true: 'green' });
       if (OS === 'android') {
         assert.deepEqual(Object.assign({}, ...field.props.style), { ...style, minWidth: 48, minHeight: 48 });
-        assert.equal(field.props.thumbColor, value ? 'contrast' : 'paper');
+        assert.equal(field.props.thumbColor, palette.white);
       } else {
         assert.equal(field.props.style, style);
         assert.equal(field.props.thumbColor, undefined);
       }
     }
+    isDark = true;
+    const night = Switch({ value: true });
+    const track = OS === 'android' ? { false: palette['field-outline'], true: palette.mint[500] }
+      : { false: 'muted', true: 'green' };
+    assert.deepEqual(night.props.trackColor, track);
+    assert.equal(night.props.thumbColor, OS === 'android' ? palette.white : undefined);
     const locked = Switch({ disabled: true, trackColor: { true: 'custom' }, thumbColor: 'thumb' });
     assert.equal(locked.props.disabled, true);
     assert.equal(locked.props.thumbColor, 'thumb');
-    assert.deepEqual(locked.props.trackColor, { false: 'muted', true: 'custom' });
+    assert.deepEqual(locked.props.trackColor, { ...track, true: 'custom' });
   }
 });
 

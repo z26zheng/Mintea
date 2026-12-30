@@ -831,7 +831,7 @@ export function SubscriptionReview({
                           {`Flag the next unpaid charge when it’s due within ${SUBSCRIPTION_REVIEW_DAYS} days`}
                         </Text>
                         <Switch accessibilityLabel={`Flag upcoming renewals for ${bill.name}`} value={plan.review_renewal}
-                          onValueChange={(enabled) => actions.onSetReview(bill, enabled)} disabled={busy} trackColor={{ true: colors.accent }} />
+                          onValueChange={(enabled) => actions.onSetReview(bill, enabled)} disabled={busy} />
                       </View>
                       <View className="flex-row flex-wrap gap-2">
                         {due ? <Button label="Mark renewal reviewed" variant="secondary" disabled={busy} onPress={() => actions.onMarkReviewed(bill)} /> : null}
