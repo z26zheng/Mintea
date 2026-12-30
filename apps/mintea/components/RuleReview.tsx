@@ -20,7 +20,6 @@ import {
 import { useClient } from '../lib/auth';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { decimalFormAmount } from '../lib/formKeyboard';
-import { useTheme } from '../lib/theme';
 import { useReportingDate } from '../lib/useReportingDate';
 import { BillDateInput } from './BillDateInput';
 import { Switch } from './Switch';
@@ -37,7 +36,6 @@ export function RuleSettingsPanel({ rule, currency, disabled, onBusyChange, onCl
   onBusyChange: (busy: boolean) => void; onClose: () => void; onSaved: () => void;
 }) {
   const client = useClient();
-  const { colors } = useTheme();
   const saving = useRef(false);
   const [direction, setDirection] = useState(rule.match_direction);
   const [minimum, setMinimum] = useState(rule.match_min_cents === null ? '' : manualAccountAmountInput(rule.match_min_cents, true));
@@ -109,7 +107,7 @@ export function RuleSettingsPanel({ rule, currency, disabled, onBusyChange, onCl
       <View className="flex-row items-center justify-between gap-3">
         <Text className="min-w-0 flex-1 text-sm font-medium text-ink-800 dark:text-ink-200">Flag matches for review</Text>
         <Switch accessibilityLabel="Flag matches for review" value={flagForReview} onValueChange={setFlagForReview}
-          disabled={locked} trackColor={{ true: colors.accent }} />
+          disabled={locked} />
       </View>
       {!hasAction ? <Text className={bodyClass}>Keep at least one rule action or delete this rule.</Text> : null}
       {save.error ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">{save.error.message}</Text> : null}
@@ -135,7 +133,6 @@ export function RuleTagPanel({ target, tags, disabled, onBusyChange, onClose, on
   onOpenSettings?: () => void;
 }) {
   const client = useClient();
-  const { colors } = useTheme();
   const originalRule = 'rule' in target ? target.rule : null;
   const saving = useRef(false);
   const [selected, setSelected] = useState<string | null>(originalRule?.tag_id ?? null);
@@ -195,7 +192,7 @@ export function RuleTagPanel({ target, tags, disabled, onBusyChange, onClose, on
         <View className="flex-row items-center justify-between gap-3">
           <Text className="min-w-0 flex-1 text-sm font-medium text-ink-800 dark:text-ink-200">Flag matches for review</Text>
           <Switch accessibilityLabel="Flag matches for review" value={flagForReview} onValueChange={setFlagForReview}
-            disabled={locked} trackColor={{ true: colors.accent }} />
+            disabled={locked} />
         </View>
       ) : null}
       {save.error ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">{save.error.message}</Text> : null}

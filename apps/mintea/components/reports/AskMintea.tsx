@@ -37,7 +37,7 @@ type AskMinteaProps = {
 };
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
-const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
+const actionStyle = 'ios:min-h-[44px] android:min-h-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
 const askTriggerId = 'reports-ask-mintea';
 const explanationTriggerId = 'reports-spending-change';
 type OpenEvidence = NonNullable<ComponentProps<typeof SpendingTransactions>['openTransaction']>;
@@ -119,7 +119,7 @@ function SpendingDriverSection({ title, group, dimension, currency, openEvidence
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
           accessibilityLabel={`${label}, ${amount(differenceCents)} net change, ${periodTotals}`}
           onPress={() => setExpanded(open ? null : id)}
-          className={`min-h-12 flex-row items-center gap-2 px-3 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+          className={`min-h-12 flex-row items-center gap-2 px-3 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${actionStyle}`}>
           <View className="min-w-0 flex-1 gap-0.5">
             <View className="flex-row flex-wrap items-baseline justify-between gap-x-3">
               <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
@@ -148,7 +148,7 @@ function SpendingDriverSection({ title, group, dimension, currency, openEvidence
             if (showAll && remaining.some(({ id }) => id === expanded)) setExpanded(null);
             setShowAll(!showAll);
           }}
-          className={`min-h-11 justify-center border-t border-ink-100 px-3 py-2 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800 ${focus}`}>
+          className={`min-h-11 justify-center border-t border-ink-100 px-3 py-2 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800 ${actionStyle}`}>
           <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">
             {showAll ? `Show fewer ${title.toLowerCase()}`
               : `Show ${remaining.length.toLocaleString()} more ${dimension === 'merchant'
@@ -189,7 +189,7 @@ function PurchasePatterns({ result, currency, openEvidence }: {
             <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
               accessibilityLabel={`${title}, ${announcement}, ${detail}`}
               onPress={() => setExpanded(open ? null : id)}
-              className={`min-h-12 flex-row items-center gap-2 px-3 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+              className={`min-h-12 flex-row items-center gap-2 px-3 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${actionStyle}`}>
               <View className="min-w-0 flex-1 gap-0.5">
                 <View className="flex-row flex-wrap items-baseline justify-between gap-x-3">
                   <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{title}</Text>
@@ -324,7 +324,7 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
                   <Pressable accessibilityRole="button" accessibilityState={{ expanded: isOpen }} aria-expanded={isOpen}
                     accessibilityLabel={`${label}, ${reportRangeLabel(range)}, ${count} posted ${count === 1 ? 'transaction' : 'transactions'}`}
                     onPress={() => setExpanded(isOpen ? null : index)}
-                    className={`min-h-12 flex-row items-center gap-2 rounded-xl px-3 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+                    className={`min-h-12 flex-row items-center gap-2 rounded-xl px-3 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${actionStyle}`}>
                     <View className="min-w-0 flex-1">
                       <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
                       <Text className="text-xs leading-5 text-ink-600 dark:text-ink-400">
@@ -431,7 +431,7 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
           <View className="flex-row flex-wrap gap-2">
             {(answer?.status === 'answer' ? suggestions.slice(0, 3) : suggestions).map(({ label, question: prompt }) => (
               <Pressable key={prompt} accessibilityRole="button" accessibilityLabel={`${label}${/[.?!]$/.test(label) ? '' : '.'} ${prompt}`} onPress={() => submit(prompt)}
-                className={`${compact ? 'min-h-12 w-full' : 'min-h-11 max-w-full'} justify-center rounded-xl border border-ink-200 bg-ink-50 px-3 py-2 active:bg-mint-50 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-800 dark:active:bg-ink-700 dark:hover:bg-ink-700 ${focus}`}>
+                className={`${compact ? 'min-h-12 w-full' : 'min-h-11 max-w-full'} justify-center rounded-xl border border-ink-200 bg-ink-50 px-3 py-2 active:bg-mint-50 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-800 dark:active:bg-ink-700 dark:hover:bg-ink-700 ${actionStyle}`}>
                 <Text className="text-sm font-medium text-ink-800 dark:text-ink-100">{label}</Text>
               </Pressable>
             ))}
@@ -527,7 +527,7 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
   return (
     <>
       <Pressable ref={trigger} nativeID={askTriggerId} accessibilityRole="button" accessibilityLabel="Ask Mintea" accessibilityState={{ expanded: open }} aria-expanded={open}
-        className={`${native ? 'min-h-12 max-w-full active:bg-mint-100 dark:active:bg-mint-900' : 'min-h-11'} flex-row items-center justify-center rounded-full border border-mint-200 bg-mint-50 ${compact ? 'gap-1.5 px-3' : 'gap-2 px-3.5'} hover:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}
+        className={`${native ? 'min-h-12 max-w-full active:bg-mint-100 dark:active:bg-mint-900' : 'min-h-11'} flex-row items-center justify-center rounded-full border border-mint-200 bg-mint-50 ${compact ? 'gap-1.5 px-3' : 'gap-2 px-3.5'} hover:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${actionStyle}`}
         onPress={() => { if (!presented.current) present({ attempt: 0 }); }}>
         <Ionicons name="sparkles-outline" accessible={false} aria-hidden size={16} color={colors.accent} />
         <Text className={`text-sm font-semibold text-mint-900 dark:text-mint-100 ${native ? 'shrink' : ''}`}>{compact ? 'Ask' : 'Ask Mintea'}</Text>
@@ -564,7 +564,7 @@ function SpendingChangeExplanation({ checking, canSubmit, ...props }: AskMinteaP
       <Pressable nativeID={explanationTriggerId} accessibilityRole="button" accessibilityLabel="Explain spending change"
         accessibilityState={{ expanded, disabled: checking }} aria-expanded={expanded} aria-controls={expanded ? detailsId : undefined}
         disabled={checking} onPress={toggle}
-        className={`min-h-12 flex-row items-center justify-between gap-2 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+        className={`min-h-12 flex-row items-center justify-between gap-2 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${actionStyle}`}>
         <Text className="min-w-0 flex-1 text-sm font-semibold text-mint-800 dark:text-mint-300">Explain spending change</Text>
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
       </Pressable>

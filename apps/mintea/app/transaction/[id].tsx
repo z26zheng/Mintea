@@ -370,7 +370,6 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const pathname = usePathname();
   const route = useRoute();
   const queryClient = useQueryClient();
-  const { colors } = useTheme();
   const { width, fontScale } = useBreakpoint();
   const insets = useSafeAreaInsets();
   const [webTextScale, setWebTextScale] = useState(1);
@@ -2635,12 +2634,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               <Card className="overflow-hidden">
                 <SettingRow label="Needs review" description="Keep this transaction in your review queue."
                   right={<Switch accessibilityLabel="Needs review" value={draft.needsReview} disabled={busy}
-                    onValueChange={(needsReview) => change({ needsReview })} trackColor={{ true: colors.accent }} />} />
+                    onValueChange={(needsReview) => change({ needsReview })} />} />
                 <Divider />
                 <SettingRow label="Hide from reports" description="Exclude this activity from totals, cash flow, and budgets."
                   right={<Switch accessibilityLabel="Hide from reports" value={draft.hidden}
                     disabled={busy || Boolean(current.transfer_pair_id && !original.counterpart_updated_at)}
-                    onValueChange={(hidden) => change({ hidden })} trackColor={{ true: colors.accent }} />} />
+                    onValueChange={(hidden) => change({ hidden })} />} />
               </Card>
               {dirty ? <Text className="text-xs text-ink-600 dark:text-ink-400">Save or reset your edits to use these actions.</Text> : null}
               <View className="flex-row flex-wrap gap-2 self-start">

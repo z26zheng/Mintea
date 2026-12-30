@@ -191,7 +191,7 @@ export function SpendingCalendar({ days, range, currency, today, webTextScale = 
                   <Pressable key={column} nativeID={`${id}-${date}`} accessibilityRole="button" accessibilityLabel={label}
                     accessibilityState={{ selected: active, disabled: !available }} aria-pressed={active} disabled={!available}
                     onPress={() => selectDate(date)}
-                    className={`min-h-11 web:!min-h-[44px] min-w-0 flex-1 items-center justify-start rounded-lg border py-1 ${showAmounts ? 'px-0.5' : ''} ${tone} ${edge} ${focus}`}
+                    className={`min-h-[44px] android:min-h-[48px] min-w-0 flex-1 items-center justify-start rounded-lg border py-1 ${showAmounts ? 'px-0.5' : ''} ${tone} ${edge} ${focus}`}
                     {...(web ? {
                       tabIndex: (available && focusedDay === date ? 0 : -1) as 0 | -1,
                       'aria-current': date === today ? 'date' as const : undefined,

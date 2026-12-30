@@ -316,8 +316,14 @@ export function AppNavigation({ current }: { current?: string }) {
         ) : null}
       </View>
     );
+    // Android can draw square corners when an existing transparent view
+    // receives a fill. Mount the indicator with its radius and fill together
+    // while keeping the link, glyph and accessibility focus in place.
     const icon = isCompact ? (
-      <View className={`${web ? 'h-[28px] w-[44px]' : 'h-7 w-11'} max-w-full items-center justify-center rounded-full ${active ? surface : ''}`}>{glyph}</View>
+      <View className="relative h-[28px] w-[44px] max-w-full items-center justify-center">
+        {active ? <View aria-hidden pointerEvents="none" className={`absolute inset-0 rounded-[14px] ${surface}`} /> : null}
+        {glyph}
+      </View>
     ) : glyph;
     return (
       <Link key={dest.route} href={href} asChild>

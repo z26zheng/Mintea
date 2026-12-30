@@ -430,7 +430,9 @@ on the household's reporting date when that day's snapshot is missing.
   Its leaf design stays the same for every total. Long spending credits
   keep the amount together and move the words “net credit” below it.
   An opaque background covers the rest of the report so a screenshot of
-  the masked preview does not reveal the underlying balances.
+  the masked preview does not reveal the underlying balances. On the
+  web, the covered report also leaves the accessibility tree. Closing
+  the preview returns keyboard focus to the share button.
   During a routine account check, Mintea covers the preview, turns off
   exact amounts and cancels any export still being prepared. The dialog
   stays open. If the check confirms the same data, the reader can review
@@ -440,6 +442,15 @@ on the household's reporting date when that day's snapshot is missing.
 
 ### Verification
 
+- The [report image browser check](../../tests/reportImageBrowser.test.mjs)
+  uses the same [fictional export](../LANDING_PAGE_EVOLUTION_PLAN.md#verification-and-next-steps)
+  as the welcome page. Run it in WebKit and Chromium. Check that the
+  covered amounts stay out of the accessibility tree, closing the dialog
+  restores focus and showing amounts requires a fresh choice. Within each
+  browser, two reports with different totals but the same date range,
+  currency, activity and direction should download identical masked
+  1680 × 1200 PNGs. Repeat the preview with VoiceOver and TalkBack on
+  the release builds.
 - Unit tests cover transfer and split exclusion, refund netting, the null
   savings rate, category/group/merchant/account breakdown ordering and shares,
   uncategorized bucketing, quiet months, comparison against an empty period,

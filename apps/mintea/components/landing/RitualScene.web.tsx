@@ -82,16 +82,28 @@ function PhoneSummary({ view, masked, edits, graph }: {
   return (
     <div className="mt-phone-view" data-view={view}>
       <strong>{view === 'Today' ? 'Good morning, Alex' : view === 'Budget' ? 'June budget' : 'Upcoming bills'}</strong>
-      <div className="mt-phone-total">
+      <div className="mt-phone-total" data-masked={masked || undefined}>
+        {masked ? (
+          // Keep the private Overview's leaf in place of the plot. Its
+          // shape is fixed, independent of the balance and its direction.
+          <svg className="mt-phone-leaf" viewBox="0 0 180 192" aria-hidden="true" fill="none" stroke="currentColor">
+            {Array.from({ length: 13 }, (_, i) => (
+              <path key={i} d={`M0 192 Q${157 - i * 11} ${190 - i * 13} 180 0`} />
+            ))}
+          </svg>
+        ) : null}
         {view === 'Today' ? <>
           Net worth
           <b>{amount(graph.last)}</b>
-          <span><Icon name="trend" />{masked ? hidden : formatMoney(graph.delta, { signDisplay: 'exceptZero' })} in 30 days</span>
-          {masked ? null : <PhoneGraph graph={graph} />}
+          {masked ? <span aria-hidden="true"><Icon name="hide" />Amounts hidden</span> : <>
+            <span><Icon name="trend" />{formatMoney(graph.delta, { signDisplay: 'exceptZero' })} in 30 days</span>
+            <PhoneGraph graph={graph} />
+          </>}
         </> : view === 'Budget' ? <>
           Left in category plans
           <b>{amount(budget.remainingCents)}</b>
-          <span>{unassigned ? <>Excludes {amount(unassigned)} to review</> : `Across ${spending.length} categories`}</span>
+          <span>{!unassigned ? `Across ${spending.length} categories`
+            : masked ? 'Excludes unassigned spending' : `Excludes ${formatMoney(unassigned)} to review`}</span>
           {!masked && (
             <div className="mt-phone-budget">
               <div aria-hidden="true"><i style={{ width: `${Math.min(1, budget.spentShare ?? 0) * 100}%` }} /></div>

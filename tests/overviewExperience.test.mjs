@@ -3949,7 +3949,7 @@ test('short Overview spacing keeps the complete transaction and the original tap
   const render = (compactSpacing) => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty, onAll: empty, compactSpacing }));
   const compact = render(true);
   assert.match(compact, /gap-1 px-5 sm:px-6 pt-1/);
-  assert.match(compact, /See all, Recent activity" class="min-h-11 min-w-11/);
+  assert.match(compact, /See all, Recent activity" class="min-h-11 min-w-11 ios:min-h-\[44px\] ios:min-w-\[44px\] android:min-h-\[48px\] android:min-w-\[48px\]/);
   assert.match(compact, /min-h-\[56px\] flex-row items-start gap-2\.5 py-1\.5/);
   assert.match(compact, />Harbor transit pass<.*>\-\$42\.85<.*>Maple transport<\/span> · Maple credit card<\/span>.*>Today</);
   assert.match(compact, /web:\[overflow-wrap:anywhere\]/);

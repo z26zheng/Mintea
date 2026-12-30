@@ -67,7 +67,7 @@ export function PrivateOverview({ visible, month, currency, budget, cash, bills,
           </Text>
         </View>
         <Pressable accessibilityRole="button" onPress={reveal}
-          className="min-h-12 max-w-full items-center justify-center rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 active:bg-mint-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink-900">
+          className="min-h-12 ios:min-h-[44px] android:min-h-[48px] max-w-full items-center justify-center rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 active:bg-mint-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink-900">
           <Text className="text-center text-base font-display web:font-bold text-mint-950">Show details</Text>
         </Pressable>
       </View>

@@ -541,11 +541,42 @@ test('transaction confirmation activates Escape before the web surface animates 
   assert.ok(find(dialog, (props) => props.dataSet?.ledgerDialog === 'surface'));
   dialog.props.onRequestClose();
   assert.equal(closed, 1);
-  const share = () => LedgerActionDialog({ ...options, title: 'Share report image', concealBackground: true });
+  const share = (visible = true) => LedgerActionDialog({ ...options, title: 'Share report image', concealBackground: true, visible });
   const shield = 'bg-ink-100 dark:bg-ink-950';
   assert.equal(find(share(), (props) => props.className?.startsWith('absolute inset-0')).className, `absolute inset-0 ${shield}`);
+  const isolation = (tree) => find(tree, (props) => props.hidden && props.ref)?.ref;
+  assert.equal(isolation(dialog), undefined);
+  assert.equal(isolation(share(false)), undefined);
+  const attributes = new Map();
+  const page = {
+    inert: false, contains: () => false,
+    getAttribute: key => attributes.get(key) ?? null,
+    setAttribute: (key, value) => attributes.set(key, value),
+    removeAttribute: key => attributes.delete(key),
+  };
+  const marker = { ownerDocument: { getElementById: id => id === 'root' ? page : null } };
+  const shieldPage = isolation(share());
+  const restore = shieldPage(marker);
+  assert.equal(page.inert, true);
+  assert.equal(page.getAttribute('aria-hidden'), 'true');
+  assert.equal(shieldPage(marker), undefined, 'leave an already shielded root alone');
+  restore();
+  assert.equal(page.inert, false);
+  assert.equal(page.getAttribute('aria-hidden'), null);
+  page.inert = true;
+  page.setAttribute('aria-hidden', 'false');
+  const keepInert = shieldPage(marker);
+  assert.equal(page.getAttribute('aria-hidden'), 'true');
+  keepInert();
+  assert.equal(page.getAttribute('aria-hidden'), 'false');
+  assert.equal(page.inert, true);
+  page.inert = false;
+  page.contains = (node) => node === marker;
+  assert.equal(shieldPage(marker), undefined, 'an inline dialog must never disable itself');
+  assert.equal(page.inert, false);
   for (const os of ['ios', 'android']) {
     Platform.OS = os;
+    assert.equal(isolation(share()), undefined);
     assert.equal(LedgerActionDialog(options).props.animationType, 'fade');
     assert.equal(share().props.surface, shield);
     assert.equal(share().props.animationType, 'none');

@@ -2231,7 +2231,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"
-                className={`min-h-11 min-w-0 flex-1 rounded-lg px-1 py-1 text-base text-ink-900 dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${searchControlFocus} ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
+                className={`min-h-11 min-w-0 flex-1 rounded-lg bg-white px-1 py-1 text-base text-ink-900 dark:bg-ink-900 dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${searchControlFocus} ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
               />
               {searchInput ? (
                 <Pressable

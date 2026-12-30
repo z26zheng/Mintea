@@ -90,17 +90,20 @@ test('semantic colors for regular text reach WCAG AA on their surfaces', () => {
   }
 });
 
-test('Welcome uses legible text, selected controls and a distinct chart line with either app theme', () => {
+test('Welcome uses legible text, selected controls and distinct chart marks with either app theme', () => {
   const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
-  for (const selector of ['.mintea-landing', '.dark .mintea-landing']) {
+  function contrastCheck(selector) {
     const declarations = css.split(selector + ' {')[1]?.split('}')[0] ?? '';
     const colors = Object.fromEntries([...declarations.matchAll(/--([\w-]+): (#[0-9a-f]{6});/gi)]
       .map(([, name, hex]) => [name, hex]));
-    const check = (front, back, minimum = 4.5) => {
+    return (front, back, minimum = 4.5) => {
       assert.ok(colors[front] && colors[back], selector + ' must define ' + front + ' and ' + back);
       const ratio = contrast(colors[front], colors[back]);
       assert.ok(ratio >= minimum, selector + ' ' + front + ' on ' + back + ' has contrast ' + ratio);
     };
+  }
+  for (const selector of ['.mintea-landing', '.dark .mintea-landing']) {
+    const check = contrastCheck(selector);
     for (const surface of ['page', 'surface', 'tint', 'hover']) {
       for (const text of ['ink', 'muted', 'green']) check(text, surface);
     }
@@ -109,6 +112,17 @@ test('Welcome uses legible text, selected controls and a distinct chart line wit
     check('on-accent', 'action');
     check('spark-line', 'surface', 3);
     check('spark-line', 'rule', 3);
+    for (const fill of ['spark-line', 'bar-violet', 'bar-amber']) check(fill, 'spark-grid', 3);
+  }
+  const paper = contrastCheck('.mt-flow-sheet');
+  for (const fill of ['income', 'spending']) paper(fill, 'track', 3);
+});
+
+test('the dark Android switch keeps both tracks distinct from its thumb and the panel', () => {
+  for (const track of [palette['field-outline'], palette.mint[500]]) {
+    for (const adjacent of [palette.white, palette.ink[800], palette.ink[900], palette.ink[950]]) {
+      assert.ok(contrast(track, adjacent) >= 3, `${track} on ${adjacent}`);
+    }
   }
 });
 
@@ -118,9 +132,13 @@ test('field boundaries, focus rings and error borders contrast with both themes 
     [[white, ink[50], ink[100]], mint[600], negative],
     [[ink[900], ink[950], ink[800]], mint[300], colors.red[300]],
   ]) {
-    for (const surface of surfaces) for (const outline of [palette['field-outline'], focus, error]) {
+    for (const surface of surfaces) for (const outline of [palette['field-outline'], mint[500], focus, error]) {
       const ratio = contrast(surface, outline);
       assert.ok(ratio >= 3, `${outline} on ${surface} has contrast ${ratio}`);
     }
+  }
+  // The shared ring also appears on pressed and selected controls.
+  for (const surface of [ink[200], mint[100], mint[800], mint[900]]) {
+    assert.ok(contrast(surface, mint[500]) >= 3, `Keyboard focus on ${surface}`);
   }
 });
