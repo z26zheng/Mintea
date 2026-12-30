@@ -490,18 +490,20 @@ legal organization and developer display name in their respective fields.
 #### Apple organization enrollment
 
 The publisher confirmed receipt of the original organization submission.
-On December 27 the dashboard offered **Enroll today** again. That screen
-does not establish whether Apple is still reviewing the application.
-As of December 30, 2026 UTC, neither active organization membership nor a
-separate Developer Support case has been verified.
+On December 27 the dashboard offered **Enroll today** again. The support
+confirmation recorded at the time included a case ID for one inquiry
+about the original enrollment. As of December 30, 2026 UTC, the case
+outcome and active organization membership remain unconfirmed. The
+dashboard prompt alone cannot establish whether Apple rejected the
+application or whether the current account submitted it.
 
 1. Follow [Apple’s enrollment status instructions](https://developer.apple.com/support/enrollment/)
    with the Apple Account used for the original submission. The organization’s
    contact email may differ from that account.
-2. If the application is missing, check the receipt and existing support
-   correspondence before contacting [Apple Developer Support](https://developer.apple.com/contact/).
-   Ask Apple to locate the original application. Keep enrollment and support
-   references private. Do not start a second enrollment or pay again.
+2. If the application is missing, use the receipt and inquiry reference
+   to follow up with [Apple Developer Support](https://developer.apple.com/contact/)
+   on the same case. Keep both references private. Do not start a second
+   enrollment or pay again.
 3. Verify the organization team and Account Holder before preparing
    distribution signing for the app and widget. A Personal Team can sign
    a development build without establishing App Store distribution rights.

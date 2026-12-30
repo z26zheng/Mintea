@@ -246,9 +246,9 @@ No store package was uploaded during setup.
 **Store status on December 30, 2026 UTC**
 
 - **iOS.** The publisher confirmed the [original enrollment receipt](STORE_SUBMISSION.md#apple-organization-enrollment).
-  Check the submitting Apple Account for the organization’s membership
-  status. A development signature alone cannot qualify the app or widget
-  for TestFlight.
+  Use the submitting Apple Account to check membership and the existing
+  support inquiry to resolve any discrepancy. A development signature
+  alone cannot qualify the app or widget for TestFlight.
 - **Android.** Google Play verified [website ownership](STORE_SUBMISSION.md#verify-the-organization-website)
   and both phones. Continue in the [existing Mintea draft](STORE_SUBMISSION.md#google-play-organization-and-draft).
   Recheck its screenshots, disclosures and private reviewer access against
