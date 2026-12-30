@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const core = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  const local = context.parentURL?.startsWith(core) && specifier.startsWith('.') && !specifier.endsWith('.ts');
+  const local = context.parentURL?.startsWith(core) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts');
   return nextResolve(local ? `${specifier}.ts` : specifier, context);
 } });
 const { fetchBillPaymentChoices, fetchBillTracking, fetchReviewedBillPaymentCandidates,

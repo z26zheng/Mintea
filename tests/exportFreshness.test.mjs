@@ -5,7 +5,7 @@ import test from 'node:test';
 const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   if (['./webDownload', './webAuthStorage', './fileHandoff', './requestDeadline'].includes(specifier)) return nextResolve(specifier + '.ts', context);
-  const extensionless = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts');
+  const extensionless = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts');
   return nextResolve(extensionless ? `${specifier}.ts` : specifier, context);
 } });
 const { exportTransactionRevisions, verifyExportTransactionRevisions } = await import(new URL('db/export.ts', core));
