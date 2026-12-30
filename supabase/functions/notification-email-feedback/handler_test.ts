@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Webhook } from 'npm:standardwebhooks@1.1.1';
 import { withServicePreflight } from '../_shared/servicePreflight.ts';
 import { createEmailFeedbackHandler } from './handler.ts';
 
-const secret = 'whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+// The test sender and receiver share a fresh key for this run only.
+const testSigningKey = () => 'whsec_' + randomBytes(32).toString('base64');
+const secret = testSigningKey();
 const id = 'msg_synthetic_test';
 const providerId = '56761188-7520-42d8-8898-ff6fc54ce618';
 const address = 'Subscriber+Alerts@Example.test';
@@ -45,10 +47,10 @@ function signedRequest(body: string, {
   });
 }
 
-function fixture() {
+function fixture(signingKey = secret) {
   const calls: unknown[] = [];
   const handler = createEmailFeedbackHandler({
-    getSigningSecret: () => secret,
+    getSigningSecret: () => signingKey,
     unsubscribe: unexpectedUnsubscribe,
     record: (value) => {
       calls.push(value);
@@ -57,6 +59,13 @@ function fixture() {
   });
   return { handler, calls };
 }
+
+Deno.test('a callback signed for another receiver records nothing', async () => {
+  const { handler, calls } = fixture(testSigningKey());
+  const result = await handler(signedRequest(JSON.stringify(example('email.bounced'))));
+  assert.equal(result.status, 401);
+  assert.deepEqual(calls, []);
+});
 
 Deno.test('verified permanent bounces and complaints record only the correlated fields', async () => {
   const { handler, calls } = fixture();

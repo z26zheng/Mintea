@@ -14,14 +14,75 @@ listed in `scripts/production-supabase.json`. Keep private keys in their
 credential stores. The held submission leaves native push off on both
 platforms. [EAS environments][environments]
 
-Start each production EAS cloud job from a clean checkout of the approved mobile
-commit. Confirm `git status --porcelain` is empty and record
-`git rev-parse HEAD`. A build worker's Git revision identifies the commit
-and a clean checkout ensures pending changes stay out of the uploaded source.
-The worker supplies `EAS_BUILD_PROJECT_ID`, `EAS_BUILD_ID` and
-`EAS_BUILD_GIT_COMMIT_HASH`. Leave these identifiers to EAS and confirm the
+## Check the mobile source
+
+Use a fresh, isolated checkout of the independently approved mobile commit.
+Choose a private directory with a neutral path. The Git metadata in an EAS
+archive can include the local checkout path, so leave personal names and
+account details out of directory names. Keep credentials and operator notes
+outside the tree, including ignored files.
+
+Use the release owner's existing Expo project UUID for `MINTEA_EAS_PROJECT_ID`
+in both the initiating shell and EAS Production. Set `APPROVED_MOBILE_REVISION`
+to the full reviewed commit from the release record. From the repository root,
+run the following before starting a production cloud build.
+
+```sh
+python3 scripts/check-store-source.py --mobile-revision "$APPROVED_MOBILE_REVISION"
+```
+
+The local check verifies that Git selects the same checkout and approved
+revision at the root and in `apps/mintea`. Keep the same shell for the
+check and the build. Remove any Git configuration overrides, including
+`GIT_CONFIG_COUNT` and its key and value pairs, from that shell and the
+build profiles. The check also looks for pending files, hidden index changes,
+private Git exclusions, tracked signing filenames and upload rule changes.
+It checks both app IDs, any existing static project
+binding and the production build profile. A clean `git status` alone can miss
+local files hidden by a private exclusion. If the check fails, use a clean
+checkout or review the reported configuration. Keep the signing files out
+of Git. The check reads no remote services and cannot establish account
+ownership, inspect the actual upload archive or detect arbitrary secrets.
+[Expo project uploads](https://docs.expo.dev/build-reference/project-upload/)
+
+Before starting a job, the release operator should do the following.
+
+1. From `apps/mintea`, run `eas whoami` and `eas project:info`. Match the
+   account, project, production settings and app identities to the private
+   release record. Confirm free build quota and that no paid job is needed.
+2. Check the [remote version counters](#version-numbers) and existing signing
+   custody. For Android, compare the approved upload certificate’s public
+   SHA-256 with the existing Play upload certificate when available. Play's
+   distribution certificate serves a different purpose. For iOS, check the
+   team, distribution certificate and profiles for both app and widget.
+   Stop if custody is unclear. Handle any first-time provisioning or key
+   replacement as a separate approved operation.
+3. The temporary clone inside an EAS archive can include a Git reflog
+   with the local operator's name and email. Set `RELEASE_GITHUB_NOREPLY`
+   to the approved GitHub privacy address. Limit the release identity to
+   this invocation so other projects retain their usual Git settings.
+4. After approval, recheck the same source immediately before each build.
+   From `apps/mintea`, run the command for the approved platform. For iOS,
+   replace `--platform android` with `--platform ios`. Keep automatic
+   submission off. If credentials are missing, investigate the existing
+   account and signing records before proceeding.
+
+```sh
+GIT_AUTHOR_NAME='Mintea Release' GIT_COMMITTER_NAME='Mintea Release' \
+GIT_AUTHOR_EMAIL="${RELEASE_GITHUB_NOREPLY:?Set the approved GitHub privacy address}" \
+GIT_COMMITTER_EMAIL="$RELEASE_GITHUB_NOREPLY" \
+eas build --platform android --profile production --non-interactive --freeze-credentials
+```
+
+The worker supplies the platform, profile, runner, `EAS_BUILD_PROJECT_ID`,
+`EAS_BUILD_ID` and `EAS_BUILD_GIT_COMMIT_HASH`. Leave these values to EAS.
+The app selects iOS privacy settings using the worker platform. Confirm the
 completed job shows the expected project and source revision before
-downloading the signed artifact.
+downloading the signed artifact. Record the job ID and digest in the private
+release record. Complete the [artifact checks](#verify-before-uploading) and
+[submission review](STORE_SUBMISSION.md#verify-the-upload-file) before upload.
+
+## Production settings
 
 In the EAS production environment for both stores, set
 `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME`, `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL` and
@@ -202,6 +263,27 @@ packages. Android requires JDK 21 and the official all-in-one bundletool JAR.
 iOS verification requires macOS and the Xcode tools. App Store Connect
 requires builds made with Xcode 26 or later and the iOS 26 SDK or later.
 [Apple submission requirements][apple-sdk]
+
+**Returning to a private screen.** On each platform, sign in to a fictional
+household and open Settings → Appearance. Choose System. Leave Mintea,
+change the phone from Dark to Light and return. After verification, the
+screen body, controls and tab bar should all be light. Repeat in the other
+direction. Rotate the device while away and check that the layout fits
+when you return. Confirm a live change still works on that screen.
+
+Repeat with a partially completed manual entry. The entry must stay
+covered during the access check. Returning to the same verified household
+should restore the unsaved draft without posting it. A different household
+must never see it. Check that explicit Light and Dark choices continue to
+override the system until you choose System again.
+
+NativeWind subscribes to style changes during render. React can disconnect
+effects while it keeps a screen mounted. The [native style adjustment](../apps/mintea/plugins/nativeStyleLifetime.cjs)
+restores subscriptions when the screen returns. When upgrading React,
+Metro or NativeWind, run the [mounted checks](../tests/nativeActivityStyles.test.mjs)
+with the adjustment disabled in a disposable checkout. Remove the adjustment
+once the stock renderer passes the color and sizing checks and both
+installed builds pass the steps above.
 
 To check Android labels and Plaid image access without signing credentials, use JDK 21,
 Android SDK Platform 36, Build Tools 36.0.0 and the bundletool JAR. Run

@@ -74,6 +74,8 @@ mailbox independently in the signed build and console listing.
 
 Confirm the release owner's EAS project UUID and set `MINTEA_EAS_PROJECT_ID`
 in the shell that starts the EAS build and in its production environment.
+Run the [mobile source check](STORE_BUILDS.md#check-the-mobile-source)
+before starting the job. Keep the approved revision for the artifact check.
 Use the same approved UUID when checking the download. Expo embeds it in
 the app's public config even when push is off. If native push is enabled,
 set its project ID to the same UUID.
