@@ -31,9 +31,13 @@ run the following before starting a production cloud build.
 python3 scripts/check-store-source.py --mobile-revision "$APPROVED_MOBILE_REVISION"
 ```
 
-The local check compares HEAD with the approval and looks for pending files,
-hidden index changes, private Git exclusions, tracked signing filenames and
-upload rule changes. It checks both app IDs, any existing static project
+The local check verifies that Git selects the same checkout and approved
+revision at the root and in `apps/mintea`. Keep the same shell for the
+check and the build. Remove any Git configuration overrides, including
+`GIT_CONFIG_COUNT` and its key and value pairs, from that shell and the
+build profiles. The check also looks for pending files, hidden index changes,
+private Git exclusions, tracked signing filenames and upload rule changes.
+It checks both app IDs, any existing static project
 binding and the production build profile. A clean `git status` alone can miss
 local files hidden by a private exclusion. If the check fails, use a clean
 checkout or review the reported configuration. Keep the signing files out

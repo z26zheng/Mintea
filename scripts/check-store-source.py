@@ -17,14 +17,21 @@ REQUIRED = (*submission["MOBILE_FILES"], "apps/mintea/eas.json", "apps/mintea/ap
             "scripts/check-store-source.py", "scripts/check-store-submission.py")
 # app.config.js selects the privacy manifest by platform and records provenance
 # only for a production cloud worker. Keep those inputs under EAS control.
-OVERRIDES = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "EAS_NO_VCS",
+OVERRIDES = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CONFIG",
+             "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "EAS_NO_VCS",
              "EAS_BUILD", "EAS_BUILD_PLATFORM", "EAS_BUILD_PROFILE", "EAS_BUILD_RUNNER",
              "EAS_BUILD_ID", "EAS_BUILD_PROJECT_ID", "EAS_BUILD_GIT_COMMIT_HASH"}
 
 
+def has_overrides(settings):
+    # Include Git's counted key/value pairs, command parameters and file
+    # selectors. The release identity variables don't change source selection.
+    return any(key in OVERRIDES or key.startswith("GIT_CONFIG_") for key in settings)
+
+
 def profile_settings_match(profile, project):
     settings = profile.get("env", {})
-    return (isinstance(settings, dict) and OVERRIDES.isdisjoint(settings)
+    return (isinstance(settings, dict) and not has_overrides(settings)
             and settings.get("MINTEA_EAS_PROJECT_ID", project) == project
             and profile.get("withoutCredentials", False) is False and "config" not in profile)
 
@@ -61,13 +68,29 @@ def check_profile(app, project):
         raise ValueError("Review the production EAS profile, remote signing and store configuration.")
 
 
+def check_build_directory(source, app, revision, env):
+    # EAS starts Git in the app directory with the operator's configuration.
+    # A nested .git can be invisible to the parent checkout's status check.
+    try:
+        root, head = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel", "HEAD^{commit}"], cwd=app,
+            env={**env, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+            timeout=15, capture_output=True, check=True,
+        ).stdout.splitlines()
+        matches = source.samefile(os.fsdecode(root)) and head == revision.encode("ascii")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        matches = False
+    if not matches:
+        raise ValueError("The app build directory must resolve to the same approved checkout and revision.")
+
+
 def check_source(root, revision, env):
     if not submission["GIT_REVISION"].fullmatch(revision):
         raise ValueError("Supply the full approved mobile revision.")
     if not submission["EAS_ID"].fullmatch(env.get("MINTEA_EAS_PROJECT_ID", "")):
         raise ValueError("Set MINTEA_EAS_PROJECT_ID to the approved Expo project UUID.")
-    if any(env.get(key) for key in OVERRIDES):
-        raise ValueError("Use a normal Git checkout with no repository, index or EAS worker overrides.")
+    if has_overrides(env):
+        raise ValueError("Use a normal checkout with no Git configuration, repository, index or EAS worker overrides.")
 
     try:
         source = submission["approved_checkout"](root, revision, "mobile", REQUIRED)
@@ -76,6 +99,7 @@ def check_source(root, revision, env):
         raise ValueError("Run this script in a clean, complete checkout at the approved mobile revision. "
                          "Check for missing files or hidden index changes.") from None
     app = source / "apps/mintea"
+    check_build_directory(source, app, revision, env)
     # EAS gives .easignore precedence over .gitignore. A private Git exclude
     # can also leave a file invisible to git status but visible to the uploader.
     if any(os.path.lexists(folder / ".easignore") for folder in (source, app)):

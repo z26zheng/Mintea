@@ -72,6 +72,37 @@ class StoreSourceTest(unittest.TestCase):
         extra.unlink()
         self.check()
 
+    def test_uploader_cannot_inherit_git_configuration_overrides(self):
+        other = self.home / "different workspace"
+        other.mkdir()
+        overrides = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.worktree",
+                     "GIT_CONFIG_VALUE_0": str(other)}
+        result = subprocess.run(["git", "config", "--get", "core.worktree"], cwd=self.root / "apps/mintea",
+                                env={**self.env, **overrides}, capture_output=True, check=True, text=True, timeout=15)
+        self.assertEqual(result.stdout.strip(), str(other))
+        command = subprocess.run([sys.executable, "scripts/check-store-source.py", "--mobile-revision", self.revision],
+                                 cwd=self.root, env={**self.env, **ENV, **overrides},
+                                 capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(command.returncode, 0)
+        self.assertIn("overrides", command.stderr)
+        self.assertNotIn(str(other), command.stdout + command.stderr)
+        for key in (*overrides, "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+                    "GIT_CONFIG_NOSYSTEM", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "overrides"):
+                self.check(**{key: "fixture"})
+        self.check(GIT_AUTHOR_NAME="Test Release", GIT_COMMITTER_NAME="Test Release",
+                   GIT_AUTHOR_EMAIL="git@example.test", GIT_COMMITTER_EMAIL="git@example.test")
+
+    def test_build_directory_cannot_select_a_nested_git_checkout(self):
+        app = self.root / "apps/mintea"
+        self.git("init", "--quiet", str(app))
+        self.git("-C", str(app), "add", ".")
+        self.git("-C", str(app), "commit", "--quiet", "-m", "Unrelated fixture")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(Path(self.git("-C", str(app), "rev-parse", "--show-toplevel")).resolve(), app)
+        with self.assertRaisesRegex(ValueError, "build directory"):
+            self.check()
+
     def test_index_and_worktree_drift(self):
         config = "apps/mintea/app.json"
         path = self.root / config
@@ -154,6 +185,9 @@ class StoreSourceTest(unittest.TestCase):
             ("production", "env", {"MINTEA_STORE_BUILD": "1", "EAS_BUILD_GIT_COMMIT_HASH": "a" * 40}),
             ("base", "env", {"EAS_BUILD_PLATFORM": "android"}),
             ("production", "env", {"MINTEA_STORE_BUILD": "1", "EAS_BUILD_PROFILE": "preview"}),
+            ("base", "env", {"GIT_CONFIG_PARAMETERS": "fixture"}),
+            ("production", "env", {"MINTEA_STORE_BUILD": "1", "GIT_CONFIG_COUNT": "1",
+                                    "GIT_CONFIG_KEY_0": "core.worktree", "GIT_CONFIG_VALUE_0": "fixture"}),
             ("base", "env", {"MINTEA_EAS_PROJECT_ID": "88888888" + PROJECT[8:]}),
             ("production", "android", {"buildType": "apk"}),
             ("base", "android", {"gradleCommand": ":app:assembleDebug"}),
