@@ -49,7 +49,9 @@ const maintenanceRecord = record({
   cutoffAt: utc, windowStart: utc, windowEnd: utc, finishedAt: utc, nextCheckAt: utc,
   limit: id, examined: count, removed: count, retained: count, held: count, remainingDue: count,
 });
-const restoreRow = record({ store, subject: id, state: oneOf('suppressed', 'erased', 'preserved'), evidence: id });
+const restoreRow = record({
+  store, subject: id, state: oneOf('suppressed', 'erased', 'corrected', 'withdrawn', 'absent', 'preserved'), evidence: id,
+});
 const restoreRecord = record({
   snapshotAt: utc, isolatedAt: utc, through: utc, checkedAt: utc,
   sourceEvidence: id, fenceEvidence: id, reviewerEvidence: id, expectedCount: count,
@@ -145,7 +147,7 @@ function reviewMaintenance(run, asOf, flag) {
 
 const restoreKey = ({ subject, store: name }) => `${subject}/${name}`;
 
-function reviewRestore(restore, cases, asOf, flag) {
+function reviewRestore(restore, cases, byRef, asOf, flag) {
   if (restore.snapshotAt > restore.isolatedAt || restore.isolatedAt > restore.through ||
       restore.through !== asOf || restore.checkedAt !== asOf) flag('restore_fence_or_cutoff');
   const expected = new Map(restore.required.map((row) => [restoreKey(row), row.state]));
@@ -166,10 +168,20 @@ function reviewRestore(restore, cases, asOf, flag) {
   if (expected.size !== observed.size || [...expected].some(([key, state]) => observed.get(key) !== state)) flag('restore_replay_unverified');
   for (const entry of cases) {
     if (!['granted', 'partial'].includes(entry.response.state)) continue;
+    const action = entry.operation === 'appeal' ? byRef.get(entry.appealOf)?.operation : entry.operation;
     for (const row of entry.stores) {
-      if (row.outcome === 'erased' && expected.get(restoreKey(row)) !== 'erased') flag('missing_erasure_replay');
-      if (row.store === 'notifications' && row.outcome === 'withdrawn' && expected.get(restoreKey(row)) !== 'suppressed') {
-        flag('missing_suppression_replay');
+      const state = expected.get(restoreKey(row));
+      if (row.outcome === 'erased' && state !== 'erased') flag('missing_erasure_replay');
+      if (row.outcome === 'corrected' && state !== 'corrected') flag('missing_correction_replay');
+      if (row.outcome === 'withdrawn') {
+        if (row.store === 'notifications') {
+          if (state !== 'suppressed') flag('missing_suppression_replay');
+        } else if (state !== 'withdrawn') flag('missing_withdrawal_replay');
+      }
+      // An older snapshot can contain a record already gone at the time
+      // of a requested change. Never recreate it to carry out the request.
+      if (row.outcome === 'no_record' && action !== 'access' && state !== 'absent') {
+        flag('missing_absence_replay');
       }
     }
   }
@@ -184,7 +196,7 @@ export function reviewRightsOperations(input) {
   cases.forEach((entry, index) => reviewCase(entry, byRef.get(entry.appealOf), asOf,
     (code) => issues.push({ area: 'case', index, code })));
   reviewMaintenance(maintenance, asOf, (code) => issues.push({ area: 'maintenance', code }));
-  reviewRestore(restore, cases, asOf, (code) => issues.push({ area: 'restore', code }));
+  reviewRestore(restore, cases, byRef, asOf, (code) => issues.push({ area: 'restore', code }));
   return { rehearsalPassed: issues.length === 0, cases: cases.length, issues };
 }
 

@@ -27,6 +27,7 @@ const restoreJournal = [
   { subject: 13, store: 'notifications', state: 'suppressed', evidence: 111 },
   { subject: 14, store: 'family_invites', state: 'erased', evidence: 112 },
   { subject: 100, store: 'household', state: 'preserved', evidence: 113 },
+  { subject: 12, store: 'household', state: 'corrected', evidence: 114 },
 ];
 const key = ({ subject, store }) => `${subject}/${store}`;
 
@@ -34,14 +35,17 @@ function restoreFixture(applied = restoreJournal) {
   // A stale isolated backup has the erased invite and could deliver optional mail again.
   const rows = new Set(['14/family_invites', '100/household']);
   const suppression = new Set();
+  const labels = new Map([['12/household', 'Old label']]);
   for (const row of applied) {
     if (row.state === 'erased') rows.delete(key(row));
     if (row.state === 'suppressed') suppression.add(row.subject);
+    if (row.state === 'corrected') labels.set(key(row), 'Reviewed label');
   }
   const observed = restoreJournal.map((row) => {
-    const state = row.store === 'notifications'
-      ? suppression.has(row.subject) ? 'suppressed' : 'preserved'
-      : rows.has(key(row)) ? 'preserved' : 'erased';
+    let state;
+    if (labels.has(key(row))) state = labels.get(key(row)) === 'Reviewed label' ? 'corrected' : 'preserved';
+    else if (row.store === 'notifications') state = suppression.has(row.subject) ? 'suppressed' : 'preserved';
+    else state = rows.has(key(row)) ? 'preserved' : 'erased';
     return { ...row, state, evidence: 120 };
   });
   return {
@@ -198,7 +202,7 @@ test('restoring a stale invitation and consent fails until erasure and suppressi
   const input = example();
   input.restore = restoreFixture([]);
   assert.deepEqual(codes(input), ['restore_replay_unverified']);
-  input.restore = restoreFixture(restoreJournal.slice(0, 2));
+  input.restore = restoreFixture(restoreJournal.filter((row) => row.state !== 'preserved'));
   assert.deepEqual(codes(input), []);
   assert.deepEqual(restoreFixture([...restoreJournal, ...restoreJournal]), restoreFixture());
   input.restore = restoreFixture([...restoreJournal, { ...restoreJournal[2], state: 'erased' }]);
@@ -209,7 +213,7 @@ test('a replay cannot silently skip case effects, duplicate observations or over
   const input = example();
   input.restore.required = input.restore.required.slice(2);
   input.restore.observed = input.restore.observed.slice(2);
-  input.restore.expectedCount = 1;
+  input.restore.expectedCount = input.restore.required.length;
   assert.deepEqual(codes(input), ['missing_suppression_replay', 'missing_erasure_replay']);
   input.restore.observed.push(input.restore.observed[0]);
   input.restore.through = at(29);
@@ -218,6 +222,82 @@ test('a replay cannot silently skip case effects, duplicate observations or over
   input.restore = restoreFixture();
   input.restore.through = at(27);
   assert.deepEqual(codes(input), ['restore_fence_or_cutoff']);
+});
+
+test('a restored household must reflect a correction for the right person and store', () => {
+  const input = example();
+  input.restore = restoreFixture(restoreJournal.filter((row) => row.state !== 'corrected'));
+  assert.deepEqual(codes(input), ['restore_replay_unverified']);
+  for (const mismatch of [{ subject: 41 }, { store: 'bank' }, { state: 'preserved' }]) {
+    input.restore = restoreFixture();
+    for (const rows of [input.restore.required, input.restore.observed]) {
+      Object.assign(rows.find((row) => row.state === 'corrected'), mismatch);
+    }
+    assert.deepEqual(codes(input), ['missing_correction_replay']);
+  }
+});
+
+test('non-mail withdrawals and missing records require their own restore evidence', () => {
+  for (const [operation, store, outcome, state, missing] of [
+    ['withdrawal', 'bank', 'withdrawn', 'withdrawn', 'missing_withdrawal_replay'],
+    ['withdrawal', 'property', 'withdrawn', 'withdrawn', 'missing_withdrawal_replay'],
+    ['erasure', 'auth', 'no_record', 'absent', 'missing_absence_replay'],
+    ['correction', 'support', 'no_record', 'absent', 'missing_absence_replay'],
+    ['withdrawal', 'notifications', 'no_record', 'absent', 'missing_absence_replay'],
+  ]) {
+    const input = example();
+    const entry = request(8, 'signed_in', operation, 'fresh_session', { [store]: outcome });
+    input.cases.push(entry);
+    assert.deepEqual(codes(input), [missing]);
+    const row = { subject: entry.subject, store, state };
+    input.restore.required.push({ ...row, evidence: 321 });
+    input.restore.expectedCount++;
+    input.restore.observed.push({ ...row, evidence: 322, state: 'preserved' });
+    assert.deepEqual(codes(input), ['restore_replay_unverified']);
+    input.restore.observed.at(-1).state = state;
+    assert.deepEqual(codes(input), []);
+    input.restore.observed.at(-1).evidence = input.restore.required.at(-1).evidence;
+    assert.deepEqual(codes(input), ['restore_evidence_reused']);
+  }
+});
+
+test('one subject and store cannot silently replace a different obligation', () => {
+  const input = example();
+  input.cases.push(request(8, 'signed_in', 'erasure', 'fresh_session', { household: 'erased' }, { subject: 12 }));
+  assert.deepEqual(codes(input), ['missing_erasure_replay']);
+  for (const rows of [input.restore.required, input.restore.observed]) {
+    rows.find((row) => row.subject === 12).state = 'erased';
+  }
+  assert.deepEqual(codes(input), ['missing_correction_replay']);
+});
+
+test('partial decisions and appeals check only the changes that were granted', () => {
+  const input = example();
+  const partial = request(8, 'signed_in', 'withdrawal', 'fresh_session', {
+    bank: 'withdrawn', property: 'refused',
+  }, { response: { state: 'partial', reason: 'scope', appealEvidence: 351 } });
+  input.cases.push(partial);
+  assert.deepEqual(codes(input), ['missing_withdrawal_replay']);
+  function reconcile(store, state) {
+    const row = { subject: partial.subject, store, state };
+    input.restore.required.push({ ...row, evidence: 352 });
+    input.restore.observed.push({ ...row, evidence: 353 });
+    input.restore.expectedCount++;
+  }
+  reconcile('bank', 'withdrawn');
+  assert.deepEqual(codes(input), []);
+
+  const appeal = request(9, 'signed_in', 'appeal', 'fresh_session', { property: 'no_record' }, {
+    subject: partial.subject, appealOf: partial.ref, receivedAt: at(23),
+    verification: { kind: 'fresh_session', at: at(23), evidence: 354 },
+    response: { sentAt: at(24), reviewer: 355 },
+  });
+  input.cases.push(appeal);
+  assert.deepEqual(codes(input), ['missing_absence_replay']);
+  reconcile('property', 'absent');
+  assert.deepEqual(codes(input), []);
+  input.cases[5].stores.find((row) => row.store === 'bank').outcome = 'no_record';
+  assert.deepEqual(codes(input), [], 'an access appeal does not require changing the record');
 });
 
 test('the CLI reports only schema and finding codes and never echoes source input', () => {
