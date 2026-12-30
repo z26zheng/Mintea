@@ -372,6 +372,21 @@ verification remain open.
   editing**. Verify the values and staged tags remain. Confirm a reset,
   check the editor stays open and compare the saved record. Repeat the
   cancellation check on a saved budget limit and monthly cap.
+- On a disposable iPhone, sign in to a fictional household with the
+  previous version. Update in place, keeping the app data. Check that
+  the same login can resume after the usual access checks. Repeat after
+  a fresh login on the new version. Use the same bundle and signing
+  identity throughout.
+- On the same test phone, delete the app while signed in and reinstall
+  without restoring its data. Offloading the app keeps its data and is
+  a different test. With the test service unavailable and then available,
+  require a new sign-in. Check for the absence of requests to refresh the
+  old login. An earlier recovery verifier must not complete a new sign-in.
+  Start a new recovery request, check another household and repeat after
+  a confirmed sign-out. Keep saved plans, downloaded files, deletion
+  receipts and service-side revocation separate from login checks.
+  A missing installation record can require another login on an upgrade.
+  When the record is temporarily unreadable, retry after unlocking.
 - Interrupt a confirmed sign-out with a failed keystore write. Restart
   with the same login. Check that **Try signing out again** is available
   before any household data appears. Check that the saved login cannot

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthRetryableFetchError } from '@supabase/supabase-js';
+import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
@@ -32,7 +33,7 @@ export const sessionStorage: AuthStore = Platform.OS === 'web' ? createWebAuthSt
       if (SecureStore.getItem(key, KEYCHAIN_OPTIONS) !== pointer) throw error;
     }
   },
-}, AsyncStorage);
+}, AsyncStorage, Platform.OS === 'ios' ? randomUUID : undefined);
 
 export const sdkSessionStorage = guardSessionWrites<AuthStore>(sessionStorage, authSessionKey,
   // A retryable SDK error discards the refresh without removing a replacement.

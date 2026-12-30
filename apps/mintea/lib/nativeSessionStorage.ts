@@ -60,7 +60,7 @@ type SecureSessionStorage = SessionStorage & {
 type Manifest =
   | { kind: 'missing' | 'removed' | 'invalid' }
   | { kind: 'legacy'; count: number }
-  | { kind: 'bank'; bank: Bank; count: number };
+  | { kind: 'bank'; bank: Bank; count: number; generation?: string };
 type RelatedRemoval = readonly [name: string, value: string | null | undefined];
 type RemovalReceipt = {
   marker: string;
@@ -73,6 +73,11 @@ type RemovalFence = { receipt?: RemovalReceipt; relatedCleanupFailed?: true };
 function parseManifest(raw: string | null): Manifest {
   if (raw === null) return { kind: 'missing' };
   if (/^session-v2:removed(?::[1-9]\d*)?$/.test(raw)) return { kind: 'removed' };
+  const paired = /^session-v3:([ab]):([1-9]\d*):([a-f0-9]{32})$/.exec(raw);
+  if (paired) {
+    const count = parseChunkCount(paired[2], MAX_CHUNKS);
+    return count === null ? { kind: 'invalid' } : { kind: 'bank', bank: paired[1] as Bank, count, generation: paired[3] };
+  }
   const match = /^session-v2:([ab]):([1-9]\d*)$/.exec(raw);
   const count = parseChunkCount(match?.[2] ?? raw, MAX_CHUNKS);
   if (count === null) return { kind: 'invalid' };
@@ -81,12 +86,14 @@ function parseManifest(raw: string | null): Manifest {
 
 const bankKey = (key: string, bank: Bank) => `${key}.session-v2.${bank}`;
 const retirementKey = (key: string) => `${key}.session-v2.legacy-retired`;
+const generationKey = (key: string) => `${key}.session-v3.generation`;
 const legacyCountKey = (key: string) => `${key}.session-v2.legacy-count`;
 const stagedKey = (key: string) => `${key}.session-v2.staged`;
 const otherBank = (bank: Bank): Bank => bank === 'a' ? 'b' : 'a';
 let stageSequence = 0;
 
-export function createNativeSessionStorage(secure: SecureSessionStorage, legacy: SessionStorage) {
+export function createNativeSessionStorage(secure: SecureSessionStorage, legacy: SessionStorage,
+  newGeneration?: () => string) {
   const pending = new Map<string, Promise<void>>();
   const removalFences = new Map<string, RemovalFence>();
   const retiredLegacy = new Set<string>();
@@ -173,6 +180,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
 
   function cleanRemoved(key: string, previous: Manifest) {
     return Promise.allSettled([
+      newGeneration && legacy.removeItem(generationKey(key)),
       cleanBank(key, 'a', 0, previous.kind === 'bank' && previous.bank === 'a' ? previous.count : 0),
       cleanBank(key, 'b', 0, previous.kind === 'bank' && previous.bank === 'b' ? previous.count : 0),
       cleanLegacyChunks(key, previous.kind === 'legacy' ? previous.count : 0),
@@ -194,6 +202,42 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       }
     }
     return true;
+  }
+
+  // iOS may keep Keychain items when the app's own storage is removed.
+  // Check the installation *before* reading chunks, comparing a session or
+  // repairing legacy state. A failed storage read must remain retryable.
+  async function readPointer(key: string) {
+    const raw = await secure.getItem(key);
+    if (!newGeneration && !raw?.startsWith('session-v3:')) return raw;
+    const active = parseManifest(raw);
+    if (active.kind !== 'bank' && active.kind !== 'legacy') return raw;
+    // In-place upgrades have the earlier per-key marker in the app container.
+    // Their next save pairs the new pointer with a fresh local value.
+    const sameInstallation = active.kind === 'bank' && active.generation
+      ? await legacy.getItem(generationKey(key)) === active.generation
+      : await legacy.getItem(retirementKey(key)) === '1';
+    // A second adapter may have replaced the login during the storage read.
+    if (await secure.getItem(key) !== raw) throw new Error('Saved sign-in changed. Try again.');
+    if (sameInstallation) return raw;
+    // Retire the pointer first. Writing the old marker before this succeeds
+    // could make a previous installation's credential readable after a crash.
+    if (!await writePointer(key, REMOVED, raw)) throw new Error('Saved sign-in changed. Try again.');
+    await cleanRemoved(key, active);
+    return REMOVED;
+  }
+
+  async function publicationPointer(key: string, previous: Manifest, bank: Bank, count: number) {
+    if (!newGeneration) return `session-v2:${bank}:${count}`;
+    // Keep the existing pair valid while staging a refresh or a replacement.
+    let generation = previous.kind === 'bank' ? previous.generation : undefined;
+    if (!generation) {
+      generation = newGeneration().replaceAll('-', '').toLowerCase();
+      if (!/^[a-f0-9]{32}$/.test(generation)) throw new Error('Cannot save this sign-in.');
+      await legacy.setItem(generationKey(key), generation);
+    }
+    if (await legacy.getItem(generationKey(key)) !== generation) throw new Error('Saved sign-in storage is unavailable.');
+    return `session-v3:${bank}:${count}:${generation}`;
   }
 
   async function publishStagedPointer(key: string, previous: string | null, pointer: string,
@@ -231,7 +275,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     for (const [index, chunk] of chunks.entries()) {
       await secure.setItem(chunkKey(prefix, index), chunk);
     }
-    const published = `session-v2:${bank}:${chunks.length}`;
+    const published = await publicationPointer(key, previous, bank, chunks.length);
     const publish = async () => {
       if (conditional?.acceptSignIn) {
         // Back can abandon a login during any await. Once the active pointer
@@ -258,15 +302,17 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
   }
 
   async function removeDurably(key: string, previous: Manifest) {
-    const retired = retireLegacy(key, true);
+    // On iOS the legacy marker also proves an in-place update. Never create
+    // that marker while an earlier installation's pointer could still be live.
+    const retired = newGeneration ? null : retireLegacy(key, true);
     try {
       await writePointer(key, REMOVED);
     } catch (error) {
-      // If the legacy copy is gated, deleting the pointer is also safe.
-      if (!await retired) throw error;
+      // If the legacy copy is already gated, deleting the pointer is safe.
+      if (!await (retired ?? legacyRetirementConfirmed(key))) throw error;
       await secure.removeItem(key);
     }
-    if (!await retired) throw new Error('Could not remove the legacy sign-in. Try again.');
+    if (!await (retired ?? retireLegacy(key, true))) throw new Error('Could not remove the legacy sign-in. Try again.');
     await cleanRemoved(key, previous);
   }
 
@@ -290,12 +336,12 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     });
   }
 
-  const readRelated = (name: string) => inOrder(name, async () => readDurable(name, parseManifest(await secure.getItem(name))));
+  const readRelated = (name: string) => inOrder(name, async () => readDurable(name, parseManifest(await readPointer(name))));
 
   async function removeRelated([name, expected]: RelatedRemoval) {
     if (expected === undefined) return;
     await inOrder(name, async () => {
-      const previous = parseManifest(await secure.getItem(name));
+      const previous = parseManifest(await readPointer(name));
       if (await readDurable(name, previous) !== expected) return;
       try {
         await removeDurably(name, previous);
@@ -372,7 +418,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       return inOrder(key, async () => {
         if (removalFences.has(key)) return null;
         try {
-          const active = parseManifest(await secure.getItem(key));
+          const active = parseManifest(await readPointer(key));
           let value: string | null = null;
           if (active.kind === 'bank' || active.kind === 'legacy') {
             value = await readActive(key, active);
@@ -404,7 +450,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       return inOrder(key, async () => {
         const canPublish = () => writeFence(key) === fence;
         if (!canPublish()) return;
-        await commit(key, value, parseManifest(await secure.getItem(key)), canPublish);
+        await commit(key, value, parseManifest(await readPointer(key)), canPublish);
         if (canPublish()) removalFences.delete(key);
       });
     },
@@ -413,7 +459,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       const fence = removalFences.get(key);
       return inOrder(key, async () => {
         if (fence || removalFences.get(key) !== fence) return false;
-        const previousPointer = await secure.getItem(key);
+        const previousPointer = await readPointer(key);
         const previous = parseManifest(previousPointer);
         const raw = await readDurable(key, previous);
         const canPublish = () => removalFences.get(key) === fence && matches(raw);
@@ -428,7 +474,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       const names = [...new Set(related)].filter((name) => name !== key);
       return inOrder(key, async () => {
         const fence = removalFences.get(key);
-        const previousPointer = await secure.getItem(key);
+        const previousPointer = await readPointer(key);
         const receipt = fence?.receipt;
         if (receipt && receipt.marker === previousPointer) {
           const sameCleanup = names.length === receipt.related.length &&
@@ -458,7 +504,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     // hide a failed removal, and an incomplete record cannot prove absence.
     inspectStoredSession(key: string) {
       return inOrder(key, async () => {
-        const active = parseManifest(await secure.getItem(key));
+        const active = parseManifest(await readPointer(key));
         const raw = await readDurable(key, active);
         if (active.kind === 'invalid' || (raw === null && (active.kind === 'bank' || active.kind === 'legacy')) ||
             (active.kind === 'removed' && !await legacyRetirementConfirmed(key))) {
@@ -470,7 +516,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     updateIfCurrent(key: string, matches: (raw: string | null) => boolean,
       makeUpdates: AuthStorageUpdates, expected: readonly AuthStorageEntry[] = [], onCommit?: () => void) {
       return inOrder(key, async () => {
-        const previousPointer = await secure.getItem(key);
+        const previousPointer = await readPointer(key);
         const previous = parseManifest(previousPointer);
         const raw = await readDurable(key, previous);
         if (!matches(raw)) return false;
