@@ -254,6 +254,11 @@ card opens sample accounts on release, with optional press feedback.
 Verify large text, short screens, theme changes and sign-out recovery
 before rollout.
 
+Budget, Activity, Bills and Reports use the same selected state for
+switching views. It stays distinct from hover and keyboard focus. Budget
+switches to a vertical list when the labels need more room. On Android
+each option has a minimum touch area of 48 × 48 dp.
+
 Cash, spending and credit consent controls follow the active appearance.
 The [shareable report image](roadmap/P2-reports.md#follow-on-slices)
 uses a fixed ivory and green palette to match the saved picture to the
@@ -288,6 +293,11 @@ the spending calendar fit the available width. Check two-digit dates
 visually as well as measuring overflow. A clipped date can still pass
 a width check. Tab reached **Download PNG** and Escape returned focus
 to **Share image**. Opening the preview again hid the three totals.
+With a masked preview open, a WebKit accessibility snapshot once exposed
+the cash-flow buttons behind it. The report now stays out of keyboard
+navigation and the accessibility tree until the preview closes. A local
+check at 320, 390 and 1232 pixels covered Escape, the Close button and
+the downloaded 1680 × 1200 PNG.
 During a delayed account check the preview stayed open with sharing
 paused. After the check, the reader could choose to show totals again.
 

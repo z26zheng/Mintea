@@ -19,8 +19,11 @@ preview discards its edits.
   and a pen. Switch the phone between **Today**, **Budget** and **Bills**
   by tapping or swiping. With a view button focused, Left and Right Arrow
   move both focus and selection, wrapping at either end. The eye hides
-  amounts and the line chart within the phone. Screen readers receive
-  one “Phone amounts hidden” message. The rest of the sample stays available.
+  amounts, the trend and the spending bar in all three phone views.
+  A fixed leaf replaces the chart so its shape cannot reveal a balance
+  change. The phone announces “Phone amounts hidden” once and still says
+  when the plan excludes unassigned spending. The control applies only
+  to the sample phone.
 - The appearance control uses the same device, light and dark preferences
   as the app. The pause button stops the drifting light, steam and rotating
   sun. Ambient motion also stops when the scene scrolls off screen or its
@@ -34,8 +37,7 @@ preview discards its edits.
   mark a sample bill paid or change a monthly contribution. The three budget
   rows add up to all seven plans. The category total excludes the $86.42
   purchase until it is assigned. The phone, web demo and native sample
-  explain why. The phone’s privacy control hides the spending bar along
-  with the amounts. The trip estimate shows the number of
+  explain why. The trip estimate shows the number of
   months and the projected date. The phone’s budget and bill views
   reflect these edits. A demo link accepts only the fixed fictional choices.
 - **How it works** illustrates a checking balance, a receipt and the net
@@ -67,6 +69,9 @@ right edge of **Bills**. The corrected layout left each tab at least
 44 × 44 pixels across 19 sizes. In WebKit with reduced motion, all three
 views fit the frame at seven sizes from 320 × 568 to 1440 × 860. Hiding
 amounts also removed the chart and budget bar after a category edit.
+The budget bars and the cash-flow illustration now use darker fills
+against the light tracks. The [palette tests](../tests/palette.test.mjs)
+check contrast for both appearances and the keyboard focus ring.
 On tall tablets, the headline and actions now come before the mint tea
 photograph. With signup paused, WebKit kept both entry actions in the
 top half and all phone tabs visible without scrolling at six portrait
