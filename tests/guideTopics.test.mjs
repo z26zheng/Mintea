@@ -614,6 +614,20 @@ test('account email delivery is visible separately from optional notifications',
   assert.match(storage.paragraphs.join(' '), /ImprovMX to a Gmail inbox.*anything you attach.*verification links/);
 });
 
+test('support mail distinguishes forwarding records, inbox copies and replies from account email', () => {
+  const storage = guideTopic('privacy', 'storage');
+  for (const kind of ['help', 'privacy']) {
+    for (const phrase of ['support email privacy', 'email logs', 'support replies']) {
+      assert.equal(guideResults(kind, phrase)[0]?.id, storage.id, phrase);
+    }
+  }
+  const text = storage.paragraphs.join(' ');
+  assert.match(text, /ImprovMX keeps delivery logs for seven days.*subject line, message ID, sender, recipient and forwarding address/);
+  assert.match(text, /seven days apply only to these logs.*Messages can stay in mailboxes longer/);
+  assert.match(text, /When Mintea uses Resend for a support reply.*email address, the reply, any quoted messages and delivery information/);
+  assert.match(publicProviderNotice, /Use a general subject line because email providers can log it/);
+});
+
 test('email opt-out searches open the same reviewable preferences on web and mobile', () => {
   const href = { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } };
   const topic = guideTopic('help', 'alert-email');
@@ -681,6 +695,11 @@ test('privacy search explains how Plaid phone labels and access tokens are used 
   const plaid = guideTopic('privacy', 'providers');
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);
   const text = plaid.paragraphs.join(' ');
+  assert.match(text, /Plaid can send spending categories.*correct it if needed.*Older records.*original category/);
+  for (const [guide, topic] of [['privacy', 'storage'], ['help', 'import']]) {
+    assert.match(guideTopic(guide, topic).paragraphs.join(' '),
+      /can reveal medical care, donations.*Leave those rows out before Preview.*shared account/);
+  }
   assert.match(text, /connect or reconnect a bank.*sends your Mintea user ID to Plaid/);
   assert.match(text, /bank username, password or verification code only in the Plaid or bank sign-in flow.*Mintea does not receive those details/);
   assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner/);

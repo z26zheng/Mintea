@@ -54,7 +54,7 @@ export const publicContactCopy = {
   },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
-export const publicProviderNotice = 'Service providers outside Canada may handle your information. Email Mintea’s Privacy and Security Lead at the address below for our written policies and practices or to ask about these providers.';
+export const publicProviderNotice = 'Service providers outside Canada may handle your information. Email Mintea’s Privacy and Security Lead at the address below for our written policies and practices or to ask about these providers. Use a general subject line because email providers can log it.';
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
 export const publicContactVerification = 'If you’re writing from an address other than your Mintea sign-in address, mention that in your message. Before sharing or changing private records, Mintea may need to verify your identity. Wait for instructions before sending any documents. Never send sign-in or reset links.';
 

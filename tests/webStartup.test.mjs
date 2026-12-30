@@ -279,8 +279,9 @@ test('static public pages use escaped build-time publisher details and a blank s
     assert.match(resource(route), /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
   }
   for (const slug of ['home', ...pages.map(([slug]) => slug)]) {
-    assert.match(resource(slug), /Service providers outside Canada.*Privacy and Security Lead.*written policies and practices.*href="mailto:/s);
+    assert.match(resource(slug), /Service providers outside Canada.*Privacy and Security Lead.*written policies and practices.*Use a general subject line because email providers can log it.*href="mailto:/s);
   }
+  assert.match(resource('privacy'), /ImprovMX keeps delivery logs for seven days.*Messages can stay in mailboxes longer.*Resend for a support reply.*quoted messages/s);
   assert.match(resource('privacy'), /courts or government agencies.*You don’t need an account or any financial details to ask/s);
   assert.match(resource('privacy'), /<p>Policy revision <time datetime="2026-12-30">December 30, 2026<\/time><\/p>/);
   assert.match(resource('privacy'), /30-day window.*fingerprint also covers rows you skipped after preview/s);

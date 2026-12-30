@@ -94,6 +94,31 @@ see a generic warning only for visible affected data or a connection-wide
 pause. A saved valuation or transaction can be older than the last refresh
 of the other accounts at the same bank.
 
+## Bank category details
+
+The sync worker uses a spending category from the provider to choose a matching
+household category. For medical purchases, only a specific mapping with a
+unique match applies. A missing Pets category, a duplicate Pharmacy label or
+a generic medical purchase no longer defaults to Doctor. An account rule or
+a saved user choice can still apply.
+
+For new and updated rows, the worker passes only the provider category fields
+used in later checks. It keeps the transfer direction or loan payment group
+where relevant. For a credit card payment, it also keeps the payment type and
+the confidence used during comparison. Unrecognized confidence must not
+qualify a payment as a strong match. This restriction applies to the raw
+provider category field. Local categories, merchant names, original text
+and user choices can still reveal sensitive information.
+
+The worker also omits merchant image URLs from added and modified payments.
+The ledger matches a merchant by account and name. This leaves earlier
+merchant records and the separate bank institution logo unchanged.
+
+There is no historical cleanup. Older rows may still have the full provider
+category or merchant URL. Review prior records, allowed purposes, retention
+and provider terms separately. The worker still receives those fields.
+Do not treat this change as permission to open enrollment or expand sharing.
+
 ## Local verification and rollout
 
 Run the tests from a dedicated worktree with the existing local ledger
@@ -104,7 +129,7 @@ node --experimental-strip-types --test --test-concurrency=1 \
   tests/plaidPermissions.test.mjs tests/legacyPlaidPermissionCutover.test.mjs tests/connectionHealth.test.mjs
 deno test --no-lock --cached-only --node-modules-dir=none --allow-env \
   supabase/functions/plaid-webhook/ supabase/functions/plaid-sync/ \
-  supabase/functions/_shared/sync_test.ts
+  supabase/functions/_shared/sync_test.ts supabase/functions/_shared/categorySync_test.ts
 MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_PLAID_PERMISSION_WORKERS=1 \
   node --experimental-strip-types --test tests/plaidPermissionsLocal.test.mjs
 ```

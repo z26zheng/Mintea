@@ -24,8 +24,11 @@ The Privacy page shows its revision date, explains material changes, storage
 and tracking, and distinguishes bank passwords from the server token. It
 explains how to make a privacy request. It also tells readers how to get
 written policies and practices for providers outside Canada from the
-Privacy and Security Lead. Two faulty HTTP 200 fixture responses fail the check, one
-that redirects to Home and one that renders Home at the requested address.
+Privacy and Security Lead. It distinguishes delivery logs from inbox copies
+and explains when a reply can include quoted text. The contact notice
+recommends a general subject line. Two faulty HTTP 200 fixture responses
+fail the check. One redirects to Home and the other renders Home at the
+requested address.
 
 ## Run against a local export
 
@@ -140,6 +143,15 @@ concern. Check the answer against approved provider agreements and active
 locations, including support access. Treat the policy revision as a text
 identifier. Verify the effective date and any required notice separately.
 Capture sanitized routing and response evidence in the private release record.
+
+Verify the support route separately from automatic sign-in messages. Check the
+current [ImprovMX log level and retention](https://improvmx.com/guides/privacy-logging-levels/)
+against the policy, including any domain override. The seven days described
+in the candidate apply only to incoming delivery logs. Confirm access, retention
+and deletion for inboxes, sent items, attachments and the outgoing relay
+separately. Check who receives a quoted reply. Verify the public sender and
+reply address with a fictional message and remove unnecessary quoted history.
+If a provider or setting changes, reconcile the notice before publication.
 
 ## Verify the signed apps and store links
 

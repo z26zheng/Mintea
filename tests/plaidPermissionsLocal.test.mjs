@@ -171,9 +171,14 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
       ...common, plaid_item_id: itemId, plaid_environment: 'sandbox', consent_expires_at: later,
     }).select('id').single());
     checked(await service.from('plaid_item_secrets').insert({ item_id: id, access_token: 'synthetic-access' }));
-    checked(await service.from('accounts').insert(['keep', 'withdrawn'].map(plaid_account_id => ({
+    const bankAccounts = checked(await service.from('accounts').insert(['keep', 'withdrawn'].map(plaid_account_id => ({
       ...common, plaid_item_id: id, plaid_account_id, name: 'Fictional account', current_balance_cents: 200, currency: 'USD',
-    }))));
+    }))).select('id,plaid_account_id'));
+    const oldLogo = 'https://images.example.test/legacy/books.png';
+    const books = checked(await service.from('merchants').insert({
+      household_id, account_id: bankAccounts.find(row => row.plaid_account_id === 'keep').id,
+      name: 'Books', logo_url: oldLogo,
+    }).select('id').single());
     const seeded = checked(await service.rpc('apply_scoped_plaid_transaction_sync', {
       p_item_id: id, p_household_id: household_id, p_start_cursor: null, p_next_cursor: 'seed',
       p_started_at: new Date().toISOString(), p_permission_revision: null, p_initial_history_complete: false,
@@ -232,12 +237,15 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
         added: [
           { account_id: 'withdrawn', transaction_id: 'must-not-import', unofficial_currency_code: 'invalid' },
           { account_id: 'keep', transaction_id: 'permitted', amount: 1.25, name: 'Lunch', iso_currency_code: 'USD',
+            logo_url: 'https://images.example.test/provider/fictional-shop.png',
+            personal_finance_category: { primary: 'MEDICAL', detailed: 'MEDICAL_OTHER_MEDICAL', confidence_level: 'HIGH' },
             date: '2026-01-02', pending: false },
           { account_id: 'keep', transaction_id: 'redacted', amount: 2.5, name: cardLabel, iso_currency_code: 'USD',
             date: '2026-01-03', pending: false, logo_url: 'https://fixture.example.test/image' },
           { account_id: 'keep', transaction_id: 'safe-name', amount: 3.75, name: 'Cedar shop', merchant_name: cardLabel,
             iso_currency_code: 'USD', date: '2026-01-04', pending: false },
           { account_id: 'keep', transaction_id: 'safe-merchant', amount: 5, name: cardLabel, merchant_name: 'Books',
+            logo_url: 'https://images.example.test/provider/new-books.png',
             iso_currency_code: 'USD', date: '2026-01-05', pending: false },
         ],
         modified: [], removed: [{ transaction_id: 'existing' }], has_more: laggingPage, next_cursor: 'accepted',
@@ -313,6 +321,11 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
       assert.equal(completed.added, 4);
       assert.equal(completed.removed, 0);
       assert.equal(completed.accountsUpdated, 1);
+      const purchase = checked(await service.from('transactions').select('amount_cents,category_id,plaid_category')
+        .eq('household_id', household_id).eq('plaid_transaction_id', 'permitted').single());
+      const fallback = checked(await service.from('categories').select('id').eq('household_id', household_id)
+        .eq('system_key', 'uncategorized').single());
+      assert.deepEqual(purchase, { amount_cents: -125, category_id: fallback.id, plaid_category: null });
       assert.deepEqual(checked(await service.from('accounts').select('plaid_account_id,current_balance_cents')
         .eq('plaid_item_id', id).order('plaid_account_id')), [
         { plaid_account_id: 'keep', current_balance_cents: 1234 },
@@ -335,8 +348,10 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
       assert.equal(postings[2].description === 'Cedar shop' && postings[2].original_description === 'Cedar shop' &&
         postings[2].amount_cents === -375 && postings[2].merchant_id === null, true);
       assert.equal(postings[3].description === 'Books' && postings[3].original_description === null &&
-        postings[3].amount_cents === -500 && Boolean(postings[3].merchant_id), true);
-      const merchants = checked(await service.from('merchants').select('name').eq('household_id', household_id));
+        postings[3].amount_cents === -500 && postings[3].merchant_id === books.id, true);
+      const merchants = checked(await service.from('merchants').select('id,name,logo_url').eq('household_id', household_id));
+      assert.equal(merchants.some(row => row.id === postings[0].merchant_id && row.name === 'Lunch' && row.logo_url === null), true);
+      assert.equal(merchants.some(row => row.id === books.id && row.logo_url === oldLogo), true);
       assert.equal(merchants.some(row => row.name.includes(cardLabel) || row.name === 'Bank description withheld'), false);
 
       calls.length = 0;

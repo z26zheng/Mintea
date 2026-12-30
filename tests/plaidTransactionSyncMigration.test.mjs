@@ -4,7 +4,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { inverseTransactionEdit } from '../packages/core/src/domain/transactionEditor.ts';
 import { summarizePeriod } from '../packages/core/src/domain/reports.ts';
-import { buildCategoryLookup, resolveCategoryId } from '../supabase/functions/_shared/categoryMap.ts';
+import { buildCategoryLookup, ledgerCategoryEvidence, resolveCategoryId } from '../supabase/functions/_shared/categoryMap.ts';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const id = (number) => `77000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
@@ -724,7 +724,7 @@ test('bank sync excludes renamed transfer categories and preserves an explicit u
   const receipt = { primary: 'TRANSFER_IN', detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER' };
   const payment = { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' };
   const bankChange = (name, pfc, options = {}) => change({
-    plaid_transaction_id: name, plaid_category: pfc, bank_category_id: resolveCategoryId(pfc, lookup), ...options,
+    plaid_transaction_id: name, plaid_category: ledgerCategoryEvidence(pfc), bank_category_id: resolveCategoryId(pfc, lookup), ...options,
   });
   await apply(db, { changes: [
     bankChange('transfer-out', movement),
@@ -750,6 +750,39 @@ test('bank sync excludes renamed transfer categories and preserves an explicit u
   assert.deepEqual([posted.plaid_transaction_id, posted.category_id, posted.category_overridden], ['posted-transfer', category, true]);
   const report = summarizePeriod(after, groupTypes);
   assert.deepEqual([report.incomeCents, report.spendingCents, report.countedTransactions], [0, 1200, 1]);
+}));
+
+test('new bank categories avoid speculative care labels and preserve a manual choice when posting', () => withDatabase(async (db) => {
+  const other = id(174);
+  const doctor = id(175);
+  await db.query(`insert into categories (id,household_id,group_id,name,system_key) values
+    ($1,$3,$4,'To review','uncategorized'), ($2,$3,$4,'Doctor',null)`,
+  [other, doctor, household, categoryGroup]);
+  const lookup = buildCategoryLookup((await db.query('select id,name,system_key from categories order by id')).rows);
+  const entry = (plaid_transaction_id, detailed, fields = {}) => {
+    const source = { primary: 'MEDICAL', detailed, confidence_level: 'HIGH' };
+    return change({ plaid_transaction_id, bank_category_id: resolveCategoryId(source, lookup),
+      plaid_category: ledgerCategoryEvidence(source), ...fields });
+  };
+  await apply(db, { changes: [
+    entry('other', 'MEDICAL_OTHER_MEDICAL', { is_pending: true }),
+    entry('pet', 'MEDICAL_VETERINARY_SERVICES', { amount_cents: -1500 }),
+  ] });
+  const saved = async () => (await db.query(`select id, updated_at::text as version, plaid_transaction_id,
+    amount_cents, category_id, plaid_category, is_pending from transactions
+    where deleted_at is null order by plaid_transaction_id`)).rows;
+  const before = await saved();
+  assert.deepEqual(before.map((row) => [row.plaid_transaction_id, row.category_id, row.plaid_category]), [
+    ['other', other, null], ['pet', other, null],
+  ]);
+  await db.query('select * from save_transaction_edit($1,$2,$3)', [before[0].id, before[0].version, { category_id: category }]);
+  await apply(db, { start: 'first-cursor', next: 'posted', changes: [
+    entry('posted', 'MEDICAL_PRIMARY_CARE', { pending_transaction_id: 'other' }),
+  ] });
+  const after = await saved();
+  assert.deepEqual(after.map((row) => [row.plaid_transaction_id, Number(row.amount_cents), row.category_id, row.plaid_category, row.is_pending]), [
+    ['pet', -1500, other, null, false], ['posted', -1200, category, null, false],
+  ]);
 }));
 
 test('posting preserves explicit category and review choices and honors undo', () => withDatabase(async (db) => {
