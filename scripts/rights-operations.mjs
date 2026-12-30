@@ -104,6 +104,7 @@ function reviewCase(entry, prior, asOf, flag) {
     if (response.sentAt > responseDeadline) flag('response_late');
     if (limited && (!response.reason || !response.appealEvidence)) flag('refusal_or_appeal_notice_missing');
     if (!limited && (response.reason || response.appealEvidence)) flag('unexpected_refusal');
+    if (response.state === 'partial' && response.reason === 'identity_unverified') flag('unverified_reply_scope');
     if (generic) {
       if (response.recipient !== 'generic_reply' || verification !== null) flag('unverified_reply_scope');
     } else if (!verifyRequest(entry, action) || verification.at > response.sentAt ||
@@ -151,7 +152,17 @@ function reviewRestore(restore, cases, asOf, flag) {
   const observed = new Map(restore.observed.map((row) => [restoreKey(row), row.state]));
   if (restore.expectedCount !== restore.required.length || expected.size !== restore.required.length ||
       observed.size !== restore.observed.length) flag('restore_counts_or_duplicates');
-  if (!restore.required.some((row) => row.state === 'preserved')) flag('restore_isolation_control_missing');
+  // One unchanged store of an affected person cannot establish isolation.
+  const affected = new Set(cases.map((entry) => entry.subject));
+  const journalEvidence = new Set([restore.sourceEvidence]);
+  for (const row of restore.required) {
+    journalEvidence.add(row.evidence);
+    if (row.state !== 'preserved') affected.add(row.subject);
+  }
+  if (!restore.required.some((row) => row.state === 'preserved' && !affected.has(row.subject))) {
+    flag('restore_isolation_control_missing');
+  }
+  if (restore.observed.some((row) => journalEvidence.has(row.evidence))) flag('restore_evidence_reused');
   if (expected.size !== observed.size || [...expected].some(([key, state]) => observed.get(key) !== state)) flag('restore_replay_unverified');
   for (const entry of cases) {
     if (!['granted', 'partial'].includes(entry.response.state)) continue;

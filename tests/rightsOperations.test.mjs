@@ -80,6 +80,54 @@ function example() {
 
 const codes = (input) => reviewRightsOperations(input).issues.map(({ code }) => code);
 
+test('an unverified identity cannot accompany a partial release, even on appeal', () => {
+  for (const appeal of [false, true]) {
+    const input = example();
+    const partial = input.cases.at(-1);
+    if (appeal) {
+      input.cases.push(structuredClone(partial));
+      Object.assign(input.cases.at(-1), { ref: 8, operation: 'appeal', appealOf: partial.ref, receivedAt: at(23) });
+      input.cases.at(-1).verification.at = at(23);
+      Object.assign(input.cases.at(-1).response, { sentAt: at(24), reviewer: 211 });
+    }
+    assert.deepEqual(codes(input), []);
+    input.cases.at(-1).response.reason = 'identity_unverified';
+    assert.ok(codes(input).includes('unverified_reply_scope'));
+  }
+});
+
+test('an unrelated restore control must survive outside both case subjects and replay changes', () => {
+  for (const subject of [11, 13, 14, 101]) {
+    const input = example();
+    for (const rows of [input.restore.required, input.restore.observed]) {
+      rows.find((row) => row.state === 'preserved').subject = subject;
+      if (subject === 101) rows.push({
+        store: 'credit', subject, state: 'erased', evidence: rows === input.restore.required ? 221 : 222,
+      });
+    }
+    input.restore.expectedCount = input.restore.required.length;
+    assert.deepEqual(codes(input), ['restore_isolation_control_missing']);
+    input.restore.required.push({ store: 'household', subject: 103, state: 'preserved', evidence: 223 });
+    input.restore.observed.push({ store: 'household', subject: 103, state: 'preserved', evidence: 224 });
+    input.restore.expectedCount += 1;
+    assert.deepEqual(codes(input), []);
+  }
+});
+
+test('a copied restore journal is not independent evidence of the restored records', () => {
+  const input = example();
+  input.restore.observed = structuredClone(input.restore.required).reverse();
+  assert.deepEqual(codes(input), ['restore_evidence_reused']);
+  input.restore = restoreFixture();
+  input.restore.observed[1].evidence = input.restore.required[2].evidence;
+  assert.deepEqual(codes(input), ['restore_evidence_reused']);
+  input.restore.observed[1].evidence = input.restore.sourceEvidence;
+  assert.deepEqual(codes(input), ['restore_evidence_reused']);
+  // A single independent observation report can cover multiple rows.
+  input.restore.observed[1].evidence = input.restore.observed[2].evidence;
+  assert.deepEqual(codes(input), []);
+});
+
 test('closed rehearsal covers scoped cases, a refusal and independent appeal across all stores', () => {
   assert.deepEqual(reviewRightsOperations(example()), { rehearsalPassed: true, cases: 7, issues: [] });
   const input = example();
@@ -178,6 +226,21 @@ test('the CLI reports only schema and finding codes and never echoes source inpu
   const successful = run(JSON.stringify(example()));
   assert.equal(successful.status, 0);
   assert.equal(JSON.parse(successful.stdout).rehearsalPassed, true);
+  const inconsistent = example();
+  inconsistent.cases[6].response.reason = 'identity_unverified';
+  inconsistent.restore.required[2].subject = inconsistent.cases[6].subject;
+  inconsistent.restore.required[0].evidence = 87563214;
+  inconsistent.restore.observed = structuredClone(inconsistent.restore.required);
+  const refused = run(JSON.stringify(inconsistent));
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stderr, '');
+  assert.deepEqual(JSON.parse(refused.stdout), {
+    rehearsalPassed: false, cases: 7, issues: [
+      { area: 'case', index: 6, code: 'unverified_reply_scope' },
+      { area: 'restore', code: 'restore_isolation_control_missing' },
+      { area: 'restore', code: 'restore_evidence_reused' },
+    ],
+  });
   for (const input of [
     JSON.stringify({ ...example(), email: 'private@example.test' }),
     '{"email":"private@example.test"',
