@@ -1,4 +1,5 @@
 import type { BankConnection } from '@mintea/core';
+import { maskPaymentCardLabel } from '@mintea/core/domain/paymentCardText';
 
 type Connection = Pick<BankConnection, 'id' | 'institution_name' | 'owner_user_id' | 'plaid_phone_number'>;
 type NamedConnection = { id: string; name: string; suffix?: string };
@@ -7,7 +8,7 @@ type LabelParts = { name: string; qualifier?: string; privateHint?: boolean };
 export function bankConnectionLabelParts(items: readonly Connection[], viewerId?: string) {
   const groups = new Map<string, NamedConnection[]>();
   for (const item of items) {
-    const name = item.institution_name?.trim().replace(/\s+/g, ' ') || 'Bank connection';
+    const name = maskPaymentCardLabel(item.institution_name?.trim().replace(/\s+/g, ' ') || 'Bank connection');
     const key = name.toLocaleLowerCase('en-US');
     const entry = {
       id: item.id,

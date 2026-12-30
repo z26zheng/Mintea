@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 
 const coreSource = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  const coreImport = context.parentURL?.startsWith(coreSource) && specifier.startsWith('.') && !specifier.endsWith('.ts');
+  const coreImport = context.parentURL?.startsWith(coreSource) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts');
   return nextResolve(coreImport ? `${specifier}.ts` : specifier, context);
 } });
 const { fetchCategories, fetchCategoryGroups, fetchTransactionMerchantOptions } = await import('../packages/core/src/db/categories.ts');

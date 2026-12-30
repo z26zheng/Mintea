@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const root = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, next) {
-  return next(context.parentURL?.startsWith(root) && specifier.startsWith('.') ? `${specifier}.ts` : specifier, context);
+  return next(context.parentURL?.startsWith(root) && specifier.startsWith('.') && !specifier.endsWith('.mjs') ? `${specifier}.ts` : specifier, context);
 } });
 const { fetchTransactionEditorContext, fetchTransactionEditorSnapshot, fetchTransactionCategorySuggestion, saveTransactionEdit,
   moveManualTransaction, prepareManualTransactionMove } =

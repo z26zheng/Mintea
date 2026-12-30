@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 with a recorded recovery decision. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261229012000` and the exact build
-revision on the schema and Edge Functions. A clean database has 343 migration
-records. A project with the [Family preview](#family-preview-history) has 346.
+The current candidate requires contract `20261230020000` and the exact build
+revision on the schema and Edge Functions. A clean database has 344 migration
+records. A project with the [Family preview](#family-preview-history) has 347.
 
 Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and
 in both database markets. Verify returning sign-in separately. Follow the
@@ -415,7 +415,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | Published installation before shared mail capacity at `20261228081000` | Pause `notification-dispatch` for both optional and Family mail. Let admitted requests finish before counting the retained attempts. |
    | Published installation before [deletion receipt binding](DELETION_RECEIPTS.md) at `20261228085000` | Pause `delete-account` so an older request cannot add a receipt after the registry has copied the pending requests. |
    | Populated installation before `20261228090000` or a retry without a published revision | Also pause the [launch workers](../scripts/release/launch-scope.mjs). Hold address search, estimates, welcome and alert dispatch, Plaid setup, exchange and sync. Include receipt uploads, native push, transfers, credit, SimpleFIN and Connect billing when their schema is present. Keep email feedback and the billing webhook available. |
-   | Fresh empty installation or published installation at or after `20261228090000` with authorization fenced | Proceed to migration and verification without a drain. |
+   | Populated installation before `20261230020000` | Also pause `plaid-exchange`, `plaid-sync`, `plaid-webhook` and, if installed, `simplefin-connect`. Older workers may send a full label that the new storage checks reject. Confirm queued provider deliveries recover after maintenance. Keep owner disconnection available when no older cutover requires a pause. |
+   | Fresh empty installation or published installation at or after `20261230020000` with authorization fenced | Proceed to migration and verification without a drain. |
 
    Combine all applicable rows in a single pause. An unpublished installation
    with `connect-balance` also pauses that worker alongside the original eleven.
@@ -1051,7 +1052,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Run both [deletion rehearsals](DELETION_RECEIPTS.md#local-verification).
    Verify that two requests cannot reuse a receipt, including after
    eviction, and that a lost reply can be checked after sign-out.
-   Apply the five following migrations in order. At each step verify
+   Apply the following migrations in order. At each step verify
    the exact previous contract was required and the revision is cleared.
 
    | Contract | Required rehearsal |
@@ -1064,8 +1065,9 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | `20261229000500` | [Email recipient and delivery checks](OPTIONAL_EMAIL_WITHDRAWAL.md) reject an old opt-in after an address change. Test an exact signed event after a lost API response and cleanup, followed by withdrawal 60 days after sending. |
    | `20261229002000` | [Distribution check](#recheck-launch-settings-after-deployment) requires the current revision and all holds in one read. Exercise a switch changed after publication and a reset revision. |
    | `20261229012000` | [Optional email changes](OPTIONAL_EMAIL_WITHDRAWAL.md) turn off saved topics before closing remaining grants. Check simultaneous opt-out and address change, plus a signed event after day 90 while the link is still valid. |
+   | `20261230020000` | Verify [statement text checks](STATEMENT_TEXT.md) on fictional files, including omission, preview, save and comparison. Check older writes fail atomically and previous entries can be corrected, hidden and restored. |
 
-   Require `20261229012000` and a cleared deployment revision before
+   Require `20261230020000` and a cleared deployment revision before
    deploying workers. The [publication checks](../scripts/release/launch-scope.mjs)
    test the closed settings after schema verification and in the final
    revision write. Web and store checks also require Auth signup and
@@ -1284,7 +1286,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261229012000@<full commit SHA>` for the exact build.
+   `20261230020000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The final read verifies [current launch
    settings](#recheck-launch-settings-after-deployment) on that same revision.

@@ -42,6 +42,7 @@ export * from './domain/notifications';
 export * from './domain/notificationInbox';
 export * from './domain/csv';
 export * from './domain/csvImport';
+export * from './domain/paymentCardText';
 export * from './domain/ofxStatement';
 export * from './domain/camtStatement';
 export * from './domain/appleCardStatement';

@@ -1,4 +1,5 @@
 import type { MinteaClient } from './client';
+import { hasPaymentCardNumber, rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import { unwrap } from './client';
 import { completeEmbeddedTransactionTags } from './tags';
 import type {
@@ -162,6 +163,9 @@ export async function fetchTransactionsPage(
   const filteringByTag = (filters.tagIds?.length ?? 0) > 0;
   const filteringByCategory = (filters.categoryIds?.length ?? 0) > 0;
   const searchTerm = filters.search?.trim();
+  if (searchTerm && hasPaymentCardNumber(searchTerm)) {
+    throw new Error('Search with the last four digits instead of a full payment card number.');
+  }
   if (filters.currency !== undefined && !isActivityCurrency(filters.currency)) throw new Error('Choose a valid Activity currency.');
   const splitAware = !filters.includeSplitChildren && (filters.hiddenOnly || filteringByTag || filteringByCategory ||
     Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
@@ -519,6 +523,7 @@ export async function updateTransaction(
   id: string,
   patch: TransactionPatch,
 ): Promise<TransactionRow> {
+  rejectPaymentCardText(patch.description, patch.notes);
   const durablePatch = {
     ...patch,
     ...('date' in patch ? { date_overridden: true } : {}),
@@ -553,6 +558,7 @@ export async function applyReversibleLedgerBulkAction(client: MinteaClient, oper
   if (operation.action === 'categorize') {
     const reviewed = operation.categoryReview;
     if (!reviewed || reviewed.choice.id !== operation.referenceId) throw new Error('Review this category again.');
+    rejectPaymentCardText(reviewed.choice.name, reviewed.choice.group_name);
     return unwrap(await client.rpc('apply_reviewed_ledger_categories', {
       p_rows: rows, p_expected_hidden: operation.expectedHidden,
       p_choice: reviewed.choice, p_request_id: reviewed.requestId,
@@ -578,6 +584,7 @@ export async function undoLedgerBulkChange(client: MinteaClient, undoId: string)
 export type BulkMerchantChange = { accountId: string; rows: LedgerRevision[]; choice: BulkMerchantChoice };
 
 export async function applyLedgerMerchantChange(client: MinteaClient, { accountId, rows, choice }: BulkMerchantChange) {
+  if (choice.kind === 'name') rejectPaymentCardText(choice.name);
   return unwrap(await client.rpc('apply_ledger_merchant_change', {
     p_account_id: accountId,
     p_rows: rows,
@@ -599,6 +606,7 @@ export async function bulkUpdateTransactions(
 ): Promise<number> {
   if (ids.length === 0 || Object.keys(patch).length === 0) return 0;
 
+  rejectPaymentCardText(patch.description, patch.notes);
   const durablePatch = {
     ...patch,
     ...('date' in patch ? { date_overridden: true } : {}),
@@ -637,6 +645,7 @@ export async function createManualTransaction(
     notes?: string | null;
   },
 ): Promise<TransactionRow> {
+  rejectPaymentCardText(input.description, input.notes);
   const account = unwrap(
     await client
       .from('accounts')

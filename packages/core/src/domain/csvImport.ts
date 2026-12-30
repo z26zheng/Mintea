@@ -12,9 +12,10 @@
  *    separate debit and credit columns, each with its own sign convention.
  *  - a description can contain the delimiter, quotes, or a line break.
  *
- * Free of relative runtime imports so it stays unit-testable under Node's type
- * stripping.
+ * Runtime dependencies use exported package paths so Node's type stripping
+ * can exercise the same helpers as the app.
  */
+import { maskPaymentCardLabel } from '@mintea/core/domain/paymentCardText';
 import type { CategoryGroupRow, CategoryRow } from '../types/database';
 
 /** Strips a byte-order mark, which otherwise corrupts the first header. */
@@ -773,14 +774,14 @@ export type CsvSourceAccount = {
 const accountDigits = (text: string) => text.replace(/[^\p{Nd}]/gu, '');
 
 export function maskCsvAccountNumber(value: string) {
-  const ending = [...accountDigits(value)].slice(-4).join('');
+  const ending = [...accountDigits(maskPaymentCardLabel(value))].slice(-4).join('');
   return ending ? `•••• ${ending}` : '••••';
 }
 
 /** Mask numeric account or card references in displayed CSV text. Keep date-shaped values readable. */
 export function maskCsvAccountText(text: string, knownNumber?: string) {
   const knownDigits = accountDigits(knownNumber ?? '');
-  return text.replace(/\p{Nd}(?:[\s\p{Pd}\u200B-\u200F\u2060−./]*\p{Nd})+/gu, (value) => {
+  return maskPaymentCardLabel(text).replace(/\p{Nd}(?:[\s\p{Pd}\u200B-\u200F\u2060−./]*\p{Nd})+/gu, (value) => {
     const digits = accountDigits(value);
     if (digits.length <= 4) return value;
     if (digits === knownDigits) return maskCsvAccountNumber(value);

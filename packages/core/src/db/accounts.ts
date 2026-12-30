@@ -1,4 +1,5 @@
 import type { MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import { unwrap } from './client';
 import type {
   AccountMergeHistoryEntry,
@@ -138,6 +139,7 @@ export async function fetchManualAccountCurrency(client: MinteaClient, household
 }
 
 export async function createManualAccount(client: MinteaClient, input: CreateManualAccountInput, signal?: RequestSignal): Promise<AccountRow> {
+  rejectPaymentCardText(input.name, input.subtype);
   const isAsset = input.isAsset ?? isAssetType(input.type);
   const parameters = {
     p_household_id: input.householdId,
@@ -178,6 +180,7 @@ export async function updateAccount(
   >,
   expectedUpdatedAt?: string,
 ): Promise<AccountRow> {
+  rejectPaymentCardText(patch.name, patch.subtype);
   const request = client.from('accounts').update(patch).eq('id', id);
   if (expectedUpdatedAt) request.eq('updated_at', expectedUpdatedAt);
   const result = await request.select().maybeSingle();
@@ -192,6 +195,7 @@ export async function saveManualAccount(
   account: Pick<AccountRow, 'id' | 'updated_at' | 'is_asset'>,
   patch: { name?: string; balanceCents?: number },
 ): Promise<AccountRow> {
+  rejectPaymentCardText(patch.name);
   return unwrap(await client.rpc('save_manual_account', {
     p_account_id: account.id,
     p_expected_updated_at: account.updated_at,
@@ -208,6 +212,7 @@ export async function saveManualCardAccount(
   account: Pick<AccountRow, 'id' | 'updated_at' | 'currency'>,
   patch: { name?: string; balanceCents?: number; limitCents: number | null },
 ): Promise<AccountRow> {
+  rejectPaymentCardText(patch.name);
   return unwrap(await client.rpc('save_manual_card_account', {
     p_account_id: account.id,
     p_expected_updated_at: account.updated_at,

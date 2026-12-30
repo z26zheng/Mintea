@@ -7,6 +7,7 @@ import * as React from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
 import { mountDomFixture } from './support/mountDomFixture.mjs';
+import * as paymentCardText from '../packages/core/src/domain/paymentCardText.ts';
 import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
@@ -1633,10 +1634,13 @@ test('both account create APIs pass an optional abort signal to the RPC request'
   const response = { id: 'created' };
   const clientModule = { unwrap: ({ data }) => data };
   const { createManualAccount } = load('../../packages/core/src/db/accounts.ts', {
+    '@mintea/core/domain/paymentCardText': paymentCardText,
     './client': clientModule,
     '../domain/manualAccounts': { manualAccountContribution },
   });
-  const { createProperty } = load('../../packages/core/src/db/property.ts', { './client': clientModule });
+  const { createProperty } = load('../../packages/core/src/db/property.ts', {
+    './client': clientModule, '@mintea/core/domain/paymentCardText': paymentCardText,
+  });
   const calls = [];
   const client = { rpc(name) {
     const called = { name };
@@ -1697,6 +1701,7 @@ test('credit limit drafts distinguish clearing from zero, a malformed decimal, o
 
 test('the reviewed card RPC transmits a separate nullable limit and a signed balance', async () => {
   const { saveManualCardAccount } = load('../../packages/core/src/db/accounts.ts', {
+    '@mintea/core/domain/paymentCardText': paymentCardText,
     './client': { unwrap: (result) => result.data },
     '../domain/manualAccounts': { manualAccountContribution },
   });

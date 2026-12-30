@@ -42,6 +42,7 @@ async function fixture(run: (worker: ReturnType<typeof workerFixture>) => Promis
 function workerFixture({
   waitUntil = 'available', slowAccounts = false, historyPending = false, resuming = false,
   attachAvailable = true, claimAvailable = true, itemAvailable = true, sessionAllowed = true, secretRows,
+  privateLabels = false,
 }: {
   waitUntil?: 'available' | 'absent' | 'throws';
   slowAccounts?: boolean;
@@ -52,6 +53,7 @@ function workerFixture({
   itemAvailable?: boolean;
   secretRows?: number;
   sessionAllowed?: boolean;
+  privateLabels?: boolean;
 } = {}) {
   assert.ok(exchange && refresh);
   const jobs: Promise<void>[] = [];
@@ -65,10 +67,11 @@ function workerFixture({
   const accounts = Promise.withResolvers<void>();
   const accountsStarted = Promise.withResolvers<void>();
   let activeLease: string | undefined;
+  const unexpectedLabel = Array(4).fill(String(42).repeat(2)).join('—');
   const item = {
     id: itemId, plaid_item_id: 'fixture-provider-item', plaid_environment: 'sandbox',
     household_id: household, owner_user_id: owner, disconnect_requested_at: null,
-    institution_name: 'Fixture Bank', status: 'error', error_code: 'INITIAL_SETUP_PENDING',
+    institution_name: privateLabels ? null : 'Fixture Bank', status: 'error', error_code: 'INITIAL_SETUP_PENDING',
     setup_pending: true, updated_at: timestamp, transactions_cursor: null as string | null,
     plaid_item_secrets: { access_token: 'fixture-item-secret' },
   };
@@ -99,8 +102,13 @@ function workerFixture({
         return Response.json({ accounts: [{
           account_id: 'fixture-checking', name: 'Checking', official_name: null,
           type: 'depository', subtype: 'checking', mask: '0000',
+          ...(privateLabels ? { name: 'Checking ' + unexpectedLabel, official_name: unexpectedLabel, mask: unexpectedLabel } : {}),
           balances: { current: 10, available: 10, limit: null, iso_currency_code: 'USD' },
         }] });
+      }
+      if (path === '/item/get' && privateLabels) return Response.json({ item: { institution_id: 'fictional-bank' } });
+      if (path === '/institutions/get_by_id' && privateLabels) {
+        return Response.json({ institution: { name: unexpectedLabel, logo: 'name-withheld' } });
       }
       if (path === '/transactions/sync') {
         assert.equal(item.setup_pending, false);
@@ -167,6 +175,13 @@ function workerFixture({
         return Response.json({ budget_ms: null, revision: null, account_ids: null });
       case 'finish_plaid_setup':
         assert.equal(args.p_accounts[0].plaid_account_id, 'fixture-checking');
+        if (privateLabels) {
+          const record = args.p_accounts[0];
+          assert.equal(record.name === 'Checking •••• 4242' && record.official_name === '•••• 4242' && record.mask === null, true);
+          assert.equal(record.subtype === 'checking' && record.current_balance_cents === 1000, true);
+          assert.equal(args.p_institution_name === null && args.p_institution_logo === null, true);
+          assert.equal(JSON.stringify(args).includes(unexpectedLabel), false);
+        } else assert.equal(args.p_accounts[0].name === 'Checking' && args.p_accounts[0].mask === '0000', true);
         item.setup_pending = false;
         return Response.json({ setup_pending: false, institution_name: item.institution_name, accounts_linked: 1, accounts_imported: 1 });
       case 'apply_scoped_plaid_transaction_sync':
@@ -231,6 +246,16 @@ Deno.test('an exact staged receipt attaches without automatic setup or a fresh e
     assert.deepEqual(await response.json(), { ...attached, initialSync: 'needs-refresh' });
     assert.deepEqual(worker.steps, ['attach_plaid_exchange']);
   }, { resuming: true });
+});
+
+Deno.test('setup retains amounts and provider keys while withholding unexpected card numbers in labels', async () => {
+  await fixture(async (worker) => {
+    const response = await worker.exchange({ publicToken });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.institutionName === null && result.accountsLinked === 1 && result.setupPending === false, true);
+    assert.deepEqual(worker.providerPaths, ['/item/public_token/exchange', '/accounts/get', '/item/get', '/institutions/get_by_id']);
+  }, { privateLabels: true });
 });
 
 Deno.test('legacy requests and unavailable background registration keep the foreground response', async () => {

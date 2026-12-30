@@ -72,6 +72,14 @@ does not need an account. [Apple purpose and collection definitions](https://dev
   comparisons and any enabled AI service. Document the recipient, purpose,
   details sent, withdrawal path and behavior after a reader declines.
   [Apple App Review Guidelines, 3.2.1(viii), 5.1.1(ix) and 5.1.2(i)](https://developer.apple.com/app-store/review/guidelines/)
+- **Card number checks.** Use a fictional number in each description and in
+  a destination, group or category label. Verify the current app sends
+  neither the affected row nor a substitute when you omit it. Repeat for
+  **Import** and **Check for imported rows**. A refusal at the database on
+  an older client cannot rule out transmission or logs. Review the
+  [guarded fields and remaining copies](../STATEMENT_TEXT.md), including
+  previously saved receipts, with the provider and publisher before
+  making a collection or retention claim.
 - **Statement preview.** Use a fictional file to check file selection,
   preview, cancellation, failed requests, retries and a partial import.
   Check the account ID and currency, row numbers, dates, amounts, display

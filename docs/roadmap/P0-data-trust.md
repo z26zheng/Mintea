@@ -12,6 +12,17 @@ Merge undo and recovery after losing every sign-in factor remain open.
 Correctness is a prerequisite for every total, chart, report, budget, recurring
 schedule, and goal.
 
+### Keep full payment card numbers out of statement text
+
+Before opening imports, verify the [prospective checks](../STATEMENT_TEXT.md)
+against the exact app and workers. Show the affected line numbers before
+Preview. Offer omission or a corrected copy. Recheck display and original
+descriptions before every matching or save request. A reader must be
+able to keep a short ending or a reference and correct an existing label.
+Exercise legacy writes, restoration, bank sync and the same request after
+a lost response. Record provider permission and the scope of older copies
+separately. This work leaves earlier records in place.
+
 ### Reviewed account edits and removal
 
 An account owner can edit the balance or name, check dated history and review

@@ -1,4 +1,5 @@
 import type { MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import { unwrap } from './client';
 import { readExportPages } from '../domain/exportPages';
 import type {
@@ -69,6 +70,7 @@ export async function createCategory(
     color?: string | null;
   },
 ): Promise<CategoryRow> {
+  rejectPaymentCardText(input.name);
   return unwrap(
     await client
       .from('categories')
@@ -102,6 +104,7 @@ export async function updateCategory(
   revision?: string,
   signal?: Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0],
 ): Promise<CategoryRow> {
+  rejectPaymentCardText(patch.name);
   let query = client.from('categories').update(patch).eq('id', id);
   if (revision) query = query.eq('updated_at', revision);
   const selection = query.select();
@@ -133,6 +136,7 @@ export async function createCategoryGroup(
     displayOrder?: number;
   },
 ): Promise<CategoryGroupRow> {
+  rejectPaymentCardText(input.name);
   return unwrap(
     await client
       .from('category_groups')
@@ -153,6 +157,7 @@ export async function updateCategoryGroup(
   changes: { name?: string; type?: CategoryType },
   expected?: Pick<CategoryGroupRow, 'name' | 'type'>,
 ): Promise<CategoryGroupRow> {
+  rejectPaymentCardText(changes.name);
   let query = client.from('category_groups').update(changes).eq('id', id);
   if (expected) query = query.eq('name', expected.name).eq('type', expected.type);
   const { data, error } = await query.select().maybeSingle();
@@ -241,6 +246,7 @@ export async function resolveTransactionMerchant(
   name: string,
   merchantId?: string,
 ): Promise<MerchantRow> {
+  rejectPaymentCardText(name);
   const [merchant] = unwrap(
     await client.rpc('merchant_for_transaction', {
       p_transaction_id: transactionId,

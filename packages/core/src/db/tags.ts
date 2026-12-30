@@ -1,4 +1,5 @@
 import type { MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import { unwrap } from './client';
 import type { TagRow } from '../types/database';
 import { attachTagUsage, sortTagsForDisplay, type TagWithUsage } from '../domain/tags';
@@ -42,6 +43,7 @@ export async function createTag(
   input: { householdId: string; name: string; color?: string },
   signal?: RequestSignal,
 ): Promise<TagRow> {
+  rejectPaymentCardText(input.name);
   let request = client.from('tags').insert({
     household_id: input.householdId,
     name: input.name,
@@ -56,6 +58,7 @@ export async function updateTag(
   tag: Pick<TagRow, 'id' | 'name' | 'color'>,
   patch: Partial<Pick<TagRow, 'name' | 'color'>>,
 ): Promise<TagRow> {
+  rejectPaymentCardText(patch.name);
   const { data, error } = await client.from('tags').update(patch)
     .eq('id', tag.id).eq('name', tag.name).eq('color', tag.color).select().maybeSingle();
   if (error) throw new Error(error.message);

@@ -1,6 +1,7 @@
 import { ACTIVITY_SAVED_SEARCH_LIMIT, readActivitySearchSettings, validActivitySearchText,
   type ActivitySearchSettings, type OpenActivitySearch, type SavedActivitySearch } from '../domain/activitySavedSearch';
 import { unwrap, type MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 
 type Signal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 const unavailable = 'Could not verify the saved searches. Refresh and try again.';
@@ -36,6 +37,7 @@ export async function openActivitySavedSearch(client: MinteaClient, householdId:
 export async function saveActivitySavedSearch(
   client: MinteaClient, householdId: string, name: string, settings: ActivitySearchSettings | null, existing?: OpenActivitySearch,
 ) {
+  rejectPaymentCardText(name, settings?.query);
   return unwrap(await client.rpc('save_activity_saved_search', {
     p_household_id: householdId, p_name: name, p_settings: settings ? { ...settings, currency: settings.currency ?? null } : null,
     ...(existing ? { p_id: existing.id, p_revision: existing.revision } : {}),

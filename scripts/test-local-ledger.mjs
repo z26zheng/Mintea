@@ -2799,7 +2799,7 @@ if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {
   process.on('SIGTERM', interrupt);
   // The app uses Metro for extensionless TypeScript imports.
   const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-    if (context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+    if (context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts')) {
       const source = new URL(`${specifier}.ts`, context.parentURL);
       return nextResolve(existsSync(source) ? source.href : new URL(`${specifier}/index.ts`, context.parentURL).href, context);
     }

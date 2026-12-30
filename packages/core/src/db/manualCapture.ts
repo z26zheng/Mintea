@@ -1,3 +1,4 @@
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import { unwrap, type MinteaClient } from './client';
 import type { IsoDate } from '../domain/dates';
 import type { AccountVisibility } from '../types/database';
@@ -25,6 +26,7 @@ export type ManualCaptureInput = {
 
 /** Records the entry, optional second leg, tags, and retry receipt together. */
 export async function captureManualTransaction(client: MinteaClient, input: ManualCaptureInput, signal?: RequestSignal) {
+  rejectPaymentCardText(input.description, input.notes);
   const request = client.rpc('capture_manual_transaction', {
     p_household_id: input.householdId,
     p_request_id: input.requestId,

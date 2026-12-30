@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 
@@ -22,10 +23,11 @@ const signal = () => new AbortController().signal;
 const ok = (data) => ({ data, error: null });
 
 test('the standalone SimpleFIN currency allowlist matches the manual ledger', () => {
-  const source = readFileSync(new URL('../supabase/functions/_shared/simplefinBridge.ts', import.meta.url), 'utf8');
+  const bridgeUrl = new URL('../supabase/functions/_shared/simplefinBridge.ts', import.meta.url);
+  const source = readFileSync(bridgeUrl, 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const bridge = {};
-  new Function('exports', outputText)(bridge);
+  new Function('exports', 'require', outputText)(bridge, createRequire(bridgeUrl));
   for (const currency of new Set([...MANUAL_ACCOUNT_CURRENCIES, ...Intl.supportedValuesOf('currency'), 'QQQ'])) {
     assert.equal(bridge.isSimplefinPreviewCurrency(currency), isManualAccountCurrency(currency), currency);
   }

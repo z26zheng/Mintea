@@ -6,7 +6,7 @@ import { readDatabasePages } from '../supabase/functions/_shared/readDatabasePag
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  if (context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+  if (context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts')) {
     return nextResolve(specifier + '.ts', context);
   }
   return nextResolve(specifier, context);

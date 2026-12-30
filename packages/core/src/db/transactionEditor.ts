@@ -1,4 +1,5 @@
 import { unwrap, type MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import type { Database, TransactionRow } from '../types/database';
 import type { TransactionEditorContext, TransactionEditPatch } from '../domain/transactionEditor';
 
@@ -18,6 +19,7 @@ export async function fetchManualDescriptionReview(
 export async function replaceManualDescription(
   client: MinteaClient, change: { id: string; review: ManualDescriptionReview; description: string; requestId: string },
 ): Promise<void> {
+  rejectPaymentCardText(change.description);
   const { error } = await client.rpc('replace_reviewed_manual_description', {
     p_id: change.id, p_review_revision: change.review.review_revision,
     p_description: change.description, p_request_id: change.requestId,
@@ -131,6 +133,7 @@ export async function saveTransactionEdit(
   if (!context.audience_stamp || !/^[0-9a-f]{64}$/.test(context.audience_stamp)) {
     throw Object.assign(new Error('Review the transaction before saving.'), { code: '22023' });
   }
+  rejectPaymentCardText(patch.description, patch.notes, patch.merchant_name, ...(patch.new_tag_names ?? []));
   const request = client.rpc('save_reviewed_transaction_edit', {
     p_transaction_id: previous.id,
     p_expected_updated_at: previous.updated_at,

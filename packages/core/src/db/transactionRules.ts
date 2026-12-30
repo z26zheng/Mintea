@@ -1,4 +1,5 @@
 import type { MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import { unwrap } from './client';
 import { readExportPages } from '../domain/exportPages';
 import type { ManualAccountRuleSource } from '../domain/manualAccountRule';
@@ -22,6 +23,7 @@ export async function readManualAccountRule(client: MinteaClient, source: Manual
 export async function createManualAccountRule(client: MinteaClient, source: ManualAccountRuleSource, actions: {
   merchantId: string | null; categoryId: string | null; tagId: string | null; flagForReview: boolean;
 }, signal?: RequestSignal) {
+  rejectPaymentCardText(source.description);
   const request = client.rpc('create_manual_account_rule', {
     p_transaction_id: source.transactionId, p_source_revision: source.revision, p_account_id: source.accountId,
     p_match_description: source.description, p_merchant_id: actions.merchantId, p_category_id: actions.categoryId,

@@ -6,7 +6,7 @@ const archiveUrl = new URL('../apps/mintea/lib/archive.ts', import.meta.url).hre
 const loaderUrl = new URL('../apps/mintea/lib/archiveQueries.ts', import.meta.url).href;
 const coreUrl = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  if (context.parentURL?.startsWith(coreUrl.href) && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+  if (context.parentURL?.startsWith(coreUrl.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts')) {
     return nextResolve(specifier + '.ts', context);
   }
   if ([loaderUrl, archiveUrl].includes(context.parentURL) && specifier === './exportCancellation') {

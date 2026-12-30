@@ -11,6 +11,7 @@ import * as csv from '../packages/core/src/domain/csvImport.ts';
 import { ImportConnectionError, prepareCsvImport } from '../packages/core/src/db/import.ts';
 import { parseAppleCardStatement } from '../packages/core/src/domain/appleCardStatement.ts';
 import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
+import { hasPaymentCardNumber, statementRowHasPaymentCardNumber } from '../packages/core/src/domain/paymentCardText.ts';
 import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
@@ -269,6 +270,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       },
     },
     '@mintea/core': { ...csv, ImportConnectionError, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate,
+      hasPaymentCardNumber, statementRowHasPaymentCardNumber,
       reportCurrencyCode, validateReportDateSelection, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
@@ -2381,9 +2383,9 @@ test('linked Apple Card keeps a filtered statement immutable through lost replie
 
 test('skipping a flagged Apple Card description updates the same on-device row selection', async () => {
   const view = workflow([linkedWallet]);
-  const secret = '1111222233334444';
-  await selectLinkedWallet(view, walletCsv.replace('SAMPLE RETURN', `SAMPLE RETURN ${secret}`));
-  assert.doesNotMatch(view.show().appleRowsText, new RegExp(secret));
+  const reference = '111122223333';
+  await selectLinkedWallet(view, walletCsv.replace('SAMPLE RETURN', `SAMPLE RETURN ${reference}`));
+  assert.doesNotMatch(view.show().appleRowsText, new RegExp(reference));
   view.show().singleAccount.onPress();
   const flagged = view.show();
   assert.equal(flagged.button('Preview import').disabled, true);
@@ -2393,7 +2395,31 @@ test('skipping a flagged Apple Card description updates the same on-device row s
   view.show().singleAccount.onPress();
   view.show().button('Preview import').onPress();
   assert.deepEqual(view.requests.at(-1).input.rows.map(({ line }) => line), [2, 5]);
-  assert.doesNotMatch(JSON.stringify(view.requests), new RegExp(secret));
+  assert.doesNotMatch(JSON.stringify(view.requests), new RegExp(reference));
+});
+
+test('Apple Card uses its existing row selection to skip a probable full card number', async () => {
+  const view = workflow([linkedWallet]);
+  const fixture = fictionalCardNumber(' ');
+  await selectLinkedWallet(view, walletCsv.replace('SAMPLE RETURN', `SAMPLE RETURN ${fixture}`));
+  const apple = view.show();
+  assert.equal(apple.appleRowsText.includes(fixture), false);
+  assert.equal(apple.appleRow(4).accessibilityLabel.includes(fixture), false);
+  assert.match(apple.appleRow(4).accessibilityLabel, /Skip this row to preview/);
+  apple.singleAccount.onPress();
+  const flagged = view.show();
+  assert.equal(flagged.button('Preview import').disabled, true);
+  assert.equal(flagged.control('full-text'), undefined);
+  flagged.button('Skip rows with possible card numbers').onPress();
+  assert.equal(view.show().appleRow(4)['aria-checked'], false);
+  assert.equal(view.show().singleAccount['aria-checked'], false);
+  view.show().singleAccount.onPress();
+  const allowed = view.show();
+  assert.equal(allowed.button('Preview import').disabled, false);
+  allowed.button('Preview import').onPress();
+  assert.deepEqual(view.requests.at(-1).input.rows.map(({ line }) => line), [2, 5]);
+  assert.equal(view.requests.at(-1).scope.appleSkipped, 1);
+  assert.equal(view.requests.at(-1).approval, undefined);
 });
 
 test('OFX, QFX and XML QBO card statements require confirmation and preserve reviewed duplicate choices', async () => {
@@ -5502,6 +5528,211 @@ async function openReviewCsv(os, file = readFileSync(new URL('../docs/store/appl
   view.show().control('positive-inflow').onChange('positive-inflow');
   return view;
 }
+
+function fictionalCardNumber(separator = '') {
+  return Array.from({ length: 4 }, () => String(42).repeat(2)).join(separator);
+}
+
+test('CSV card number omission is separate from references and persists through Preview, Save and Check', async () => {
+  const displayed = fictionalCardNumber(' ');
+  const original = fictionalCardNumber('-');
+  const file = [
+    'Date,Description,Original Description,Amount',
+    `2026-12-10,Local ${displayed},Plain merchant,-9.75`,
+    `2026-12-11,Return,Original ${original},2.50`,
+    '2026-12-12,Invoice 123456789012,Memo ending 9981,-10.25',
+    '2026-12-13,Shop 9981,Regular memo,-6.75',
+  ].join('\n');
+  for (const os of ['web', 'ios', 'android']) {
+    const view = await openReviewCsv(os, file);
+    const blocked = view.show();
+    assert.equal(blocked.button('Preview import').disabled, true);
+    assert.match(blocked.text, /Lines 2, 3/);
+    assert.match(blocked.text, /choose the corrected file/);
+    for (const fixture of [displayed, original]) assert.equal((blocked.text + blocked.previewText()).includes(fixture), false);
+    assert.equal(blocked.columnMapping.sample.some((value) => value.includes(displayed)), false);
+    assert.equal(blocked.control('full-text'), undefined);
+    blocked.button('Preview import').onPress();
+    assert.equal(view.requests.length, 0);
+    blocked.button('Skip rows with possible card numbers').onPress();
+    const omitted = view.show();
+    assert.match(omitted.text, /stay out of Preview, Import, and Check/);
+    assert.equal(omitted.button('Preview import').disabled, true);
+    omitted.control('full-text').onChange('full-text');
+    assert.equal(view.show().button('Preview import').disabled, false);
+    blocked.button('Preview import').onPress();
+    assert.equal(view.requests.length, 0, 'a captured action can’t preview an old selection');
+    view.show().button('Preview import').onPress();
+    const rows = view.requests[0].input.rows;
+    assert.equal(rows.some(statementRowHasPaymentCardNumber), false);
+    assert.deepEqual(rows.map(({ line, description, amountCents }) => [line, description, amountCents]),
+      [[4, 'Invoice 123456789012', -1025], [5, 'Shop 9981', -675]]);
+    assert.equal(view.requests[0].scope.skipped, 2);
+    const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+    await view.complete({ plan, imported: 0, changed: false });
+    view.show().button('Import 2 transactions').onPress();
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    await view.runRequest();
+    view.show().button('Check for imported rows').onPress();
+    assert.deepEqual(view.requests.map(({ approval }) => approval?.approved), [undefined, [4, 5], undefined]);
+    assert.deepEqual(view.requests.map(({ input }) => input.rows.map(({ line }) => line)), [[4, 5], [4, 5], [4, 5]]);
+    const sent = JSON.stringify(view.requests.map(({ input }) => input));
+    assert.equal(sent.includes(displayed) || sent.includes(original), false);
+  }
+});
+
+test('omitting all possible card number rows or changing destinations cannot send a statement', async () => {
+  const fixture = fictionalCardNumber();
+  const second = { ...account, id: 'alternate', name: 'Alternate' };
+  const view = workflow([account, second], [
+    'Date,Description,Amount',
+    `2026-12-10,Merchant ${fixture},-7.25`,
+  ].join('\n'), undefined, 'android');
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const omit = view.show().button('Skip rows with possible card numbers');
+  omit.onPress();
+  const empty = view.show();
+  assert.match(empty.text, /No rows left to preview/);
+  assert.equal(empty.button('Preview import').disabled, true);
+  empty.button('Preview import').onPress();
+  view.show().accountPicker.onSelect(second);
+  view.show().accountPicker.onSelect(account);
+  omit.onPress();
+  assert.ok(view.show().button('Skip rows with possible card numbers'));
+  assert.equal(view.show().button('Preview import').disabled, true);
+  assert.equal(view.requests.length, 0);
+  view.choose({ name: 'corrected.csv', text: 'Date,Description,Amount\n2026-12-10,Merchant,-7.25' });
+  await view.show().button('Choose corrected file').onPress();
+  const replacement = view.show();
+  replacement.button('Discard changes').onPress();
+  view.show();
+  assert.equal(view.show().section('Statement file').detail, 'corrected.csv');
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  assert.equal(view.show().button('Skip rows with possible card numbers'), undefined);
+  assert.equal(view.requests.length, 0, 'correcting a file still requires explicit Preview');
+  const corrected = view.show().button('Preview import');
+  assert.equal(corrected.disabled, false);
+  corrected.onPress();
+  assert.deepEqual(view.requests[0].input.rows.map(({ description, amountCents }) => [description, amountCents]), [['Merchant', -725]]);
+});
+
+test('OFX and QFX offer explicit card number omission and CAMT accepts a corrected file', async () => {
+  const fixture = fictionalCardNumber('-');
+  const credit = { ...account, id: 'file-card', type: 'credit' };
+  const ofx = `<OFX><CREDITCARDMSGSRSV1><CCSTMTTRNRS><CCSTMTRS><CURDEF>USD</CURDEF>
+    <CCACCTFROM><ACCTID>fixture-account</ACCTID></CCACCTFROM><BANKTRANLIST>
+    <STMTTRN><DTPOSTED>20261223083000[-8:PST]</DTPOSTED><TRNAMT>-12.75</TRNAMT><FITID>fixture-charge</FITID><NAME>Tea shop ${fixture}</NAME></STMTTRN>
+    <STMTTRN><DTPOSTED>20261224</DTPOSTED><TRNAMT>4.50</TRNAMT><FITID>fixture-return</FITID><NAME>Return</NAME></STMTTRN>
+    </BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>`;
+  const entry = (date, amount, direction, reference, description) => `<Ntry><NtryRef>${reference}</NtryRef>
+    <Amt Ccy="USD">${amount}</Amt><CdtDbtInd>${direction}</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+    <BookgDt><Dt>${date}</Dt></BookgDt><NtryDtls><TxDtls><AddtlTxInf>${description}</AddtlTxInf></TxDtls></NtryDtls></Ntry>`;
+  const camt = `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">
+    <BkToCstmrStmt><Stmt><Acct><Id><Othr><Id>fixture-account</Id></Othr></Id><Ccy>USD</Ccy></Acct>
+    ${entry('2026-12-23', '12.75', 'DBIT', 'fixture-charge', `Tea shop ${fixture}`)}
+    ${entry('2026-12-24', '4.50', 'CRDT', 'fixture-refund', 'Return')}
+    </Stmt></BkToCstmrStmt></Document>`;
+  for (const [format, os] of [['ofx', 'web'], ['qfx', 'ios']]) {
+    const view = workflow([credit], statement, undefined, os);
+    view.choose({ format, name: `statement.${format}`, text: ofx });
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(credit);
+    view.show().singleAccount.onPress();
+    const blocked = view.show();
+    assert.equal(blocked.button('Preview import').disabled, true, format);
+    assert.equal(blocked.control('full-text'), undefined, format);
+    blocked.button('Skip rows with possible card numbers').onPress();
+    assert.equal(view.show().button('Preview import').disabled, false, format);
+    view.show().button('Preview import').onPress();
+    const input = view.requests.at(-1).input;
+    assert.equal(input.bankStatement.format, format);
+    assert.equal(input.rows.length, 1);
+    assert.equal(input.rows[0].amountCents, 450);
+    assert.equal(JSON.stringify(input).includes(fixture), false);
+  }
+  // CAMT already keeps only safe narration. A file with no safe narration
+  // for an entry stops before any selected rows reach the matcher.
+  const view = workflow([account], statement, undefined, 'android');
+  view.choose({ format: 'camt', name: 'statement.camt', text: camt });
+  await view.show().button('Choose statement file').onPress();
+  const refused = view.show();
+  assert.match(refused.error.message, /no usable transaction description.*choose the corrected file/);
+  assert.equal(refused.error.message.includes(fixture), false);
+  assert.equal(refused.button('Preview import'), undefined);
+  assert.equal(view.requests.length, 0);
+  view.choose({ format: 'camt', name: 'corrected.camt', text: camt.replace(fixture, '') });
+  await refused.button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows.map(({ amountCents }) => amountCents), [-1275, 450]);
+});
+
+test('SimpleFIN card number omission preserves separate approval and match reads', async () => {
+  const fixture = fictionalCardNumber();
+  const safe = bridgeAccount('Books');
+  const source = { ...safe, transactions: [...safe.transactions, ...bridgeAccount(`Memo ${fixture}`).transactions] };
+  const view = workflow();
+  view.trackSimplefinMatches();
+  const reads = [];
+  view.backend.simplefinMatches = async (_, { rows }) => {
+    reads.push(rows.map(({ line }) => line));
+    return [];
+  };
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  const blocked = selectBridgeDestination(view, account);
+  assert.equal(blocked.button('Preview import').disabled, true);
+  assert.equal(view.requests.length, 0);
+  blocked.button('Skip rows with possible card numbers').onPress();
+  const preview = view.show();
+  assert.equal(preview.button('Preview import').disabled, false);
+  preview.button('Preview import').onPress();
+  const input = view.requests.at(-1).input;
+  assert.equal(input.bankStatement.simplefinReviewId, source.reviewId);
+  assert.equal(JSON.stringify(input).includes(fixture), false);
+  assert.equal(input.rows.length, 1);
+  await view.complete(simplefinApprovalResult(input));
+  view.show();
+  await view.runSimplefinMatchCheck();
+  view.backend.import = (_, selected, approval) => simplefinApprovalResult(selected, approval);
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  assert.deepEqual(reads, [[2], [2]]);
+  assert.equal(view.show().button('Check for imported rows'), undefined);
+  assert.deepEqual(view.requests.map(({ approval }) => approval?.approved), [undefined, [2]]);
+  assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+});
+
+test('a possible card number in a destination or legacy category group is never sent by this screen', async () => {
+  const fixture = fictionalCardNumber();
+  const destination = { ...account, name: `Legacy ${fixture}` };
+  const blocked = workflow([destination], 'Date,Description,Amount\n2026-12-12,Tea,-7.25');
+  await blocked.show().button('Choose statement file').onPress();
+  blocked.show().accountPicker.onSelect(destination);
+  blocked.show().singleAccount.onPress();
+  blocked.show().control('positive-inflow').onChange('positive-inflow');
+  assert.match(blocked.show().text + (blocked.show().error?.message ?? ''), /Rename it without the number/);
+  assert.equal(blocked.show().section('Destination account').detail.includes(fixture), false);
+  blocked.show().button('Preview import').onPress();
+  assert.equal(blocked.requests.length, 0);
+
+  const { view } = await previewCategoryFile();
+  const stale = view.show().categories;
+  stale.onToggle(stale.suggestions[0]);
+  view.tree.data = [{ ...view.tree.data[0], name: `Legacy ${fixture}` }];
+  const categoryReview = view.show();
+  assert.equal(categoryReview.categories.suggestions.length, 0);
+  assert.equal(categoryReview.button('Import 2 transactions').disabled, true);
+  categoryReview.categories.onClear();
+  view.show().button('Import 2 transactions').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.approved, [2, 3]);
+  assert.equal(view.requests.at(-1).approval.categoryReview, undefined);
+});
 
 test('a repeated CSV approval can find every selected row without proving who saved it', async () => {
   for (const os of ['android', 'ios', 'web']) {

@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./domain/connectionHealth": "./src/domain/connectionHealth.ts",
     "./domain/csvImport": "./src/domain/csvImport.ts",
+    "./domain/paymentCardText": "./src/domain/paymentCardText.ts",
     "./domain/csvNumbers": "./src/domain/csvNumbers.ts",
     "./domain/money": "./src/domain/money.ts"
   },
