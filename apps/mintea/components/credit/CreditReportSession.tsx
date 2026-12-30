@@ -13,6 +13,7 @@ import { deviceLockCoversSession } from '../../lib/deviceLockState';
 import { watchBrowserFileHandoff } from '../../lib/fileHandoff';
 import { saveReceiptFile } from '../../lib/receiptFile';
 import { withRequestDeadline } from '../../lib/requestDeadline';
+import { useTheme } from '../../lib/theme';
 import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, detail, emphasis, OfficialLink, ring, Section } from './CreditParts';
 
@@ -58,6 +59,7 @@ function Summary({ report, sample }: { report: Report; sample: boolean }) {
 }
 
 export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal: (element: Text | null) => void }) {
+  const { colors } = useTheme();
   const { client, isCurrentSession } = useAuth();
   const { monitor, status: accountStatus } = useAccountAccess() ?? {};
   const device = useDeviceLock();
@@ -428,7 +430,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
               aria-checked={!!consent} disabled={!!busy || !source}
               onPress={() => setReviewedTest(!consent && testMode && source ? { mode: testMode, bureau: source } : null)}
               className={`min-h-12 flex-row items-center gap-2.5 rounded-xl py-2 ${ring}`}>
-              <DecorativeIcon name={consent ? 'checkbox' : 'square-outline'} color={consent ? '#0D9B68' : '#738279'} size={24}/>
+              <DecorativeIcon name={consent ? 'checkbox' : 'square-outline'} color={consent ? colors.accent : colors.textMuted} size={24}/>
               <Text className={emphasis + ' min-w-0 flex-1'}>{sample ? 'I want to try a fictional report.' : 'I agree and authorize this one test request.'}</Text>
             </Pressable>
             <Button label={sample ? 'Start simulation' : 'Send verification text'} loading={busy === 'connect'} disabled={!!busy || !consent || !source}

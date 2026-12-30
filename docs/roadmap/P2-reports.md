@@ -424,6 +424,11 @@ on the household's reporting date when that day's snapshot is missing.
   the device. It never includes saved report names, account or filter labels,
   merchants, notes, links, identifiers, or entry details. Family reports, Business
   statements, and the calendar have their own scopes and are outside this feature.
+  Each preview opens with amounts hidden. The image uses Mintea’s
+  monogram, ivory background and forest green panel in both appearances.
+  Native exports are 840 × 600 pixels. Web downloads use twice that resolution.
+  Its leaf design stays the same for every total. Long spending credits
+  keep the amount together and move the words “net credit” below it.
 
 ### Verification
 
@@ -437,7 +442,9 @@ on the household's reporting date when that day's snapshot is missing.
   tests cover split purchase counts, merchant history requirements, and
   equal-length comparisons under the selected account and currency.
 - Report image tests compare exports with different hidden amounts and report
-  labels, check the explicit exact-amount variant, and reject invalid or empty periods.
+  labels, check exact totals and long credits, and reject invalid or empty
+  periods. Local rendering checks include balanced cash flow and large
+  credits in currencies with a three-letter code.
 - [Local checks](../PRODUCT_REVIEW.md) use synthetic accounts, including
   unequal visibility, refunds and purchases split across categories.
   Repeat on staging with approved test identities before rollout.

@@ -443,6 +443,7 @@ async function testReportWorkspace(responses, platform = 'ios') {
     '../../lib/fileHandoff': fileHandoff,
     '../../lib/receiptFile': receiptFile,
     '../../lib/requestDeadline': requestDeadline,
+    '../../lib/theme': { useTheme: () => ({ colors: { accent: palette.mint[400], textMuted: palette.ink[400] } }) },
     '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', Field: 'Field' },
     './CreditParts': { CreditOptions: 'CreditOptions', OfficialLink: 'OfficialLink', Section: 'Section' },
   }, document, window);
@@ -558,11 +559,15 @@ test('Sandbox explains that the score is optional and availability is a request 
   assert.ok(text('Spinwheel’s standard authorization'));
   assert.ok(text('from any consumer reporting agency'));
   assert.equal(screen.query('OfficialLink', 'Spinwheel End User Agreement').url, 'https://spinwheel.io/legal/end-user-agreement');
+  const consentIcon = () => findProps(screen.render(), element => element.type === 'DecorativeIcon');
+  assert.equal(consentIcon().color, palette.ink[400]);
   assert.equal(screen.query('Button', 'Send verification text').disabled, true);
   screen.query('CreditOptions', 'Test bureau').change('Equifax');
   await screen.press('Pressable', 'checkbox');
+  assert.equal(consentIcon().color, palette.mint[400]);
   assert.equal(screen.query('Button', 'Send verification text').disabled, false);
   screen.query('CreditOptions', 'Test bureau').change('TransUnion');
+  assert.equal(consentIcon().color, palette.ink[400]);
   assert.equal(screen.query('Button', 'Send verification text').disabled, true);
   const simulation = await testReportWorkspace([reportStatus(reportMode)]);
   await simulation.press('Button', 'Review test access');

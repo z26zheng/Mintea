@@ -40,12 +40,12 @@ import { Welcome } from '../../components/overview/Welcome';
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
 
-const groupColors = {
-  cash: '#12AD76', investments: '#7F8BDE', realEstate: '#F2B36E',
-  otherAssets: '#69B6CF', loans: '#BD87CB', credit: '#CC7E77', otherLiabilities: '#C7AC7A',
-} as const;
-
 function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitution[]; currency: string }) {
+  const { colors } = useTheme();
+  const groupColors = {
+    cash: colors.accent, investments: '#7F8BDE', realEstate: '#F2B36E',
+    otherAssets: '#69B6CF', loans: '#BD87CB', credit: '#CC7E77', otherLiabilities: '#C7AC7A',
+  };
   const { fontScale } = useWindowDimensions();
   const nativeScale = Math.max(1, fontScale);
   const web = Platform.OS === 'web';

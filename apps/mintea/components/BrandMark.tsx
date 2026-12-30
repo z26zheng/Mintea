@@ -1,7 +1,7 @@
 import { Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-import { monogram } from '../assets/mintea-mark.json';
+import { filledLeaf, monogram } from '../assets/mintea-mark.json';
 import { useTheme } from '../lib/theme';
 
 export function MinteaMark({
@@ -29,7 +29,7 @@ export function MinteaMark({
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <Path d="M39.8 15.8c1-6.7 5-9.1 14.7-9.1-1.2 7.7-5.8 10.4-14.7 9.1Z" fill={color} />
+      <Path d={filledLeaf} fill={color} />
     </Svg>
   );
 }

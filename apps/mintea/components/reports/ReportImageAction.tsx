@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, Switch, Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { onlineManager, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { formatMoney, type DateRange, type PeriodSummary } from '@mintea/core';
 import { SvgXml, type Svg } from 'react-native-svg';
@@ -8,6 +8,7 @@ import { useAuth } from '../../lib/auth';
 import { saveReportImage } from '../../lib/saveReportImage';
 import { LedgerActionDialog } from '../LedgerActionDialog';
 import { usePickerReturnFocus } from '../PickerModal';
+import { Switch } from '../Switch';
 import { Button, ErrorNotice, IconButton } from '../ui';
 import {
   buildReportImage, describeReportImage, renderReportImage,
@@ -83,6 +84,9 @@ export function ReportImageAction({ range, currency, filtered, summary, hasIncom
 
   if (!model) return null;
   const xml = visible ? renderReportImage(model) : '';
+  const disclosure = includeAmounts
+    ? 'Anyone with the image can see these amounts.'
+    : 'The image shows dates, currency, cash flow direction and whether you had income or spending.';
   function showPreview() {
     if (!isCurrent()) return;
     setIncludeAmounts(false);
@@ -108,11 +112,10 @@ export function ReportImageAction({ range, currency, filtered, summary, hasIncom
             <View className="flex-row items-center gap-3">
               <View className="min-w-0 flex-1 gap-1">
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Include exact amounts</Text>
-                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-                  {includeAmounts ? 'Anyone with the image can see these amounts.' : 'The preview shows direction and whether activity was recorded.'}
-                </Text>
+                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{disclosure}</Text>
               </View>
-              <Switch accessibilityLabel="Include exact amounts" value={includeAmounts} disabled={saving} onValueChange={setIncludeAmounts} />
+              <Switch accessibilityLabel="Include exact amounts" accessibilityHint={disclosure}
+                value={includeAmounts} disabled={saving} onValueChange={setIncludeAmounts} />
             </View>
             {error ? <ErrorNotice message={error} /> : null}
             <Button label={web ? 'Download PNG' : 'Share PNG'} loading={saving} onPress={() => { void save(xml); }} />

@@ -4,6 +4,8 @@ import {
   buildReportImage, describeReportImage, renderReportImage, reportImageFilename, reportImageSourceIsCurrent,
 } from '../apps/mintea/components/reports/reportImage.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
+import mark from '../apps/mintea/assets/mintea-mark.json' with { type: 'json' };
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 
 const fixture = {
   range: { start: '2026-11-01', end: '2026-11-30' },
@@ -69,6 +71,24 @@ test('exact amounts preserve safe integer cents at the top of the supported rang
   }, true, formatAmount);
   assert.equal(large.amounts.income, '€90,071,992,547,409.91');
   assert.equal(large.amounts.net, '€90,071,992,547,409.90');
+});
+
+test('the share card keeps the app mark and colors offline and makes room for long credits', () => {
+  const largeCredit = {
+    ...fixture, currency: 'CHF',
+    summary: { incomeCents: 0, spendingCents: -Number.MAX_SAFE_INTEGER, netCents: Number.MAX_SAFE_INTEGER, countedTransactions: 1 },
+    hasIncome: false,
+  };
+  const hidden = renderReportImage(buildReportImage(largeCredit, false, formatAmount));
+  const visible = renderReportImage(buildReportImage(largeCredit, true, formatAmount));
+  for (const svg of [hidden, visible]) {
+    for (const path of [mark.monogram.path, mark.filledLeaf]) assert.ok(svg.includes(`d="${path}"`));
+    for (const fill of [palette.ink[50], palette.mint[800]]) assert.ok(svg.includes(`fill="${fill}"`));
+    assert.doesNotMatch(svg, /<image|<script|href=|@import|url\(/i);
+  }
+  assert.doesNotMatch(hidden, /90,071|net credit/);
+  assert.match(hidden, /Amounts hidden.*No activity.*Activity recorded/s);
+  assert.match(visible, /CHF\s90,071,992,547,409\.91<\/text>\s*<text [^>]+>net credit<\/text>/);
 });
 
 test('an empty, unrepresentable or invalid report cannot create an image', () => {

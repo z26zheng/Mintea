@@ -10,13 +10,12 @@ import { SpendingTransactions } from '../SpendingTransactions';
 import { spendingDisplay } from '../reports/spendingDisplay';
 import { SectionTop } from './Activity';
 
-const inks = ['#138565', '#7584D2', '#D9894E', '#438EAB', '#A574B0'];
-
 export function TopSpending({ rows, currency, month, onReport, overviewHeading }: {
   rows: BreakdownRow[]; currency: string; month: string; onReport: () => void;
   overviewHeading: RefObject<Text | null>;
 }) {
   const { colors } = useTheme();
+  const inks = [colors.accent, '#7584D2', '#D9894E', '#438EAB', '#A574B0'];
   const heading = useRef<Text>(null);
   const [open, setOpen] = useState<string | null>(null);
   const supported = rows.every(({ amountCents }) => Number.isSafeInteger(amountCents));
