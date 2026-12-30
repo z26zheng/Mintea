@@ -5923,6 +5923,8 @@ function statementViewport(view, os) {
       assert.equal(alert.type, 'text');
       assert.equal(alert.props.accessibilityRole, 'alert');
       attach(alert.props.ref, 'alert text');
+      const receipt = nodes.find(node => node.type.name === 'SectionHeading' && node.props.title.startsWith('Imported '));
+      if (receipt) attach(receipt.props.headingRef, receipt.props.title);
     }
     attach(props?.headingRef ?? props?.ref, props?.title ?? 'error region');
     const comparison = nodes.find(({ type, props }) => type === 'Text' &&
@@ -6102,6 +6104,124 @@ test('native statement responses announce no details and wait for an explicit sc
     assert.deepEqual(form.offsets, [{ y: 0, animated: false }, { y: 2688, animated: false }]);
     assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['alert text', 'comparison text']);
     assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false]);
+  }
+});
+
+test('native recovery keeps the focused Check button through an interruption and an exact comparison', async (t) => {
+  const { root, document, visibleNodes } = mountDomFixture(t);
+  const buttons = new Map();
+  let selectAccount, confirm, setSign;
+  // React owns reconciliation and refs. Replacing the focused button, even
+  // with the same label, sends the in-memory host's focus back to its body.
+  const view = workflow([account], reviewerFile.text, undefined, 'ios', undefined, (type, props, key) => {
+    if (type.name === 'ImportWorkflow') return React.createElement(type, { ...props, key });
+    if (type === 'Button') {
+      buttons.set(props.label, props);
+      return React.createElement('button', { key, disabled: props.disabled || props.loading }, props.label);
+    }
+    if (type === 'AccountPicker') selectAccount = props.onSelect;
+    if (type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
+        props.children?.[1]?.props.children === 'This file contains transactions for one account') confirm = props.onPress;
+    if (type === 'SegmentedControl' && props.options.some(({ value }) => value === 'positive-inflow')) setSign = props.onChange;
+    if (type === 'ErrorNotice') return React.createElement('span', { key, ref: props.messageRef }, props.message);
+    const ref = props.headingRef ?? props.ref;
+    const host = { key, ref: typeof ref === 'string' ? undefined : ref };
+    if (type.name === 'SectionHeading') return React.createElement('h2', host, props.title);
+    if (type === 'Text' || type === 'View') {
+      return React.createElement(type === 'Text' ? 'span' : 'div', host, ...[props.children].flat());
+    }
+    return React.createElement(React.Fragment, { key }, ...[props.children].flat());
+  });
+  const press = label => React.act(() => buttons.get(label).onPress());
+  const display = () => React.act(() => root.render(React.createElement(view.Import)));
+  view.setReaderStatus(Promise.resolve(true));
+  await display();
+  await press('Choose statement file');
+  await React.act(() => selectAccount(account));
+  await React.act(() => confirm());
+  await React.act(() => setSign('positive-inflow'));
+  await press('Preview import');
+  const { rows } = view.requests[0].input;
+  const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await React.act(() => view.complete({ plan, imported: 0, changed: false }));
+  view.backend.import = async () => { throw new ImportConnectionError(); };
+  await press('Import 2 transactions');
+  await React.act(() => view.runRequest());
+  const label = 'Check for imported rows';
+  const button = visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
+  button.focus();
+  for (const failed of [true, false]) {
+    await press(label);
+    await display();
+    assert.equal(document.activeElement === button, true, 'the check must stay mounted while pending');
+    assert.equal(button.getAttribute('disabled') !== null, true);
+    if (failed) await React.act(() => view.runRequest());
+    else await React.act(() => view.complete({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false }));
+    await display();
+    assert.equal(document.activeElement === button, true, 'the result must update the control in place');
+    assert.equal(button.getAttribute('disabled'), null);
+    assert.equal(button.textContent, failed ? label : 'Show comparison');
+  }
+  assert.deepEqual(view.restoredFocus, []);
+  await press('Show comparison');
+  assert.match(view.restoredFocus[0].target.textContent, /2 of 2 selected rows now have an exact match/);
+  assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false, false]);
+});
+
+test('native replacement picker warnings stay separate from a saved receipt or uncertain import', async () => {
+  for (const saved of [true, false]) {
+    const view = await openReviewCsv('ios');
+    const form = statementViewport(view, 'ios');
+    view.changeReader(true);
+    form.show().button('Preview import').onPress();
+    const { rows } = view.requests[0].input;
+    const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+    await view.complete({ plan, changed: false, imported: 0 });
+    form.show().button('Import 2 transactions').onPress();
+    if (saved) await view.complete({ plan, changed: false, imported: 2 });
+    else {
+      view.backend.import = async () => { throw new ImportConnectionError(); };
+      await view.runRequest();
+    }
+    const before = form.show();
+    view.choose({ name: 'empty.csv', text: 'Date,Description,Amount' });
+    await before.button(saved ? 'Import another file' : 'Choose another file').onPress();
+    const failed = form.show();
+    assert.equal(failed.error.liveRegion, 'polite');
+    assert.equal(view.announcements.length, 2);
+    if (saved) {
+      failed.close.action.onPress();
+      assert.equal(form.measurements.shift().name, 'Imported 2 transactions');
+    } else {
+      assert.equal(failed.close.action, undefined);
+      before.close.action.onPress();
+      assert.ok(failed.button('Check for imported rows'));
+    }
+    assert.deepEqual(form.measurements, []);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('native import availability survives reader movement and enabling speech during a request', async () => {
+  for (const os of ['ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    for (const move of [() => view.changeReader(true), () => form.handlers.onFocus(),
+      () => form.handlers.onScrollBeginDrag(), () => form.handlers.onTouchStart()]) {
+      const before = form.show();
+      (before.button('Retry preview') ?? before.button('Preview import')).onPress();
+      form.show();
+      move();
+      await view.runRequest();
+      const result = form.show();
+      form.show();
+      assert.equal(result.close.action.label, 'Show result');
+      assert.deepEqual(view.announcements,
+        Array(view.requests.length).fill('Import result available. Use Show result in the header to go to it.'));
+      assert.deepEqual(view.restoredFocus, []);
+      assert.deepEqual(form.measurements, []);
+    }
   }
 });
 
