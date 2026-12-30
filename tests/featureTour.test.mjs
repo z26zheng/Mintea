@@ -77,6 +77,17 @@ test('specific tasks take precedence over words shared by an entire category', (
   assert.deepEqual(results('edit my display name'), ['Profile & region']);
   assert.deepEqual(results('screen privacy'), ['Home layout']);
   assert.deepEqual(results('sign out everywhere'), ['Session controls']);
+  assert.deepEqual(results('How much can I spend today?'), ['Daily spending room']);
+  assert.deepEqual(results('What does Mintea cost?'), ['Household plan']);
+  assert.deepEqual(results('pay off debt'), ['Debt payoff']);
+  assert.deepEqual(results('pay a bill'), ['Bill calendar']);
+  assert.deepEqual(results('Add a transaction'), ['Manual entries']);
+  assert.deepEqual(results('Track my spending'), ['Spending trends']);
+  assert.deepEqual(results('check credit score'), ['Score history']);
+  assert.deepEqual(results('protect my account'), ['Sign-in protection']);
+  assert.deepEqual(results('Which banks work with Mintea?'), ['Bank coverage']);
+  assert.ok(results('add a bank account').includes('Bank connections'));
+  assert.deepEqual(results('files from my old app'), ['Statement imports']);
   assert.deepEqual(results('Spent last week'), ['Weekly review']);
   assert.deepEqual(results('transfer money'), ['Transfer matching', 'Contributions']);
   assert.ok(results('track investments').includes('Portfolio allocation'));
