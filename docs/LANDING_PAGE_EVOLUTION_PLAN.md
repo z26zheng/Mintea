@@ -59,6 +59,14 @@ when enlarging text leaves too little room. The tea stayed in frame in portrait
 and landscape tablet layouts. Light and dark appearances retained the
 balance, budget and bill controls.
 
+The interactive phone now keeps its three tab targets inside the frame
+on short landscape screens. At 620 × 360 the former layout clipped the
+right edge of **Bills**. The corrected layout left each tab at least
+44 × 44 pixels across 19 sizes. In WebKit with reduced motion, all three
+views fit the frame at seven sizes from 320 × 568 to 1440 × 860. Hiding
+amounts also removed the chart and budget bar after a category edit.
+The shared-link preview uses the [same photograph and headline](design/landing-art.md#shared-links).
+
 On the six-month chart, Home reached December 20, 2025, Right Arrow
 reached December 21, and End returned to June 20, 2026. In the purchase
 planner, $5,250 take-home pay, $3,925 costs and a $2,100 purchase left

@@ -266,12 +266,29 @@ the order of the cards for keyboard users. With a pending review, the
 375 and 390 pixel layouts fit **Add transaction** on one line. At 320
 pixels and at double text size the toolbar wrapped without losing actions.
 
+At 390 pixels, hiding Overview details removed the figures and merchant
+names from both the screen and the accessibility tree. Focus stayed on
+the control to show them again. Opening Profile focused **Switch account**
+next to **Sign out**. Confirming the switch returned to sign-in with
+empty email and password fields. A transaction amount dialog opened
+at desktop width still fit at 320 pixels, and Escape returned focus to
+the amount filter.
+
 The first Bills visit now has a single setup message, an **Add bill**
 action and access to the calendar. The review also covered Reports,
 Budget, Accounts and Transactions. In the web accessibility tree, each
 budget category exposed its activity and edit controls without the
 decorative arrow or pencil characters. Verify speech and focus with
 VoiceOver and TalkBack on the final builds.
+
+On the iPhone 17 simulator with iOS 27, raising Dynamic Type while the
+welcome screen was open clipped **Sign in**, the wordmark and the
+introduction. The welcome content now measures again at the new text
+size. A second run showed the full introduction, wordmark and button at
+Accessibility Large. Returning to the original size brought the balance
+card back above the sample action. The live light and dark switches also
+worked on this screen. The [mobile checklist](IOS_ANDROID_PLAN.md#ritual-on-ios-and-android)
+separately covers changing appearance while the app is in the background.
 
 ### Current design decisions
 

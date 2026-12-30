@@ -1,6 +1,6 @@
 # Mintea on iOS and Android
 
-Updated December 29, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 30, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
 
@@ -84,6 +84,32 @@ Expo SDK 57, React Native 0.86 and React 19 share the ledger, planning,
 reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
+
+### Ritual on iOS and Android
+
+Regenerate both projects when adopting [the new typefaces and artwork](design/landing-art.md).
+The phones use the same mint tea photograph and headline as the web.
+Tapping the balance opens sample accounts directly. The welcome screen
+moves the actions above the photo on short screens and at large text sizes.
+The launcher icons and existing release restrictions stay in place.
+
+Repeat these checks on each release build with fictional data.
+
+1. With Mintea open, enlarge system text and then restore it. Check the
+   wordmark, **Sign in**, heading and full introductory text at each size.
+   Repeat in light and dark mode. With **System** selected, change the
+   appearance while Mintea is in the background. After returning, compare
+   the screen body with the navigation bar in both directions.
+2. Open **Sample net worth**. Check the $76,502.68 balance, then return
+   to **Sample household**. Assign the $86.42 Cove Market purchase to
+   Groceries. The amount left in category plans should fall from $868.32
+   to $781.90. Mark Radio Wave paid. Upcoming bills should fall from
+   $1,935.98 to $1,920.99. Exit and reopen the sample to check that the
+   original amounts return.
+3. With VoiceOver or TalkBack, confirm that amounts and actions have
+   clear labels. Check that the decorative photo and icons are skipped.
+   Use a fictional login to check Overview, Budget and switching accounts.
+   Capture new store images from the final build before submitting.
 
 ### Starting without a bank connection
 
