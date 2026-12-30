@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as sdk from '@supabase/supabase-js';
 import ts from 'typescript';
+import { revokeCurrentDeviceSession } from '../apps/mintea/lib/authFlow.ts';
 import { guardSessionWrites } from '../apps/mintea/lib/authSession.ts';
 import { createMinteaClient } from '../packages/core/src/db/client.ts';
 
@@ -21,13 +22,18 @@ const session = {
 
 // Keep the real Supabase SDK, the access-token callback and the primary
 // session guard. Intercept only the final fetch, before any native I/O.
-async function fixture(t, OS, onRefresh) {
+async function fixture(t, OS, { onRefresh, missingSession = false } = {}) {
   const calls = [];
   const stored = new Map();
   const send = t.mock.method(globalThis, 'fetch', async (input, init) => {
     const target = new URL(input);
     assert.equal(target.origin, url);
-    calls.push({ path: target.pathname, ...init, headers: new Headers(init.headers) });
+    calls.push({ path: target.pathname, scope: target.searchParams.get('scope'), ...init, headers: new Headers(init.headers) });
+    if (target.pathname === '/auth/v1/logout') {
+      return missingSession
+        ? Response.json({ msg: 'Unauthorized', error_code: 'session_not_found' }, { status: 401 })
+        : new Response(null, { status: 204 });
+    }
     if (onRefresh && target.searchParams.get('grant_type') === 'refresh_token') return onRefresh(stored);
     if (target.pathname === '/auth/v1/user') return Response.json(session.user);
     if (target.pathname === '/auth/v1/token') return Response.json(session);
@@ -65,9 +71,11 @@ for (const switched of [false, true]) {
   test('Android refresh still checks the original session before saving, switched = ' + switched, async t => {
     const replacement = { ...session, user: { id: 'other' }, access_token: 'fixture-other' };
     const updated = { ...session, access_token: 'fixture-rotated' };
-    const { clients, stored, primary, calls } = await fixture(t, 'android', values => {
-      if (switched) values.set(sessionKey, JSON.stringify(replacement));
-      return Response.json(updated);
+    const { clients, stored, primary, calls } = await fixture(t, 'android', {
+      onRefresh(values) {
+        if (switched) values.set(sessionKey, JSON.stringify(replacement));
+        return Response.json(updated);
+      },
     });
     stored.set(sessionKey, JSON.stringify(session));
     const result = await clients.supabase.auth.refreshSession();
@@ -82,6 +90,36 @@ for (const switched of [false, true]) {
 }
 
 for (const OS of ['android', 'ios', 'web']) {
+  for (const missingSession of [false, true]) {
+    test(OS + ' logout uses the selected bearer and keeps a new login, missing session = ' + missingSession, async t => {
+      const { clients, stored, primary, calls } = await fixture(t, OS, { missingSession });
+      const next = { ...session, user: { id: 'next' }, access_token: 'new-reader', refresh_token: 'new-refresh' };
+      stored.set(sessionKey, JSON.stringify(next));
+      stored.set(sessionKey + '-code-verifier', 'new-verifier');
+      const before = [...stored];
+
+      // A remote revoke for the departing reader may finish after the next login.
+      await revokeCurrentDeviceSession(clients.supabase, session.access_token);
+      assert.deepEqual([...stored], before);
+      const others = await clients.supabase.auth.admin.signOut(next.access_token, 'others');
+      if (missingSession) assert.equal(others.error?.name, 'AuthSessionMissingError');
+      else assert.equal(others.error, null);
+      assert.deepEqual([...stored], before);
+      assert.equal(primary.mock.callCount(), 2);
+      assert.deepEqual(calls.map(call => [call.scope, call.headers.get('authorization')]), [
+        ['local', 'Bearer ' + session.access_token],
+        ['others', 'Bearer ' + next.access_token],
+      ]);
+      for (const call of calls) {
+        assert.equal(call.path, '/auth/v1/logout');
+        assert.equal(call.method, 'POST');
+        assert.equal(call.headers.get('apikey'), key);
+        assert.equal(call.headers.has('cookie'), false);
+        assert.equal(call.credentials, OS === 'android' ? 'omit' : undefined);
+      }
+    });
+  }
+
   test(OS + ' Supabase requests retain explicit credentials and the intended cookie mode', async t => {
     const { clients, calls, primary, stored } = await fixture(t, OS);
     const controller = new AbortController();
