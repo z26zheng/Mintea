@@ -303,6 +303,7 @@ test('static public pages use escaped build-time publisher details and a blank s
   assert.match(helpFallback, /New receipt uploads and scanning are paused/);
   assert.doesNotMatch(helpFallback, /Paste a one-time setup token|Select Read item prices|accept the invitation before/);
   assert.match(resource('privacy'), /Do Not Track signal/);
+  assert.match(resource('privacy'), /Supabase checks the previous label.*search by amount.*Service logs can include the URL used for a request\. Earlier versions could put a tag name, group name or amount/s);
   assert.match(helpFallback, /Quiet hours to pause delivery of those four optional emails and matching phone notifications.*personal schedule when you travel/);
   assert.match(resource('privacy'), /Stripe’s hosted checkout.*RevenueCat uses a pseudonymous billing identifier.*does not send bank sign-in credentials/s);
   assert.match(resource('privacy'), /search Activity or Account activity while signed in.*sends your search text to Supabase/);

@@ -717,9 +717,10 @@ test('privacy search finds policy notice, site storage and signed-out rights gui
   assert.equal(guideResults('privacy', 'material change')[0], policy);
   assert.match(policy.paragraphs.join(' '), /revision date.*print or save.*earlier version.*Before a material change.*what is changing, why and when.*notify affected account holders.*ask before applying it/);
   const storage = guideTopic('privacy', 'site-storage');
-  for (const query of ['cookies', 'tracking', 'site storage', 'Do Not Track', 'cross-site tracking']) {
+  for (const query of ['cookies', 'tracking', 'site storage', 'Do Not Track', 'cross-site tracking', 'request logs', 'search privacy']) {
     assert.equal(guideResults('privacy', query)[0], storage);
   }
+  assert.match(storage.paragraphs.join(' '), /tag or category group, Supabase checks the previous label.*search by amount.*URL used for a request.*earlier versions.*support messages/i);
   assert.match(storage.paragraphs.join(' '), /does not add advertising trackers.*same sign-in and preference storage.*Do Not Track/);
   assert.match(storage.paragraphs.join(' '), /browser storage.*appearance preferences.*keep you signed in.*clearing Mintea’s site data.*device secure storage/i);
   assert.match(storage.paragraphs.join(' '), /network, device and delivery information.*whether a message bounced.*does not sell your financial records or use them for targeted advertising/);
