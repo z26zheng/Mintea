@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import colors from 'tailwindcss/colors.js';
 import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
@@ -9,6 +10,21 @@ import { authActionHtml } from '../scripts/auth-email-action.mjs';
 import { optionalEmailWithdrawalHtml } from '../scripts/optional-email-withdrawal-page.mjs';
 
 const app = new URL('../apps/mintea/', import.meta.url);
+const postcss = createRequire(new URL('package.json', app))('postcss');
+const landing = postcss.parse(readFileSync(new URL('landing.css', app), 'utf8'));
+
+// Read the base rules in source order. A grouped animation rule inside
+// @supports can mention the same selector before its colors are declared.
+function landingColors(selector) {
+  const colors = {};
+  for (const rule of landing.nodes) {
+    if (rule.type !== 'rule' || !rule.selectors.includes(selector)) continue;
+    for (const node of rule.nodes) {
+      if (node.type === 'decl' && node.prop.startsWith('--')) colors[node.prop.slice(2)] = node.value;
+    }
+  }
+  return colors;
+}
 
 test('Ritual embeds both typefaces and their notices on the web and in native builds', () => {
   const settings = name => config.expo.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === name)?.[1];
@@ -44,7 +60,6 @@ test('the standalone email pages use both appearances without loading external a
 });
 
 test('Ritual keeps startup, landing, app and native splash surfaces in sync', () => {
-  const landing = readFileSync(new URL('landing.css', app), 'utf8');
   const global = readFileSync(new URL('global.css', app), 'utf8');
   const splash = config.expo.plugins.find(item => item[0] === 'expo-splash-screen')[1];
   assert.deepEqual(tailwind.theme.extend.colors, palette);
@@ -52,9 +67,8 @@ test('Ritual keeps startup, landing, app and native splash surfaces in sync', ()
     ['.mintea-landing', palette.ink[50], splash.backgroundColor],
     ['.dark .mintea-landing', palette.ink[950], splash.dark.backgroundColor],
   ]) {
-    const vars = landing.split(selector + ' {')[1].split('}')[0];
     assert.equal(actual, expected);
-    assert.ok(vars.includes(`--page: ${expected.toLowerCase()};`));
+    assert.equal(landingColors(selector).page, expected.toLowerCase());
     assert.ok(global.includes(`background: ${expected.toLowerCase()};`));
   }
 });
@@ -91,13 +105,10 @@ test('semantic colors for regular text reach WCAG AA on their surfaces', () => {
 });
 
 test('Welcome uses legible text, selected controls and distinct chart marks with either app theme', () => {
-  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
   function contrastCheck(selector) {
-    const declarations = css.split(selector + ' {')[1]?.split('}')[0] ?? '';
-    const colors = Object.fromEntries([...declarations.matchAll(/--([\w-]+): (#[0-9a-f]{6});/gi)]
-      .map(([, name, hex]) => [name, hex]));
+    const colors = landingColors(selector);
     return (front, back, minimum = 4.5) => {
-      assert.ok(colors[front] && colors[back], selector + ' must define ' + front + ' and ' + back);
+      for (const key of [front, back]) assert.match(colors[key] ?? '', /^#[0-9a-f]{6}$/i, selector + ' must define ' + key);
       const ratio = contrast(colors[front], colors[back]);
       assert.ok(ratio >= minimum, selector + ' ' + front + ' on ' + back + ' has contrast ' + ratio);
     };
