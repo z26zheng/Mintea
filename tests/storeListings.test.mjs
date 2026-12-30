@@ -68,6 +68,15 @@ test('reviewers can find the actual Free plan, statement import and deletion pat
   assert.throws(() => change(play, 'Short description', () => '🪴'.repeat(81)), /81 of 80 characters/);
 });
 
+test('both stores explain manual setup for an empty household and reserve deletion for a separate account', () => {
+  for (const [file, field] of [[apple, 'App Review notes'], [play, 'App access notes']]) {
+    assert.throws(() => change(file, field, text => text.replace(/Add manual account/gi, 'Use the existing account')),
+      /manual setup/);
+    assert.throws(() => change(file, field, text => text.replace(/separate deletion account/gi, 'separate account')),
+      /separate account/);
+  }
+});
+
 test('Play worksheets distinguish existing connection management from paused bank setup', () => {
   const access = listing(play).replace(/\s+/g, ' ');
   const financialFeatures = listing('play-financial-features.md').replace(/^> /gm, '').replace(/\s+/g, ' ');

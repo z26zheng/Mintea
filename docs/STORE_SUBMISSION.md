@@ -246,13 +246,13 @@ goal. Saved personal records and account deletion need separate review
 access. The sample is a walkthrough alongside that access.
 [Native welcome](../apps/mintea/components/landing/LandingPage.tsx) · [Native fictional sample](../apps/mintea/components/sample/NativeSampleHousehold.tsx)
 
-Prepare an authorized, already confirmed review account with synthetic records
-only. Keep maintainer test accounts and vault credentials out of the review
-submission. The dedicated account should remain available throughout review
-and avoid an inaccessible email confirmation or MFA challenge. Enter access
-details in the platforms' designated review fields. Use a separate expendable account
-for testing deletion if reviewers need to exercise the complete flow. Keep
-the deployment and reviewer access working until review concludes. Apple
+Prepare an authorized, confirmed review account with an empty household
+or synthetic records only. Keep maintainer test accounts and vault credentials
+out of the review submission. Make sure reviewers can sign in without an
+email confirmation or MFA challenge they cannot complete. Use each store’s
+secure review fields for access details. Label a separate expendable account
+for permanent deletion. Keep the deployment and primary reviewer account
+available until review concludes. Apple
 allows a fully functional built-in demo in lieu of an account for a legal or
 security constraint with prior approval. Google requires access details for
 restricted portions even when public content is available.
@@ -283,14 +283,33 @@ can revoke Apple tokens during deletion and the signed flow is verified.
 
 ### Free review on both platforms
 
-Use an ordinary Free household with no bank connection, payment method or
-pilot permissions. In **Accounts** choose **Add manual account**, or use
-a prepared private USD checking account. In **Settings → Tools → Import
-transactions**, preview the [fictional CSV](store/apple-review-statement.csv).
-Confirm the two purchases of $18.75 and $4.25, then reopen the same file
-to check duplicate review. Verify that a second preview alone leaves
-Activity unchanged. Also test a supported OFX, QFX, QBO or CAMT.053
-statement using a compatible account.
+Rehearse these steps with ordinary Free access and fictional records.
+The primary review household needs no bank connection, payment method,
+pilot permission or invitation.
+
+1. Open **Accounts**. If the household is empty, choose **Add manual
+   account**. Name it **Review Checking**, use **Cash or bank** in USD and
+   enter **500** as the opening balance. Tap **Add account**, then **Done**.
+   Reuse Review Checking on a repeat visit.
+2. Open **Settings → Tools → Import transactions** and select the
+   [fictional CSV](store/apple-review-statement.csv) and Review Checking.
+   Confirm the file contains transactions for one account and choose
+   **Deposits positive**. Tap **Preview import**. Check that nothing was
+   added by the preview.
+3. On the first run, confirm the two purchases of $18.75 and $4.25 total
+   $23.00. Tap **Import 2 transactions** once. Reopen the file and preview
+   it again. Verify two exact matches and no additions. Find Sample
+   Bookshop and Sample Coffee in **Activity** for December 2026
+   (**Transactions** on the full sidebar). If the result is uncertain,
+   check Activity before attempting another import.
+4. Also test a supported OFX, QFX, QBO or CAMT.053 statement using a
+   compatible account. Check the export against the recorded purchases.
+5. Before testing deletion, open **Settings → Profile** and choose
+   **Switch account**. Confirm the switch. Sign in to the separate
+   deletion account and check its email at the top of **Profile**.
+   Only then open **Settings → Access → Review account deletion**.
+   After deletion, sign back in to the primary account and check that
+   its two purchases remain.
 
 Verify **Settings → Profile → Household plan** shows Mintea Free.
 Use the [held release checklist](#verify-the-held-release) for the exact
@@ -311,10 +330,10 @@ fictional scores and dates for store review and screenshots. The destination
 handles real report requests and identity verification.
 [Credit center review paths](CREDIT_CENTER.md)
 
-Reviewers can use cancellation guides, official provider links and negotiation
-preparation. Users confirm any cancellation or offer with their biller and
-record the result themselves. Verify concierge intake and staff desk work are
-disabled in the release backend before submission.
+Use fictional quotes for negotiation practice. Check that a cancellation
+guide opens the provider’s public help page, then return to Mintea before
+signing in or requesting any change. Verify concierge intake and staff
+desk work are disabled in the release backend before submission.
 [Bill guidance and concierge availability](ASSISTED_BILLS.md)
 
 ## Connect paid review
@@ -323,8 +342,10 @@ The initial store drafts describe the Free release. Verify on the exact
 signed iOS and Android builds and deployed backend that **Settings → Profile
 → Household plan** shows Free and offers no new Connect purchases. Check
 that a free reviewer can sign in without a payment method and use manual
-accounts, imports, budgets, sharing and exports. Verify that each native app
-offers only its own store purchase path when its channel is enabled.
+accounts, imports, budgets and exports. Keep new Family invitations,
+joining and wider account sharing paused. To review existing shared
+access, use a separate authorized fictional household. Verify that each
+native app offers only its own store purchase path when its channel is enabled.
 
 For a later paid submission, configure and review the U.S. monthly and
 annual subscriptions with each store. The candidate offer is $4.99 monthly
