@@ -49,11 +49,13 @@ preview discards its edits.
     deposits, manual score entries and a masked household. They link to
     the relevant public instructions. A score example never requests a
     credit file. Hiding balances removes the numbers from the spoken view.
-- **All features** lists [60 tools](../apps/mintea/components/landing/featureGuide.ts).
+- **All features** lists [77 tools](../apps/mintea/components/landing/featureGuide.ts).
   Search by name, file type or familiar terms such as “Rocket Money”,
   “debt payoff” and “switch users”. A result explains any service limits.
-  Open a guide for instructions or jump to the example for that category.
-  The search stays in the page. Links contain only fixed public topics.
+  Press Enter to focus the results. Open a guide for instructions or jump
+  to the example for that category. The search stays on the page. Links
+  contain only fixed public topics. A direct link to `/#feature-index`
+  opens the whole directory.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts

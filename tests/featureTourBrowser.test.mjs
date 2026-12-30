@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { featureCount } from '../apps/mintea/components/landing/featureGuide.ts';
+import { featureCount, featureTopics } from '../apps/mintea/components/landing/featureGuide.ts';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
@@ -82,6 +82,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await guide.evaluate(node => node === document.activeElement));
   await button(guide, 'Expand all').click();
   assert.equal(await guide.locator('dt:visible').count(), featureCount);
+  assert.equal(await guide.getByRole('link').count(), Object.keys(featureTopics).length);
   await button(guide, 'Collapse all').click();
   assert.equal(await guide.locator('dt:visible').count(), 0);
   const search = guide.getByRole('searchbox', { name: 'Search all features' });
@@ -133,5 +134,17 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.goBack();
   await scoreHelp.waitFor();
   await guide.locator('a[data-landing-guide="credit"]:focus').waitFor();
+  // The same article covers reminders, duplicate entries and imports.
+  // Back must find the exact originating tool, even after filtering.
+  await page.goto(canonicalMinteaOrigin + '/#feature-index');
+  await guide.waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === 'feature-index');
+  await search.fill('import reminders');
+  const reminderHelp = guide.getByRole('link', { name: 'Import reminders guide' });
+  await reminderHelp.click();
+  await page.waitForURL(canonicalMinteaOrigin + '/help?topic=import');
+  await page.goBack();
+  await reminderHelp.waitFor();
+  await guide.locator('a[data-landing-tool="Import reminders"]:focus').waitFor();
   assert.deepEqual(issues, []);
 });

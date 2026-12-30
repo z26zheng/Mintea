@@ -12,18 +12,25 @@ export const featureGuide: readonly Group[] = [
       ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'manual balance mortgage'],
       ['Balance history', 'See how individual accounts changed your net worth between two dates.', 'assets liabilities chart'],
       ['Multiple currencies', 'Review balances by currency or check exchange rates and dates before combining them.', 'foreign usd cad fx'],
-      ['Real estate', 'Record your own property values and update them when you have a new estimate.', 'home house'],
-      ['Reconciliation', 'Compare a statement with posted activity and review possible duplicate accounts.'],
-      ['Bank connections', 'Review sync status or disconnect a bank. New links, repairs and SimpleFIN imports are paused.', 'plaid linking institutions'],
+      ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
+      ['Reconciliation', 'Check a statement against posted activity in a manual cash or card account.', 'reconcile'],
+      ['Duplicate accounts', 'Compare accounts that may be copies of each other and check the history of past merges.', 'merge'],
+      ['Account recovery', 'Restore an eligible manual account privately within 30 days of removing it.', 'recently removed deleted hidden recover'],
+      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links, repairs and SimpleFIN imports are paused.', 'plaid sync linking institutions'],
     ],
   },
   {
     key: 'activity', name: 'Transactions & imports', tools: [
       ['Manual entries', 'Record income, purchases, refunds and transfers. Correct the account or undo an eligible removal.'],
       ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving.', 'apple card quickbooks rocketmoney migration mint csv switching'],
-      ['Activity search', 'Combine words, amounts and filters to find a purchase or refund. Save a search to use again.', 'transactions merchant'],
-      ['Splits & receipts', 'Divide a purchase across categories or type prices from a receipt. Existing receipts remain available. New uploads and scanning are paused.', 'ocr pdf'],
+      ['Import reminders', 'After importing a statement, save one check-in or six monthly dates to your calendar. You still import each file yourself.', 'schedule'],
+      ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge'],
+      ['Activity search', 'Combine words, exact amounts and filters to find a purchase or refund. Save a search to use again.', 'transactions merchant'],
+      ['Split purchases', 'Divide a purchase across categories by amount or percentage. Edit the split later.', 'splits'],
+      ['Receipt calculator', 'Type prices or paste text to allocate tax and split a receipt. Existing attachments remain available. New uploads and scanning are paused.', 'ocr scan photo'],
       ['Categories & tags', 'Organize categories into groups, add memos and tag purchases across accounts.', 'notes labels rename'],
+      ['Bulk edits', 'Select up to 100 entries, review which ones qualify and change their category together. Undo a mistaken change.', 'categorize batch multiple categories'],
+      ['Bank corrections', 'Check the original date and amount on an eligible bank entry and restore either value.', 'bank restore override'],
       ['Transaction rules', 'Match a merchant or description to a category, tag or cleaner merchant name.', 'automatic categorization'],
       ['Review queue', 'Check a suggested category and look into unusually large purchases before accepting a change.'],
       ['Transfer matching', 'Pair the two sides of a transfer so a card payment doesn’t count as spending twice.', 'credit'],
@@ -31,7 +38,8 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'budget', name: 'Budgeting', tools: [
-      ['Monthly limits', 'Start with one spending cap or set individual limits for groceries, dining and other categories.', 'budget categories'],
+      ['Monthly limits', 'Start with one spending cap or set individual USD limits for groceries, dining and other categories.', 'budget categories'],
+      ['Tag plans', 'Give a project or trip its own monthly USD limit across categories. A tagged purchase still counts once in the main budget.', 'cap'],
       ['Flexible spending', 'Reserve money for fixed costs and see how much is left to share across flexible categories.'],
       ['Weekly pace', 'Check spending against a seven-day target and see what that pace means for the month.'],
       ['Daily spending room', 'See how much of your flexible budget is left per day through the end of the month.'],
@@ -49,12 +57,13 @@ export const featureGuide: readonly Group[] = [
       ['Renewal history', 'Compare confirmed charges by month, spot price changes and check for a final charge after cancellation.'],
       ['Cancellation guides', 'Find provider instructions, draft a request and set a personal calendar follow-up. New staffed requests are paused.', 'cancel concierge template'],
       ['Bill negotiation', 'Compare the first-year cost of two offers and prepare your own request. New staffed requests are paused.', 'negotiate'],
+      ['Bill request history', 'Check the status of an existing request privately. Confirm any service changes with the provider. New requests are paused.', 'concierge'],
     ],
   },
   {
     key: 'goal', name: 'Saving & planning', tools: [
       ['Savings goals', 'Set a target and a deadline. Compare how much you need each month with your current pace.'],
-      ['Contributions', 'Schedule deposits, check for duplicates and undo a mistaken entry. Recording a contribution moves no money. Automated transfers are unavailable.', 'recurring savings'],
+      ['Contributions', 'Set reminders for deposits and record money you set aside. Undo a mistaken entry. Automated transfers are unavailable.', 'recurring savings automatic'],
       ['Cash forecast', 'Adjust expected paychecks and bills to find the lowest projected balance before payday.', 'outlook cash flow income'],
       ['Scenario comparison', 'Compare two plans side by side to see how a change affects future cash.', 'what if'],
       ['Purchase planner', 'Try a price, timeline and monthly costs to see how much cash would remain.', 'afford'],
@@ -64,6 +73,7 @@ export const featureGuide: readonly Group[] = [
   {
     key: 'report', name: 'Reports & insights', tools: [
       ['Cash flow', 'Follow income into spending and savings, then inspect the entries behind the totals.', 'sankey'],
+      ['Savings rate', 'See the percentage of net income left after spending, and review the credits counted as income.', 'inflows'],
       ['Spending trends', 'Compare categories and merchants over time, with refunds counted against spending.'],
       ['Spending calendar', 'Choose a date to see its purchases and check how the month unfolded.'],
       ['Weekly review', 'Compare the last seven days with the week before and look ahead to the next bills.', 'overview recap summary'],
@@ -85,19 +95,26 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'credit', name: 'Credit & protection', tools: [
-      ['Score history', 'Record a credit score you already have. Compare dates from the same source and model. Mintea does not pull your credit file.', 'bureau manual fico'],
-      ['Card utilization', 'Compare a dated card balance with its credit limit to see the share in use.', 'usage'],
-      ['Report check-ins', 'Keep private notes on when you last reviewed a credit report and when to check again.', 'reminder'],
-      ['Official resources', 'Find official US links to request a credit report, dispute an error, freeze a file or set a fraud alert.', 'equifax experian transunion'],
+      ['Score history', 'Record a credit score you already have. Compare and export scores from the same source and model. Mintea does not pull your credit file.', 'bureau manual fico vantagescore reporting'],
+      ['Card utilization', 'Compare a balance with its credit limit and estimate the payment needed to reach a target. No payment is sent.', 'usage calculator'],
+      ['Card reminders', 'Pick a schedule and review a year of card check-ins before saving the dates to your calendar.', 'reminder'],
+      ['Report check-ins', 'Record private credit report review dates, export them or make a calendar reminder for your next review.'],
+      ['Free credit reports', 'Find the official US site to request your report directly. Mintea does not pull your credit file.', 'annualcreditreport equifax experian transunion'],
+      ['Credit protection', 'Find official US links to dispute an error, freeze a credit file or set a fraud alert.', 'equifax experian transunion identity theft'],
     ],
   },
   {
     key: 'privacy', name: 'Privacy & settings', tools: [
-      ['Home layout', 'Find a task with Overview search, reorder cards, hide balances and choose a light, dark or system appearance.', 'dashboard customize theme mode'],
+      ['Home layout', 'Reorder cards, hide balances and choose a light, dark or system appearance.', 'overview dashboard customize theme mode'],
+      ['App search', 'Find a page, a task or a transaction from Overview. On the web, open search with Command K or Ctrl K.', 'shortcuts keyboard global'],
+      ['Reporting time zone', 'Set the time zone your household uses to decide when one reporting day ends and the next begins.', 'timezone calendar'],
       ['Mobile widgets', 'Open a shortcut from your home screen without displaying a balance or a purchase.', 'android ios iphone'],
       ['Family access', 'Review who can see accounts, make a shared account private or leave a household. New sharing is paused.', 'invite partner permissions'],
-      ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and stop optional emails. New email and push alerts are paused.', 'notifications unsubscribe preferences'],
+      ['Household plan', 'Check what’s included in Free. New accounts and enrollment in the proposed Connect plan are closed.', 'pricing billing cost trial'],
+      ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and stop optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences'],
       ['Sign-in protection', 'Use an authenticator for two-factor sign-in and set up app lock on supported devices.', 'mfa 2fa biometric'],
+      ['Password recovery', 'Request a reset link and finish on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
+      ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'Switch accounts, sign out here or stop other devices from renewing their sessions.', 'log out logout switch users'],
       ['Data exports', 'Download filtered activity as CSV or request a JSON archive of your data.', 'backup'],
       ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'delete rights'],
@@ -112,48 +129,73 @@ export const featureCount = featureGuide.reduce((total, group) => total + group.
 export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privacy'}?topic=${string}`>>> = {
   'Manual accounts': '/help?topic=manual',
   'Balance history': '/help?topic=worth',
+  'Multiple currencies': '/help?topic=worth',
+  'Real estate': '/privacy?topic=property-services',
+  'Account recovery': '/help?topic=restore',
   'Bank connections': '/help?topic=bank',
   'Statement imports': '/help?topic=import',
+  'Import reminders': '/help?topic=import',
+  'Duplicate transactions': '/help?topic=import',
   'Activity search': '/help?topic=find-purchase',
-  'Splits & receipts': '/help?topic=receipt-prices',
+  'Split purchases': '/help?topic=split-purchase',
+  'Receipt calculator': '/help?topic=receipt-prices',
   'Categories & tags': '/help?topic=organize-purchase',
+  'Bulk edits': '/help?topic=category-update',
+  'Bank corrections': '/help?topic=bank-restore',
   'Transaction rules': '/help?topic=manual-rules',
   'Transfer matching': '/help?topic=transfer',
   'Monthly limits': '/help?topic=budget',
+  'Flexible spending': '/help?topic=budget',
   'Purchase review': '/help?topic=totals',
   'Cancellation guides': '/help?topic=subscriptions',
   'Bill negotiation': '/help?topic=negotiate-bills',
+  'Bill request history': '/help?topic=bill-request-status',
   'Savings goals': '/help?topic=goals',
+  'Contributions': '/help?topic=goals',
   'Cash forecast': '/help?topic=forecast',
+  'Purchase planner': '/help?topic=forecast',
   'Debt payoff': '/help?topic=debt',
+  'Savings rate': '/help?topic=totals',
+  'Portfolio allocation': '/help?topic=holdings',
+  'Position imports': '/help?topic=holdings',
   'Performance': '/help?topic=holdings',
   'Score history': '/help?topic=credit-score',
-  'Card utilization': '/help?topic=card-check-ins',
-  'Report check-ins': '/help?topic=free-credit-reports',
-  'Official resources': '/help?topic=credit-protection',
+  'Card reminders': '/help?topic=card-check-ins',
+  'Report check-ins': '/help?topic=credit-score',
+  'Free credit reports': '/help?topic=free-credit-reports',
+  'Credit protection': '/help?topic=credit-protection',
   'Home layout': '/privacy?topic=screen',
+  'App search': '/help?topic=find-purchase',
   'Family access': '/privacy?topic=family',
+  'Household plan': '/help?topic=pricing',
   'Alerts': '/help?topic=alert-email',
   'Sign-in protection': '/help?topic=authenticator',
+  'Password recovery': '/help?topic=sign-in',
+  'Sign-in email': '/help?topic=sign-in-email',
   'Session controls': '/help?topic=session',
   'Data exports': '/privacy?topic=export',
   'Account deletion': '/privacy?topic=delete',
 };
 
 function words(value: string) {
-  return value.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  return value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[’']/g, '').match(/[a-z0-9]+/g) ?? [];
 }
+
+const filler = new Set(['a', 'an', 'the', 'my', 'to', 'can', 'how', 'do', 'does', 'i', 'and', 'get', 'where',
+  'for', 'from', 'is', 'of', 'on', 'please', 'with', 'what']);
+const indexedTools = new Map(featureGuide.flatMap(group =>
+  group.tools.map(tool => [tool, words([group.name, ...tool].join(' '))] as const)));
 
 export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
   const terms = words(query)
-    .filter(term => !['a', 'the', 'my', 'to', 'can', 'how', 'do', 'i', 'and', 'get', 'where'].includes(term))
+    .filter(term => !filler.has(term))
     .map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
   if (!terms.length) return [];
   return featureGuide.map(group => ({
     ...group,
     tools: group.tools.filter(tool => {
-      const text = words([group.name, ...tool].join(' '));
+      const text = indexedTools.get(tool)!;
       return terms.every(term => text.some(word => word.startsWith(term)));
     }),
   })).filter(group => group.tools.length);

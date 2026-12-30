@@ -39,12 +39,18 @@ test('the directory supports compound terms, file extensions and service availab
   assert.deepEqual(results('Where can I get my credit score?'), ['Score history']);
   assert.deepEqual(results('Monarch'), ['Statement imports']);
   assert.deepEqual(results('paychecks'), ['Cash forecast']);
-  assert.deepEqual(results('fraud alert'), ['Official resources']);
+  assert.deepEqual(results('fraud alert'), ['Credit protection']);
+  assert.deepEqual(results('free credit report'), ['Free credit reports']);
+  assert.deepEqual(results('Change multiple categories'), ['Bulk edits']);
+  assert.deepEqual(results('bulk edit'), ['Bulk edits']);
+  assert.deepEqual(results('tag plan'), ['Tag plans']);
+  assert.deepEqual(results('How do I reset my password?'), ['Password recovery']);
+  assert.deepEqual(results('crédit score'), ['Score history']);
   assert.deepEqual(results('dark mode'), ['Home layout']);
   assert.ok(results('credit score').includes('Score history'));
   assert.deepEqual(results('not-a-real-feature'), []);
   assert.deepEqual(results('🫖'), []);
-  for (const alias of ['Plaid', 'SimpleFIN', 'OCR', 'family sharing', 'push', 'concierge', 'automated transfers', 'FICO']) {
+  for (const alias of ['Plaid', 'SimpleFIN', 'RentCast', 'OCR', 'family sharing', 'push', 'concierge', 'automated transfers', 'FICO']) {
     const results = matchingFeatures(alias).flatMap(group => group.tools);
     assert.ok(results.length > 0, alias);
     assert.ok(results.every(([, text]) => /paused|unavailable|does not pull/.test(text)), alias);

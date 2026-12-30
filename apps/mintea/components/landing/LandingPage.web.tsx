@@ -358,11 +358,13 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
 }
 
 const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
-const returnFragments = { '#features': 'data-landing-story', '#pricing': 'data-landing-pricing' } as const;
+const returnFragments = {
+  '#features': 'data-landing-story', '#feature-index': 'data-landing-guide', '#pricing': 'data-landing-pricing',
+} as const;
 type ReturnFragment = keyof typeof returnFragments;
 type ReturnLink = {
   href: string; action: string | null; position: number; fragment: ReturnFragment | null;
-  story: boolean; guide: string | null;
+  story: boolean; guide: string | null; tool: string | null;
 };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
@@ -371,6 +373,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
   return node !== undefined && node.getAttribute('href') === link.href &&
     (node.getAttribute('data-landing-story') !== null) === link.story &&
     node.getAttribute('data-landing-guide') === link.guide &&
+    node.getAttribute('data-landing-tool') === link.tool &&
     node.getAttribute('data-landing-account') === link.action &&
     (!link.fragment || (link.fragment === '#features' && Boolean(link.guide)) ||
       node.getAttribute(returnFragments[link.fragment]) !== null);
@@ -378,7 +381,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
-  return ['top', 'morning', 'features', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
+  return ['top', 'morning', 'features', 'feature-index', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
     ? document.getElementById(section) : null;
 }
 
@@ -523,10 +526,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         if (!href) return;
         const hash = origin?.hash;
         const guide = node.getAttribute('data-landing-guide');
-        const fragment: ReturnFragment | null = (hash === '#features' || hash === '#pricing') &&
+        const fragment: ReturnFragment | null = (hash === '#features' || hash === '#feature-index' || hash === '#pricing') &&
           (node.getAttribute(returnFragments[hash]) !== null || (hash === '#features' && guide)) ? hash : null;
         const destination = {
-          href, action: node.getAttribute('data-landing-account'), fragment, guide,
+          href, action: node.getAttribute('data-landing-account'), fragment, guide, tool: node.getAttribute('data-landing-tool'),
           story: node.getAttribute('data-landing-story') !== null,
         };
         // The same resource can appear in About and the footer. Count only
