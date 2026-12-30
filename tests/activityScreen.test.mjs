@@ -3835,7 +3835,7 @@ test('short landscape keeps the Activity search and scopes on a second row with 
     }
     const search = screen.action('Search transactions');
     assert.equal(search.props.role, 'searchbox');
-    assert.equal(search.props.underlineColorAndroid, platform === 'android' ? 'transparent' : undefined);
+    assert.match(search.props.className, /bg-white .*dark:bg-ink-900/);
     search.props.onSubmitEditing({ nativeEvent: { text: 'Willow ceramics' } });
     screen.resizeHeight(190);
     screen.render();

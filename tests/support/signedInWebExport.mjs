@@ -45,6 +45,10 @@ export async function installSignedInWebExport(context, respond) {
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();
+    // WebKit routes the SVG object URL through this handler before PNG
+    // conversion. Its origin matches the page, but its bytes live in the
+    // browser's blob store. Only the local browser can resolve it.
+    if (url.protocol === 'blob:' && url.origin === origin && method === 'GET') return route.continue();
     if (url.origin === origin && ['GET', 'HEAD'].includes(method)) return serveWebFile(route, url);
     const reject = () => { rejected.push([method, url.origin, url.pathname]); return route.abort(); };
     if (url.origin !== authOrigin) return reject();

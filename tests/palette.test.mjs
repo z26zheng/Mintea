@@ -118,6 +118,14 @@ test('Welcome uses legible text, selected controls and distinct chart marks with
   for (const fill of ['income', 'spending']) paper(fill, 'track', 3);
 });
 
+test('the dark Android switch keeps both tracks distinct from its thumb and the panel', () => {
+  for (const track of [palette['field-outline'], palette.mint[500]]) {
+    for (const adjacent of [palette.white, palette.ink[800], palette.ink[900], palette.ink[950]]) {
+      assert.ok(contrast(track, adjacent) >= 3, `${track} on ${adjacent}`);
+    }
+  }
+});
+
 test('field boundaries, focus rings and error borders contrast with both themes and read-only fills', () => {
   const { ink, mint, white, negative } = palette;
   for (const [surfaces, focus, error] of [

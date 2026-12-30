@@ -121,11 +121,10 @@ function ForecastScopeChooser({ accountId, selected, accounts, checking, active,
 }
 
 function FeatureSwitch({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }) {
-  const { colors } = useTheme();
   return (
     <View className="min-h-11 flex-row items-center justify-between gap-3">
       <Text className="min-w-0 flex-1 text-sm font-medium text-ink-900 dark:text-ink-50">{label}</Text>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: colors.accent }} />
+      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} />
     </View>
   );
 }

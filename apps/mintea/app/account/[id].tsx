@@ -760,7 +760,6 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                   disabled={switchesDisabled}
                   value={account.is_hidden}
                   onValueChange={(value) => changeSwitch('is_hidden', value)}
-                  trackColor={{ true: colors.accent }}
                 />
               }
             />
@@ -776,7 +775,6 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                   disabled={switchesDisabled}
                   value={account.include_in_net_worth}
                   onValueChange={(value) => changeSwitch('include_in_net_worth', value)}
-                  trackColor={{ true: colors.accent }}
                 />
               }
             />

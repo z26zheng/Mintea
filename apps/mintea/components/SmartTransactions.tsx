@@ -372,7 +372,6 @@ export function TransactionAutomationCard({
           value={enabled}
           onValueChange={onToggle}
           disabled={loading || Boolean(error)}
-          trackColor={{ true: colors.accent }}
           accessibilityLabel={existingRule ? 'Enable saved rule' : 'Remember merchant and category for exact matches'}
         />
       </View>
@@ -451,7 +450,6 @@ export function TransactionRuleCard({
             value={rule.enabled}
             onValueChange={onToggle}
             disabled={switchDisabled}
-            trackColor={{ true: colors.accent }}
             accessibilityLabel={`Rule for ${rule.match_description} on ${accountName}`}
             {...(Platform.OS !== 'web' ? { accessibilityState: { checked: rule.enabled, disabled: switchDisabled } } : {})}
           />

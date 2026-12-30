@@ -567,9 +567,16 @@ test('compact navigation reserves the same icon space and gives the selected des
     const links = nav.render('accounts').props.children.map(({ props }) => props.children.props);
     for (const link of links) {
       const [icon, label] = link.children;
-      assert.match(icon.props.className, /h-\[28px\] w-\[44px\] max-w-full.*rounded-\[14px\]/);
+      assert.match(icon.props.className, /h-\[28px\] w-\[44px\] max-w-full/);
       assert.match(link.className, /min-h-\[54px\]/);
-      assert.equal(icon.props.className.split(' ').includes('bg-mint-100'), link['aria-current'] === 'page');
+      const [indicator, glyph] = icon.props.children;
+      assert.ok(glyph);
+      assert.equal(Boolean(indicator), link['aria-current'] === 'page');
+      if (indicator) {
+        assert.match(indicator.props.className, /absolute inset-0 rounded-\[14px\] bg-mint-100 dark:bg-mint-900/);
+        assert.equal(indicator.props.pointerEvents, 'none');
+        assert.equal(indicator.props['aria-hidden'], true);
+      }
       assert.equal(label.props.style.fontSize, os === 'web' ? undefined : 12);
       assert.equal(label.props.maxFontSizeMultiplier, os === 'web' ? undefined : 2);
       assert.equal(label.props.numberOfLines, os === 'web' ? undefined : 2);
@@ -617,7 +624,9 @@ test('browser text zoom reflows the compact links in place and keeps the unread 
     const more = controls.at(-1);
     assert.equal(more['aria-current'], 'location');
     assert.equal(more.accessibilityLabel, 'More, 173 unread notifications');
-    assert.equal(more.children[0].props.children.props.children[2].props['aria-hidden'], true);
+    const [indicator, glyph] = more.children[0].props.children;
+    assert.ok(indicator);
+    assert.equal(glyph.props.children[2].props['aria-hidden'], true);
   }
 });
 

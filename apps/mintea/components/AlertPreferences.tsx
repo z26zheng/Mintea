@@ -33,7 +33,6 @@ import {
 
 import { useAuth, useClient } from '../lib/auth';
 import { decimalFormAmount } from '../lib/formKeyboard';
-import { useTheme } from '../lib/theme';
 import { useInlineFocus } from '../lib/useInlineFocus';
 import { Button, Card, ErrorNotice, Field, IconBadge, Skeleton } from './ui';
 
@@ -107,7 +106,6 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
   const navigation = useNavigation();
   const focused = useIsFocused();
   const queryClient = useQueryClient();
-  const { colors } = useTheme();
   const focus = useInlineFocus<'quiet-result' | 'quiet-retry' | 'topics' | 'email-result' | 'email-retry'>();
   const active = useRef<AbortController | null>(null);
   const reading = useRef<object | null>(null);
@@ -357,8 +355,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
             void save({ kind, channel, enabled, expected: preference?.email_choice_version ?? null,
               ...(enabled ? { reviewId: emailOffer?.review_id, expectedEmail: email } : {}) });
           }
-        }}
-        trackColor={{ true: colors.accent }} />
+        }} />
       {narrow && description ? <Text className={`w-full ${detail}`}>{description}</Text> : null}
     </View>;
   }
