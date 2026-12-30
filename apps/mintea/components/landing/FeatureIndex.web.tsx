@@ -1,0 +1,113 @@
+import { useRef, useState } from 'react';
+import { featureCount, featureGuide, matchingFeatures, type FeatureKey } from './featureGuide';
+
+const icons: Record<FeatureKey, string> = {
+  budget: 'M10 3a9 9 0 1 0 11 11H10ZM14 2v8h8a9 9 0 0 0-8-8Z',
+  bills: 'M5 3l2 1.5L9.5 3 12 4.5 14.5 3 17 4.5 19 3v18l-2-1.5-2.5 1.5-2.5-1.5L9.5 21 7 19.5 5 21ZM9 9h6m-6 5h3',
+  goal: 'M4 21V4C10-1 14 9 20 4v11C14 20 10 10 4 15',
+  accounts: 'M4 7l13-4v4M4 7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h15a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2ZM21 11h-5a2.5 2.5 0 0 0 0 5h5',
+  activity: 'M3 7h17m-4-4 4 4-4 4m5 6H4m4 4-4-4 4-4',
+  report: 'M3 20V10h4v10ZM10 20V4h4v16ZM17 20v-7h4v7Z',
+  investing: 'M2.5 17.5 9 11l4.5 4.5 8-9M15 6h6.5v6.5',
+  credit: 'M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20M6 15h4',
+  privacy: 'M12 2 4 5v6c0 5 3.8 9 8 11 4.2-2 8-6 8-11V5ZM8 12l3 3 5-6',
+};
+
+export function FeatureIcon({ name }: { name: FeatureKey }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={icons[name]} />
+    </svg>
+  );
+}
+
+export function jumpToFeature(id: string) {
+  const target = document.getElementById(id);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'start' });
+}
+
+export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => void }) {
+  const [search, setSearch] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const [expanded, setExpanded] = useState<FeatureKey[]>([]);
+  const showAll = expanded.length === featureGuide.length;
+  const filtered = Boolean(search.trim());
+  const groups = matchingFeatures(search);
+  const count = groups.reduce((total, group) => total + group.tools.length, 0);
+  const clear = () => {
+    setSearch('');
+    input.current?.focus();
+  };
+  return (
+    <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
+      <div className="mt-index-intro">
+        <h2 id="feature-index-title">All <em>{featureCount} features.</em></h2>
+        <p>See what’s included for existing accounts. Try the examples without signing in.</p>
+        <div className="mt-index-search">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+          </svg>
+          <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
+            aria-label="Search all features" placeholder="Find a feature" value={search}
+            onChange={event => setSearch(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && search && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                clear();
+              }
+            }} />
+          {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="m6 6 12 12M6 18 18 6" />
+            </svg>
+          </button>}
+        </div>
+        <div className="mt-index-info">
+          <span role="status" aria-atomic="true">{filtered
+            ? count === 1 ? '1 matching feature' : count + ' matching features'
+            : featureGuide.length + ' categories'}</span>
+          {!filtered && <button type="button" aria-controls="feature-groups"
+            onClick={() => setExpanded(showAll ? [] : featureGuide.map(group => group.key))}>
+            {showAll ? 'Collapse all' : 'Expand all'}
+          </button>}
+        </div>
+      </div>
+      <div id="feature-groups">
+        {groups.map(({ key, name, tools }) => {
+          const open = filtered || expanded.includes(key);
+          const title = <><FeatureIcon name={key} /><span>{name}</span></>;
+          return (
+            <div key={key} className="mt-index-group">
+              <h3>{filtered ? title : (
+                <button type="button" aria-expanded={open} aria-controls={'tools-' + key}
+                  onClick={() => setExpanded(current => open ? current.filter(item => item !== key) : [...current, key])}>
+                  {title}<span className="mt-index-plus" aria-hidden="true" />
+                </button>
+              )}</h3>
+              {!open && <p>{tools.map(([tool]) => tool).join(' · ')}</p>}
+              <div id={'tools-' + key} hidden={!open}>
+                <dl>
+                  {tools.map(([tool, description]) => (
+                    <div key={tool}><dt>{tool}</dt><dd>{description}</dd></div>
+                  ))}
+                </dl>
+                <button type="button" onClick={() => onExplore(key)}>
+                  See the {name.toLowerCase()} example <span aria-hidden="true">↗</span>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+        {!count && (
+          <div className="mt-index-empty">
+            <h3>No matching features</h3>
+            <p>Try “import”, “debt” or “receipts”.</p>
+            <button type="button" onClick={clear}>Show all features</button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -1,10 +1,16 @@
 import { LisbonSkyline } from '../sample/LisbonSkyline.web';
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { budgetTotal, estimateSavingsGoal, formatFullDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   sampleBills, sampleBillSummary, sampleBudgetGroups, sampleContributions, sampleDate, sampleGoal, samplePurchase,
   sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
 } from '../../lib/sample';
+import { FeatureIcon, FeatureIndex, jumpToFeature } from './FeatureIndex.web';
+import { FeatureArt, useFeatureMotion } from './FeatureMotion.web';
+import { featureCount, type FeatureKey } from './featureGuide';
+import {
+  AccountsExample, ActivityExample, CashFlowExample, CreditExample, InvestingExample, PrivacyExample,
+} from './FeatureExamples.web';
 import { LandingLink } from './LandingLink.web';
 
 export function Arrow() {
@@ -32,19 +38,39 @@ const stories = [
     body: 'Change your monthly savings to see when you could take a trip to Lisbon.',
     action: 'Compare savings dates',
   },
-] satisfies { key: SampleStory; label: string; question: string; emphasis: string; body: string; action: string }[];
-
-/** A line engraving behind the preview, cropped by the section at any width. */
-function Engraving() {
-  return (
-    <svg className="mt-engraving" viewBox="0 0 1000 820" aria-hidden="true" fill="none" stroke="currentColor">
-      {Array.from({ length: 45 }, (_, i) => (
-        <ellipse key={i} cx="500" cy="410" rx={308 + i * 5.9} ry={164 + i * 5.6}
-          transform={`rotate(${-77 + i * 1.45} 500 410)`} />
-      ))}
-    </svg>
-  );
-}
+  {
+    key: 'accounts', label: 'Accounts', question: 'What do I own', emphasis: 'and owe?',
+    body: 'Switch between assets and debts to see both sides of your net worth.',
+    action: 'Explore sample accounts',
+  },
+  {
+    key: 'activity', label: 'Activity', question: 'Where did', emphasis: 'it go?',
+    body: 'Separate purchases, income and refunds. Find the transactions behind each total.',
+    action: 'Browse June activity',
+  },
+  {
+    key: 'report', label: 'Reports', question: 'How much', emphasis: 'did I keep?',
+    body: 'Compare spending with what’s left of June’s income. The figures include refunds.',
+    action: 'Follow the cash flow',
+  },
+  {
+    key: 'investing', label: 'Investing', question: 'How’s my', emphasis: 'portfolio?',
+    body: 'Choose a period to see the change in a retirement balance. Deposits count toward the balance.',
+    action: 'How to track returns', href: '/help?topic=holdings',
+  },
+  {
+    key: 'credit', label: 'Credit', question: 'Has my', emphasis: 'score changed?',
+    body: 'Compare scores you enter yourself. Mintea doesn’t request your credit file.',
+    action: 'Where to find a score', href: '/help?topic=credit-score',
+  },
+  {
+    key: 'privacy', label: 'Privacy', question: 'What’s on', emphasis: 'display?',
+    body: 'Try hiding the balances on this card. In the app, choose what appears on Overview.',
+    action: 'Read the privacy guide', href: '/privacy',
+  },
+] as const satisfies readonly {
+  key: FeatureKey; label: string; question: string; emphasis: string; body: string; action: string; href?: string;
+}[];
 
 type ExampleProps = { edits: SampleEdits; onChange: Dispatch<SetStateAction<SampleEdits>> };
 
@@ -142,60 +168,118 @@ function GoalExample({ edits, onChange }: ExampleProps) {
   );
 }
 
-const examples = { budget: BudgetExample, bills: BillsExample, goal: GoalExample };
+const examples = {
+  budget: BudgetExample, bills: BillsExample, goal: GoalExample, accounts: AccountsExample,
+  activity: ActivityExample, report: CashFlowExample, investing: InvestingExample, credit: CreditExample, privacy: PrivacyExample,
+};
 
-export function MoneyStories({ initialSection, edits, onChange }: ExampleProps & { initialSection: SampleStory }) {
-  const [story, choose] = useState(stories.find(({ key }) => key === initialSection) ?? stories[0]!);
+export function MoneyStories({ initialSection, edits, onChange, returnHref }: ExampleProps & {
+  initialSection: SampleStory; returnHref?: string;
+}) {
+  const [story, choose] = useState(() =>
+    stories.find(item => 'href' in item && item.href === returnHref) ??
+    stories.find(item => item.key === initialSection) ?? stories[0]);
+  const [paused, pause] = useState(false);
+  const stage = useFeatureMotion(paused);
+  const swipe = useRef<{ pointer: number; x: number; y: number } | null>(null);
+  const index = stories.indexOf(story);
+  const adjacent = (step: number) => stories[(index + step + stories.length) % stories.length]!;
   const assigned = edits.assignments[samplePurchase.id] === 'Groceries';
   const paidCount = edits.paid.length;
+  const openStory = (key: FeatureKey) => {
+    choose(stories.find(item => item.key === key)!);
+    jumpToFeature('features');
+  };
   return (
-    <section className="mt-stories" id="features" tabIndex={-1} aria-labelledby="features-title">
-      <div className="mt-shell mt-story-grid">
-        <div className="mt-story-copy">
-          <div className="mt-options" data-story={story.key} role="group" aria-label="Explore features">
-            {stories.map((item) => (
-              <button type="button" aria-controls="feature-detail feature-example" key={item.key} onClick={() => choose(item)} aria-pressed={item.key === story.key}>
-                {item.label}
+    <>
+      <section className="mt-stories" id="features" tabIndex={-1} aria-labelledby="features-title"
+        ref={stage} data-story={story.key} data-paused={paused}>
+        <div className="mt-shell mt-feature-controls">
+          <div className="mt-tour-bar">
+            <div className="mt-tour-step">
+              <button type="button" aria-label="Previous feature" onClick={() => choose(adjacent(-1))}><Arrow /></button>
+              <span aria-hidden="true"><b>{String(index + 1).padStart(2, '0')}</b> / {String(stories.length).padStart(2, '0')}</span>
+              <button type="button" aria-label="Next feature" onClick={() => choose(adjacent(1))}><Arrow /></button>
+              <button type="button" className="mt-tour-play" aria-label={paused ? 'Resume feature animation' : 'Pause feature animation'}
+                onClick={() => pause(!paused)}>
+                <svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path d={paused ? 'M5 2 18 10 5 18Z' : 'M5 3h3v14H5ZM12 3h3v14h-3Z'} />
+                </svg>
+              </button>
+            </div>
+            <button type="button" className="mt-tour-browse" onClick={() => jumpToFeature('feature-index')}>
+              All {featureCount} features <Arrow />
+            </button>
+          </div>
+          <div className="mt-options" role="group" aria-label="Explore features">
+            {stories.map((item, i) => (
+              <button type="button" aria-controls="feature-detail feature-example" key={item.key}
+                onClick={() => choose(item)} aria-pressed={item === story} onKeyDown={event => {
+                  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+                  const next = event.key === 'Home' ? 0 : event.key === 'End' ? stories.length - 1
+                    : event.key === 'ArrowRight' ? (i + 1) % stories.length
+                    : event.key === 'ArrowLeft' ? (i - 1 + stories.length) % stories.length : null;
+                  if (next === null) return;
+                  event.preventDefault();
+                  event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+                  choose(stories[next]!);
+                }}>
+                <FeatureIcon name={item.key} /><span>{item.label}</span>
               </button>
             ))}
           </div>
-          <div className="mt-story-details" id="feature-detail" aria-live="polite" aria-atomic="true">
-            {stories.map(item => {
-              const outcome = item.key === 'budget' ? `${samplePurchase.name} is in Groceries. Undo to restore the June budget.`
-                : item.key === 'bills' ? `${paidCount} of ${sampleBills.length} marked paid. Uncheck a bill to add it back to the total.`
-                  : null;
-              const showOutcome = item.key === 'budget' ? assigned : item.key === 'bills' && paidCount > 0;
-              return (
-                <div key={item.key} inert={item !== story} aria-hidden={item !== story}>
-                  <h2 id={item === story ? 'features-title' : undefined}>{item.question}<br /><em>{item.emphasis}</em></h2>
-                  {outcome ? (
-                    <div className="mt-story-description">
-                      <p aria-hidden={showOutcome}>{item.body}</p>
-                      <p aria-hidden={!showOutcome}>{outcome}</p>
-                    </div>
-                  ) : <p>{item.body}</p>}
-                </div>
-              );
-            })}
-          </div>
         </div>
-        <div className="mt-example-stage" id="feature-example">
-          <Engraving />
-          <div className="mt-example">
-            {/* Let the tallest example size the card at this text scale.
-                Only the selected example is interactive or announced. */}
-            {stories.map(item => {
-              const Example = examples[item.key];
-              return (
-                <div key={item.key} className="mt-example-page" inert={item !== story} aria-hidden={item !== story}>
-                  <Example edits={edits} onChange={onChange} />
-                </div>
-              );
-            })}
+        <div className="mt-shell mt-story-grid">
+          <div className="mt-story-copy">
+            <div className="mt-story-details" id="feature-detail" aria-live="polite" aria-atomic="true">
+              {stories.map(item => {
+                const outcome = item.key === 'budget' ? samplePurchase.name + ' is in Groceries. Undo to restore the June budget.'
+                  : item.key === 'bills' ? paidCount + ' of ' + sampleBills.length + ' marked paid. Uncheck a bill to add it back to the total.'
+                    : null;
+                const showOutcome = item.key === 'budget' ? assigned : item.key === 'bills' && paidCount > 0;
+                return (
+                  <div key={item.key} inert={item !== story} aria-hidden={item !== story}>
+                    <h2 id={item === story ? 'features-title' : undefined}>{item.question}{' '}<br /><em>{item.emphasis}</em></h2>
+                    {outcome ? (
+                      <div className="mt-story-description">
+                        <p aria-hidden={showOutcome}>{item.body}</p>
+                        <p aria-hidden={!showOutcome}>{outcome}</p>
+                      </div>
+                    ) : <p>{item.body}</p>}
+                  </div>
+                );
+              })}
+            </div>
           </div>
+          <div className="mt-example-stage" id="feature-example" onPointerDown={event => {
+            if (!event.isPrimary) { swipe.current = null; return; }
+            if (event.pointerType !== 'touch' || (event.target as Element).closest('button, a, input')) return;
+            swipe.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }} onPointerCancel={() => { swipe.current = null; }} onPointerUp={event => {
+            const start = swipe.current;
+            swipe.current = null;
+            if (!start || event.pointerId !== start.pointer) return;
+            const dx = event.clientX - start.x;
+            if (Math.abs(dx) > Math.max(50, Math.abs(event.clientY - start.y) * 1.5)) choose(adjacent(dx < 0 ? 1 : -1));
+          }}>
+            <FeatureArt />
+            <div className="mt-example">
+              {stories.map(item => {
+                const Example = examples[item.key];
+                return (
+                  <div key={item.key} className="mt-example-page" inert={item !== story} aria-hidden={item !== story}>
+                    {item === story && <Example edits={edits} onChange={onChange} />}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <LandingLink href={'href' in story ? story.href : sampleStoryLink(story.key, edits)}
+            className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
         </div>
-        <LandingLink href={sampleStoryLink(story.key, edits)} className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
-      </div>
-    </section>
+      </section>
+      <FeatureIndex onExplore={openStory} />
+    </>
   );
 }

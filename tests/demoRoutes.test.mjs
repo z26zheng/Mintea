@@ -17,6 +17,7 @@ import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
+import * as featureGuide from '../apps/mintea/components/landing/featureGuide.ts';
 import * as themePreference from '../apps/mintea/lib/themePreference.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
@@ -2644,6 +2645,17 @@ const publicCompany = loadRoute('components/landing/PublicCompany.web.tsx', {
   '../../lib/publicResources': publicResources, './LandingLink.web': landingLink, './MoneyStories.web': { Arrow: empty },
 });
 
+const featureModules = {
+  './featureGuide': featureGuide,
+  './FeatureExamples.web': loadRoute('components/landing/FeatureExamples.web.tsx', {
+    '@mintea/core': { ...money, ...dates }, '../../lib/sample': sample, './sampleGraph': graph,
+  }),
+  './FeatureIndex.web': loadRoute('components/landing/FeatureIndex.web.tsx', { './featureGuide': featureGuide }),
+  './FeatureMotion.web': loadRoute('components/landing/FeatureMotion.web.tsx', {
+    '../../assets/mintea-mark.json': require('../apps/mintea/assets/mintea-mark.json'),
+  }),
+};
+
 function loadRitual(react = require('react'), globals = {}) {
   return loadRoute('components/landing/RitualScene.web.tsx', {
     react, '../BrandMark': { MinteaMark: empty },
@@ -2666,7 +2678,7 @@ function loadLanding(overrides = {}, globals = {}) {
     './LandingLink.web': landingLink,
     './PublicCompany.web': publicCompany,
     './PurchasePlanner.web': { PurchasePlanner: () => 'purchase calculator' },
-    '../../landing.css': {}, '../BrandMark': { MinteaMark: empty }, './RitualScene.web': ritual,
+    '../../landing.css': {}, './features.css': {}, '../BrandMark': { MinteaMark: empty }, './RitualScene.web': ritual,
     './sampleGraph': graph, '../../lib/sample': sample,
     '@mintea/core': { ...money, ...dates },
     './MoneyStories.web': { Arrow: empty, MoneyStories: () => 'interactive examples' },
@@ -3481,6 +3493,7 @@ test('a remounted welcome page only restores the initiating link on the same bro
 
 test('Back to Welcome restores story and pricing links over browser fragment focus while respecting user focus and modals', () => {
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    ...featureModules,
     '../sample/LisbonSkyline.web': lisbonSkyline, './LandingLink.web': landingLink,
     '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
   });
@@ -4112,9 +4125,12 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
   let slot = 0;
   const states = [];
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    ...featureModules,
+    './FeatureMotion.web': { FeatureArt: empty, useFeatureMotion: () => null },
     '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
+      useRef: current => ({ current }),
       useMemo: (compute) => compute(),
       useState(initial) {
         const index = slot++;
@@ -4127,15 +4143,16 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
   const render = (returnHref) => {
     slot = 0;
     const { section, edits } = sample.landingSample(returnHref);
-    states[1] ??= edits;
-    const tree = MoneyStories({ initialSection: section, edits: states[1], onChange(next) { states[1] = next(states[1]); } });
+    states[2] ??= edits;
+    const tree = MoneyStories({ initialSection: section, edits: states[2], onChange(next) { states[2] = next(states[2]); } });
     const stage = findElement(tree, 'div', ({ id }) => id === 'feature-example');
     const pages = Children.toArray(Children.toArray(stage.props.children).at(-1).props.children);
     const detail = findElement(tree, 'div', ({ id }) => id === 'feature-detail');
     assert.equal(detail.props['aria-live'], 'polite');
     const details = Children.toArray(detail.props.children);
-    const labels = ['Budget', 'Bills', 'Goals'];
-    const active = labels.findIndex(label => findElement(tree, 'button', props => props.children === label).props['aria-pressed']);
+    const labels = ['Budget', 'Bills', 'Goals', 'Accounts', 'Activity', 'Reports', 'Investing', 'Credit', 'Privacy'];
+    const active = labels.findIndex(label => findElement(tree, 'button', props =>
+      findElement(props.children?.[1], 'span', span => span.children === label)).props['aria-pressed']);
     assert.notEqual(active, -1);
     for (const panels of [pages, details]) {
       assert.equal(panels.length, labels.length);
@@ -4152,7 +4169,8 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
       html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };
   };
   const press = (tree, label) => findElement(tree, 'button',
-    (props) => props.children === label || props['aria-label']?.startsWith(label)).props.onClick();
+    (props) => props.children === label || props['aria-label']?.startsWith(label) ||
+      findElement(props.children?.[1], 'span', span => span.children === label)).props.onClick();
 
   const budgetBefore = render();
   assert.match(budgetBefore.html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$868\.32/);

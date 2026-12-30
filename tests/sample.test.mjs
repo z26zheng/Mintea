@@ -124,7 +124,7 @@ test('landing decisions carry into the fictional household and the visible categ
   assert.deepEqual(toggleSampleBill(edits.paid, 'music'), []);
   edits.paid = toggleSampleBill(edits.paid, 'wifi');
   edits.monthlyCents = 80_000;
-  for (const section of ['goal', 'budget', 'bills']) {
+  for (const section of ['goal', 'budget', 'bills', 'accounts', 'activity', 'report']) {
     const params = new URL(sampleStoryLink(section, edits), 'https://example.org').searchParams;
     assert.equal(params.get('section'), section);
     assert.deepEqual(sampleStoryEdits(Object.fromEntries(params)), edits);
@@ -140,6 +140,8 @@ test('demo holds edits in memory and contains no database, storage or bank actio
   for (const file of ['lib/sample.ts', 'lib/sampleBudget.ts', 'lib/samplePreviewNavigation.ts', 'app/preview.tsx', 'app/preview.native.tsx',
     'components/sample/LisbonSkyline.web.tsx', 'components/sample/NativeSampleHousehold.tsx', 'components/sample/SampleBillCalendar.tsx', 'components/BillCalendar.tsx',
     'components/landing/LandingPage.tsx', 'components/sample/SampleBalanceCard.tsx',
+    'components/landing/FeatureExamples.web.tsx', 'components/landing/FeatureIndex.web.tsx',
+    'components/landing/FeatureMotion.web.tsx', 'components/landing/featureGuide.ts',
     'components/landing/LandingPage.web.tsx', 'components/landing/PurchasePlanner.web.tsx', 'components/landing/MoneyStories.web.tsx', 'components/landing/HowItWorks.web.tsx']) {
     const text = await readFile(new URL('../apps/mintea/' + file, import.meta.url), 'utf-8');
     assert.doesNotMatch(text, /useClient\(|useQuery\(|useMutation\(|AsyncStorage|localStorage|\.rpc\(|fetch\(|PlaidLink/);
