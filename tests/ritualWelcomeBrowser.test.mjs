@@ -138,9 +138,17 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   const canvas = closing.locator('canvas');
   const control = name => closing.getByRole('button', { name });
   const center = () => closing.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  // A resize can replace the picture source while WebKit is decoding
+  // the old one. Wait for the intended size before measuring the crop.
+  const waitForPhoto = () => page.waitForFunction(() => {
+    const img = document.querySelector('#ritual img');
+    const expected = matchMedia('(min-width: 1024px), (min-resolution: 1.25dppx)').matches ? 1672 : 896;
+    return img?.complete && img.naturalWidth === expected;
+  });
   for (const [width, height] of [[320, 568], [390, 844], [700, 420], [768, 1024], [1024, 768], [1440, 860]]) {
     await page.setViewportSize({ width, height });
     await center();
+    await waitForPhoto();
     await photo.evaluate(img => img.decode());
     assert.equal(await canvas.count(), 0);
     const scene = await closing.evaluate(node => {
@@ -172,8 +180,19 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await pauseTea.click();
   await control('Resume tea animation').waitFor();
   assert.equal(await water.count(), 0);
-  const pausedFrame = await canvas.screenshot();
-  assert.deepEqual(await canvas.screenshot(), pausedFrame);
+  // Compare the moving layer alone, inside the page. Composited PNGs
+  // include the photo and focus outlines, and diffing two large buffers
+  // can exhaust a test runner's memory.
+  const teaMoved = () => canvas.evaluate(async node => {
+    const ctx = node.getContext('2d');
+    const pixels = () => new Uint32Array(ctx.getImageData(0, 0, node.width, node.height).data.buffer);
+    const before = pixels();
+    const until = performance.now() + 150;
+    while (performance.now() < until) await new Promise(requestAnimationFrame);
+    const after = pixels();
+    return before.length !== after.length || before.some((pixel, i) => pixel !== after[i]);
+  });
+  assert.equal(await teaMoved(), false, 'the paused surface must stay still');
   assert.equal(await photo.getAttribute('src'), still);
   // Simulate the surface recycling at the same width. The photograph and
   // user's pause survive it, even though the drawing transform was lost.
@@ -193,13 +212,13 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await control('Resume tea animation').waitFor();
   assert.deepEqual(await transform(), original);
   assert.equal(await water.count(), 0);
-  const restoredFrame = await canvas.screenshot();
-  assert.deepEqual(await canvas.screenshot(), restoredFrame);
+  assert.equal(await teaMoved(), false, 'restoring the canvas must keep the manual pause');
   await control('Resume tea animation').click();
   await water.click();
-  assert.notDeepEqual(await canvas.screenshot(), restoredFrame);
+  assert.equal(await teaMoved(), true, 'the restored surface should animate after resuming');
   await page.setViewportSize({ width: 390, height: 844 });
   await center();
+  await waitForPhoto();
   await water.click();
   await pauseTea.click();
   await page.emulateMedia({ reducedMotion: 'reduce' });
