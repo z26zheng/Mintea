@@ -77,6 +77,30 @@ flow. Remove the worktree after the branch is no longer needed.
    Supabase URL Configuration rejects backslashes. Restart Expo
    after changing `apps/mintea/.env.local`.
 
+## Updating Expo and the npm lockfile
+
+The root overrides cover four dependencies that the current consumers
+would otherwise resolve to older versions. Recheck them on each SDK update.
+
+- Expo 57, its CLI and Metro config request `@expo/metro` in the
+  `~56.0.2` range. The override selects 56.1.0 outside that range, so both
+  Expo and React Native use Metro 0.84.6. This version reads image sizes
+  without the older `image-size` package.
+- Expo fingerprint uses the newer `minimatch` for file selection.
+  React Native SVG uses `css-select` 7 for styles. Check the installed tree
+  for additional copies when either consumer changes.
+- Expo Router still uses `query-string` 7, which calls its decoder directly.
+  The private [adapter](compat/query-string-decoder/index.cjs) exposes the
+  patched decoder’s default export as a CommonJS function. Its npm alias
+  keeps the import distinct from the adapter. Once the router no longer
+  needs it, remove the root file dependency, override and adapter together.
+
+After a clean `npm ci`, check `npm ls --all` and run
+`node --experimental-strip-types --test tests/dependencyCompatibility.test.mjs tests/nativeActivityStyles.test.mjs`.
+Verify sign-in and recovery links, app icons and SVGs, and web, iOS and
+Android exports. Expo Doctor alone does not test these paths. A different
+installation path for a native library also warrants rechecking autolinking.
+
 ## Test accounts
 
 ### App account (Supabase auth)
