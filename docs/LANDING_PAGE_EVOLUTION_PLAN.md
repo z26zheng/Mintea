@@ -52,9 +52,12 @@ preview discards its edits.
 - **All features** lists [80 tools](../apps/mintea/components/landing/featureGuide.ts).
   Search by name, file type or familiar terms such as “Rocket Money”,
   “debt payoff” and “switch users”. A result explains any service limits.
-  Press Enter to focus the results. Open a guide for instructions or jump
-  to the example for that category. Each example also links straight to
-  its related tools. The 51 guide links cover 40 public topics, with
+  Press Enter to focus the results. Searching for “settings” shows the
+  privacy and account tools. For “contact support”, Enter focuses the
+  support link. A second Enter opens Help without sending the query.
+  Open a guide for instructions or jump to the example for that category.
+  Each example links to its related tools.
+  The 51 guide links cover 40 public topics, with
   separate entry points when one article explains several tools.
   Browser Back returns to the originating tool and keeps the fictional
   choices and pause setting. Neither the search nor those choices are

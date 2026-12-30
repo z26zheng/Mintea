@@ -9,21 +9,21 @@ type Group = { key: FeatureKey; name: string; tools: readonly Tool[] };
 export const featureGuide: readonly Group[] = [
   {
     key: 'accounts', name: 'Accounts & net worth', tools: [
-      ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'add manual balance mortgage'],
-      ['Balance history', 'See how individual accounts changed your net worth between two dates.', 'assets liabilities chart'],
+      ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'add manual balance mortgage banking'],
+      ['Balance history', 'See how individual accounts changed your net worth between two dates.', 'assets liabilities chart networth'],
       ['Multiple currencies', 'Review balances by currency or check exchange rates and dates before combining them.', 'foreign usd cad fx'],
       ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
       ['Reconciliation', 'Check a statement against posted activity in a manual cash or card account.', 'reconcile'],
       ['Duplicate accounts', 'Compare accounts that may be copies of each other and check the history of past merges.', 'merge'],
       ['Account recovery', 'Restore an eligible manual account privately within 30 days of removing it.', 'recently removed deleted hidden recover'],
-      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links, repairs and SimpleFIN imports are paused.', 'add connect plaid sync linking institutions'],
+      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links, repairs and SimpleFIN imports are paused.', 'add connect plaid sync syncing linking institutions feeds'],
       ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot'],
     ],
   },
   {
     key: 'activity', name: 'Transactions & imports', tools: [
       ['Manual entries', 'Record income, purchases, refunds and transfers. Correct the account or undo an eligible removal.', 'add transactions expenses'],
-      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving.', 'apple card quickbooks rocketmoney migration mint csv switching old app upload'],
+      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving.', 'apple card quickbooks rocketmoney migration mint csv switching old app upload bank'],
       ['Import reminders', 'After importing a statement, save one check-in or six monthly dates to your calendar. You still import each file yourself.', 'schedule'],
       ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge purchases'],
       ['Unfamiliar charges', 'Check the merchant, date and amount against your statement. Contact your bank promptly about unauthorized charges. Mintea cannot open a dispute.', 'wrong unknown unrecognized suspicious fraudulent card transaction purchase'],
@@ -40,7 +40,7 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'budget', name: 'Budgeting', tools: [
-      ['Monthly limits', 'Start with one spending cap or set individual USD limits for groceries, dining and other categories.', 'budget categories'],
+      ['Monthly limits', 'Start with one spending cap or set individual USD limits for groceries, dining and other categories.', 'budget categories planner'],
       ['Tag plans', 'Give a project or trip its own monthly USD limit across categories. A tagged purchase still counts once in the main budget.', 'cap'],
       ['Flexible spending', 'Reserve money for fixed costs and see how much is left to share across flexible categories.'],
       ['Weekly pace', 'Check spending against a seven-day target and see what that pace means for the month.'],
@@ -68,15 +68,15 @@ export const featureGuide: readonly Group[] = [
       ['Contributions', 'Set reminders for deposits and record money you set aside. Undo a mistaken entry. Automated transfers are unavailable.', 'recurring savings automatic'],
       ['Cash forecast', 'Adjust expected paychecks and bills to find the lowest projected balance before payday.', 'outlook cash flow income'],
       ['Scenario comparison', 'Compare two plans side by side to see how a change affects future cash.', 'what if'],
-      ['Purchase planner', 'Try a price, timeline and monthly costs to see how much cash would remain.', 'afford'],
+      ['Purchase planner', 'Try a price, timeline and monthly costs to see how much cash would remain.', 'afford buy'],
       ['Debt payoff', 'Compare interest and payoff dates with the snowball and avalanche methods.', 'pay off loan apr credit card'],
     ],
   },
   {
     key: 'report', name: 'Reports & insights', tools: [
-      ['Cash flow', 'Follow income into spending and savings, then inspect the entries behind the totals.', 'sankey money going'],
+      ['Cash flow', 'Follow income into spending and savings, then inspect the entries behind the totals.', 'sankey money going cashflow'],
       ['Savings rate', 'See the percentage of net income left after spending, and review the credits counted as income.', 'inflows'],
-      ['Spending trends', 'Compare categories and merchants over time, with refunds counted against spending.', 'track money going spent expenses'],
+      ['Spending trends', 'Compare categories and merchants over time, with refunds counted against spending.', 'track tracker tracking money going spent expenses'],
       ['Spending calendar', 'Choose a date to see its purchases and check how the month unfolded.'],
       ['Weekly review', 'Compare the last seven days with the week before and look ahead to the next bills.', 'overview recap summary spending spent'],
       ['Business & rental', 'Select tags for a side business or property to see income, expenses and refunds together.', 'profit loss'],
@@ -87,7 +87,7 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'investing', name: 'Investments', tools: [
-      ['Portfolio allocation', 'See how much of a portfolio sits in each holding.', 'track investments investing stocks assets'],
+      ['Portfolio allocation', 'See how much of a portfolio sits in each holding.', 'track tracker tracking investments investing stocks assets'],
       ['Position imports', 'Add holdings by hand or import positions with their quantities and prices.', 'track investments stocks'],
       ['Cost basis', 'Record purchase lots to track cost and review gains and losses.', 'tax'],
       ['Performance', 'Separate deposits and withdrawals from the change in an investment’s value.', 'dietz returns'],
@@ -113,9 +113,9 @@ export const featureGuide: readonly Group[] = [
       ['Mobile widgets', 'Open a shortcut from your home screen without displaying a balance or a purchase.', 'android ios iphone'],
       ['Family access', 'Review who can see accounts, make a shared account private or leave a household. New sharing is paused.', 'invite partner permissions'],
       ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
-      ['Household plan', 'Check what’s included in Mintea Free. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing billing cost trial'],
+      ['Household plan', 'Check what’s included in Mintea Free. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing price billing cost trial'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and stop optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences'],
-      ['Sign-in protection', 'Use an authenticator for two-factor sign-in and set up app lock on supported devices.', 'protect account security mfa 2fa biometric face id passcode'],
+      ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Separately, use app lock to protect Mintea on a supported device.', 'protect account security mfa 2fa authentication 2 step verification biometric face id passcode'],
       ['Password recovery', 'Request a reset link and finish on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'Switch accounts, sign out here or stop other devices from renewing their sessions.', 'log out logout switch users everywhere lost phone remote signout'],
@@ -190,14 +190,33 @@ function words(value: string) {
 
 const filler = new Set(['a', 'an', 'the', 'my', 'to', 'can', 'how', 'do', 'does', 'i', 'and', 'get', 'where',
   'for', 'from', 'is', 'of', 'on', 'please', 'with', 'what', 'find', 'show', 'me', 'you', 'support', 'in',
-  'all', 'see', 'it', 'much', 'which', 'about']);
+  'all', 'see', 'it', 'much', 'which', 'about', 'are', 'button', 'will', 'should', 'this']);
 const indexedTools = new Map(featureGuide.flatMap(group =>
   group.tools.map(tool => [tool, words(tool.join(' '))] as const)));
 
+const supportTerms = new Set(['contact', 'support', 'help', 'customer', 'service', 'center', 'centre', 'team',
+  'email', 'us', 'reach', 'mintea', 'need', 'technical', 'talk', 'someone', 'human', 'phone', 'number', 'address']);
+
+// Keep general contact requests out of the descriptions of specific tasks.
+// “Do you support CSV?” still searches the directory for CSV.
+export function asksForSupport(query: string) {
+  const terms = words(query);
+  return terms.some(term => term === 'help' || term === 'contact' || term === 'support' || term === 'service')
+    && terms.every(term => filler.has(term) || supportTerms.has(term));
+}
+
 export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
-  const terms = words(query).filter(term => !filler.has(term));
+  if (asksForSupport(query)) return [];
+  const tokens = words(query);
+  const terms = tokens.filter(term => !filler.has(term));
   if (!terms.length) return [];
+  if (terms.length === 1 && terms[0] === 'setting') return featureGuide.filter(group => group.key === 'privacy');
+  // “How much does it cost?” means Mintea’s price. Keep “cost basis”
+  // and “price changes” specific to investments and subscriptions.
+  const price = terms.length === 1 && (terms[0] === 'price' || terms[0] === 'cost' ||
+    (terms[0] === 'mintea' && tokens.includes('much')));
+  if (price) terms[0] = 'pricing';
   // A group title alone should open a whole category. With a specific task,
   // prefer the tools themselves so "import transactions" doesn't match every
   // tool in "Transactions & imports". Fall back to the group for searches

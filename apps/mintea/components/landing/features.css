@@ -361,7 +361,7 @@
 .mt-index-search button:hover { background: var(--hover); }
 .mt-index-info { justify-content: space-between; min-height: 52px; font-size: .9375rem; flex-wrap: wrap; }
 .mt-index-info span { color: var(--muted); }
-.mintea-landing :is(.mt-index-info,.mt-index-group,.mt-index-empty) > button,
+.mintea-landing :is(.mt-index-info,.mt-index-group) > button,
 .mintea-landing .mt-index-group button:not([aria-expanded]) {
   color: var(--green);
   min-height: 44px;
@@ -429,13 +429,27 @@
 .mt-index-group dt a svg { flex-shrink: 0; transition: transform .22s var(--settle); }
 .mt-index-group dt a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mt-index-group dt a:hover svg { transform: translate(2px,-2px); }
-.mintea-landing .mt-index-return {
+.mt-index-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+.mintea-landing .mt-index-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  gap: .4em;
+  max-width: 100%;
   color: var(--green);
   font-weight: 650;
   text-align: left;
   min-height: 44px;
 }
-.mt-index-return span { margin-left: .25em; }
+.mt-index-actions a { scroll-margin-block: 32px; }
+.mt-index-actions a:hover { text-decoration: underline; text-underline-offset: .22em; }
 .mt-index-group dl { margin: 0; }
 .mt-index-group dl div { padding: 14px 0; }
 .mt-index-group dl div + div { border-top: 1px dashed var(--rule); }
@@ -443,7 +457,7 @@
 .mt-index-group dd { margin: 4px 0 0; line-height: 1.55; color: var(--muted); }
 .mt-index-group button span[aria-hidden=true] { margin-left: 5px; }
 .mt-index-group button .mt-index-plus[aria-hidden=true] { margin-left: auto; }
-.mt-index-empty { padding-block: 26px; }
+.mt-index-empty { padding-top: 26px; }
 .mt-index-empty p { margin-block: 16px; }
 
 /* A pocket ledger sits in the open space below the search field. On

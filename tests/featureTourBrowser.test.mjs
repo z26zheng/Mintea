@@ -82,7 +82,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await guide.evaluate(node => node === document.activeElement));
   await button(guide, 'Expand all').click();
   assert.equal(await guide.locator('dt:visible').count(), featureCount);
-  assert.equal(await guide.getByRole('link').count(), Object.keys(featureTopics).length);
+  assert.equal(await guide.locator('dt').getByRole('link').count(), Object.keys(featureTopics).length);
+  const support = guide.getByRole('link', { name: 'Open Mintea support', exact: true });
+  assert.equal(await support.getAttribute('href'), '/help');
   const search = guide.getByRole('searchbox', { name: 'Search all features' });
   const inView = locator => locator.evaluate(node => {
     const bounds = node.getBoundingClientRect();
@@ -132,6 +134,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.press('Escape');
   assert.equal(await search.inputValue(), '');
   await search.fill('does-not-exist');
+  await search.press('Enter');
+  assert.ok(await guide.getByRole('group', { name: 'Feature results' }).evaluate(node => node === document.activeElement));
+  await guide.getByRole('heading', { name: 'No matching features' }).waitFor();
+  assert.ok(await support.isVisible());
   await button(guide, 'Show all features').click();
   assert.ok(await search.evaluate(node => node === document.activeElement));
   await search.fill('credit score');
@@ -206,5 +212,19 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await selected('Investing');
   await button(tour, 'Resume feature animation').waitFor();
   assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  await page.goto(canonicalMinteaOrigin + '/#feature-index');
+  await page.waitForFunction(() => document.activeElement?.id === 'feature-index');
+  await search.fill('two-factor authentication');
+  assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
+  await search.fill('contact support');
+  await guide.getByRole('heading', { name: 'How can we help?' }).waitFor();
+  assert.equal(await guide.locator('dt:visible').count(), 0);
+  await search.press('Enter');
+  assert.ok(await support.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Enter');
+  await page.waitForURL(canonicalMinteaOrigin + '/help');
+  await page.goBack();
+  await guide.locator('#feature-support:focus').waitFor();
+  assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   assert.deepEqual(issues, []);
 });

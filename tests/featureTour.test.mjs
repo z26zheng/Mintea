@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { featureCount, featureGuide, featureTopics, matchingFeatures } from '../apps/mintea/components/landing/featureGuide.ts';
+import { asksForSupport, featureCount, featureGuide, featureTopics, matchingFeatures } from '../apps/mintea/components/landing/featureGuide.ts';
 import { guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { landingSample, sampleStoryLink } from '../apps/mintea/lib/sample.ts';
 
@@ -91,6 +91,40 @@ test('specific tasks take precedence over words shared by an entire category', (
   assert.deepEqual(results('Spent last week'), ['Weekly review']);
   assert.deepEqual(results('transfer money'), ['Transfer matching', 'Contributions']);
   assert.ok(results('track investments').includes('Portfolio allocation'));
+});
+
+test('everyday names find the intended tool without hiding more specific matches', () => {
+  for (const text of ['two factor authentication', '2-factor authentication', 'two-step verification', 'app lock']) {
+    assert.deepEqual(results(text), ['Sign-in protection'], text);
+  }
+  assert.deepEqual(results('Where is the log out button?'), ['Session controls']);
+  assert.deepEqual(results('Where are my settings?'), results('Privacy & settings'));
+  assert.deepEqual(results('saved report settings'), ['Saved reports']);
+  assert.deepEqual(results('networth'), ['Balance history']);
+  assert.deepEqual(results('manual banking'), ['Manual accounts']);
+  assert.deepEqual(results('bank feeds'), ['Bank connections']);
+  assert.deepEqual(results('expense tracker'), ['Spending trends']);
+  assert.deepEqual(results('investment tracking'), ['Portfolio allocation']);
+  assert.deepEqual(results('budget planner'), ['Monthly limits']);
+  assert.deepEqual(results('Can I afford this?'), ['Purchase planner']);
+  assert.deepEqual(results('Should I buy this?'), ['Purchase planner']);
+  assert.deepEqual(results('cashflow'), ['Cash flow']);
+  for (const text of ['How much is Mintea?', 'How much does it cost?', 'price']) {
+    assert.deepEqual(results(text), ['Household plan'], text);
+  }
+  assert.deepEqual(results('cost basis'), ['Cost basis']);
+  assert.ok(results('price changes').includes('Renewal history'));
+});
+
+test('contact requests lead to support without taking over questions about supported features', () => {
+  for (const text of ['Contact support', 'support email', 'How can I contact you?', 'customer service', 'Help', 'Mintea support']) {
+    assert.equal(asksForSupport(text), true, text);
+    assert.deepEqual(results(text), [], text);
+  }
+  for (const text of ['Do you support CSV import?', 'Do you support Plaid?', 'bank support', 'contact my bank', 'email', '']) {
+    assert.equal(asksForSupport(text), false, text);
+  }
+  assert.deepEqual(results('Do you support Plaid?'), ['Bank connections']);
 });
 
 test('only named sample choices round-trip through all six demo destinations', () => {

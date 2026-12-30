@@ -1,5 +1,5 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
+import { asksForSupport, featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
 import { FeatureJournal } from './FeatureJournal.web';
 import { LandingLink } from './LandingLink.web';
 
@@ -74,6 +74,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
   const count = groups.reduce((total, group) => total + group.tools.length, 0);
+  const support = !count && asksForSupport(search);
   const filter = (value: string) => {
     alignResults.current = value !== search;
     setSearch(value);
@@ -81,6 +82,10 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
   const clear = () => {
     input.current?.focus();
     filter('');
+  };
+  const backToSearch = () => {
+    input.current?.focus({ preventScroll: true });
+    input.current?.scrollIntoView({ block: 'center' });
   };
   return (
     <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
@@ -100,9 +105,9 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
                 event.preventDefault();
                 clear();
               }
-              if (event.key === 'Enter' && filtered && count) {
+              if (event.key === 'Enter' && filtered) {
                 event.preventDefault();
-                jumpToFeature('feature-groups');
+                jumpToFeature(support ? 'feature-support' : 'feature-groups');
               }
             }} />
           {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
@@ -112,7 +117,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
           </button>}
         </div>
         <div className="mt-index-info">
-          <span role="status" aria-atomic="true">{filtered
+          <span role="status" aria-atomic="true">{support ? 'Help and contact options' : filtered
             ? count === 1 ? '1 matching feature' : count + ' matching features'
             : featureGuide.length + ' categories'}</span>
           {!filtered && <button type="button" aria-controls="feature-groups"
@@ -167,19 +172,21 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
         })}
         {!count && (
           <div className="mt-index-empty">
-            <h3>No matching features</h3>
-            <p>Try “import”, “debt” or “receipts”.</p>
-            <button type="button" onClick={clear}>Show all features</button>
+            <h3>{support ? 'How can we help?' : 'No matching features'}</h3>
+            <p>{support ? 'Find answers, get back into your account or see how to reach us.' : 'Try “import”, “debt” or “receipts”.'}</p>
           </div>
         )}
-        {count > 0 && (filtered || expanded.length > 0) && (
-          <button className="mt-index-return" type="button" onClick={() => {
-            input.current?.focus({ preventScroll: true });
-            input.current?.scrollIntoView({ block: 'center' });
-          }}>
-            Back to feature search <span aria-hidden="true">↑</span>
-          </button>
-        )}
+        <div className="mt-index-actions">
+          {!count && <button type="button" onClick={clear}>Show all features</button>}
+          {count > 0 && (filtered || expanded.length > 0) && (
+            <button type="button" onClick={backToSearch}>
+              Back to feature search <span aria-hidden="true">↑</span>
+            </button>
+          )}
+          <LandingLink href="/help" data-landing-guide="support" id="feature-support">
+            Open Mintea support <span aria-hidden="true">↗</span>
+          </LandingLink>
+        </div>
       </div>
     </section>
   );
