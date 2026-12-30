@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Image, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Platform, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AuthTextButton } from '../auth/AuthFrame';
 import { MinteaLockup } from '../BrandMark';
@@ -42,9 +42,14 @@ export function LandingPage({ configured = true }: {
   const availableHeight = height - top - bottom;
   const readableWidth = safeWidth / scale;
   const sideBySide = readableWidth >= 660;
-  const headlineSize = sideBySide ? 'text-[58px] leading-[63px]'
-    : readableWidth < 240 ? 'text-[30px] leading-[35px]'
-      : readableWidth < 345 ? 'text-[38px] leading-[43px]' : 'text-[47px] leading-[52px]';
+  // Android 14+ scales large type less than body text. Applying the body
+  // multiplier here made the heading smaller at 200% and closed up spaces.
+  const nonlinear = Platform.OS === 'android' && Number(Platform.Version) >= 34;
+  const headingWidth = nonlinear ? safeWidth : readableWidth;
+  const [headingSize, emphasisSize]: [number, number] = sideBySide ? [58, 67]
+    : headingWidth < 240 ? [30, 35]
+      : headingWidth < 345 ? [38, 44] : [47, 54];
+  const trackingScale = nonlinear ? scale : 1;
   // Put the actions above the chart on short screens or at large text sizes.
   const chartFirst = !sideBySide && readableWidth >= 330 && availableHeight / scale >= 705;
   const contentWidth = Math.min(sideBySide ? 1030 : 560, safeWidth) - (sideBySide ? 64 : 40);
@@ -56,9 +61,10 @@ export function LandingPage({ configured = true }: {
   const introduction = (
     <View className={sideBySide ? 'gap-3' : 'gap-2 items-center'}>
       <Text accessibilityRole="header" aria-level={1} accessibilityLabel="Your money, in a minute."
-        className={`font-display tracking-[-1.7px] text-ink-950 dark:text-ink-50 ${headlineSize} ${sideBySide ? '' : 'text-center'}`}>
-        Your money,{'\n'}in a <Text className="font-editorial tracking-[-0.9px] text-mint-700 dark:text-mint-300"
-          style={{ fontSize: sideBySide ? 67 : readableWidth < 240 ? 35 : readableWidth < 345 ? 44 : 54 }}>minute.</Text>
+        className={`font-display text-ink-950 dark:text-ink-50 ${sideBySide ? '' : 'text-center'}`}
+        style={{ fontSize: headingSize, lineHeight: headingSize + 5, letterSpacing: -1.7 / trackingScale }}>
+        Your money,{'\n'}in a <Text className="font-editorial text-mint-700 dark:text-mint-300"
+          style={{ fontSize: emphasisSize, letterSpacing: -0.9 / trackingScale }}>minute.</Text>
       </Text>
       <Text className={`max-w-sm text-base leading-6 text-ink-700 dark:text-ink-200 ${sideBySide ? '' : 'text-center'}`}>
         Check your spending, see upcoming bills and plan the day before your tea cools.

@@ -35,7 +35,7 @@ class AuthActionError extends Error {
   }
 }
 
-function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
+function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', platformVersion, width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
   familyScope = { familyInvitationsOpen: true }, // Prior approved-flow fixture; the held tests pass the actual build.
   deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox(), readRegistration = async () => true,
@@ -54,6 +54,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const focus = [];
   const accessibilityEvents = [];
   const headingLabels = [];
+  const headingStyles = [];
   const liveNotices = [];
   const hiddenNotices = [];
   const animations = [];
@@ -172,7 +173,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         setParams: (next) => { calls.push(['setParams', next]); params = { ...params, ...next }; } }),
     },
     'react-native': {
-      useWindowDimensions: () => viewport, Platform: { OS: platform }, Image: (props) => { images.push(props); return null; },
+      useWindowDimensions: () => viewport, Platform: { OS: platform, Version: platformVersion }, Image: (props) => { images.push(props); return null; },
       Dimensions: { get: () => viewport, addEventListener: listen },
       BackHandler: { addEventListener: listen },
       AppState: { addEventListener: () => ({ remove: empty }) },
@@ -194,10 +195,13 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         onLayout?.({ nativeEvent: { layout: viewport } });
         return children;
       },
-      Text: ({ children, className, ref, accessibilityRole, accessibilityLabel, 'aria-live': live }) => {
+      Text: ({ children, className, style, ref, accessibilityRole, accessibilityLabel, 'aria-live': live }) => {
         if (live === 'polite') liveNotices.push(children);
         if (ref) ref.current = platform === 'web' ? { focus: empty } : accessibilityLabel ?? children;
-        if (accessibilityRole === 'header') headingLabels.push(accessibilityLabel ?? children);
+        if (accessibilityRole === 'header') {
+          headingLabels.push(accessibilityLabel ?? children);
+          headingStyles.push(style);
+        }
         classes.push(className);
         return children;
       },
@@ -373,7 +377,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const exports = load(path);
   return {
     actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices, liveNotices,
-    listeners, browserListeners, frames, expiryTimers, scrollContentKeys,
+    listeners, browserListeners, frames, expiryTimers, scrollContentKeys, headingStyles,
     moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
     setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
     resize(next) {
@@ -404,6 +408,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       classes.length = 0;
       images.length = 0;
       headingLabels.length = 0;
+      headingStyles.length = 0;
       liveNotices.length = 0;
       hiddenNotices.length = 0;
       const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
@@ -538,6 +543,30 @@ test('native welcome remeasures text on live font changes and keeps the sign-in 
     phone.resize({ width: 375 });
     phone.render();
     assert.equal(phone.scrollContentKeys.at(-1), previousKey, 'rotation or resize keeps the subtree mounted');
+  }
+});
+
+test('Android 14+ keeps the welcome heading readable when the system scales body text more than titles', () => {
+  for (const platformVersion of [34, 36]) {
+    const phone = view('components/landing/LandingPage.tsx', { platform: 'android', platformVersion });
+    phone.render();
+    const regular = phone.headingStyles[0];
+    phone.resize({ fontScale: 2 });
+    assert.match(phone.render(), /^Sign in.*Explore a sample household.*Sample net worth/s);
+    const large = phone.headingStyles[0];
+    assert.equal(large.fontSize, regular.fontSize);
+    assert.equal(large.letterSpacing * 2, regular.letterSpacing);
+    phone.resize({ width: 320 });
+    phone.render();
+    assert.ok(phone.headingStyles[0].fontSize < large.fontSize, 'a narrower screen still gets a smaller heading');
+  }
+  for (const platform of ['ios', 'android']) {
+    const phone = view('components/landing/LandingPage.tsx', { platform, platformVersion: 33, width: 320 });
+    phone.render();
+    const regular = phone.headingStyles[0];
+    phone.resize({ fontScale: 2 });
+    phone.render();
+    assert.ok(phone.headingStyles[0].fontSize < regular.fontSize, 'fit the heading when scaling is linear');
   }
 });
 
