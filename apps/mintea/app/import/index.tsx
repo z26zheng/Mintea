@@ -511,11 +511,34 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const receiptHeading = useRef<Text>(null);
   const balanceTrigger = useRef<View>(null);
   const reviewHeading = useRef<Text>(null);
+  const comparisonMessage = useRef<Text>(null);
   const importErrorRegion = useRef<View>(null);
+  const importErrorMessage = useRef<Text>(null);
   const formScroll = useRef<ScrollView>(null);
   const formContent = useRef<View>(null);
-  const revealRequest = useRef<AbortController | null>(null);
+  const formOffset = useRef(0);
+  const [screenReader, setScreenReader] = useState<boolean | null>(null);
+  const revealRequest = useRef<{ controller: AbortController; explicit: boolean } | null>(null);
+  const resultShortcut = useRef<{ controller: AbortController; jump: () => void } | null>(null);
   function cancelReveal() { revealRequest.current = null; }
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web') return;
+    // The reader can change while an Activity cover disconnects effects.
+    setScreenReader(null);
+    let current = true;
+    let changed = false;
+    const subscription = AccessibilityInfo.addEventListener('screenReaderChanged', (enabled) => {
+      changed = true;
+      cancelReveal();
+      setScreenReader(enabled);
+    });
+    // Never override a newer system event with a delayed initial response.
+    // When detection fails, leave the reader in control of any jump.
+    void AccessibilityInfo.isScreenReaderEnabled().catch(() => true).then((enabled) => {
+      if (current && !changed) setScreenReader(enabled);
+    });
+    return () => { current = false; subscription.remove(); };
+  }, []);
   const activityTrigger = useRef<View>(null);
   const accountVisit = useRef<{ action: 'balance' | 'activity'; away: boolean } | null>(null);
   const verifiedAccess = useSyncExternalStore(monitor.subscribe, () => {
@@ -1798,7 +1821,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (Platform.OS === 'web' || bridge) focus.request('response');
     else {
       focus.cancel();
-      revealRequest.current = controller;
+      revealRequest.current = { controller, explicit: false };
     }
     setError(null);
     importController.current = controller;
@@ -1937,33 +1960,61 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     (pendingImportCheck || (run.isError && run.variables?.scope.key === reviewKey));
   const showReceiptPreview = done && (!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0);
 
-  // Accessibility focus alone doesn't move a sighted reader's viewport. Wait
-  // for this file request to settle and measure its new result in form space.
+  // A mutation can settle before React commits its result. Don't use the
+  // earlier preview or a response from another file, account or screen.
+  const nativeFile = Platform.OS !== 'web' && !bridge;
+  const resultController = nativeFile && focused && !fileAccessBlocked && !busy && !exit.confirmation &&
+    run.variables?.scope.key === reviewKey && (error || done?.scope === run.variables.scope ||
+      (activeReview && reviewAttempt !== run.variables.attempt)) ? run.variables.controller : null;
+  const showResult = resultController && screenReader ? {
+    label: 'Show result',
+    onPress: () => {
+      const shortcut = resultShortcut.current;
+      if (shortcut?.controller === resultController) shortcut.jump();
+    },
+  } : null;
+
+  // VoiceOver and TalkBack can move without a scroll or input focus event.
+  // Announce only availability. Let the reader decide whether to move.
   useLayoutEffect(() => {
-    const request = revealRequest.current;
-    if (!request) return;
-    if (!focused || fileAccessBlocked) return cancelReveal();
-    if (busy || activeRequest.current || run.variables?.controller !== request) return;
-    if (run.variables.scope.key !== reviewKey) return cancelReveal();
-    // The mutation observer can settle before React commits the new warning,
-    // receipt or review revision. Never consume the request on its old preview.
-    if (!error && done?.scope !== run.variables.scope && reviewAttempt === run.variables.attempt) return;
-    const anchor = error ? importErrorRegion : done ? receiptHeading : reviewHeading;
+    if (!nativeFile || !focused || fileAccessBlocked || exit.confirmation) return cancelReveal();
+    if (run.variables && run.variables.scope.key !== reviewKey) return cancelReveal();
+    if (!resultController || screenReader === null) return;
+    const message = error ? importErrorMessage : done ? receiptHeading
+      : activeReview?.verification ? comparisonMessage : reviewHeading;
+    const anchor = error ? importErrorRegion : message;
     const target = anchor.current;
-    if (!target) return;
+    const text = message.current;
+    if (!target || !text) return;
     const content = formContent.current;
     let active = true;
-    const reveal = (top?: number) => {
-      if (!active || revealRequest.current !== request) return;
-      cancelReveal();
-      if (anchor.current !== target || currentReview.current !== reviewAttempt ||
-          !bridgeAccessIsCurrent() || AppState.currentState !== 'active') return;
-      if (top !== undefined && Number.isFinite(top)) formScroll.current?.scrollTo({ y: Math.max(0, top - 12), animated: false });
-      AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+    const canReveal = () => active && !activeRequest.current && anchor.current === target && message.current === text &&
+      currentReview.current === reviewAttempt && bridgeAccessIsCurrent() && AppState.currentState === 'active';
+    const jump = () => {
+      if (!canReveal()) return;
+      const request = { controller: resultController, explicit: screenReader };
+      revealRequest.current = request;
+      const reveal = (top?: number) => {
+        if (!active || revealRequest.current !== request) return;
+        cancelReveal();
+        if (!canReveal() || formContent.current !== content) return;
+        if (top !== undefined && Number.isFinite(top)) formScroll.current?.scrollTo({ y: Math.max(0, top - 12), animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(text, 'focus');
+      };
+      if (content) target.measureLayout(content, (_, top) => reveal(top), () => reveal());
+      else reveal();
     };
-    if (content) target.measureLayout(content, (_, top) => reveal(top), () => reveal());
-    else reveal();
-    return () => { active = false; };
+    if (screenReader) resultShortcut.current = { controller: resultController, jump };
+    const pending = revealRequest.current;
+    if (pending?.controller === resultController) {
+      if (!canReveal()) cancelReveal();
+      else if (!screenReader || pending.explicit) jump();
+      else {
+        cancelReveal();
+        AccessibilityInfo.announceForAccessibility('Import result available. Use Show result in the header to go to it.');
+      }
+    }
+    return () => { active = false; resultShortcut.current = null; };
   });
 
   useLayoutEffect(() => {
@@ -1977,8 +2028,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const visibility = Platform.OS === 'web' ? undefined : AppState.addEventListener('change', (state) => {
       if (state !== 'active') cancelReveal();
     });
+    const shade = Platform.OS === 'android' ? AppState.addEventListener('blur', cancelReveal) : undefined;
     return () => {
       cancelReveal();
+      shade?.remove();
       visibility?.remove();
       stop();
       if (!navigation.isFocused()) markAway();
@@ -2002,7 +2055,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (Platform.OS === 'web') return;
     const target = visit.action === 'balance'
       ? (balanceDestination && balanceTrigger.current) ?? receiptHeading.current
-      : (activityDestination && activityTrigger.current) ?? reviewHeading.current ?? importErrorRegion.current;
+      : (activityDestination && activityTrigger.current) ?? reviewHeading.current ?? importErrorMessage.current;
     if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
   }, [accounts.isFetching, activityDestination, balanceDestination, focused, isCurrentSession, monitor, navigation, revision, scope, verifiedAccess]);
 
@@ -2037,11 +2090,17 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   const importScreen = (
     <Screen scroll="form" maxWidth="5xl" className={bridgeEditor ? 'hidden' : undefined}
-      nativeFormScroll={Platform.OS === 'web' || bridge ? undefined : {
+      nativeFormScroll={!nativeFile ? undefined : {
         ref: formScroll, innerViewRef: formContent as RefObject<View>,
+        scrollEventThrottle: 16,
+        onScroll: ({ nativeEvent: { contentOffset } }) => {
+          if (contentOffset.y !== formOffset.current) cancelReveal();
+          formOffset.current = contentOffset.y;
+        },
         onScrollBeginDrag: cancelReveal, onScrollToTop: cancelReveal, onTouchStart: cancelReveal, onFocus: cancelReveal,
       }}
-      header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />}>
+      header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy}
+        {...(showResult ? { action: showResult } : {})} />}>
       {Platform.OS === 'web' ? (
         <View aria-hidden pointerEvents="none" className="absolute h-px w-4 opacity-0"
           onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
@@ -2053,8 +2112,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       ) : null}
       {canPickCsvFiles ? (
         <View className={`gap-4 pb-8 pt-5 ${sidePadding}`}>
-          {error ? <View ref={focus.target('response', importErrorRegion, 'heading')} tabIndex={-1} className="gap-2">
-            <ErrorNotice message={statementDisplayText(error, sourceNumber)} />
+          {error ? <View ref={focus.target('response', importErrorRegion, 'heading')} collapsable={false} tabIndex={-1} className="gap-2">
+            <ErrorNotice message={statementDisplayText(error, sourceNumber)} messageRef={importErrorMessage}
+              liveRegion={resultController ? 'none' : 'polite'} />
             {pendingImportCheck ? activityAction : null}
             {showPreviewRetry ? <>
               {previewNotice}
@@ -2089,7 +2149,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           {done ? (
             <Card className={`gap-4 ${panelPadding}`}>
               <IconBadge name="checkmark-outline" size={42} />
-              <View accessibilityLiveRegion="polite">
+              <View accessibilityLiveRegion={nativeFile ? 'none' : 'polite'}>
                 <SectionHeading headingRef={error ? receiptHeading : focus.target('response', receiptHeading, 'heading')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
                   detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${accountChoiceLabel(done.scope.destination, accountQualifiers)}. New transactions are marked for review.`} />
               </View>
@@ -2438,7 +2498,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     : bridge ? 'Preview checks your selected account for existing matches before you import.'
                       : 'Mintea reads the file on this device.'} />
                   {activeReview?.verification ? (
-                    <Text accessibilityLiveRegion="polite" aria-live="polite"
+                    <Text ref={comparisonMessage} accessibilityLiveRegion={nativeFile ? 'none' : 'polite'} aria-live={nativeFile ? 'off' : 'polite'}
                       className="rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-950 dark:bg-mint-950 dark:text-mint-100">
                       {activeReview.verification}
                     </Text>
