@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url';
 // These immutable URLs identify the exact still images verified with dwebp.
 export const landingImagePins = Object.freeze({
   '/static/landing/ritual-mint-tea-v1.webp': 'sha256-UKEMdoLH1UhkH7QWpqthuMLz/rHcXT0q+pbvQfFrYh0=',
-  '/static/landing/tea-still-v1.webp': 'sha256-30UDs7AC0Eiid8SzJ8RL6Z6dkoP/dpYTB6SAYwUL+nI=',
+  '/static/landing/tea-still-v2.webp': 'sha256-fxyK+y8tJBLfMhLcscjbRGQWbzYWCYYZDbyOmcOhzKU=',
+  '/static/landing/tea-still-small-v2.webp': 'sha256-TzHRqSJnZgUz9Q/wUPXWJ36zAXpU8SH9CcmVwQXRbNA=',
 });
 export const maximumLandingImageBytes = 512 * 1024;
 

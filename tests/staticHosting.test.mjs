@@ -93,7 +93,7 @@ function fixture(t, { entryPath = entry, deletionLink = true } = {}) {
     write(`/static/resources/${name}.html`, html(heading,
       `<noscript><main class="mintea-resource"${resource}><h1>${title}</h1>${contact}${link}</main></noscript>`));
   }
-  for (const image of ['ritual-mint-tea-v1.webp', 'tea-still-v1.webp']) {
+  for (const image of ['ritual-mint-tea-v1.webp', 'tea-still-v2.webp', 'tea-still-small-v2.webp']) {
     const path = `/static/landing/${image}`;
     write(path, readFileSync(new URL(`../apps/mintea/public${path}`, import.meta.url)));
   }

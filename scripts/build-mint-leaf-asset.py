@@ -22,13 +22,11 @@ from mathutils import Vector
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# /static/, not /assets/: Metro reserves the /assets/ route in dev, which
-# shadows anything published under public/assets and 404s it.
-ASSET_DIR = ROOT / "apps" / "mintea" / "public" / "static" / "landing"
+# Keep the original leaf reproducible for design work. The Ritual page no
+# longer loads a model, so rendering previews must not publish it to the site.
 QA_DIR = ROOT / ".artifacts" / "mint-leaf"
+ASSET_DIR = QA_DIR / "exports"
 TEXTURE_DIR = QA_DIR / "textures"
-# Vercel serves these files with immutable caching. Bump this value and update
-# the matching URLs in LandingPage.web.tsx and mintLeafModel.web.ts for edits.
 ASSET_VERSION = "v1"
 GLB_PATH = ASSET_DIR / f"mint-leaf-{ASSET_VERSION}.glb"
 RAW_GLB_PATH = QA_DIR / "mint-leaf-raw.glb"
@@ -629,7 +627,7 @@ def publish_versioned_asset(candidate: Path, destination: Path) -> None:
     if destination.exists() and destination.read_bytes() != candidate.read_bytes():
         raise RuntimeError(
             f"Refusing to overwrite immutable asset {destination.name}. "
-            "Bump ASSET_VERSION and update the landing-page URLs first."
+            "Bump ASSET_VERSION first."
         )
     shutil.copyfile(candidate, destination)
 

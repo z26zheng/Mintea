@@ -333,26 +333,17 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
 function ClosingScene({ primary, label, accountAction, configured, authPending }: {
   primary: Href; label: string; accountAction?: AccountAction | undefined; configured: boolean; authPending: boolean;
 }) {
-  const section = useRef<HTMLElement>(null);
-  const getProgress = useCallback(() => {
-    const target = section.current;
-    const root = target?.closest('.mintea-landing');
-    if (!target || !root) return 1;
-    const bounds = target.getBoundingClientRect();
-    const travel = Math.max(1, Math.min(root.clientHeight * 0.75, bounds.height));
-    return (root.clientHeight - bounds.top) / travel;
-  }, []);
   return (
-    <section className="landing-final-cta landing-leaf-journey mt-shell" ref={section}>
+    <section className="landing-final-cta mt-shell" id="ritual" aria-labelledby="ritual-title" tabIndex={authPending ? undefined : -1}>
       <div className="mt-last-copy">
-        <h2>Ready for your first check-in?</h2>
+        <h2 id="ritual-title">Ready for your <em>first check-in?</em></h2>
         {configured ? (
           <AccountActionSlot labels={['Try the demo', 'Open app']} className="mt-pill mt-bright" arrow>
             {authPending ? null : <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
           </AccountActionSlot>
         ) : <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
       </div>
-      <FinalTeaScene className="landing-final-tea-scene" getProgress={getProgress} />
+      <FinalTeaScene />
     </section>
   );
 }
@@ -387,7 +378,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
-  return ['top', 'morning', 'features', 'feature-index', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
+  return ['top', 'morning', 'features', 'feature-index', 'how', 'pricing', 'questions', 'ritual', 'main-content', 'about', 'purchase'].includes(section)
     ? document.getElementById(section) : null;
 }
 

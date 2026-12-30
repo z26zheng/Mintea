@@ -28,7 +28,7 @@ const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
 const withdrawalUrl = origins[0] + emailWithdrawalPagePath;
-const landingImages = new Map(['ritual-mint-tea-v1.webp', 'tea-still-v1.webp'].map((file) => {
+const landingImages = new Map(['ritual-mint-tea-v1.webp', 'tea-still-v2.webp', 'tea-still-small-v2.webp'].map((file) => {
   const path = `/static/landing/${file}`;
   return [path, readFileSync(new URL(`../apps/mintea/public${path}`, import.meta.url))];
 }));
@@ -326,13 +326,13 @@ test('the prebuilt manifest verifies the pinned WebP for each immutable URL', (t
   const env = { GITHUB_SHA: revision };
   const referenced = ['RitualScene.web.tsx', 'FinalTeaScene.web.tsx'].flatMap((file) => {
     const source = readFileSync(new URL(`../apps/mintea/components/landing/${file}`, import.meta.url), 'utf8');
-    return [...source.matchAll(/<img\b[^>]*\bsrc="(\/static\/landing\/[^"\s]+\.webp)"/g)].map((match) => match[1]);
+    return [...source.matchAll(/<(?:img|source)\b[^>]*\bsrc(?:Set)?="(\/static\/landing\/[^"\s]+\.webp)"/g)].map((match) => match[1]);
   });
   assert.deepEqual(referenced, [...landingImages.keys()]);
   assert.deepEqual(checkBuiltWebRevision(directory, env).landingImages, [...landingImages].map(([path, bytes]) =>
     [path, `sha256-${createHash('sha256').update(bytes).digest('base64')}`]));
   const file = join(directory, teaImage.slice(1));
-  const rejected = () => assert.throws(() => checkBuiltWebRevision(directory, env), /tea-still-v1\.webp.*static WebP/);
+  const rejected = () => assert.throws(() => checkBuiltWebRevision(directory, env), /tea-still-v2\.webp.*static WebP/);
   rmSync(file);
   rejected();
   writeFileSync(file, landingImages.get(teaImage).subarray(0, 20));
@@ -377,7 +377,7 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
   await checkPublishedRelease(revision, get(() => webp(landingImages.get(teaImage))));
   for (const bytes of invalidLandingImages()) {
     const hash = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
-    const forged = { ...manifest, landingImages: [manifest.landingImages[0], [teaImage, hash]] };
+    const forged = { ...manifest, landingImages: manifest.landingImages.with(1, [teaImage, hash]) };
     const fetchImage = get(() => webp(bytes));
     await assert.rejects(checkPublishedRelease(revision, fetchImage),
       /landing image.*complete static WebP/);
@@ -388,7 +388,7 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
   await assert.rejects(checkPublishedRelease(revision, get(() => webp(landingImages.get(heroImage)))),
     /landing image.*pinned, complete static WebP/);
   await assert.rejects(checkPublishedRelease(revision, assert.fail, { manifest: {
-    ...manifest, landingImages: [['https://untrusted.example/art.webp', manifest.landingImages[0][1]], manifest.landingImages[1]],
+    ...manifest, landingImages: manifest.landingImages.with(0, ['https://untrusted.example/art.webp', manifest.landingImages[0][1]]),
   } }), /manifest must include the required landing images/);
 });
 

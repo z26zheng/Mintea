@@ -59,6 +59,8 @@ preview discards its edits.
   Browser Back returns to the originating tool and keeps the fictional
   choices and pause setting. Neither the search nor those choices are
   sent to a guide. A direct link to `/#feature-index` opens the directory.
+  Filtering or folding a long list returns the first result to view while
+  leaving the sticky search or fold control available.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
@@ -71,9 +73,13 @@ preview discards its edits.
   cash flow. Each illustration links to the corresponding activity in the
   fictional household. The drawings use CSS and SVG with sample values.
   The call to action and description remain readable without motion.
-- The closing tea scene stays inside its panel. Small screens and people who
-  prefer reduced motion receive the poster. The page scrolls normally and
-  does not require a timed sequence to read it.
+- The closing scene at `/#ritual` frames a glass cup of golden mint tea
+  beside the final action on wide screens and below it on phones.
+  A single image stays visible while steam rises, light catches the glass
+  and a drop lands in the tea. Tap the tea or activate **Ripple the mint
+  tea** with the keyboard for another ripple. A pause button stops motion.
+  Motion also stops offscreen and in hidden tabs. Reduced motion and
+  data saving keep the still. The demo link is available immediately.
 - The homepage describes manual entry and bank linking separately and says
   exactly what a bill reminder does. No fictional testimonial, bank-coverage
   figure, plan purchase, or store link is used.

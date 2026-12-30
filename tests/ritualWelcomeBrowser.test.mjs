@@ -132,5 +132,59 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.ok((await ambient()).every(([name]) => name === 'none'));
   assert.equal(await pause.count(), 0);
+
+  const closing = page.locator('#ritual');
+  const photo = closing.locator('img');
+  const canvas = closing.locator('canvas');
+  const control = name => closing.getByRole('button', { name });
+  const center = () => closing.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  for (const [width, height] of [[320, 568], [390, 844], [700, 420], [768, 1024], [1024, 768], [1440, 860]]) {
+    await page.setViewportSize({ width, height });
+    await center();
+    await photo.evaluate(img => img.decode());
+    assert.equal(await canvas.count(), 0);
+    const scene = await closing.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const image = node.querySelector('img').getBoundingClientRect();
+      const copy = node.querySelector('.mt-last-copy').getBoundingClientRect();
+      // Outer bounds of the saucer and handle in the 1672 × 941 photograph.
+      const left = image.x + .438 * image.width;
+      const top = image.y + .14 * image.height;
+      const right = image.x + .933 * image.width;
+      const bottom = image.y + .807 * image.height;
+      return {
+        clear: copy.right < left || copy.bottom < top,
+        framed: left >= bounds.left && right <= bounds.right && top >= bounds.top && bottom <= bounds.bottom,
+        overflow: node.scrollWidth > node.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(scene, { clear: true, framed: true, overflow: false }, JSON.stringify({ width, height, scene }));
+  }
+
+  // Enable motion only after coming into view. A late load used to leave
+  // the still frozen for the entire first visit.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const pauseTea = control('Pause tea animation');
+  const water = control('Ripple the mint tea');
+  await pauseTea.waitFor();
+  const still = await photo.getAttribute('src');
+  await water.press('Enter');
+  await pauseTea.click();
+  await control('Resume tea animation').waitFor();
+  assert.equal(await water.count(), 0);
+  const pausedFrame = await canvas.screenshot();
+  assert.deepEqual(await canvas.screenshot(), pausedFrame);
+  assert.equal(await photo.getAttribute('src'), still);
+  await control('Resume tea animation').click();
+  await water.click();
+  assert.notDeepEqual(await canvas.screenshot(), pausedFrame);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await center();
+  await water.click();
+  await pauseTea.click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await canvas.waitFor({ state: 'detached' });
+  assert.equal(await closing.getByRole('button').count(), 0);
+  assert.ok(await photo.isVisible());
   assert.deepEqual(blocked, []);
 });
