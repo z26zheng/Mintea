@@ -18,6 +18,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { reportCurrencyCode, validateReportDateSelection } from '../packages/core/src/domain/reports.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
+import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import { focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
@@ -448,7 +449,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       }
       const nodes = elements(typeof route?.type === 'function' ? route.type(route.props) : route);
       const button = (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props;
-      attachRefs?.(button);
+      attachRefs?.(button, nodes);
       effects.forEach((effect) => effect());
       const details = nodes.find(({ type }) => type.name === 'SimplefinMatchDetails');
       if (details?.key !== matchDetailsKey) {
@@ -5853,6 +5854,128 @@ test('an exact match can be hidden and the Activity action stays bound to the re
   assert.equal(view.show().button('Check account activity'), undefined);
   assert.deepEqual(view.modalOpeners, []);
   assert.equal(view.requests.length, 2);
+});
+
+// Attach the actual form ScrollView and response refs before the workflow's
+// layout effects. Native measurement can finish after another user action.
+function statementViewport(view, os) {
+  const jsx = (type, props) => ({ type, props });
+  const { Screen } = loadModule('apps/mintea/components/ui.tsx', {
+    react: {}, 'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { Animated: { View: 'animated' }, Platform: { OS: os }, ScrollView: 'scroll', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe' }, '@expo/vector-icons/Ionicons': {}, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': {}, '../lib/segmentStyles': {},
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': { formKeyboardDismissMode },
+  });
+  const offsets = [];
+  const panel = { scrollTo: (point) => offsets.push(point) };
+  const content = {};
+  const measurements = [];
+  let handlers;
+  let previous;
+  const show = () => view.show((_, nodes) => {
+    const screen = Screen(nodes.find(node => node.type === 'Screen').props);
+    handlers = screen.props.children.props.children[1].props;
+    if (os === 'web') {
+      assert.equal(handlers.ref, undefined);
+      assert.equal(handlers.onScrollBeginDrag, undefined);
+      return;
+    }
+    assert.ok(handlers.ref && handlers.innerViewRef, 'statement form must expose its viewport and scroll content');
+    handlers.ref.current = panel;
+    handlers.innerViewRef.current = content;
+    previous?.(null);
+    const { props } = nodes.find(({ props }) => (props.headingRef ?? props.ref)?.key === 'response') ?? {};
+    previous = props?.headingRef ?? props?.ref;
+    previous?.({
+      name: props.title ?? 'error',
+      measureLayout(relativeTo, measured, failed) {
+        assert.equal(relativeTo, content);
+        measurements.push({ measured, failed });
+      },
+    });
+  });
+  return { show, offsets, measurements, get handlers() { return handlers; } };
+}
+
+test('native statement responses reveal the warning and subsequent comparison in the same form once each', async () => {
+  for (const os of ['ios', 'android', 'web']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    form.show().button('Preview import').onPress();
+    const rows = view.requests[0].input.rows;
+    const plan = { rows, duplicates: [], possibleMatches: [], pendingMatches: [], toImport: rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    const preview = form.show();
+    if (os !== 'web') form.measurements.shift().measured(0, 1024);
+    view.backend.import = async () => { throw new Error('Connection interrupted.'); };
+    preview.button('Import 2 transactions').onPress();
+    form.show();
+    assert.equal(form.measurements.length, 0, 'do not reveal the earlier preview while saving');
+    await view.runRequest();
+    const recovery = form.show();
+    assert.ok(recovery.button('Check account activity'));
+    if (os !== 'web') form.measurements.shift().measured(0, 8);
+    recovery.button('Check for imported rows').onPress();
+    await view.complete({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false });
+    assert.match(form.show().text, /2 of 2 selected rows now have an exact match.*This check added no transactions/);
+    if (os !== 'web') form.measurements.shift().measured(0, 1680);
+    form.show();
+    assert.equal(form.measurements.length, 0);
+    assert.deepEqual(form.offsets, os === 'web' ? [] : [1012, 0, 1668].map(y => ({ y, animated: false })));
+    assert.deepEqual(view.restoredFocus.map(({ target }) => target.name),
+      os === 'web' ? [] : ['Review the import', 'error', 'Review the import']);
+    assert.equal(view.focus.filter(key => key === 'response').length, os === 'web' ? 3 : 0);
+    assert.deepEqual(view.requests.map(request => Boolean(request.approval)), [false, true, false]);
+  }
+});
+
+test('native statement responses respect a new reading position, lost access and later requests', async () => {
+  for (const os of ['ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const form = statementViewport(view, os);
+    view.backend.import = async () => { throw new ImportConnectionError(); };
+    let response = form.show();
+    for (const move of [
+      () => form.handlers.onScrollBeginDrag(), () => form.handlers.onFocus(), () => form.handlers.onTouchStart(),
+      () => view.blurRoute(), () => view.background(),
+      () => { view.setAccessStatus('checking'); form.show(); view.setAccessStatus('ready'); },
+    ]) {
+      (response.button('Retry preview') ?? response.button('Preview import')).onPress();
+      form.show();
+      move();
+      await view.runRequest();
+      response = form.show();
+      assert.ok(response.button('Retry preview'));
+      assert.equal(form.measurements.length, 0, os);
+    }
+    response.button('Retry preview').onPress();
+    await view.runRequest();
+    response = form.show();
+    form.handlers.onScrollBeginDrag();
+    form.measurements.shift().measured(0, 20);
+    response.button('Retry preview').onPress();
+    await view.runRequest();
+    response = form.show();
+    response.button('Retry preview').onPress();
+    form.measurements.shift().measured(0, 20);
+    const rows = view.requests.at(-1).input.rows;
+    const plan = { rows, duplicates: [], possibleMatches: [], pendingMatches: [], toImport: rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    const preview = form.show();
+    view.setAccessStatus('checking');
+    form.measurements.shift().measured(0, 1400);
+    view.setAccessStatus('ready');
+    assert.deepEqual(view.restoredFocus, []);
+    assert.deepEqual(form.offsets, []);
+    preview.button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported: 2, changed: false });
+    form.show();
+    form.measurements.shift().measured(0, 85);
+    assert.deepEqual(form.offsets, [{ y: 73, animated: false }]);
+    assert.deepEqual(view.restoredFocus.map(({ target }) => target.name), ['Imported 2 transactions']);
+    assert.equal(view.requests.filter(({ approval }) => approval).length, 1);
+  }
 });
 
 test('the App Review file can recover a lost save and check both rows without repeating the import', async () => {
