@@ -124,9 +124,13 @@ test('field boundaries, focus rings and error borders contrast with both themes 
     [[white, ink[50], ink[100]], mint[600], negative],
     [[ink[900], ink[950], ink[800]], mint[300], colors.red[300]],
   ]) {
-    for (const surface of surfaces) for (const outline of [palette['field-outline'], focus, error]) {
+    for (const surface of surfaces) for (const outline of [palette['field-outline'], mint[500], focus, error]) {
       const ratio = contrast(surface, outline);
       assert.ok(ratio >= 3, `${outline} on ${surface} has contrast ${ratio}`);
     }
+  }
+  // The shared ring also appears on pressed and selected controls.
+  for (const surface of [ink[200], mint[100], mint[800], mint[900]]) {
+    assert.ok(contrast(surface, mint[500]) >= 3, `Keyboard focus on ${surface}`);
   }
 });
