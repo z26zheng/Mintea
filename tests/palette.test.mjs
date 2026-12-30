@@ -108,6 +108,7 @@ test('Welcome uses legible text, selected controls and a distinct chart line wit
     check('on-accent', 'green');
     check('on-accent', 'action');
     check('spark-line', 'surface', 3);
+    check('spark-line', 'rule', 3);
   }
 });
 

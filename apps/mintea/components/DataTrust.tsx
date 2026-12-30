@@ -150,7 +150,7 @@ function AccountChoice({
                 size="sm"
               />
               {displayBalance.isOwed ? (
-                <Text className="text-xs text-ink-400 dark:text-ink-500">
+                <Text className="text-xs text-ink-500 dark:text-ink-400">
                   owed
                 </Text>
               ) : null}

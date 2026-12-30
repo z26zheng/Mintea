@@ -180,7 +180,7 @@ export function SpendingCalendar({ days, range, currency, today }: {
                       onKeyDown: (event: { key: string; preventDefault(): void }) => navigateDays(event, date, column),
                     } : {})}>
                     <Text className={`text-sm font-semibold tabular-nums ${active ? 'text-white dark:text-ink-950'
-                      : available ? 'text-ink-900 dark:text-ink-50' : 'text-ink-400 dark:text-ink-500'}`}>{Number(date.slice(8))}</Text>
+                      : available ? 'text-ink-900 dark:text-ink-50' : 'text-ink-500 dark:text-ink-400'}`}>{Number(date.slice(8))}</Text>
                     {showAmounts && display?.valid ? (
                       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}
                         className={`w-full text-center text-[10px] tabular-nums ${active ? 'text-white dark:text-ink-950' : 'text-ink-800 dark:text-ink-100'}`}>

@@ -69,6 +69,19 @@ removing the interactive preview during interrupted sign-out.
 Repeat keyboard and screen-reader checks on the deployed release, including
 reduced motion, large text, sign-in and the path to finish signing out.
 
+For a local layout check, build the [fictional web export](PUBLIC_PRIVACY_RELEASE_CHECKS.md#run-against-a-local-export)
+and use the same Playwright Core installation with WebKit. From the repository
+root, keep `MINTEA_PRIVACY_WEB_REVISION` set to the revision used for the export.
+
+```sh
+MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_EMAIL_WEBKIT_QA=1 \
+  node --experimental-strip-types --test tests/ritualWelcomeBrowser.test.mjs
+```
+
+This checks the usable area of the phone controls, the effect of categorizing
+a purchase, privacy mode and reduced motion. Requests stay within the test
+fixture. No account is needed.
+
 ### Earlier checks
 
 On December 26, local WebKit at `fe9c4e46` checked 21 viewport sizes at

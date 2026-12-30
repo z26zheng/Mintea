@@ -75,7 +75,7 @@ export function TagList({
         <TagChip key={tag.id} tag={tag} size={size} />
       ))}
       {hidden > 0 ? (
-        <Text className="text-xs text-ink-400 dark:text-ink-500">
+        <Text className="text-xs text-ink-500 dark:text-ink-400">
           +{hidden}
         </Text>
       ) : null}

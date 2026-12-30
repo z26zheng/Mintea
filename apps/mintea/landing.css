@@ -1495,7 +1495,8 @@
   /* A taller sample chart should not push the demo below a short screen. */
   .mt-hero { align-items: start; padding-block: 10px 50px; gap: 18px; }
   @container landing (min-width: 38rem) {
-    .mt-hero { --phone: 23vw; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); }
+    /* Keep three 44px touch targets inside the bezel, including both insets. */
+    .mt-hero { --phone: clamp(162px, 23vw, 48svh); grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); }
     .mt-intro { text-align: left; }
     .mt-intro p { margin-inline: 0; }
     .mt-actions { justify-content: flex-start; }

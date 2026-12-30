@@ -465,7 +465,7 @@ export function AmountSheet({
             placeholder="Any" keyboardType="decimal-pad" inputMode="decimal" className="min-w-0 sm:flex-1" />
         </View>
 
-        <Text className="text-xs text-ink-400 dark:text-ink-500 mt-3 leading-5">
+        <Text className="text-xs text-ink-500 dark:text-ink-400 mt-3 leading-5">
           Matched on size, ignoring direction — "at least 20" finds both a $20
           expense and $20 of income.
         </Text>

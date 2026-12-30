@@ -673,7 +673,7 @@ function Categories() {
                     </Pressable>
                   ))}
                 </View>
-                <Text className="mt-2 text-xs leading-4 text-ink-400 dark:text-ink-500">
+                <Text className="mt-2 text-xs leading-4 text-ink-500 dark:text-ink-400">
                   Changing this moves every category in the group between income
                   and spending in your reports.
                 </Text>
@@ -862,7 +862,7 @@ function Categories() {
                           {category.name}
                         </Text>
                         {(category.is_system || (group.type === 'expense' && category.exclude_from_budget)) ? (
-                          <Text className="mt-0.5 text-xs text-ink-400 dark:text-ink-500">
+                          <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
                             {group.type === 'expense' && category.exclude_from_budget ? 'Excluded from budget' : 'System category'}
                           </Text>
                         ) : null}
@@ -906,7 +906,7 @@ function Categories() {
               ) : null}
 
               {categories.length === 0 && addingToGroup !== group.id ? (
-                <Text className="text-sm text-ink-400 dark:text-ink-500 p-4">
+                <Text className="text-sm text-ink-500 dark:text-ink-400 p-4">
                   No categories in this group.
                 </Text>
               ) : null}
