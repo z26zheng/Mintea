@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { accountChoiceLabel, activityAccountCatalog, distinguishAccounts } from '../apps/mintea/lib/accountDisambiguation.ts';
 import { bankConnectionLabelParts } from '../apps/mintea/lib/bankConnectionLabels.ts';
+import { fixtureNumber } from './support/statementText.mjs';
 
 const owner = { viewerId: 'owner', householdId: 'home' };
 const family = { ...owner, viewerId: 'family' };
@@ -26,6 +27,23 @@ test('linked twins use the owner-visible connection labels from the bank setting
   assert.equal(accountChoiceLabel(sameChecking, labels), 'QA debit · Phone ending in 0102');
   assert.deepEqual(distinguishAccounts([sameChecking], connections(owner), owner), new Map());
   assert.doesNotMatch([...labels.values()].join(' '), /1202555|bank-[ab]|account-[ab]/);
+});
+
+test('legacy names and bank hints are masked before distinguishing otherwise identical choices', () => {
+  const one = { ...checking, name: 'Travel ' + fixtureNumber };
+  const two = { ...sameChecking, name: 'Travel ' + fixtureNumber.match(/.{4}/g).join('\u2067') };
+  const expected = 'Travel •••• ' + fixtureNumber.slice(-4);
+  const hints = new Map([one, two].map(({ plaid_item_id }, index) =>
+    [plaid_item_id, { ownerId: owner.viewerId, name: 'Bank ' + fixtureNumber, qualifier: 'Connection ' + (index + 1) }]));
+  const labels = distinguishAccounts([two, one], hints, owner);
+  assert.equal(accountChoiceLabel(one, labels) === expected + ' · Connection 1', true);
+  assert.equal(accountChoiceLabel(two, labels) === expected + ' · Connection 2', true);
+  const parts = bankConnectionLabelParts([{ ...bank, institution_name: 'Bank ' + fixtureNumber }], owner.viewerId);
+  assert.equal(parts.get(bank.id).name === 'Bank •••• ' + fixtureNumber.slice(-4), true);
+  const activity = activityAccountCatalog([two, one], owner);
+  assert.equal(activity.labels.get(one.id) === expected + ' · Account 1', true);
+  assert.equal(activity.labels.get(two.id) === expected + ' · Account 2', true);
+  assert.equal(activity.accounts[1] === one && one.name.endsWith(fixtureNumber), true);
 });
 
 test('family labels ignore other readers’ private accounts, private connection hints and stale household rows', () => {

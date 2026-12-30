@@ -1,4 +1,5 @@
 import type { AccountRow, AccountType } from '@mintea/core';
+import { maskPaymentCardLabel } from '@mintea/core/domain/paymentCardText';
 
 export const accountTypeLabels: Record<AccountType, string> = {
   depository: 'Cash account',
@@ -15,7 +16,8 @@ export type AccountLabelScope = { viewerId: string; householdId: string };
 
 export function accountChoiceLabel(account: Pick<AccountRow, 'id' | 'name'>, qualifiers?: AccountQualifiers) {
   const qualifier = qualifiers?.get(account.id);
-  return qualifier ? `${account.name.trim()} · ${qualifier}` : account.name;
+  const name = maskPaymentCardLabel(account.name);
+  return qualifier ? `${name.trim()} · ${maskPaymentCardLabel(qualifier)}` : name;
 }
 
 type Choice = { id: string; hints: string[] };
@@ -65,7 +67,7 @@ export function distinguishAccounts(
 ): AccountQualifiers {
   const visible = accounts.filter((account) => activeAccount(account) && accountInLabelScope(account, scope));
   const qualifiers = new Map<string, string>();
-  for (const group of groupChoices(visible, (account) => account.name).values()) {
+  for (const group of groupChoices(visible, (account) => maskPaymentCardLabel(account.name)).values()) {
     if (group.length < 2) continue;
     const choices = group.map((account): Choice => {
       const item = account.plaid_item_id ? connections.get(account.plaid_item_id) : undefined;
@@ -78,7 +80,8 @@ export function distinguishAccounts(
         ? '' : verified?.qualifier ?? '';
       return {
         id: account.id,
-        hints: [bank, connection, mask ? `Ending in ${mask}` : '', accountTypeLabels[account.type], account.currency.toUpperCase()],
+        hints: [maskPaymentCardLabel(bank), maskPaymentCardLabel(connection), mask ? `Ending in ${mask}` : '',
+          accountTypeLabels[account.type], account.currency.toUpperCase()],
       };
     });
     // Use the stable account key only for label ties. All screens keep their

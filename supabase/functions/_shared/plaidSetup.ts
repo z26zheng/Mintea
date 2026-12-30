@@ -1,6 +1,8 @@
 import { isAssetAccount, mapAccountType, plaid, PlaidApiError, preparePlaidRequest, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
 import { plaidAccountOptions, PlaidAutomationPaused, plaidPermissionDispatch, scopedPlaidAccounts } from './plaidAutomation.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
+import { hasPaymentCardNumber } from './paymentCardNumber.mjs';
+import { plaidAccountLabels } from './plaidLabels.ts';
 import { HttpError } from './http.ts';
 import type { SupabaseClient } from './supabase.ts';
 import { currentConnectionFailure, recordItemError } from './sync.ts';
@@ -66,11 +68,8 @@ export async function finishPlaidSetup(
       const amount = cents(account.balances.current);
       return {
         plaid_account_id: account.account_id,
-        name: account.name,
-        official_name: account.official_name,
-        mask: account.mask,
+        ...plaidAccountLabels(account),
         type: mapAccountType(account.type),
-        subtype: account.subtype,
         currency: account.balances.iso_currency_code ?? account.balances.unofficial_currency_code,
         current_balance_cents: amount === null ? null : asset ? amount : -amount,
         available_balance_cents: cents(account.balances.available),
@@ -92,8 +91,10 @@ export async function finishPlaidSetup(
             country_codes: (Deno.env.get('PLAID_COUNTRY_CODES') ?? 'US').split(',').map((x) => x.trim()).filter(Boolean),
             options: { include_optional_metadata: true },
           });
-          args.p_institution_name = institution.institution.name;
-          args.p_institution_logo = institution.institution.logo;
+          if (!hasPaymentCardNumber(institution.institution.name)) {
+            args.p_institution_name = institution.institution.name;
+            args.p_institution_logo = institution.institution.logo;
+          }
         }
       } catch (error) {
         if (error instanceof PlaidAutomationPaused) throw error;

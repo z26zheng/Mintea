@@ -16,7 +16,7 @@ export function fixtureEnvironment(source) {
   for (const flag of ['LEDGER_QA', 'LEGACY_FAMILY_QA', 'CONNECT_BILLING', 'DELETION_QA', 'DELETION_RECEIPT_QA',
     'DELETION_GOTRUE_QA', 'AUTH_EMAIL_QA', 'CONNECT_BALANCE_WORKER', 'CONNECT_BILLING_WORKERS', 'INVITE_RETENTION_QA',
     'MAIL_WORKERS', 'PLAID_PERMISSION_WORKERS', 'PROPERTY_CONSENT_WORKER', 'OPTIONAL_WITHDRAWAL', 'ENROLLMENT_QA',
-    'PACKAGED_WORKERS']) env['MINTEA_LOCAL_' + flag] = '1';
+    'PACKAGED_WORKERS', 'STATEMENT_TEXT']) env['MINTEA_LOCAL_' + flag] = '1';
   return env;
 }
 
@@ -44,6 +44,7 @@ export function stagingPlan(contract, tests) {
   const required = ['connectBilling', 'connectBalance', 'paidPlaidConnect'];
   if (notices) required.push('plaidPermissions', 'propertyConsent', 'notificationWorkers');
   if (holds) required.push('distribution', 'launchEnrollment', 'optionalEmailWithdrawal', 'packagedWorkers');
+  if (contract >= '20261230020000') required.push('statementPrivacy');
   if (files.length < (holds ? 25 : notices ? 20 : 9) || required.some(name => !files.includes(name + 'Local.test.mjs'))) {
     throw new Error('The selected release lacks required integration suites.');
   }

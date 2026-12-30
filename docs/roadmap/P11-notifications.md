@@ -3,8 +3,9 @@
 # P11 — Notifications
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
-preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261229012000`. Keep both product email senders and their
+preferences, bill reminders and free account thresholds. The email changes
+require contract `20261229012000` or later. Use the [current release](../RELEASE.md)
+for deployment. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 New optional email requires [reviewed consent and a signed-out opt-out](../OPTIONAL_EMAIL_WITHDRAWAL.md).
 No current or scheduled sender approval is permitted at launch. Keep

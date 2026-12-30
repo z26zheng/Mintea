@@ -1,5 +1,6 @@
 import type { MinteaClient } from './client';
 import { CSV_IMPORT_ROW_LIMIT, type ImportPlan, type ParsedRow } from '@mintea/core/domain/csvImport';
+import { hasPaymentCardNumber, statementRowHasPaymentCardNumber } from '@mintea/core/domain/paymentCardText';
 import type { DateRange } from '../domain/dates';
 import type { AccountRow, AccountVisibility, Database, Json } from '../types/database';
 
@@ -120,6 +121,19 @@ export async function prepareCsvImport(
 ): Promise<{ plan: ImportPlan; imported: number; changed: boolean; statementSaved?: boolean }> {
   if (signal?.aborted) throw new Error('Import canceled.');
   const statement = input.bankStatement;
+  const categoryReview = approval?.categoryReview;
+  // Matching and explicit rechecks send all included rows, even when the
+  // user approves only a subset. Never rely on how the screen masked them.
+  if (input.rows.some(statementRowHasPaymentCardNumber)) {
+    throw new Error('Possible full payment card number. Skip the affected rows or remove the number from both descriptions in a copy of the statement.');
+  }
+  if ((statement && hasPaymentCardNumber(statement.destination.name)) ||
+      (categoryReview?.assignments.length && hasPaymentCardNumber(categoryReview.destination.name))) {
+    throw new Error('Remove the possible full payment card number from the destination name or choose another account.');
+  }
+  if (categoryReview?.assignments.some(choice => hasPaymentCardNumber(choice.name) || hasPaymentCardNumber(choice.groupName))) {
+    throw new Error('Remove possible full payment card numbers from category and group names or import without those category choices.');
+  }
   if (!statement && approval?.overrides.length && !readCsvOverrideEvidence(approval.reviewedOverrideEvidence, approval.overrides)) {
     throw new Error('Preview the CSV again before including possible matches. No import started.');
   }
@@ -145,7 +159,6 @@ export async function prepareCsvImport(
       p_override_lines: approval.overrides,
     } : {}),
   };
-  const categoryReview = approval?.categoryReview;
   if (statement && categoryReview?.assignments.length) throw new Error('Review transaction categories after importing the statement.');
   const reviewedStatement = statement && {
     ...args,

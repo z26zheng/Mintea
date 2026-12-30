@@ -145,6 +145,18 @@ Deno.test('masks long transaction references and preserves distinct partial refe
   ]);
 });
 
+Deno.test('withholds grouped payment numbers before staging without losing amounts or suffixes', async () => {
+  const raw = sample();
+  const groups = Array(4).fill(String(42).repeat(2));
+  raw.name = 'Fictional ' + groups.join('—');
+  raw.transactions[0].description = 'Fictional ' + groups.join('−');
+  raw.transactions[2].description = 'Fictional ending 1234';
+  const result = await readSimplefinAccounts(access, { timeZone: 'America/Los_Angeles', now, fetch: () => Promise.resolve(response([raw])) });
+  equal(result.accounts[0].name, '••••');
+  equal(result.accounts[0].transactions.map(({ amountCents, description }) => [amountCents, description]),
+    [[-301, '••••'], [1, 'Fictional ending 1234']]);
+});
+
 Deno.test('omits unsupported currencies before reading their amounts and still returns supported accounts', async () => {
   const raw = sample();
   const unsupported = [

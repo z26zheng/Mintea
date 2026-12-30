@@ -1,4 +1,5 @@
 import type { MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import type { Cents } from '../domain/money';
 import type { TransactionRow } from '../types/database';
 
@@ -8,7 +9,7 @@ export type SplitPart = {
   categoryId: string | null;
   description?: string;
 };
-type TransactionRevision = Pick<TransactionRow, 'id' | 'updated_at'>;
+type TransactionRevision = Pick<TransactionRow, 'id' | 'updated_at'> & { description?: string };
 
 export async function saveTransactionSplitEdit(
   client: MinteaClient,
@@ -16,16 +17,19 @@ export async function saveTransactionSplitEdit(
   children: readonly TransactionRevision[],
   parts: SplitPart[],
 ): Promise<TransactionRow[]> {
+  // An omitted description preserves the server's current text for a
+  // retained child. Do not retransmit an unchanged legacy value.
+  const descriptions = new Map(children.map(child => [child.id, child.description]));
+  const reviewedParts = parts.map(({ id, amountCents, categoryId, description }) => {
+    const unchanged = id != null && descriptions.get(id) === description;
+    if (!unchanged) rejectPaymentCardText(description);
+    return { id, amount_cents: amountCents, category_id: categoryId, description: unchanged ? undefined : description };
+  });
   const { data, error } = await client.rpc('save_transaction_split_edit', {
     p_transaction_id: parent.id,
     p_expected_updated_at: parent.updated_at,
     p_expected_children: children.map(({ id, updated_at }) => ({ id, updated_at })),
-    p_parts: parts.map((part) => ({
-      id: part.id,
-      amount_cents: part.amountCents,
-      category_id: part.categoryId,
-      description: part.description,
-    })),
+    p_parts: reviewedParts,
   });
   if (error) throw Object.assign(new Error(error.message), { code: error.code });
   return data;

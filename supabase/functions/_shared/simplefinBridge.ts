@@ -1,5 +1,7 @@
 // Server-side SimpleFIN Bridge transport. Keep access credentials and source
 // identifiers on the server. The only outbound hosts are the official Bridge.
+import { hasPaymentCardNumber } from './paymentCardNumber.mjs';
+
 export type SimplefinHost = 'bridge.simplefin.org' | 'beta-bridge.simplefin.org';
 
 export type SimplefinAccess = {
@@ -283,7 +285,8 @@ function display(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 512) fail('invalid_response');
   const safe = value.replace(/[\p{C}\p{Z}]/gu, ' ').trim().replace(/(?:\p{Nd}[ ./-]*){6,}\p{Nd}/gu, '••••');
   if (!safe) fail('invalid_response');
-  return safe;
+  // Cover non-ASCII group separators before the provider review is staged.
+  return hasPaymentCardNumber(safe) ? '••••' : safe;
 }
 
 function warning(code: string): SimplefinWarning {

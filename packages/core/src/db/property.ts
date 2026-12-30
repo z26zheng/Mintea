@@ -1,4 +1,5 @@
 import { unwrap, type MinteaClient } from './client';
+import { rejectPaymentCardText } from '@mintea/core/domain/paymentCardText';
 import type { AccountVisibility, PropertyDetailsRow } from '../types/database';
 import type { Cents } from '../domain/money';
 import type { IsoDate } from '../domain/dates';
@@ -39,6 +40,7 @@ export type CreatePropertyInput = {
 };
 
 export async function createProperty(client: MinteaClient, input: CreatePropertyInput, signal?: RequestSignal) {
+  rejectPaymentCardText(input.name);
   const estimate = input.estimate;
   const request = client.rpc('create_property_account', {
     p_household_id: input.householdId,

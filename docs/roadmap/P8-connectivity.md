@@ -701,12 +701,19 @@ rows visible in Activity. Skipped rows and possible matches left out of the
 import do not extend the range. If another source has an unfinished mapping,
 choose whether to keep editing before leaving for Reports.
 
-Account and card numbers are masked in the review. An account identifier
+The review masks recognized account and card numbers. An account identifier
 or name takes priority over an optional card column. A row without a card
 can still belong to an identified account. If a name points to conflicting
 cards and there is no reliable account ID, choose a distinguishing source
 column or separate the file. Card endings, credit limits and available
 balances must never supply transaction amounts.
+
+Check **Possible full payment card numbers** first. If either description
+is flagged, choose **Skip rows with possible card numbers** or remove the
+number from both descriptions in a copy and select **Choose corrected file**.
+Rows omitted here stay out of matching, saving and a later comparison.
+**Keep full text** cannot override this check. The detector can miss a
+number or flag a reference by mistake. [Limits and rollout](../STATEMENT_TEXT.md)
 
 Check **Numbers in descriptions** before previewing. Mintea looks for
 possible account and reference numbers in both displayed and original

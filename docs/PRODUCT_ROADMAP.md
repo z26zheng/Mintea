@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 29, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
+Updated December 30, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
 
 ## What a household should be able to do
 
@@ -34,6 +34,16 @@ establish that scope.
    Family expansion, receipt capture, phone notifications, optional emails
    and external services each need separate proof. Record the actual release
    revision and recheck after a provider, market or purpose changes.
+
+### Protect statement text before opening Free
+
+P0 includes the [statement text checks](STATEMENT_TEXT.md) on web, iOS,
+Android and the backend. Give people a way to leave out a row or correct
+their file before matching. Verify that a likely full payment card number
+in either description stays off the network and a rejected older write
+adds no entry or receipt. Keep ordinary references and manual records usable.
+Confirm the storage provider's written terms, historical data handling and
+signed client behavior separately. These changes are under review.
 
 ## Engineering order for the first public release
 

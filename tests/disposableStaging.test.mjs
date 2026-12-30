@@ -48,6 +48,7 @@ test('service fixtures inherit only disposable paths, no credentials, deployment
   assert.ok(!Object.values(env).includes('excluded'));
   assert.equal(env.MINTEA_LOCAL_DELETION_GOTRUE, paths.MINTEA_LOCAL_AUTH_GOTRUE);
   assert.equal(env.MINTEA_LOCAL_PACKAGED_WORKERS, '1');
+  assert.equal(env.MINTEA_LOCAL_STATEMENT_TEXT, '1');
   assert.throws(() => fixtureEnvironment({ ...paths, MINTEA_LOCAL_LEDGER_PG_BIN: '' }), /Provide/);
 });
 
@@ -68,6 +69,10 @@ test('the staging plan covers every local integration file and requires evidence
   assert.equal(stagingPlan('20261228060000', names).scripts.length, 4);
   assert.equal(stagingPlan('20261228085000', names).holds, false);
   assert.throws(() => stagingPlan('20261229012000', names.filter(name => !name.startsWith('packagedWorkers'))), /required/);
+  const previous = names.filter(name => name !== 'statementPrivacyLocal.test.mjs');
+  assert.equal(stagingPlan('20261229012000', previous).holds, true);
+  assert.throws(() => stagingPlan('20261230020000', previous), /required/);
+  assert.ok(stagingPlan('20261230020000', names).files.includes('statementPrivacyLocal.test.mjs'));
   assert.throws(() => stagingPlan('20261228060000', []), /required/);
   assert.throws(() => stagingPlan('old', names), /Unsupported/);
 });

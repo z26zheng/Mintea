@@ -8,7 +8,7 @@ import { manualAccountRuleSource } from '../packages/core/src/domain/manualAccou
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-  const relative = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.ts');
+  const relative = context.parentURL?.startsWith(core.href) && specifier.startsWith('.') && !specifier.endsWith('.mjs') && !specifier.endsWith('.ts');
   return nextResolve(relative ? `${specifier}.ts` : specifier, context);
 } });
 const { createManualAccountRule, readManualAccountRule } = await import(new URL('db/transactionRules.ts', core));

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as paymentCardText from '../packages/core/src/domain/paymentCardText.ts';
 
 import * as refresh from '../apps/mintea/lib/refreshRecordedActivity.ts';
 import { createManualRecordingStore } from '../apps/mintea/lib/manualRecordingStore.ts';
@@ -51,6 +52,7 @@ test('manual recording adapters forward abort signals and validate lookup result
   });
   const exports = {};
   new Function('require', 'exports', outputText)((specifier) => {
+    if (specifier === '@mintea/core/domain/paymentCardText') return paymentCardText;
     assert.equal(specifier, './client');
     return { unwrap: ({ data, error }) => {
       if (error) throw Object.assign(new Error(error.message), { code: error.code });

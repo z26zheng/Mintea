@@ -8,8 +8,8 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   canConfirmManualAccountBalance, checkSimplefinImportReceipt, fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
-  isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, reportCurrencyCode,
-  ImportConnectionError, suggestedCsvAmountSign, sumImportAmounts, validateReportDateSelection,
+  hasPaymentCardNumber, isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, reportCurrencyCode,
+  ImportConnectionError, statementRowHasPaymentCardNumber, suggestedCsvAmountSign, sumImportAmounts, validateReportDateSelection,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -110,6 +110,7 @@ type DestinationSuggestion = Pick<StatementDestinationSuggestion, 'accountId' | 
   repeat?: true;
 };
 type DescriptionChoice = 'skip-rows' | 'full-text';
+type DescriptionReview = { key: string; value?: DescriptionChoice; omitCardRows?: boolean };
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined; verifyInActivity?: boolean };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string;
   skipped: number; appleSkipped?: number; statementCheckIn: boolean; reviewManualBalance: boolean };
@@ -121,6 +122,21 @@ type SimplefinMatchAccount = SimplefinMatches[number] & { label: string };
 const simplefinMatchQuery = 'simplefin-destination-matches';
 const simplefinMatchError = 'Could not check for matches in your other accounts.';
 const checkImportMessage = 'Mintea couldn’t confirm the import. The rows may already be in Activity.';
+const paymentCardRowReason = 'Possible full payment card number';
+const paymentCardDestinationMessage = 'This destination’s name appears to contain a full payment card number. Rename it without the number or choose a different destination before previewing.';
+
+function maskStatementCardNumber(value: string) {
+  return hasPaymentCardNumber(value) ? paymentCardRowReason : value;
+}
+
+function statementDisplayText(value: string, sourceNumber?: string) {
+  return maskCsvAccountText(maskStatementCardNumber(value), sourceNumber);
+}
+
+function statementLineSummary(lines: ReadonlySet<number>) {
+  const first = [...lines].slice(0, 6).join(', ');
+  return `${lines.size === 1 ? 'Line' : 'Lines'} ${first}${lines.size > 6 ? ` and ${(lines.size - 6).toLocaleString()} more` : ''}`;
+}
 
 function fileMatchCount(matches: number, selected: number) {
   if (selected === 1) return matches
@@ -411,7 +427,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [showColumns, setShowColumns] = useState(resumed?.showColumns ?? false);
   const [review, setReview] = useState<ImportReview | null>(null);
   const previewNoticeId = useId();
-  const [numberChoice, setNumberChoice] = useState<{ key: string; value: DescriptionChoice } | null>(null);
+  const [numberChoice, setNumberChoice] = useState<DescriptionReview | null>(null);
   const [appleSelection, setAppleSelection] = useState<AppleCardSelection | null>(null);
   const [rocketReview, setRocketReview] = useState<{ key: string; confirmed: ReadonlySet<number> }>();
   const currentReview = useRef<string | null>(null);
@@ -673,6 +689,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const currentDestination = destinationAccounts.find(({ id }) => id === (accountChoice?.id ?? createdDestinationId));
   const selected = bankStatement && currentDestination && accountChoice && !sameStatementDestination(currentDestination, accountChoice)
     ? undefined : currentDestination;
+  const destinationHasCardNumber = !!selected && hasPaymentCardNumber(selected.name);
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
   const offerBalanceReview = !!selected && bankStatement?.format !== 'simplefin' && canConfirmManualAccountBalance(selected, readerId);
   const currency = selected?.currency;
@@ -783,13 +800,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   useEffect(() => {
     if (rocketReview && rocketReview.key !== rocketReviewKey) setRocketReview(undefined);
   }, [rocketReview, rocketReviewKey]);
-  const setupKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name,
+  const setupKey = JSON.stringify([source?.revision, readerId, householdId, revision, destinationIdentity, selected?.name,
     selected?.is_manual, selected?.plaid_item_id, selected?.plaid_account_id, resolvedSourceValue, confirmedSingleAccount,
     columns, dateOrder, selectedAmountSign, amountFormat, reportingYear, appleSelectionKey,
     appleExcluded && [...appleExcluded].sort((a, b) => a - b),
     confirmedRocketLines?.size ? [...confirmedRocketLines].sort((a, b) => a - b) : undefined]);
-  const descriptionChoice = numberChoice?.key === setupKey ? numberChoice.value : null;
-  const reviewKey = JSON.stringify([setupKey, descriptionChoice]);
+  const descriptionReview = numberChoice?.key === setupKey ? numberChoice : null;
+  const descriptionChoice = descriptionReview?.value;
+  const omitCardRows = descriptionReview?.omitCardRows === true;
+  const reviewKey = JSON.stringify([setupKey, descriptionChoice, omitCardRows]);
   const reviewAttempt = `${reviewRevision}:${reviewKey}`;
   useLayoutEffect(() => {
     currentReview.current = reviewAttempt;
@@ -837,29 +856,35 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         .map(({ line }) => ({ line, reason: 'Skipped by choice before matching' }))].sort((a, b) => a.line - b.line),
     };
   }, [statement, appleExcluded]);
+  const paymentCardLines = useMemo(() => new Set(selectedStatement?.rows
+    .filter(statementRowHasPaymentCardNumber).map(({ line }) => line)), [selectedStatement]);
   // The duplicate check also receives original bank descriptions. Never send a
-  // number hidden by the local preview without an explicit choice for this file
-  // and destination. Rewriting descriptions could merge distinct references.
+  // masked reference without an explicit choice. Rows with a probable card
+  // number have a separate omission and are never eligible for full text.
   const numberLines = useMemo(() => {
     const lines = new Set<number>();
     if (selectedStatement && !limitExceeded) {
       for (const { line, description, originalDescription } of selectedStatement.rows) {
-        if (maskCsvAccountText(description, sourceNumber) !== description ||
-          (originalDescription && maskCsvAccountText(originalDescription, sourceNumber) !== originalDescription)) lines.add(line);
+        if (!paymentCardLines.has(line) && (maskCsvAccountText(description, sourceNumber) !== description ||
+          (originalDescription && maskCsvAccountText(originalDescription, sourceNumber) !== originalDescription))) lines.add(line);
       }
     }
     return lines;
-  }, [limitExceeded, sourceNumber, selectedStatement]);
+  }, [limitExceeded, paymentCardLines, sourceNumber, selectedStatement]);
   const parsed = useMemo(() => {
     if (!sourceConfirmed || !selectedStatement) return null;
-    if (descriptionChoice !== 'skip-rows' || !numberLines.size) return selectedStatement;
+    const skippedReferences = descriptionChoice === 'skip-rows' ? [...numberLines] : [];
+    if (!paymentCardLines.size && !skippedReferences.length) return selectedStatement;
+    const excluded = new Set([...paymentCardLines, ...skippedReferences]);
     return {
       ...selectedStatement,
-      rows: selectedStatement.rows.filter(({ line }) => !numberLines.has(line)),
-      problems: [...selectedStatement.problems, ...[...numberLines].map((line) => ({ line, reason: 'Skipped by choice · number in description' }))]
+      rows: selectedStatement.rows.filter(({ line }) => !excluded.has(line)),
+      problems: [...selectedStatement.problems,
+        ...[...paymentCardLines].map((line) => ({ line, reason: paymentCardRowReason })),
+        ...skippedReferences.map((line) => ({ line, reason: 'Skipped by choice · number in description' }))]
         .sort((a, b) => a.line - b.line),
     };
-  }, [descriptionChoice, numberLines, selectedStatement, sourceConfirmed]);
+  }, [descriptionChoice, numberLines, paymentCardLines, selectedStatement, sourceConfirmed]);
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
   const rocketCandidates = formatConfirmed ? parsed.recoverableUnassignedRows : undefined;
   const unassignedCount = parsed?.sourceScope?.unassigned ?? sourceAccounts?.unassigned ?? 0;
@@ -867,10 +892,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const checkCategories = !!plan && !!categoryLabels && approvedRows.some(({ line }) => categoryLabels.has(line));
   const tree = useQuery({ ...categoryTreeQuery(client), enabled: checkCategories && !profileUnavailable,
     staleTime: 0, refetchOnWindowFocus: 'always' });
-  const suggestions = useMemo(() => !checkCategories || !categoryLabels || !tree.data ? [] : csvCategorySuggestions({
-    categoryByLine: categoryLabels, householdId, approvedRows, groups: tree.data,
-    categories: tree.data.flatMap((group) => group.categories),
-  }), [approvedRows, categoryLabels, checkCategories, householdId, tree.data]);
+  const suggestions = useMemo(() => {
+    if (!checkCategories || !categoryLabels || !tree.data) return [];
+    return csvCategorySuggestions({
+      categoryByLine: categoryLabels, householdId, approvedRows, groups: tree.data,
+      categories: tree.data.flatMap((group) => group.categories),
+    }).filter(({ source, category, group }) => ![source, category.name, group.name].some(hasPaymentCardNumber));
+  }, [approvedRows, categoryLabels, checkCategories, householdId, tree.data]);
   const kept = useMemo(() => reviewedCsvCategories(choices, suggestions), [choices, suggestions]);
   const categoriesUnavailable = tree.isError || tree.isPaused || profileUnavailable;
   const checkingCategories = checkCategories && !categoriesUnavailable && (tree.isFetching || tree.isPending);
@@ -896,14 +924,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const overlapKey = overlappingSources.length ? JSON.stringify([setupKey, overlappingSources.sort()]) : null;
   const appleReviewChanged = appleLocked && statementRequest.current?.key !== reviewKey;
   const canPreview = !appleReviewChanged && (!bridge || !!bridge.account.reviewId) && !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
-    formatConfirmed && !limitExceeded && (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
+    formatConfirmed && !limitExceeded && !destinationHasCardNumber && (!paymentCardLines.size || omitCardRows) &&
+    (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
   const previewHelp = !selected ? 'Choose a destination account to preview this file.'
     : overlapKey && overlapKey !== acknowledgedOverlap ? 'Confirm that the sources belong in the same destination account.'
     : parsed?.dateOrderAssumed ? 'Choose the date order in Statement format.'
     : needsSign ? 'Choose how the file marks money in and out under Amount signs.'
     : parsed?.amountFormatAssumed ? 'Choose a decimal separator in Statement format.'
+    : paymentCardLines.size && !omitCardRows ? 'Skip the affected rows or choose a corrected statement to preview.'
     : numberLines.size && !descriptionChoice ? 'Choose how to handle numbers in descriptions before previewing.'
-    : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
+    : (omitCardRows || descriptionChoice === 'skip-rows') && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
     : null;
   let statementNextStep: string | undefined;
   if (source && !bridge && !plan && !pendingImportCheck && !profileUnavailable && !transfersOnly && !rocketNoVerifiedSource) {
@@ -998,6 +1028,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     networkMode: 'always',
     retry: false,
     mutationFn: async ({ input, approval, simplefinMatches: reviewedMatches, scope, attempt, controller }: ImportRequest) => {
+      if (input.rows.some(statementRowHasPaymentCardNumber)) {
+        throw new Error('This review contains a possible full payment card number. Skip the affected rows or choose a corrected statement.');
+      }
       const [reader, [destination]] = await withRequestDeadline((signal) => Promise.all([
         fetchProfile(client, signal), fetchActiveAccountsForExport(client, input.accountId, signal),
       ]).catch((error: unknown) => {
@@ -1149,7 +1182,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const columnsEdited = columnRoles.some((role) => columns[role] !== detected[role]);
   const mappingEdited = columnsEdited || confirmedSingleAccount ||
     ((!multiSource || !currentMapping) && (!!accountChoice || formats.has(resolvedSourceValue)));
-  const hasReviewChoices = !done && Boolean(appleExcluded?.size || confirmedRocketLines?.size || descriptionChoice || (plan && (overrides.length || choices.size)));
+  const hasReviewChoices = !done && Boolean(appleExcluded?.size || confirmedRocketLines?.size || omitCardRows || descriptionChoice ||
+    (plan && (overrides.length || choices.size)));
   const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0);
   const exactCsvReview = !bankStatement && !!activeReview?.verification && !reviewEditable && !plan?.pendingMatches.length;
   // A receipt only completes the current source. Ignore untouched sources and
@@ -1682,7 +1716,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       } else applyFile(file, name, attempt, opener);
     } catch (caught) {
       if (currentReview.current !== attempt || !isCurrentSession()) return;
-      const message = caught instanceof Error ? caught.message : 'Could not open the statement file.';
+      const reason = caught instanceof Error ? caught.message : 'Could not open the statement file.';
+      const message = reason.startsWith('A CAMT.053 entry has no usable transaction description.')
+        ? `${reason} For a description that contains a full card number, remove the number in a copy and choose the corrected file.`
+        : reason;
       if (source && !done) {
         if (importUncertain) {
           const nextStep = pendingImportCheck ? 'Check for imported rows' : 'Check Activity';
@@ -1969,7 +2006,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       {canPickCsvFiles ? (
         <View className={`gap-4 pb-8 pt-5 ${sidePadding}`}>
           {error ? <View ref={focus.target('response', importErrorRegion, 'heading')} tabIndex={-1} className="gap-2">
-            <ErrorNotice message={maskCsvAccountText(error, sourceNumber)} />
+            <ErrorNotice message={statementDisplayText(error, sourceNumber)} />
             {pendingImportCheck ? activityAction : null}
             {showPreviewRetry ? <>
               {previewNotice}
@@ -2088,7 +2125,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <View className="min-w-0 flex-1">
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
                         detail={bridgeLabel ?? (appleCard ? 'Apple Card · USD credit card' : bankStatement ? `${bankStatement.format === 'camt' ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
-                          : source ? maskCsvAccountText(source.name, sourceNumber)
+                          : source ? statementDisplayText(source.name, sourceNumber)
                             : 'Look for Download or Export transactions in your bank’s app or website. Use CSV (including Apple Card, Monarch Money or Rocket Money), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053.')} />
                     </View>
                   </View>
@@ -2119,6 +2156,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                           : 'Choose the account and currency for this statement.'} />
                     </View>
                   </View>
+                  {destinationHasCardNumber ? (
+                    <ErrorNotice message={paymentCardDestinationMessage} />
+                  ) : null}
                   {bridge && selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with account access will see the transactions you import.</Text>
                   ) : null}
@@ -2284,7 +2324,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       onPress={() => setShowColumns(!showColumns)} />
                   </View>
                   <View className={showColumns ? '' : 'hidden'}>
-                    <CsvColumnMapping key={source.revision} header={header} sample={source.grid[1] ?? []}
+                    <CsvColumnMapping key={source.revision} header={header.map(maskStatementCardNumber)}
+                      sample={(source.grid[1] ?? []).map(maskStatementCardNumber)}
                       columns={columns} disabled={busy} lockedCurrency={detected.currency !== undefined}
                       protectedAccountColumn={detected.accountId} detectedSourceAccount={detected.sourceAccount}
                       directionAvailable={!fromMintea}
@@ -2337,7 +2378,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 </Card>
               ) : null}
 
-              {parsed?.fileProblem ? <ErrorNotice message={maskCsvAccountText(parsed.fileProblem, sourceNumber)} /> : null}
+              {parsed?.fileProblem ? <ErrorNotice message={statementDisplayText(parsed.fileProblem, sourceNumber)} /> : null}
               {!bankStatement && parsed?.declaredCurrency && currency && parsed.declaredCurrency !== currency.trim().toUpperCase() ? (
                 <ErrorNotice message={`The amount header is labelled ${parsed.declaredCurrency}. Choose a ${parsed.declaredCurrency} destination account.`} />
               ) : null}
@@ -2388,7 +2429,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         if (activeRequest.current || !canChooseDestination || accounts.isFetching ||
                             !navigation.isFocused() || !isCurrentSession() || currentReview.current !== reviewAttempt ||
                             unconfirmed.current?.key === reviewKey ||
-                            !rocketCandidates.some((row) => row.line === line)) return;
+                            !rocketCandidates.some((row) => row.line === line && !statementRowHasPaymentCardNumber(row))) return;
                         const confirmed = new Set(activeRocketReview.confirmed);
                         if (confirmed.has(line)) confirmed.delete(line);
                         else confirmed.add(line);
@@ -2403,13 +2444,42 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       }} />
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
-                  {selected && formatConfirmed && numberLines.size > 0 ? (
+                  {selected && formatConfirmed && paymentCardLines.size > 0 ? (
+                    <View className="gap-2 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950">
+                      <SectionHeading title="Possible full payment card numbers" level={3} />
+                      <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
+                        {`${statementLineSummary(paymentCardLines)}. ${omitCardRows
+                          ? 'These rows will stay out of Preview, Import, and Check.'
+                          : 'Skip these rows to keep them out of matching and import.'}`}
+                      </Text>
+                      {!omitCardRows ? <Button label="Skip rows with possible card numbers" variant="secondary"
+                        disabled={busy || appleLocked || !canChooseDestination} onPress={() => {
+                          if (busy || activeRequest.current || pendingSourceChange.current || exit.confirmation ||
+                              !canChooseDestination || !navigation.isFocused() || !isCurrentSession() ||
+                              currentReview.current !== reviewAttempt) return;
+                          if (appleSelectionKey) {
+                            updateAppleSelection(new Set([...(appleExcluded ?? []), ...paymentCardLines]));
+                            return;
+                          }
+                          invalidateCurrentOutcome();
+                          resetPreview();
+                          setNumberChoice({ key: setupKey, omitCardRows: true });
+                        }} /> : null}
+                      <Text className={detailText}>{bridge
+                        ? 'To include the transactions, choose a statement file with the numbers removed from both descriptions.'
+                        : 'To include the transactions, remove the numbers from both the displayed and original descriptions in a copy of the file, then choose the corrected file.'}
+                      </Text>
+                      {!bridge && canPickCsvFiles ? <Button label="Choose corrected file" variant="ghost"
+                        disabled={busy || exitBusy || fileAccessBlocked || !!exit.confirmation} onPress={chooseFile} /> : null}
+                    </View>
+                  ) : null}
+                  {selected && formatConfirmed && (!paymentCardLines.size || omitCardRows) && numberLines.size > 0 ? (
                     <View className="gap-2 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950">
                       <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">
                         Numbers in descriptions
                       </Text>
                       <Text className={detailText}>
-                        {`${numberLines.size === 1 ? 'Line' : 'Lines'} ${[...numberLines].slice(0, 6).join(', ')}${numberLines.size > 6 ? ` and ${(numberLines.size - 6).toLocaleString()} more` : ''}`}
+                        {statementLineSummary(numberLines)}
                       </Text>
                       <Text className={detailText}>
                         These rows may contain account or reference numbers, including in the bank’s original description. This screen hides most digits.
@@ -2426,7 +2496,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                             }
                             invalidateCurrentOutcome();
                             resetPreview();
-                            setNumberChoice({ key: setupKey, value });
+                            setNumberChoice({ key: setupKey, value, omitCardRows });
                           }} />
                       </View>
                       <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
@@ -2672,16 +2742,28 @@ function AppleCardRows({ rows, statement, excluded, linked, locked, disabled, on
       {kept.length === 0 ? <Text className={detailText}>Keep at least one row to preview this statement.</Text> : null}
       {rows.slice(start, start + PAGE_SIZE).map((row) => {
         const checked = !excluded?.has(row.line);
+        const lineLabel = `Keep Apple Card line ${row.line} for preview.`;
+        const rowDisabled = locked || disabled;
+        const rowClassName = 'min-h-11 flex-row items-start gap-2 rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
+        if (statementRowHasPaymentCardNumber(row)) return (
+          <Pressable key={row.line} accessibilityRole="checkbox" aria-checked={checked}
+            accessibilityLabel={`${lineLabel} ${paymentCardRowReason}. Skip this row to preview.`}
+            accessibilityState={{ checked, disabled: rowDisabled }} disabled={rowDisabled}
+            onPress={() => onToggle(row.line)} className={rowClassName}>
+            <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{checked ? '☑' : '☐'}</Text>
+            <Text className={detailText}>{`Line ${row.line.toLocaleString()} · ${paymentCardRowReason}${checked ? '' : ' · Skipped'}`}</Text>
+          </Pressable>
+        );
         const kind = statement.paymentLines.has(row.line) ? 'Card payment' : statement.refundLines.has(row.line) ? 'Refund or credit' : 'Purchase';
         const description = maskCsvAccountText(row.description);
         const dates = `Cleared ${row.date}${row.transactionDate && row.transactionDate !== row.date ? ` · Transaction date ${row.transactionDate}` : ''}`;
         const amount = `${row.amountCents > 0 ? '+' : ''}${centsToCsvAmount(row.amountCents)} USD`;
         return (
           <Pressable key={row.line} accessibilityRole="checkbox" aria-checked={checked}
-            accessibilityLabel={`Keep Apple Card line ${row.line} for preview. ${description}. ${kind}. ${dates}. ${amount}.`}
-            accessibilityState={{ checked, disabled: locked || disabled }} disabled={locked || disabled}
+            accessibilityLabel={`${lineLabel} ${description}. ${kind}. ${dates}. ${amount}.`}
+            accessibilityState={{ checked, disabled: rowDisabled }} disabled={rowDisabled}
             onPress={() => onToggle(row.line)}
-            className="min-h-11 flex-row items-start gap-2 rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
+            className={rowClassName}>
             <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{checked ? '☑' : '☐'}</Text>
             <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline justify-between gap-x-2">
               <View className="min-w-0 max-w-full grow basis-[100px]">
@@ -2742,6 +2824,11 @@ function RocketUnassignedReview({ rows, sourceName, sourceNumber, destination, c
         `Find each transaction on the original statement for ${sourceName}. Confirm a row only if you verified it belongs there. Confirmed rows go through import preview for ${destination}.`
       } />
       {rows.slice(start, start + PAGE_SIZE).map((row) => {
+        if (statementRowHasPaymentCardNumber(row)) return (
+          <Text key={row.line} className={detailText}>
+            {`Line ${row.line.toLocaleString()} · ${paymentCardRowReason}. Use a corrected file to include this row.`}
+          </Text>
+        );
         const label = `Line ${row.line} · ${row.date} · ${currency} ${centsToCsvAmount(row.amountCents)}`;
         const description = maskCsvAccountText(row.description, sourceNumber);
         const checked = confirmed.has(row.line);
@@ -2949,13 +3036,13 @@ function ImportPreview({
               {'reason' in row ? (
                 <View className="max-w-full gap-1">
                   <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Line {row.line.toLocaleString()}</Text>
-                  <Text className={detailText}>{maskCsvAccountText(row.reason, sourceNumber)}</Text>
+                  <Text className={detailText}>{statementDisplayText(row.reason, sourceNumber)}</Text>
                 </View>
               ) : (
                 <>
                   <View className="min-w-0 max-w-full grow basis-[116px]">
                     <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                      {maskCsvAccountText(row.description, sourceNumber)}
+                      {statementDisplayText(row.description, sourceNumber)}
                     </Text>
                     <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
                       {row.date} · Line {row.line.toLocaleString()}{row.hidden ? ' · Hidden' : ''}

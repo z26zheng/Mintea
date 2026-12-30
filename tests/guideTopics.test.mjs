@@ -175,6 +175,11 @@ test('the public import guide explains what a migration CSV brings over', () => 
   assert.equal(guideResults('help', 'Check for imported rows')[0]?.id, 'import');
   assert.match(answer, /Import sends the included rows again.*skipped some rows after preview.*Check for imported rows sends those details again.*no transactions.*open Activity instead/);
   assert.match(answer, /Skip flagged rows when offered.*narrower export.*copy of your CSV.*Apple Card.*deselect individual entries before previewing/);
+  assert.match(answer, /checks both descriptions on this device.*miss a number or flag a reference.*Skip rows with possible card numbers.*corrected file.*Preview, Import and Check/);
+  assert.match(answer, /Keep full text sends those references for matching.*cannot override the card warning/);
+  for (const query of ['possible full payment card numbers', 'skip rows with possible card numbers', 'choose corrected file']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'import', query);
+  }
   assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
 });
@@ -705,11 +710,12 @@ test('privacy search finds policy notice, site storage and signed-out rights gui
     }
   }
   const filePrivacy = guideTopic('privacy', 'storage').paragraphs;
-  for (const guidance of guideTopic('help', 'import').paragraphs.filter(line => /Preview sends|Import sends the included rows|Skip flagged rows/.test(line))) {
+  for (const guidance of guideTopic('help', 'import').paragraphs.filter(line => /Preview sends|Import sends the included rows|Skip flagged rows|Skip rows with possible card numbers/.test(line))) {
     assert.ok(filePrivacy.includes(guidance));
   }
   assert.match(filePrivacy.join(' '), /Check for imported rows sends those details again.*adds no transactions.*open Activity instead/);
   assert.match(filePrivacy.join(' '), /reads statement files on your device.*Preview sends.*original statement text.*account or reference number.*after preview does not undo sending it.*copy of your CSV/);
+  assert.match(filePrivacy.join(' '), /Older versions may send the text.*don’t remove earlier records.*without sending the number/);
   const request = guideTopic('privacy', 'privacy-request');
   for (const query of ['privacy rights', 'correct my data', 'withdraw consent', 'privacy complaint']) {
     assert.equal(guideResults('privacy', query)[0], request);

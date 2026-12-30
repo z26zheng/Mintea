@@ -194,6 +194,7 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
     let wrongBank = false;
     let pauseTransaction;
     let laggingPage = false;
+    const cardLabel = Array(4).fill(String(42).repeat(2)).join('—');
     const provider = async ({ url, method, body }) => {
       assert.equal(method, 'POST');
       const args = JSON.parse(body);
@@ -232,6 +233,12 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
           { account_id: 'withdrawn', transaction_id: 'must-not-import', unofficial_currency_code: 'invalid' },
           { account_id: 'keep', transaction_id: 'permitted', amount: 1.25, name: 'Lunch', iso_currency_code: 'USD',
             date: '2026-01-02', pending: false },
+          { account_id: 'keep', transaction_id: 'redacted', amount: 2.5, name: cardLabel, iso_currency_code: 'USD',
+            date: '2026-01-03', pending: false, logo_url: 'https://fixture.example.test/image' },
+          { account_id: 'keep', transaction_id: 'safe-name', amount: 3.75, name: 'Cedar shop', merchant_name: cardLabel,
+            iso_currency_code: 'USD', date: '2026-01-04', pending: false },
+          { account_id: 'keep', transaction_id: 'safe-merchant', amount: 5, name: cardLabel, merchant_name: 'Books',
+            iso_currency_code: 'USD', date: '2026-01-05', pending: false },
         ],
         modified: [], removed: [{ transaction_id: 'existing' }], has_more: laggingPage, next_cursor: 'accepted',
       };
@@ -303,7 +310,7 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
       assert.equal(calls.filter(path => path === '/transactions/sync').length, 2);
       laggingPage = false;
       const completed = await send(txEvent);
-      assert.equal(completed.added, 1);
+      assert.equal(completed.added, 4);
       assert.equal(completed.removed, 0);
       assert.equal(completed.accountsUpdated, 1);
       assert.deepEqual(checked(await service.from('accounts').select('plaid_account_id,current_balance_cents')
@@ -314,7 +321,23 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
       assert.deepEqual(checked(await service.from('transactions').select('plaid_transaction_id,deleted_at')
         .eq('household_id', household_id).order('plaid_transaction_id')), [
         { plaid_transaction_id: 'existing', deleted_at: null }, { plaid_transaction_id: 'permitted', deleted_at: null },
+        { plaid_transaction_id: 'redacted', deleted_at: null }, { plaid_transaction_id: 'safe-merchant', deleted_at: null },
+        { plaid_transaction_id: 'safe-name', deleted_at: null },
       ]);
+      const postings = checked(await client(owner).from('transactions')
+        .select('description,original_description,merchant_id,amount_cents,needs_review')
+        .eq('household_id', household_id).gte('date', '2026-01-02').order('date'));
+      // Use comparisons only. Never print an unexpected provider label.
+      assert.equal(postings.length, 4);
+      assert.equal(postings[0].description === 'Lunch' && postings[0].amount_cents === -125, true);
+      assert.equal(postings[1].description === 'Bank description withheld' && postings[1].original_description === null &&
+        postings[1].amount_cents === -250 && postings[1].merchant_id === null && postings[1].needs_review, true);
+      assert.equal(postings[2].description === 'Cedar shop' && postings[2].original_description === 'Cedar shop' &&
+        postings[2].amount_cents === -375 && postings[2].merchant_id === null, true);
+      assert.equal(postings[3].description === 'Books' && postings[3].original_description === null &&
+        postings[3].amount_cents === -500 && Boolean(postings[3].merchant_id), true);
+      const merchants = checked(await service.from('merchants').select('name').eq('household_id', household_id));
+      assert.equal(merchants.some(row => row.name.includes(cardLabel) || row.name === 'Bank description withheld'), false);
 
       calls.length = 0;
       currentItem = { ...currentItem, consent_expiration_time: expired };

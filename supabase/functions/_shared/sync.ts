@@ -19,6 +19,8 @@ import {
   plaidAccountOptions, PlaidAutomationPaused, type PlaidDispatch, plaidPermissionDispatch, scopedPlaidAccounts,
 } from './plaidAutomation.ts';
 import { collectPlaidTransactionDelta } from './plaidTransactionDelta.ts';
+import { hasPaymentCardNumber } from './paymentCardNumber.mjs';
+import { plaidAccountLabels } from './plaidLabels.ts';
 import { plaidTransactionCurrency } from './plaidTransactionCurrency.ts';
 import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
@@ -209,6 +211,12 @@ export async function syncTransactions(
       const currency = plaidTransactionCurrency(transaction.iso_currency_code, transaction.unofficial_currency_code,
         accountCurrencies.get(transaction.account_id));
       if (!currency) throw new TransactionSyncError('currency');
+      // An automatic bank page cannot be corrected like a statement file.
+      // Withhold only suspect labels before matching, not the actual posting.
+      // Never create one shared merchant for all withheld descriptions.
+      const merchant = transaction.merchant_name || transaction.name;
+      const withholdMerchant = hasPaymentCardNumber(merchant);
+      const original = hasPaymentCardNumber(transaction.name) ? null : transaction.name;
       return {
         operation,
         plaid_transaction_id: transaction.transaction_id,
@@ -219,9 +227,12 @@ export async function syncTransactions(
         // Plaid: positive = money out. Mintea: negative = money out.
         amount_cents: -toCents(transaction.amount),
         currency,
-        original_description: transaction.name,
-        merchant_name: transaction.merchant_name ?? transaction.name,
-        merchant_logo: transaction.logo_url,
+        // A null original cannot match a cleanup rule. The ledger supplies
+        // a display label only after the rule and merchant checks.
+        original_description: original,
+        merchant_name: withholdMerchant ? null : merchant,
+        merchant_logo: withholdMerchant || (transaction.logo_url && hasPaymentCardNumber(transaction.logo_url))
+          ? null : transaction.logo_url,
         bank_category_id: resolveCategoryId(transaction.personal_finance_category, categories),
         is_pending: transaction.pending,
         plaid_category: transaction.personal_finance_category,
@@ -237,11 +248,8 @@ export async function syncTransactions(
       p_started_at: startedAt,
       p_accounts: discoveredAccounts.map((account) => ({
         plaid_account_id: account.account_id,
-        name: account.name,
-        official_name: account.official_name,
-        mask: account.mask,
+        ...plaidAccountLabels(account),
         type: mapAccountType(account.type),
-        subtype: account.subtype,
         currency: accountCurrencies.get(account.account_id),
         current_balance_cents: (isAssetAccount(account.type) ? 1 : -1) * toCents(account.balances.current),
         available_balance_cents: account.balances.available === null ? null : toCents(account.balances.available),
