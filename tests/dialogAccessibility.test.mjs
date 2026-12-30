@@ -547,14 +547,30 @@ test('transaction confirmation activates Escape before the web surface animates 
   const isolation = (tree) => find(tree, (props) => props.hidden && props.ref)?.ref;
   assert.equal(isolation(dialog), undefined);
   assert.equal(isolation(share(false)), undefined);
-  const page = { inert: false, contains: () => false };
+  const attributes = new Map();
+  const page = {
+    inert: false, contains: () => false,
+    getAttribute: key => attributes.get(key) ?? null,
+    setAttribute: (key, value) => attributes.set(key, value),
+    removeAttribute: key => attributes.delete(key),
+  };
   const marker = { ownerDocument: { getElementById: id => id === 'root' ? page : null } };
   const shieldPage = isolation(share());
   const restore = shieldPage(marker);
   assert.equal(page.inert, true);
-  assert.equal(shieldPage(marker), undefined, 'leave an existing inert root alone');
+  assert.equal(page.getAttribute('aria-hidden'), 'true');
+  assert.equal(shieldPage(marker), undefined, 'leave an already shielded root alone');
   restore();
   assert.equal(page.inert, false);
+  assert.equal(page.getAttribute('aria-hidden'), null);
+  page.inert = true;
+  page.setAttribute('aria-hidden', 'false');
+  const keepInert = shieldPage(marker);
+  assert.equal(page.getAttribute('aria-hidden'), 'true');
+  keepInert();
+  assert.equal(page.getAttribute('aria-hidden'), 'false');
+  assert.equal(page.inert, true);
+  page.inert = false;
   page.contains = (node) => node === marker;
   assert.equal(shieldPage(marker), undefined, 'an inline dialog must never disable itself');
   assert.equal(page.inert, false);

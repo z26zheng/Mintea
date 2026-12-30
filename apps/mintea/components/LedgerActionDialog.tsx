@@ -16,10 +16,23 @@ export function useDialogEntryFocus() {
 // trap handles Tab, but browser search and virtual cursors can still reach
 // covered figures. Tie isolation to the actual portal, including suspension.
 function concealWebPage(marker: HTMLSpanElement | null) {
-  const page = marker?.ownerDocument.getElementById('root');
-  if (!page || page.inert || page.contains(marker)) return;
+  if (!marker) return;
+  const page = marker.ownerDocument.getElementById('root');
+  if (!page || page.contains(marker)) return;
+  const inert = page.inert;
+  const hidden = page.getAttribute('aria-hidden');
+  if (inert && hidden === 'true') return;
+  // Remove focus from the opener before hiding its ancestor. Some virtual
+  // cursors still read inert content unless it is also hidden explicitly.
+  const active = marker.ownerDocument.activeElement;
+  if (active && page.contains(active) && active instanceof HTMLElement) active.blur();
   page.inert = true;
-  return () => { page.inert = false; };
+  page.setAttribute('aria-hidden', 'true');
+  return () => {
+    if (hidden === null) page.removeAttribute('aria-hidden');
+    else page.setAttribute('aria-hidden', hidden);
+    page.inert = inert;
+  };
 }
 
 export function LedgerActionDialog({ title, onClose, children, visible = true, onDismiss, onShow, titleRef,
