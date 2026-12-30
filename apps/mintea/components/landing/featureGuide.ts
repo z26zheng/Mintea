@@ -48,7 +48,7 @@ export const featureGuide: readonly Group[] = [
       ['Recurring charges', 'Review possible subscriptions from posted purchases before tracking a renewal.', 'detection'],
       ['Renewal history', 'Compare confirmed subscription charges by month and spot changes in price.'],
       ['Cancellation guides', 'Find provider instructions and prepare your own cancellation request. New staffed requests are paused.', 'cancel concierge'],
-      ['Bill negotiation', 'Compare the first-year cost of two offers and prepare a request to your provider.', 'negotiate'],
+      ['Bill negotiation', 'Compare the first-year cost of two offers and prepare your own request. New staffed requests are paused.', 'negotiate'],
     ],
   },
   {
@@ -112,14 +112,14 @@ function words(value: string) {
 }
 
 export function matchingFeatures(query: string) {
-  const terms = words(query);
+  const terms = words(query).map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
   if (!query.trim()) return featureGuide;
   if (!terms.length) return [];
   return featureGuide.map(group => ({
     ...group,
     tools: group.tools.filter(tool => {
-      const text = words([group.name, ...tool].join(' ')).join(' ');
-      return terms.every(term => text.includes(term));
+      const text = words([group.name, ...tool].join(' '));
+      return terms.every(term => text.some(word => word.startsWith(term)));
     }),
   })).filter(group => group.tools.length);
 }

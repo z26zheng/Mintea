@@ -44,7 +44,7 @@ export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => vo
     <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
       <div className="mt-index-intro">
         <h2 id="feature-index-title">All <em>{featureCount} features.</em></h2>
-        <p>See what’s included for existing accounts. Try the examples without signing in.</p>
+        <p>Find a tool, check availability or jump back to a sample. No sign-in needed to explore.</p>
         <div className="mt-index-search">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />

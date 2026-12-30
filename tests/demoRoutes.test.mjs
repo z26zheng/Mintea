@@ -4207,6 +4207,31 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
   assert.match(render('/preview?section=bills&paid=music,wifi').description, /2 of 4 marked paid/);
 });
 
+test('the six additional feature examples show only their active controls and the appropriate destination', () => {
+  const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    ...featureModules,
+    '../sample/LisbonSkyline.web': lisbonSkyline, './LandingLink.web': landingLink,
+    '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
+  });
+  for (const [returnHref, expected] of [
+    ['/preview?section=accounts', /Net worth.*\$76,502\.68.*Everyday checking/],
+    ['/preview?section=activity&basket=1', /Cove Market.*Groceries.*Maple Coffee/],
+    ['/preview?section=report', /June cash flow.*\$3,732\.90.*\$6,496\.00/],
+    ['/help?topic=holdings', /Retirement.*\$66,548\.00.*including deposits/],
+    ['/help?topic=credit-score', /Credit journal.*Manually entered.*No credit check/],
+    ['/privacy', /Sample balances hidden.*Reveal sample balances/],
+  ]) {
+    const { section, edits } = sample.landingSample(returnHref);
+    const html = renderToStaticMarkup(createElement(MoneyStories, { initialSection: section, edits, returnHref }));
+    const stage = html.slice(html.indexOf('id="feature-example"'), html.indexOf('data-landing-story='));
+    assert.match(stage, expected);
+    assert.ok(stage.includes('href="' + returnHref.replaceAll('&', '&amp;') + '"'), returnHref);
+    assert.equal(stage.match(/class="mt-example-page" aria-hidden="false"/g)?.length, 1);
+    assert.doesNotMatch(stage, /Add to Groceries|Mark Radio Wave paid/);
+    if (returnHref === '/privacy') assert.doesNotMatch(stage, /\$[0-9]/);
+  }
+});
+
 let previewKey = 0;
 
 function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit, fromLanding = false,

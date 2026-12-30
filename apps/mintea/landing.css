@@ -247,7 +247,7 @@
   font: italic 400 1.18em/.89 "InstrumentSerif-Italic", Georgia, serif;
   letter-spacing: -.031em;
 }
-.mt-hero h1 em { margin-left: .04em; }
+.mt-hero h1 em { margin-left: .04em; display: inline-block; max-width: 100%; }
 .mt-intro p {
   margin-top: clamp(20px, 1.9vw, 34px);
   font-size: clamp(1.0625rem, 1.3vw, 1.5rem);
@@ -572,7 +572,11 @@
 }
 @keyframes mt-sunlight { to { transform: translateX(4%); } }
 @keyframes mt-rotate { to { transform: rotate(360deg); } }
-@keyframes mt-place { from { opacity: .15; transform: translateY(8%) rotate(-4deg); } }
+@keyframes mt-place {
+  from { opacity: .1; transform: perspective(1300px) translate(7%, 17%) rotateX(22deg) rotateY(-24deg) rotate(-13deg); }
+  70% { transform: perspective(1300px) translate(0, -1%) rotateX(-2deg) rotateY(2deg) rotate(1deg); }
+}
+@keyframes mt-headline-ink { from { opacity: .35; clip-path: inset(-12% 86% -25% -6%); } to { clip-path: inset(-12% -6% -25% -6%); } }
 @keyframes mt-draw { from { stroke-dashoffset: 1; } }
 @media (prefers-reduced-motion: no-preference) {
   .mt-photo svg path { animation: mt-steam 5s ease-in-out infinite; opacity: 0; }
@@ -581,6 +585,9 @@
   .mt-desk::after { animation: mt-sunlight 11s ease-in-out infinite alternate; }
   .mt-morning-rail a svg:first-child { animation: mt-rotate 55s linear infinite; }
   .mt-tray { animation: mt-place 1.12s var(--settle); }
+  .mt-hero:has(.mt-ritual[data-paused=false]) h1 em {
+    animation: mt-headline-ink .92s cubic-bezier(.25,.5,.15,1) both;
+  }
   .mt-phone-view { animation: mt-settle .35s var(--settle); }
   .mt-ritual[data-paused=false] .mt-phone-tabs::before { transition: transform .24s var(--settle); }
   .mt-phone-budget i { transition: width .35s var(--settle); }
@@ -855,6 +862,34 @@
 .mt-flight svg { display: block; width: 100%; }
 .mt-contribute-label { display: block; margin: 23px 0 9px; font-weight: 540; font-size: .9375rem; }
 .mt-steps { padding-block: clamp(68px, 7.5vw, 118px) var(--space); }
+/* The illustrations unfold at the reader’s scroll speed. No timers,
+   scroll listeners or changes to copy, navigation or touch geometry. */
+@keyframes mt-unfold { from { rotate: 18deg; translate: 12% 20%; } }
+@keyframes mt-unfold-front { from { rotate: -15deg; translate: -14% 15%; } }
+@keyframes mt-print-slip { from { translate: 0 80%; rotate: -14deg; } }
+@keyframes mt-categorize { from { translate: 38% 45%; scale: .36; opacity: .2; } }
+@keyframes mt-trace { from { scale: .04 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .mt-steps li { view-timeline-name: --mt-step; }
+    .mt-fanned:first-child { animation-name: mt-unfold; }
+    .mt-banknote { animation-name: mt-unfold-front; }
+    .mt-bill-slip, .mt-flow-sheet { animation-name: mt-print-slip; }
+    .mt-checked { animation-name: mt-categorize; }
+    .mt-flow-track i { animation-name: mt-trace; transform-origin: left; }
+    .mt-print > div, .mt-flow-track i {
+      animation-duration: auto;
+      animation-timeline: --mt-step;
+      animation-fill-mode: both;
+      animation-timing-function: cubic-bezier(.19,.76,.21,1);
+      animation-range: entry 0% entry 72%;
+    }
+    .mt-print .mt-checked, .mt-flow-track i { animation-range: entry 23% entry 83%; }
+    .mt-steps a:is(:focus-visible,:hover) .mt-print > div, .mt-steps a:is(:focus-visible,:hover) .mt-flow-track i {
+      animation: none;
+    }
+  }
+}
 .mt-tour-heading { gap: 14px 30px; align-items: end; }
 .mt-tour-heading h2 { font-size: clamp(2.625rem, 4.3vw, 4.5rem); }
 .mt-tour-heading p { font-size: clamp(1.0625rem, 1.3vw, 1.3125rem); line-height: 1.32; }
