@@ -136,6 +136,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useAppearanceEffect(() => {
+    // NativeWind releases the native override for "system" and follows
+    // appearance changes on resume. A resolved color would pin the window.
+    if (!web) {
+      colorScheme.set(preference);
+      return;
+    }
+
+    // The web class must still reflect the resolved system preference.
     const apply = () => {
       colorScheme.set(
         resolveThemePreference(preference, Appearance.getColorScheme()),
