@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire, registerHooks } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const app = createRequire(new URL('../apps/mintea/package.json', import.meta.url));
 
@@ -10,6 +12,9 @@ const app = createRequire(new URL('../apps/mintea/package.json', import.meta.url
 // nested copy in a workspace install.
 test('Expo Router can read encoded callback parameters through query-string', () => {
   const router = createRequire(app.resolve('expo-router'));
+  const queryRequire = createRequire(router.resolve('query-string'));
+  const adapter = fileURLToPath(new URL('../compat/query-string-decoder/index.cjs', import.meta.url));
+  assert.equal(queryRequire.resolve('decode-uri-component'), adapter);
   const query = router('query-string');
   const data = query.parse('code=test%2Bvalue%3D&return=%2Freset-password&label=caf%C3%A9+time');
   assert.equal(data.code, 'test+value=');
@@ -19,28 +24,58 @@ test('Expo Router can read encoded callback parameters through query-string', ()
   assert.deepEqual(query.parse('key=one&key=two').key, ['one', 'two']);
 });
 
-test('Expo fingerprint patterns still match files and honor exclusions', () => {
+test('Expo fingerprints include native inputs and ignore excluded files', async (t) => {
   const expo = createRequire(app.resolve('expo'));
-  const fingerprint = createRequire(expo.resolve('@expo/fingerprint'));
-  const { Minimatch } = fingerprint('minimatch');
-  const include = new Minimatch('apps/*/assets/**/*.png', { dot: true });
-  const exclude = new Minimatch('!**/.cache/**', { dot: true });
-  assert.equal(include.match('apps/mintea/assets/icon.png'), true);
-  assert.equal(include.match('apps/mintea/assets/icon.txt'), false);
-  assert.equal(exclude.match('assets/icon.png'), true);
-  assert.equal(exclude.match('assets/.cache/icon.png'), false);
+  const { createProjectHashAsync } = expo('@expo/fingerprint');
+  const project = mkdtempSync(join(tmpdir(), 'mintea-fingerprint-'));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  mkdirSync(join(project, 'assets', 'generated'), { recursive: true });
+  writeFileSync(join(project, 'package.json'), '{"name":"fixture","version":"1.0.0"}');
+  writeFileSync(join(project, '.fingerprintignore'), 'assets/generated/**\n');
+  const source = join(project, 'assets', 'source.txt');
+  const generated = join(project, 'assets', 'generated', 'copy.txt');
+  writeFileSync(source, 'one');
+  writeFileSync(generated, 'one');
+  const fingerprint = () => createProjectHashAsync(project, {
+    // This temporary project has no native build or CLI. Do not let Expo
+    // fall back to running npx react-native config outside the workspace.
+    platforms: [],
+    useRNCoreAutolinkingFromExpo: true,
+    extraSources: [{ type: 'dir', filePath: 'assets', reasons: ['fixture'] }],
+  });
+  const initial = await fingerprint();
+  writeFileSync(generated, 'two');
+  assert.equal(await fingerprint(), initial);
+  writeFileSync(source, 'two');
+  assert.notEqual(await fingerprint(), initial);
 });
 
-test('React Native SVG can select elements by tag and class', () => {
+test('React Native SVG applies CSS only to the matching path', () => {
   const svg = createRequire(app.resolve('react-native-svg'));
-  const select = svg('css-select').default;
-  const css = createRequire(svg.resolve('css-select'));
-  const { Element } = css('domhandler');
-  const selected = new Element('path', { class: 'marker' });
-  const other = new Element('path', {});
-  const group = new Element('svg', {}, [selected, other]);
-  selected.parent = other.parent = group;
-  assert.deepEqual(select('svg > path.marker', [group], { xmlMode: true }), [selected]);
+  // Use the installed XML parser and CSS adapter. Stand in for device-only
+  // rendering and file loading so the same markup runs under Node.
+  const stubs = new Map([
+    [app.resolve('react-native-svg'), "module.exports = require('./xml');"],
+    [svg.resolve('./xmlTags'), "exports.tags = { svg: 'svg', style: 'style', path: 'path' };"],
+    [svg.resolve('./utils/fetchData'), ''],
+    [svg.resolve('./css/LocalSvg'), ''],
+  ].map(([path, source]) => [pathToFileURL(path).href, source]));
+  const hooks = registerHooks({ load(url, context, nextLoad) {
+    if (stubs.has(url)) return { format: 'commonjs', source: stubs.get(url), shortCircuit: true };
+    return nextLoad(url, context);
+  } });
+  try {
+    const { parse } = svg('./xml');
+    const { inlineStyles } = app('react-native-svg/css');
+    const document = parse('<svg><style>svg > path.marker { fill: red; }</style>' +
+      '<path class="marker" d="M0 0h1"/><path d="M1 1h1"/></svg>', inlineStyles);
+    const paths = document.children.filter(child => child.type === 'path');
+    assert.equal(paths.length, 2);
+    assert.equal(paths[0].props.style.fill, 'red');
+    assert.equal(paths[1].props.style?.fill, undefined);
+  } finally {
+    hooks.deregister();
+  }
 });
 
 test('Expo, its CLI and React Native resolve the same Metro implementation', () => {
