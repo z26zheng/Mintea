@@ -91,7 +91,7 @@ import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
-import { searchControlFocus } from '../../lib/searchFieldStyles';
+import { searchControlFocus, searchInputFocus } from '../../lib/searchFieldStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
 import { compactPageRow, compactPageTitle, ErrorNotice, Loading, ModalHeader, primaryInsetFocus, primarySurface, primaryText, Skeleton } from '../../components/ui';
 import { useWorkspaceActivitySearch } from '../../components/navigation/WorkspaceSearch';
@@ -2231,7 +2231,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"
-                className={`min-h-11 min-w-0 flex-1 rounded-lg bg-white px-1 py-1 text-base text-ink-900 dark:bg-ink-900 dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${searchControlFocus} ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
+                className={`min-h-11 min-w-0 flex-1 rounded-lg bg-white px-1 py-1 text-base text-ink-900 dark:bg-ink-900 dark:text-ink-50 ${searchInputFocus} ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
               />
               {searchInput ? (
                 <Pressable

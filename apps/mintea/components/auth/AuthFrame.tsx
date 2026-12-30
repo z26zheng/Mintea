@@ -64,6 +64,11 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
   const isShort = frameHeight < 720;
   const isNative = Platform.OS !== 'web';
   const homeDisabled = isNative && nativeHome?.disabled === true;
+  // Android scales font sizes and fixed line heights on different curves.
+  // Let Manrope supply its full descent, including the tail of the g in Sign in.
+  const titleSize = Platform.OS === 'android' ? (compact ? 'text-[28px]' : 'text-[32px]')
+    : narrowWebForm ? 'text-[calc(16px_+_0.75rem)] leading-[1.1]' : compact ? 'text-[28px] leading-8'
+      : isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]';
 
   return (
     <SafeAreaView
@@ -116,10 +121,7 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
                   {glyph ? <AuthGlyph name={glyph} compact={isShort} /> : null}
                   <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
                     accessibilityLabel={Platform.OS === 'ios' && headingNotice ? `${title}. ${headingNotice}` : undefined}
-                    className={`min-w-0 shrink font-display web:font-bold tracking-tight text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] web:focus-visible:outline-none ${
-                      narrowWebForm ? 'text-[calc(16px_+_0.75rem)] leading-[1.1]' : compact ? 'text-[28px] leading-8'
-                        : isDesktop && !isShort ? 'text-5xl leading-[1.08]' : 'text-[32px] leading-[37px]'
-                    }`}>
+                    className={`min-w-0 shrink font-display web:font-bold tracking-tight text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] web:focus-visible:outline-none ${titleSize}`}>
                     {title}
                   </Text>
                 </View>

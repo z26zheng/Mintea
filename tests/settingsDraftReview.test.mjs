@@ -469,7 +469,7 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     fields.get('Search settings').onChangeText('hide balances');
     render();
     assert.match(searchFieldClasses, /\bborder-field-outline\b/);
-    assert.ok(fields.get('Search settings').className.includes(searchStyles.searchControlFocus));
+    assert.ok(fields.get('Search settings').className.includes(searchStyles.searchInputFocus));
     assert.ok(buttons.get('Clear settings search').className.includes(searchStyles.searchControlFocus));
     results.get('Overview privacy').onPress();
     assert.deepEqual(visits.at(-1), { pathname: '/(tabs)/dashboard', params: { task: 'overview-privacy' } });
