@@ -129,6 +129,20 @@ test('Android prebuild always delegates embedded bundle validation to Metro afte
   await assert.rejects(generate(existing, 'kotlin'), /bundle check/);
 });
 
+test('Android keeps the Commons IO update scoped to existing application consumers', async () => {
+  const config = require('../apps/mintea/plugins/withAndroidBundle.cjs')({});
+  const generate = async (contents) => (await config.mods.android.appBuildGradle({
+    ...config, modRequest: {}, modResults: { language: 'groovy', contents },
+  })).modResults.contents;
+  const template = 'apply plugin: "com.android.application"\ndependencies { implementation project(":expo") }\n';
+  const result = await generate(template);
+  assert.ok(result.startsWith(template));
+  assert.match(result, /dependencies\s*\{\s*constraints\s*\{\s*implementation\('commons-io:commons-io:2\.22\.0'\)/);
+  assert.equal(result.match(/commons-io:commons-io:/g)?.length, 1);
+  assert.doesNotMatch(result, /\b(?:force|strictly|allprojects|subprojects|resolutionStrategy)\b/);
+  assert.equal(await generate(result), result);
+});
+
 test('only the production EAS profile requires the production Supabase target at Metro startup', () => {
   const store = (env) => cacheVersion({ ...env, EAS_BUILD_PROFILE: 'production' });
   assert.throws(() => store({}), /both public client values for production/);
