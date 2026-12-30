@@ -4472,7 +4472,11 @@ $$;
       await db.exec('begin');
       try {
         await db.exec(drift);
-        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, balance_history_export_guard: false }], drift);
+        // Accounts also hold the labels covered by the statement check.
+        const affectsStatementText = drift === 'alter table public.accounts disable row level security';
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema,
+          statement_text_guard: !affectsStatementText, balance_history_export_guard: false }], drift);
+        if (affectsStatementText) assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');
       }
@@ -4584,7 +4588,11 @@ $$;
       await db.exec('begin');
       try {
         await db.exec(drift);
-        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, balance_coverage_guard: false }], drift);
+        // Institution names are checked on the same connection table.
+        const affectsStatementText = drift === 'alter table public.plaid_items disable row level security';
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema,
+          statement_text_guard: !affectsStatementText, balance_coverage_guard: false }], drift);
+        if (affectsStatementText) assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');
       }
