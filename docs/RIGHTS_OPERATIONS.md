@@ -35,6 +35,9 @@ standard in the private case record.
    and the date of the response. A reply about insufficient verification can
    explain the next step without confirming an account or record exists.
    Refer a later appeal to a different reviewer and record its own deadline.
+   Reserve `identity_unverified` for a generic refusal. For any partial
+   release, including on appeal, verify authority and record the reason
+   for withholding the remaining records.
 
 ## Review every store
 
@@ -111,6 +114,15 @@ reconciling the deletion review with what the requester can see.
   resolves. Repeated replay should preserve the same results. An unexpectedly
   missing unrelated record, an open replay gap, an unverified provider outcome
   or an unreconciled count keeps the restoration isolated.
+- Use one subject alias consistently across cases and both restore lists.
+  Keep at least one `preserved` test subject outside every case and all
+  erasures and suppressions in the journal. An unaffected record belonging
+  to someone in the case cannot serve as the only isolation control.
+- Use separate references for the journal and the restored observations.
+  The check rejects observations that cite `sourceEvidence` or any required
+  row's evidence. One independent observation report can cover many rows.
+  If a single file contains both reports, cite the distinct supporting
+  sections. The operator must still confirm their origin and independence.
 
 [Invitation cleanup procedure](FAMILY_INVITATION_RETENTION.md) ·
 [Deletion receipts and local integration](DELETION_RECEIPTS.md) ·
