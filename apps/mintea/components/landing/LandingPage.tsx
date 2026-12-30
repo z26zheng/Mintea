@@ -6,19 +6,24 @@ import { MinteaLockup } from '../BrandMark';
 import { Button } from '../ui';
 import { SampleBalanceCard, useSamplePeriod } from '../sample/SampleBalanceCard';
 
-const mintArtwork = require('../../assets/welcome-mint.jpg');
+const mintArtwork = require('../../public/static/landing/ritual-mint-tea-v1.webp');
 
-function SampleBalance({ size, scale }: { size: number; scale: number }) {
+function SampleBalance({ size, width, scale }: { size: number; width: number; scale: number }) {
   const router = useRouter();
   const data = useSamplePeriod();
-  const compact = size / scale < 290;
+  // Pin the original photo to the upper right. A centered crop of this
+  // landscape still life would cut off the cup on most phones.
+  const photoWidth = Math.max(size * 1672 / 941, width * 1.42);
+  const compact = width / scale < 370;
+  const inset = compact ? 14 : 22;
   return (
-    <View className="relative items-center justify-center overflow-hidden rounded-[30px] bg-mint-100"
+    <View className="relative justify-end overflow-hidden rounded-[30px] bg-mint-100 dark:bg-mint-950"
       style={{ minHeight: size }}>
       <Image source={mintArtwork} resizeMode="cover" accessible={false} importantForAccessibility="no"
-        accessibilityIgnoresInvertColors className="absolute inset-0 h-full w-full" />
-      <View className={`w-full items-center ${compact ? 'p-3' : 'p-6'}`}>
-        <SampleBalanceCard data={data} compact={compact} maxWidth={260 * scale}
+        accessibilityIgnoresInvertColors className="absolute right-0 top-0 dark:opacity-60"
+        style={{ width: photoWidth, height: photoWidth * 941 / 1672 }} />
+      <View className="w-full" style={{ padding: inset, paddingTop: photoWidth * .2 }}>
+        <SampleBalanceCard data={data} compact={compact} maxWidth={Math.min(260 * scale, width - 2 * inset)}
           onPress={() => router.push({ pathname: '/preview', params: { section: 'accounts' } })} />
       </View>
     </View>
@@ -47,15 +52,16 @@ export function LandingPage({ configured = true }: {
   const size = chartFirst
     ? Math.min(previewWidth, Math.max(235, availableHeight - 464 * scale))
     : Math.min(previewWidth, sideBySide ? 460 : 336);
-  const preview = <SampleBalance size={size} scale={scale} />;
+  const preview = <SampleBalance size={size} width={previewWidth} scale={scale} />;
   const introduction = (
-    <View className="gap-2">
-      <Text accessibilityRole="header" aria-level={1} accessibilityLabel="Your money, in focus."
-        className={`font-semibold tracking-[-1.5px] text-ink-950 dark:text-ink-50 ${headlineSize}`}>
-        Your money,{'\n'}<Text className="text-mint-800 dark:text-mint-300">in focus.</Text>
+    <View className={sideBySide ? 'gap-3' : 'gap-2 items-center'}>
+      <Text accessibilityRole="header" aria-level={1} accessibilityLabel="Your money, in a minute."
+        className={`font-display tracking-[-1.7px] text-ink-950 dark:text-ink-50 ${headlineSize} ${sideBySide ? '' : 'text-center'}`}>
+        Your money,{'\n'}in a <Text className="font-editorial tracking-[-0.9px] text-mint-700 dark:text-mint-300"
+          style={{ fontSize: sideBySide ? 67 : readableWidth < 240 ? 35 : readableWidth < 345 ? 44 : 54 }}>minute.</Text>
       </Text>
-      <Text className="text-base leading-6 text-ink-700 dark:text-ink-200">
-        See what you own, owe and have left to spend.
+      <Text className={`max-w-sm text-base leading-6 text-ink-700 dark:text-ink-200 ${sideBySide ? '' : 'text-center'}`}>
+        Check your spending, see upcoming bills and plan the day before your tea cools.
       </Text>
     </View>
   );
@@ -92,7 +98,7 @@ export function LandingPage({ configured = true }: {
             <MinteaLockup compact />
             {configured ? (
               <AuthTextButton label="Sign in" onPress={() => router.push('/(auth)/sign-in')}
-                className="border border-mint-300 bg-white dark:border-mint-700 dark:bg-mint-950" />
+                className="rounded-full border border-ink-300 bg-white px-5 dark:border-ink-700 dark:bg-ink-900" />
             ) : (
               <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">Interactive demo</Text>
             )}

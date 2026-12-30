@@ -133,7 +133,7 @@ export function BudgetSummary({
     <Card className="overflow-hidden rounded-[22px]">
       <View onLayout={(event) => setSummaryWidth(event.nativeEvent.layout.width)}
         className={`overflow-hidden ${splitStarter ? 'flex-row items-stretch' : ''}`}>
-        <View className={`overflow-hidden bg-[#0A4937] dark:bg-[#104734] ${starter
+        <View className={`overflow-hidden bg-mint-800 dark:bg-mint-900 ${starter
           ? `justify-center gap-3 ${splitStarter ? 'min-w-0 flex-[1.2] p-6' : compactStarterActions ? 'px-3 py-4' : 'p-4'}`
           : 'flex-row flex-wrap items-start gap-x-8 gap-y-3 px-4 py-3.5 sm:px-6 sm:py-5'}`}>
           <LeafContours />

@@ -2372,7 +2372,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             {moveOutcomeMessage}
           </Text>
         ) : null}
-        <View className={`min-w-0 gap-1 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] ${compactForm
+        <View className={`min-w-0 gap-1 overflow-hidden rounded-[24px] bg-mint-800 dark:bg-mint-900 ${compactForm
           ? 'px-[16px] py-[12px]' : 'px-5 py-4 sm:px-6 sm:py-5'}`}>
           <LeafContours />
           <Text ref={accountContext} tabIndex={native ? undefined : -1} numberOfLines={compactForm ? undefined : 2}

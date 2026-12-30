@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 // These immutable URLs identify the exact still images verified with dwebp.
 export const landingImagePins = Object.freeze({
-  '/static/landing/glass-mint-v1.webp': 'sha256-m871ICqBY5AWNE+udWjER108m9nZvtx+i4pTitpbmgU=',
+  '/static/landing/ritual-mint-tea-v1.webp': 'sha256-UKEMdoLH1UhkH7QWpqthuMLz/rHcXT0q+pbvQfFrYh0=',
   '/static/landing/tea-still-v1.webp': 'sha256-30UDs7AC0Eiid8SzJ8RL6Z6dkoP/dpYTB6SAYwUL+nI=',
 });
 export const maximumLandingImageBytes = 512 * 1024;

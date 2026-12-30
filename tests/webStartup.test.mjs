@@ -10,6 +10,7 @@ import test from 'node:test';
 import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import { checkClientExport } from '../scripts/check-client-export.mjs';
 import { writeWebStyles } from './webStylesFixture.mjs';
 import { copyPublicVerifier } from './publicIdentityFixture.mjs';
@@ -656,8 +657,8 @@ test('a standalone web detail paints a themed canvas and named status before its
   assert.ok(render(createElement('section', null, 'Account form')).includes(`${content}<div class="mintea-detail-loading"`));
   assert.doesNotMatch(render(undefined, 'unrecognized-private-string'), /unrecognized-private-string/);
   const css = read('apps/mintea/components/webDetailScene.css');
-  assert.match(css, /\.mintea-detail-scene\s*\{[^}]*background: #f5f7f6;/);
-  assert.match(css, /\.dark \.mintea-detail-scene\s*\{[^}]*background: #0d1411;/);
+  assert.equal(css.match(/\.mintea-detail-scene\s*\{[^}]*background: (#[a-f0-9]{6});/)?.[1].toUpperCase(), palette.ink[50]);
+  assert.equal(css.match(/\.dark \.mintea-detail-scene\s*\{[^}]*background: (#[a-f0-9]{6});/)?.[1].toUpperCase(), palette.ink[950]);
   assert.match(css, /\.mintea-detail-loading\s*\{\s*display: none;/);
   assert.match(css, /\.mintea-detail-loading:only-child\s*\{\s*display: grid;/);
   assert.doesNotMatch(css, /animation|transition/);

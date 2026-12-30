@@ -568,7 +568,7 @@ test('compact navigation reserves the same icon space and gives the selected des
       const [icon, label] = link.children;
       assert.match(icon.props.className, os === 'web' ? /h-\[28px\] w-\[44px\] max-w-full/ : /h-7 w-11 max-w-full/);
       assert.match(link.className, /min-h-\[54px\]/);
-      assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
+      assert.equal(icon.props.className.split(' ').includes('bg-mint-100'), link['aria-current'] === 'page');
       assert.equal(label.props.style.fontSize, os === 'web' ? undefined : 12);
       assert.equal(label.props.maxFontSizeMultiplier, os === 'web' ? undefined : 2);
       assert.equal(label.props.numberOfLines, os === 'web' ? undefined : 2);

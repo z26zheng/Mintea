@@ -111,7 +111,7 @@ export function Card({
   return (
     <View
       testID={testID}
-      className={`bg-white dark:bg-ink-900 rounded-[22px] border border-ink-200/70 dark:border-ink-800/70 shadow-sm shadow-ink-950/[0.035] ${className}`}
+      className={`bg-white dark:bg-ink-900 rounded-[24px] border border-ink-200/80 dark:border-ink-800 shadow-sm shadow-ink-950/[0.04] ${className}`}
     >
       {children}
     </View>
@@ -120,7 +120,7 @@ export function Card({
 
 export function SectionHeading({ children }: { children: ReactNode }) {
   return (
-    <Text className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 px-4 pt-6 pb-2">
+    <Text className="text-base font-display web:font-bold tracking-tight text-ink-900 dark:text-ink-50 px-4 pt-6 pb-2">
       {children}
     </Text>
   );
@@ -128,7 +128,7 @@ export function SectionHeading({ children }: { children: ReactNode }) {
 
 // Phone tabs use the same title metrics whether the row also contains
 // search, a date, a month picker or the transaction toolbar.
-export const compactPageTitle = 'min-w-0 max-w-full font-semibold text-3xl leading-9 tracking-[-1px] text-ink-900 dark:text-ink-50 web:!text-[1.6875rem] web:!leading-[2.125rem] web:[overflow-wrap:anywhere]';
+export const compactPageTitle = 'min-w-0 max-w-full font-display web:font-bold text-3xl leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 web:!text-[1.6875rem] web:!leading-[2.125rem] web:[overflow-wrap:anywhere]';
 export const compactPageRow = 'flex-row flex-wrap items-center justify-between gap-2';
 
 export function Title({ children, ref, compact = false }: { children: ReactNode; ref?: Ref<Text> | undefined; compact?: boolean }) {
@@ -137,7 +137,7 @@ export function Title({ children, ref, compact = false }: { children: ReactNode;
       ref={ref}
       tabIndex={ref ? -1 : undefined}
       accessibilityRole="header" aria-level={1}
-      className={compact ? compactPageTitle : 'text-3xl sm:text-[34px] sm:leading-10 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50'}
+      className={compact ? compactPageTitle : 'text-3xl sm:text-[34px] sm:leading-10 font-display web:font-bold tracking-[-1.3px] text-ink-900 dark:text-ink-50'}
     >
       {children}
     </Text>
@@ -214,7 +214,7 @@ export function IconBadge({
 
   return (
     <View
-      className={`shrink-0 items-center justify-center rounded-xl ${background}`}
+      className={`shrink-0 items-center justify-center rounded-full ${background}`}
       style={{ width: size, height: size }}
     >
       <DecorativeIcon name={name} size={Math.round(size * 0.48)} color={color} />
@@ -385,6 +385,11 @@ export function Money({
   );
 }
 
+// Header actions and forms have different layouts but share one primary treatment.
+export const primarySurface = 'bg-mint-800 hover:bg-mint-700 active:bg-mint-950 dark:bg-mint-200 dark:hover:bg-mint-100 dark:active:bg-mint-300';
+export const primaryText = 'text-white dark:text-mint-950';
+export const primaryInsetFocus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200 dark:focus-visible:ring-mint-950';
+
 export function Button({
   label,
   accessibilityLabel = label,
@@ -411,10 +416,11 @@ export function Button({
   className?: string;
 }) {
   const { colors } = useTheme();
-  const progressColor = variant === 'secondary' ? colors.text : variant === 'ghost' ? colors.accent : '#fff';
+  const progressColor = {
+    primary: colors.onPrimary, secondary: colors.text, danger: '#fff', ghost: colors.accent,
+  }[variant];
   const surface = {
-    primary:
-      'bg-mint-600 hover:bg-mint-700 active:bg-mint-800 shadow-sm shadow-mint-950/15',
+    primary: `${primarySurface} shadow-sm shadow-mint-950/10`,
     secondary:
       'bg-white dark:bg-ink-800 border border-ink-300 dark:border-ink-700 hover:bg-ink-50 dark:hover:bg-ink-700 active:bg-ink-100 dark:active:bg-ink-600',
     danger: 'bg-negative hover:opacity-90 active:opacity-80',
@@ -423,7 +429,7 @@ export function Button({
   }[variant];
 
   const labelStyle = {
-    primary: 'text-white',
+    primary: primaryText,
     secondary: 'text-ink-900 dark:text-ink-50',
     danger: 'text-white',
     ghost: 'text-mint-600 dark:text-mint-400',
@@ -443,12 +449,12 @@ export function Button({
       aria-busy={loading}
       disabled={isInactive}
       onPress={onPress}
-      className={`min-h-12 min-w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] max-w-full rounded-2xl items-center justify-center flex-row px-5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
+      className={`min-h-12 min-w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] max-w-full rounded-full items-center justify-center flex-row px-5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-ink-950 ${surface} ${
         disabled && !loading ? 'opacity-50' : ''
       } ${className}`}
     >
       {/* Keep the label in layout so adjacent actions stay put during a request. */}
-      <Text className={`min-w-0 shrink text-center text-base font-semibold web:[overflow-wrap:anywhere] ${labelStyle} ${loading ? 'opacity-0' : ''}`}>
+      <Text className={`min-w-0 shrink text-center text-base font-display web:font-bold web:[overflow-wrap:anywhere] ${labelStyle} ${loading ? 'opacity-0' : ''}`}>
         {label}
       </Text>
       {loading ? (
@@ -493,7 +499,7 @@ export function Field({
       placeholderTextColor={colors.textMuted}
       {...(Platform.OS === 'web' && message ? { 'aria-describedby': messageId } : {})}
       {...(Platform.OS === 'web' && error ? { 'aria-invalid': true } : {})}
-      className={`${spacing} ios:min-h-[44px] android:min-h-[48px] rounded-xl border ios:focus:border-2 android:focus:border-2 text-base text-ink-900 dark:text-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${surface} ${border}`}
+      className={`${spacing} ios:min-h-[44px] android:min-h-[48px] rounded-2xl border ios:focus:border-2 android:focus:border-2 text-base text-ink-900 dark:text-ink-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-900 ${surface} ${border}`}
       {...props}
       {...formSubmitProps(Platform.OS, submitBehavior)}
     />
@@ -541,7 +547,7 @@ export function EmptyState({
         className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-mint-50 dark:bg-mint-950">
         <Ionicons name={icon} size={26} color={colors.accent} />
       </View>
-      <Text accessibilityRole="header" aria-level={2} className="text-center text-xl font-semibold leading-7 tracking-tight text-ink-900 dark:text-ink-50">
+      <Text accessibilityRole="header" aria-level={2} className="text-center text-xl font-display web:font-bold leading-7 tracking-tight text-ink-900 dark:text-ink-50">
         {title}
       </Text>
       <Text className="mt-2 max-w-sm text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
@@ -707,18 +713,18 @@ export function ModalHeader({
           accessibilityRole="button"
           accessibilityLabel={action.label}
           accessibilityState={{ disabled: action.disabled }}
-          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] shrink-0 items-center justify-center rounded-xl px-[12px] py-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500
+          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] shrink-0 items-center justify-center rounded-full px-[12px] py-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500
             ${stacked ? 'max-w-full self-end' : 'max-w-[40%]'} ${
             action.disabled
               ? 'bg-ink-100 dark:bg-ink-800'
-              : 'bg-mint-600 shadow-sm shadow-mint-950/15 hover:bg-mint-700 active:bg-mint-800'
+              : `${primarySurface} shadow-sm shadow-mint-950/10`
           }`}
         >
           <Text
-            className={`min-w-0 max-w-full shrink text-center text-sm font-semibold web:!leading-[1.25] web:[overflow-wrap:anywhere] ${
+            className={`min-w-0 max-w-full shrink text-center text-sm font-display web:font-bold web:!leading-[1.25] web:[overflow-wrap:anywhere] ${
               action.disabled
                 ? 'text-ink-500 dark:text-ink-400'
-                : 'text-white'
+                : primaryText
             }`}
           >
             {action.label}

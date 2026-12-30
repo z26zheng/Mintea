@@ -259,7 +259,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         { applyThrottle: () => false }),
     },
     '../../components/ui': { Field: field, Loading: empty },
-    '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
+    '../../public/static/landing/ritual-mint-tea-v1.webp': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },
     '../auth/AuthFrame': { AuthTextButton: button },
     '../overview/TrendPanel': { TrendPanel: ({ data, preset, onPreset, openAccounts }) => {
       actions.set('Trend', { data, preset, onPreset });
@@ -500,7 +500,7 @@ test('native welcome offers a sample, existing account sign-in and a separate si
   }
 
   const standard = view('components/landing/LandingPage.tsx');
-  assert.match(standard.render(), /Your money,\s*in focus\./);
+  assert.match(standard.render(), /Your money,\s*in a minute\./);
   const portrait = standard.render();
   assert.match(portrait, /^Sign in.*Sample net worth\$76,502\.68\+\$9,392\.27 since Dec 20, 2025.*Explore a sample household/s);
   assert.equal(portrait.match(/Sign in/g)?.length, 1);

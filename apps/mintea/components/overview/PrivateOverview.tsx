@@ -55,7 +55,7 @@ export function PrivateOverview({ visible, month, currency, budget, cash, bills,
   const wide = width >= Math.max(560, shown.length * 258);
   return (
     <>
-      <View className={`gap-5 overflow-hidden rounded-[22px] bg-[#0A4937] p-5 dark:bg-[#104734] sm:p-8 ${width >= 700 ? 'flex-row items-center justify-between' : 'items-start'}`}>
+      <View className={`gap-5 overflow-hidden rounded-[24px] bg-mint-800 p-5 dark:bg-mint-900 sm:p-8 ${width >= 700 ? 'flex-row items-center justify-between' : 'items-start'}`}>
         <LeafContours />
         <View className="min-w-0 max-w-lg shrink gap-2">
           <Ionicons name="eye-off-outline" size={28} color="#A4F4CA" accessible={false} aria-hidden />

@@ -391,7 +391,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View className="min-w-[144px] flex-1 gap-1">
               <Text className="text-sm font-medium text-mint-700 dark:text-mint-300">Interactive demo · {formatFullDate(sampleDate)}</Text>
-              <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1} className="max-w-full self-start rounded-md text-3xl font-semibold tracking-[-1.35px] text-ink-900 dark:text-ink-50 sm:text-[42px] sm:leading-tight">{previewPages[page]}</Text>
+              <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1} className="max-w-full self-start rounded-md text-3xl font-display web:font-bold tracking-[-1.35px] text-ink-900 dark:text-ink-50 sm:text-[42px] sm:leading-tight">{previewPages[page]}</Text>
               <Text nativeID={showAccountSetup ? sampleNotice : undefined} className="text-sm leading-5 text-ink-500 dark:text-ink-400">
                 {showAccountSetup
                   ? 'Fictional data. Leaving for signup or sign-in clears sample edits.'
@@ -618,7 +618,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           {page === 'bills' ? (
             <>
               <View className="gap-2.5">
-                <View className="gap-4 rounded-[22px] bg-[#0B3D30] p-5 sm:flex-row sm:items-end sm:gap-9 sm:p-6">
+                <View className="gap-4 rounded-[24px] bg-mint-800 p-5 sm:flex-row sm:items-end sm:gap-9 sm:p-6">
                   <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1 sm:flex-1">
                     <Text className="text-sm font-medium leading-5 text-mint-100">Still expected in the next 30 days</Text>
                     <View key={dueCents} {...sampleMotion.result}>
@@ -681,7 +681,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           ) : null}
           {page === 'goal' ? (
             <Card className={goalSideBySide ? 'flex-row items-stretch overflow-hidden' : 'overflow-hidden'}>
-              <View className={`min-w-0 justify-between bg-[#0B3D30] ${goalSideBySide ? 'flex-1' : ''}`}>
+              <View className={`min-w-0 justify-between bg-mint-800 ${goalSideBySide ? 'flex-1' : ''}`}>
                 <View className={readableWidth < 380 ? 'gap-2 p-4' : 'gap-3 p-5 sm:p-6'}>
                   <Text accessibilityRole="header" aria-level={2} className="text-base font-medium text-mint-100">{sampleGoal.name}</Text>
                   <View className="flex-row flex-wrap items-baseline gap-x-2">

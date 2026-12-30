@@ -14,7 +14,7 @@ import { useTheme } from '../lib/theme';
 import { Badge, Money, Row } from './ui';
 
 const marks = {
-  depository: { icon: 'wallet-outline', surface: 'bg-mint-50 dark:bg-mint-950', light: '#006342', dark: '#76E6AF' },
+  depository: { icon: 'wallet-outline', surface: 'bg-mint-50 dark:bg-mint-950', light: '#225330', dark: '#BDE39B' },
   credit: { icon: 'card-outline', surface: 'bg-[#FCEDED] dark:bg-[#40282B]', light: '#A24648', dark: '#F5B4B5' },
   investment: { icon: 'trending-up-outline', surface: 'bg-[#F2EEFF] dark:bg-[#332E48]', light: '#614C9D', dark: '#C8B6FF' },
   real_estate: { icon: 'home-outline', surface: 'bg-[#FCF0DF] dark:bg-[#392D22]', light: '#9F5510', dark: '#FAD49B' },

@@ -126,7 +126,7 @@ function ReportOpening({ error, retry }: { error?: string; retry?: () => void })
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <View className="w-full max-w-[1272px] gap-4 self-center px-4 pt-4 sm:px-7 sm:pt-9 lg:px-9">
         <View className="flex-row flex-wrap items-center justify-between gap-3">
-          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+          <Text accessibilityRole="header" aria-level={1} className="text-3xl font-display web:font-bold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
             Reports
           </Text>
           <ProfileShortcut placement="header" current="reports" />
@@ -649,7 +649,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
               <View className={`flex-row items-center justify-between ${compactTools ? 'gap-2' : 'gap-3'} ${isCompact || native || (viewingFamily && compact) ? 'flex-wrap' : ''}`}>
                 <View className={`${viewingFamily && compact && !isCompact ? 'w-full' : 'flex-1'} ${compactTools
                   ? 'min-w-[110px]' : isCompact || native ? 'min-w-[134px]' : 'min-w-0'}`}>
-                  <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+                  <Text accessibilityRole="header" aria-level={1} className="text-3xl font-display web:font-bold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
                     {viewingFamily ? showFamilyHeading ? family.data?.name ?? 'Family report' : 'Family report' : 'Reports'}
                   </Text>
                   {!viewingFamily || showFamilyHeading ? <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">

@@ -35,7 +35,7 @@ export default function Terms() {
         <View className={`w-full max-w-[1136px] self-center px-4 sm:px-8 ${wide ? 'flex-row items-start gap-14 pt-14' : 'max-w-[740px] gap-7 pt-6'}`}>
           <View className={wide ? 'w-[36%] gap-5' : 'gap-4'}>
             <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1}
-              className={`font-semibold tracking-tight text-ink-950 dark:text-ink-50 web:focus:outline-none ${wide ? 'text-[54px] leading-[57px]' : 'text-[34px] leading-[39px]'}`}>
+              className={`font-display web:font-bold tracking-[-1.2px] text-ink-950 dark:text-ink-50 web:focus:outline-none ${wide ? 'text-[54px] leading-[57px]' : 'text-[34px] leading-[39px]'}`}>
               {publicResources.terms.heading}
             </Text>
             <Text className={`text-base leading-6 ${publicMuted}`}>{publicResources.terms.description}</Text>

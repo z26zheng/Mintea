@@ -9,8 +9,9 @@ import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { nearestPlotMarker } from '../../lib/plot';
 import { getPublicSupportContact, publicSiteMode, publicWebSignInMode } from '../../lib/publicResources';
-import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
+import { landingSample, sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
+import { RitualScene } from './RitualScene.web';
 import { HowItWorks } from './HowItWorks.web';
 import { FinalTeaScene } from './FinalTeaScene.web';
 import { LandingLink } from './LandingLink.web';
@@ -20,7 +21,7 @@ import { PublicCompany } from './PublicCompany.web';
 function Brand() {
   return (
     <a href="#top" className="mt-brand" aria-label="Mintea home">
-      <MinteaMark size={38} />
+      <span aria-hidden="true"><MinteaMark size={38} /></span>
       Mintea
     </a>
   );
@@ -165,7 +166,6 @@ function BalanceStory() {
 
   return (
     <div className="mt-art">
-      <img alt="" fetchPriority="high" width="1254" height="1254" src="/static/landing/glass-mint-v1.webp" />
       <div className="mt-balance">
         <div className="mt-balance-title">
           <span>Net worth</span>
@@ -371,7 +371,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
-  return ['top', 'features', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
+  return ['top', 'morning', 'features', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
     ? document.getElementById(section) : null;
 }
 
@@ -392,6 +392,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
   const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
   const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
+  const [sample] = useState(() => landingSample(initialReturn.current?.link.href));
+  const [edits, onChange] = useState(sample.edits);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
@@ -476,7 +478,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   }, [resumeExit, showAccountActions, signedIn]);
 
   return (
-    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} data-mintea-sign-in={publicWebSignInMode} onFocusCapture={(event) => {
+    <div className="mintea-landing" ref={page} data-recovery={resumeExit || undefined} data-mintea-site={publicSiteMode} data-mintea-sign-in={publicWebSignInMode} onFocusCapture={(event) => {
       focusedRouteLink.current = event.target.closest<HTMLAnchorElement>(returnLinks);
     }} onBlurCapture={(event) => {
       const anchor = event.target.closest<HTMLAnchorElement>(returnLinks);
@@ -587,10 +589,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         ) : null}
         <section className={resumeExit ? 'mt-shell mt-hero mt-hero-recovery' : 'mt-shell mt-hero'} aria-labelledby="headline">
           <div className="mt-intro">
-            <h1 id="headline" ref={headline} tabIndex={-1}>{resumeExit ? 'Finish signing out' : <>Your money,<br />{' '}<em>in focus.</em></>}</h1>
-            {resumeExit ? null : <p>{configured
-              ? 'See what you own, owe and have left to spend. No bank login needed.'
-              : 'Explore spending, bills and savings with a fictional household.'}</p>}
+            <h1 id="headline" ref={headline} tabIndex={-1}>{resumeExit ? 'Finish signing out' : <>Your money,<br />{' '}in a <em>minute.</em></>}</h1>
+            {resumeExit ? null : <p>Check your spending, see upcoming bills and plan the day before your tea cools.</p>}
             <div className="mt-actions" data-entry-actions={configured && !signedIn ? '' : undefined}>
               {signedIn ? (
                 <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-green">{label}<Arrow /></LandingLink>
@@ -609,7 +609,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             </div>
             {!signedIn ? (
               <small id="demo-note" className="mt-demo-note">
-                {configured ? 'Explore a fictional household. No sign-in needed.' : 'No account needed to try the demo.'}
+                {configured ? 'Explore a fictional household. No sign-in needed.' : 'Explore a fictional household. No account needed to try the demo.'}
               </small>
             ) : null}
             {showAccountActions && !signedIn ? (
@@ -618,10 +618,20 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
               </small>
             ) : null}
           </div>
-          {resumeExit ? null : <BalanceStory />}
+          {resumeExit ? null : <RitualScene edits={edits} />}
         </section>
+        {resumeExit ? null : (
+          <section id="morning" tabIndex={-1} className="mt-shell mt-morning" aria-labelledby="morning-title">
+            <div>
+              <h2 id="morning-title">How’s your <em>net worth?</em></h2>
+              <p>See what you own minus what you owe. Pick a time period and slide along the chart to explore a fictional household’s balances.</p>
+              <LandingLink href="/preview?section=accounts" className="mt-story-link">See the sample accounts<Arrow /></LandingLink>
+            </div>
+            <BalanceStory />
+          </section>
+        )}
         {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
-        {resumeExit ? null : <><MoneyStories returnHref={initialReturn.current?.link.href} /><HowItWorks /></>}
+        {resumeExit ? null : <><MoneyStories initialSection={sample.section} edits={edits} onChange={onChange} /><HowItWorks /></>}
         {configured && !resumeExit ? <FreePlan signedIn={signedIn} pending={authPending} /> : null}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>

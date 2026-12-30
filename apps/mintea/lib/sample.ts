@@ -172,6 +172,17 @@ export function sampleStoryEdits({ section, monthly, basket, paid }: {
   return edits;
 }
 
+/** Carry only the demo's recognized edits back from the preview. */
+export function landingSample(href?: string) {
+  const [path, query] = href?.split('?') ?? [];
+  const params = new URLSearchParams(path === '/preview' ? query : '');
+  const section = params.get('section');
+  return {
+    section: section === 'goal' || section === 'bills' ? section : 'budget',
+    edits: sampleStoryEdits({ section, basket: params.get('basket'), paid: params.get('paid'), monthly: params.get('monthly') }),
+  } as const;
+}
+
 /** Three rows that account for every cent of the seven category plans. */
 export function sampleBudgetGroups(spending: ReturnType<typeof sampleSpending>) {
   const featured = ['Groceries', 'Dining'];

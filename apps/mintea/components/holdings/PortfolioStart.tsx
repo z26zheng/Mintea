@@ -33,7 +33,7 @@ export function PortfolioStart({
 
   return (
     <Card className="overflow-hidden lg:flex-row">
-      <View className="min-w-0 justify-center gap-2 overflow-hidden bg-[#0A4937] px-5 py-5 sm:px-7 sm:py-6 lg:flex-1">
+      <View className="min-w-0 justify-center gap-2 overflow-hidden bg-mint-800 px-5 py-5 sm:px-7 sm:py-6 lg:flex-1">
         <LeafContours />
         <Text className="text-sm font-medium text-mint-200">Recorded account {balanceAccounts.length > 1 ? 'balances' : 'balance'}{validCurrency ? ` · ${balanceCurrency}` : ''}</Text>
         <Text className="text-3xl font-semibold tracking-tight text-white web:[overflow-wrap:anywhere] sm:text-4xl">

@@ -3,6 +3,47 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import colors from 'tailwindcss/colors.js';
 import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
+import config from '../apps/mintea/app.json' with { type: 'json' };
+import tailwind from '../apps/mintea/tailwind.config.js';
+
+const app = new URL('../apps/mintea/', import.meta.url);
+
+test('Ritual embeds both typefaces and their notices on the web and in native builds', () => {
+  const settings = name => config.expo.plugins.find(plugin => Array.isArray(plugin) && plugin[0] === name)?.[1];
+  const css = readFileSync(new URL('global.css', app), 'utf8');
+  const { display, editorial } = tailwind.theme.extend.fontFamily;
+  for (const [family] of [display, editorial]) {
+    const nativeFile = `./assets/fonts/${family}.ttf`;
+    assert.ok(settings('expo-font').fonts.includes(nativeFile));
+    assert.equal(readFileSync(new URL(nativeFile, app)).readUInt32BE(0), 0x00010000);
+    const face = css.split('@font-face').find(block => block.includes(`font-family: "${family}";`))?.split('}')[0];
+    assert.ok(face && face.includes('font-display: swap'));
+    const location = face.match(/url\("\/(assets\/ritual\/[\w-]+\.woff2)"\)/)?.[1];
+    assert.ok(location);
+    assert.equal(readFileSync(new URL('public/' + location, app)).toString('ascii', 0, 4), 'wOF2');
+  }
+  const notice = './public/assets/ritual/font_licenses.json';
+  assert.ok(settings('expo-asset').assets.includes(notice));
+  const { license, copyrights } = JSON.parse(readFileSync(new URL(notice, app), 'utf8'));
+  for (const font of ['Manrope', 'Instrument Serif']) assert.ok(copyrights.some(line => line.includes(font)));
+  assert.match(license.join('\n'), /SIL OPEN FONT LICENSE Version 1\.1[^]*PERMISSION & CONDITIONS[^]*DISCLAIMER/);
+});
+
+test('Ritual keeps startup, landing, app and native splash surfaces in sync', () => {
+  const landing = readFileSync(new URL('landing.css', app), 'utf8');
+  const global = readFileSync(new URL('global.css', app), 'utf8');
+  const splash = config.expo.plugins.find(item => item[0] === 'expo-splash-screen')[1];
+  assert.deepEqual(tailwind.theme.extend.colors, palette);
+  for (const [selector, expected, actual] of [
+    ['.mintea-landing', palette.ink[50], splash.backgroundColor],
+    ['.dark .mintea-landing', palette.ink[950], splash.dark.backgroundColor],
+  ]) {
+    const vars = landing.split(selector + ' {')[1].split('}')[0];
+    assert.equal(actual, expected);
+    assert.ok(vars.includes(`--page: ${expected.toLowerCase()};`));
+    assert.ok(global.includes(`background: ${expected.toLowerCase()};`));
+  }
+});
 
 function luminance(hex) {
   return hex.slice(1).match(/../g).reduce((sum, part, index) => {
@@ -23,6 +64,8 @@ test('semantic colors for regular text reach WCAG AA on their surfaces', () => {
     [[white, ink[50], ink[100]], [ink[500], ink[900], mint[600], positive, negative]],
     [[ink[800], ink[900], ink[950]], [ink[400], ink[50], mint[400], '#F87171']],
     [[mint[600]], [white]],
+    [[mint[700], mint[800], mint[950]], [white]],
+    [[mint[100], mint[200], mint[300]], [mint[950]]],
     [[mint[100]], [mint[700]]],
     [[mint[900]], [mint[200]]],
   ]) {
@@ -49,6 +92,7 @@ test('Welcome uses legible text, selected controls and a distinct chart line wit
     }
     check('on-accent', 'ink');
     check('on-accent', 'green');
+    check('on-accent', 'action');
     check('spark-line', 'surface', 3);
   }
 });

@@ -62,7 +62,7 @@ export function WeeklyFlow({ model, currency, currentRange, previousRange, compa
   const amounts = [current.inflowCents, current.outflowCents, ...(compare && previous ? [previous.inflowCents, previous.outflowCents] : [])];
   const maximum = amounts.some((amount) => amount === null) ? null : amounts.reduce<number>((max, amount) => Math.max(max, amount ?? 0), 1);
   return (
-    <View className="gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] p-4 dark:bg-[#104734] sm:gap-4 sm:p-6">
+    <View className="gap-3 overflow-hidden rounded-[24px] bg-mint-800 p-4 dark:bg-mint-900 sm:gap-4 sm:p-6">
       <LeafContours />
       <View className="gap-1">
         <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-mint-100">Net cash flow</Text>

@@ -13,7 +13,7 @@ const glyphs: [RegExp, Glyph, string, string, string][] = [
   [/transit|rideshare|transport|gasoline|parking|^auto |car /, 'car-outline', 'bg-[#E6F2FC] dark:bg-[#193044]', '#256294', '#98D4FF'],
   [/subscription|streaming|entertain|cinema|movies|music|games/, 'play-outline', 'bg-[#FCEAF2] dark:bg-[#41243A]', '#A33765', '#F9AFD6'],
   [/\b(?:rent|mortgage|home|housing)\b/, 'home-outline', 'bg-[#EAF2F9] dark:bg-[#253643]', '#335C83', '#B7D3F0'],
-  [/salary|paycheck|payroll|income/, 'arrow-down-outline', 'bg-mint-100 dark:bg-mint-950', '#006342', '#76E6AF'],
+  [/salary|paycheck|payroll|income/, 'arrow-down-outline', 'bg-mint-100 dark:bg-mint-950', '#225330', '#BDE39B'],
   [/shopping|clothing|retail/, 'bag-handle-outline', 'bg-[#F9EBE2] dark:bg-[#34291F]', '#9C5027', '#F6C6AA'],
   [/electric|utility|utilities|gas & water|trash|internet/, 'flash-outline', 'bg-[#FFF4D0] dark:bg-[#38321F]', '#845505', '#FAE297'],
   [/phone|mobile/, 'phone-portrait-outline', 'bg-[#E6F1FF] dark:bg-[#1B3549]', '#265F9F', '#A4D0FF'],

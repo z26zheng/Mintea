@@ -24,7 +24,7 @@ export function AccountSummary({ account, accountLabel, children }: {
         <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
           className="absolute bottom-0 right-0">
           <Svg width={210} height={132} viewBox="0 0 210 132">
-            {lines.map((d) => <Path key={d} d={d} fill="none" stroke="#76E6AF" strokeWidth={1.2} opacity={0.14} />)}
+            {lines.map((d) => <Path key={d} d={d} fill="none" stroke="#BDE39B" strokeWidth={1.2} opacity={0.14} />)}
           </Svg>
         </View>
         <Text className="text-sm font-medium text-mint-100 web:[overflow-wrap:anywhere] sm:text-base">{accountLabel}</Text>

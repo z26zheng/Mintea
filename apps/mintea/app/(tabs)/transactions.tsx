@@ -93,7 +93,7 @@ import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { searchControlFocus } from '../../lib/searchFieldStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
-import { compactPageRow, compactPageTitle, ErrorNotice, Loading, ModalHeader, Skeleton } from '../../components/ui';
+import { compactPageRow, compactPageTitle, ErrorNotice, Loading, ModalHeader, primaryInsetFocus, primarySurface, primaryText, Skeleton } from '../../components/ui';
 import { useWorkspaceActivitySearch } from '../../components/navigation/WorkspaceSearch';
 import { SavedMark } from '../../components/SavedMark';
 import { TransactionAmount } from '../../components/TransactionAmount';
@@ -394,7 +394,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const compactEntryActions = isCompact && !accountActivity && activityWidth / textScale < 376;
   const narrowText = compactEntryActions && activityWidth / textScale < 192;
   const compactHeading = narrowText
-    ? 'min-w-0 max-w-full grow text-2xl leading-7 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
+    ? 'min-w-0 max-w-full grow text-2xl leading-7 font-display web:font-bold tracking-[-1px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
     : `${compactPageTitle} grow`;
   const compactTarget = compactEntryActions ? 'web:!min-h-[44px] web:!min-w-[44px]' : '';
   const stackSearchControls = layout.stackSearchControls && !phoneToolbar;
@@ -2013,12 +2013,12 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     <Pressable key="add" onPress={(event) => openAddEntry(event.currentTarget)}
       accessibilityRole="button" accessibilityLabel={addLabel}
       disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
-      className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${compactEntryActions || phoneToolbar
+      className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 ${primarySurface} disabled:opacity-60 ${primaryInsetFocus} ${compactEntryActions || phoneToolbar || layout.compactRows ? 'rounded-2xl' : 'rounded-full'} ${compactEntryActions || phoneToolbar
         ? 'flex-1 px-2 py-1' : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'} ${phoneMinimumTarget} ${compactTarget}`}>
       {!layout.compactRows || ((compactEntryActions || phoneToolbar) && !layout.shortPhoneActions) ? (
-        <Ionicons name={setup === 'hidden' ? 'eye-outline' : 'add'} size={18} color="#fff" accessible={false} aria-hidden />
+        <Ionicons name={setup === 'hidden' ? 'eye-outline' : 'add'} size={18} color={colors.onPrimary} accessible={false} aria-hidden />
       ) : null}
-      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{setup === 'hidden' ? addLabel : compactEntryActions && (layout.shortPhoneActions || selectionMode)
+      <Text className={`min-w-0 shrink text-center text-sm font-display web:font-bold ${primaryText}`}>{setup === 'hidden' ? addLabel : compactEntryActions && (layout.shortPhoneActions || selectionMode)
         ? setup ? 'Add account' : 'Add' : isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
     </Pressable>
   ) : null;
@@ -2054,7 +2054,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
         style={{ maxHeight: controlsHeight, flexGrow: 0 }} alwaysBounceVertical={false}>
         <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 ${shortLandscape ? 'py-2' : 'pt-4 pb-2'} ${compactEntryActions ? 'web:!px-[16px] web:!gap-[6px]' : ''}` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
           {!accountActivity ? (
-            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? compactHeading : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
+            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? compactHeading : `min-w-0 max-w-full grow font-display web:font-bold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
               Transactions
             </Text>
           ) : null}
@@ -2871,13 +2871,13 @@ function BulkButton({ ref, label, accessibilityLabel, disabled, onPress, onMouse
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
-      className={`min-h-11 max-w-full justify-center rounded-lg px-2.5 disabled:opacity-50 ${phoneMinimumTarget} ${FOCUS} ${primary
-        ? 'bg-mint-700 hover:bg-mint-800'
+      className={`min-h-11 max-w-full justify-center rounded-2xl px-2.5 disabled:opacity-50 ${phoneMinimumTarget} ${primary ? primaryInsetFocus : FOCUS} ${primary
+        ? primarySurface
         : outlined ? 'border border-mint-700 bg-white hover:bg-mint-100 dark:border-mint-400 dark:bg-ink-900 dark:hover:bg-mint-900'
         : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
     >
       <Text className={`text-xs font-semibold sm:text-sm ${primary
-        ? 'text-white'
+        ? primaryText
         : 'text-ink-700 dark:text-ink-200'}`}>
         {label}
       </Text>

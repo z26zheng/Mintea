@@ -6,7 +6,7 @@
   max-width: calc(100% - 24px);
   padding: 12px 20px;
   transform: translateY(calc(-100% - 24px));
-  background: #075942;
+  background: #1a3c25;
   color: #fff;
   border-radius: 12px;
   font-size: 16px;
@@ -52,7 +52,7 @@
   position: relative;
   overflow: hidden;
   place-items: center;
-  color: #495851;
+  color: #465643;
   font: 500 15px/1.4 system-ui, sans-serif;
 }
 
@@ -65,7 +65,7 @@
   position: absolute;
   inset: 0 0 auto;
   height: 3px;
-  background: linear-gradient(90deg, transparent, #11ab70, transparent);
+  background: linear-gradient(90deg, transparent, #326840, transparent);
 }
 
 @media (prefers-reduced-motion: no-preference) {

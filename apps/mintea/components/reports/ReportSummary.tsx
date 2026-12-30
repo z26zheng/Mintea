@@ -91,7 +91,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   const netMeaning = !netAvailable ? 'Exact amount unavailable'
     : current.netCents < 0 ? 'Net outflow' : current.netCents > 0 ? 'Net inflow' : 'Inflow and outflow balance';
   const netTone = !netAvailable || current.netCents === 0 ? 'bg-ink-800 active:bg-ink-700'
-    : current.netCents < 0 ? 'bg-[#592F27] active:bg-[#683C32]' : 'bg-[#0A4937] active:bg-[#125440]';
+    : current.netCents < 0 ? 'bg-[#592F27] active:bg-[#683C32]' : 'bg-mint-800 active:bg-mint-700';
   const netValue = metricAmount('netCents', current, currency);
   const entryCount = `${current.countedTransactions.toLocaleString()} posted ${current.countedTransactions === 1 ? 'entry' : 'entries'}`;
   const selectedLabel = REPORT_METRICS.find(({ value }) => value === selected)?.label;

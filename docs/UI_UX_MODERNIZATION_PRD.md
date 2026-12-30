@@ -3,7 +3,7 @@
 December 2026 update for the development branch. The July release
 notes and original brief are retained for context.
 Owner: Product and frontend
-Design review updated December 26, 2026
+Design review updated December 30, 2026
 Target: Web, iOS, and Android
 Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 [implementation plan](IMPLEMENTATION_PLAN.md) and
@@ -229,6 +229,28 @@ try the product, add one balance or set a limit, and open the records behind
 each number. Keep access verification, focus return and failed reads in the
 design review. Check shared interactions on web before platform-specific
 verification. [Product and design review](PRODUCT_REVIEW.md)
+
+### Ritual across web, iOS and Android
+
+The team selected concept 13 for the next release. The [artwork and type
+notes](design/landing-art.md) describe the shared assets. Use the
+[semantic palette](../apps/mintea/lib/palette.json) for navigation, cards,
+forms and chart colors. Warm ivory, forest green and a light leaf accent
+carry through the signed-in experience. Preserve distinct warning, loss
+and category colors. The dark appearance uses deep green surfaces with
+light type.
+
+Use Manrope for headings and primary actions. Reserve Instrument Serif
+Italic for short editorial emphasis on welcome and entry pages. Keep
+tabular figures, native text scaling and operating-system fallbacks for
+transactions and financial tables. Only use decorative images where
+they leave the text and controls clear.
+
+The web welcome screen includes a pause control and a reduced-motion
+layout. Its sample phone, interactive examples and preview refer to the
+same fictional household. On iOS and Android, an upright card opens the
+sample accounts directly. Verify large text, short screens, theme changes
+and sign-out recovery before rollout.
 
 ### Current design decisions
 

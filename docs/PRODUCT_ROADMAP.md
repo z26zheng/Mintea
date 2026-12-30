@@ -8,6 +8,17 @@ Updated December 30, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) ·
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
 
+## Ritual design rollout
+
+The next web, iOS and Android builds use [concept 13, Ritual](LANDING_PAGE_EVOLUTION_PLAN.md).
+The release candidate shares the mint-tea artwork at entry, a warm light
+palette, a forest dark palette and common typography. Keep exact balances,
+warning colors, review actions and account access legible at large text
+sizes. Before release, repeat the [cross-platform review](UI_UX_MODERNIZATION_PRD.md#ritual-across-web-ios-and-android)
+on the final builds, including keyboard, screen-reader and reduced-motion
+checks. The design change leaves registration and provider availability
+under the existing launch controls.
+
 ## Market and privacy clearance
 
 **This candidate keeps registration closed in the United States and Canada.**

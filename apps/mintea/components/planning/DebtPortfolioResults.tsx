@@ -202,7 +202,7 @@ export function DebtPortfolioResults({
 
   return (
     <Card className="overflow-hidden">
-      <View className="gap-1 overflow-hidden bg-[#0A4937] p-4 sm:px-5">
+      <View className="gap-1 overflow-hidden bg-mint-800 p-4 sm:px-5">
         <LeafContours />
         <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold tracking-tight text-white">Estimated payoff comparison</Text>
         {comparison ? (

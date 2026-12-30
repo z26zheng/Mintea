@@ -19,20 +19,20 @@ const muted = 'text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywher
 
 const PALETTE = {
   light: {
-    inflows: ['#00774F', '#18746C', '#396F5E', '#3B6580'],
+    inflows: ['#326840', '#18746C', '#396F5E', '#3B6580'],
     outflows: ['#30756D', '#4B609A', '#705E9A', '#496E81'],
     credit: '#866115',
     reversal: '#926047',
-    surplus: '#00774F',
+    surplus: '#326840',
     deficit: '#B3464C',
     neutral: '#586B65',
   },
   dark: {
-    inflows: ['#46D794', '#60C9BE', '#84C7AE', '#8DB8D8'],
+    inflows: ['#9DD47C', '#60C9BE', '#84C7AE', '#8DB8D8'],
     outflows: ['#6CC5BC', '#A0ACE8', '#C2ABD9', '#99BDCF'],
     credit: '#D7AF68',
     reversal: '#D69D75',
-    surplus: '#46D794',
+    surplus: '#9DD47C',
     deficit: '#EF8B90',
     neutral: '#ABC0B7',
   },

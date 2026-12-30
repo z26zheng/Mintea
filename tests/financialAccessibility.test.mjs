@@ -284,10 +284,10 @@ test('spending evidence keeps Activity numbering for hidden and filtered account
 });
 
 test('a busy button keeps the same label dimensions and one accessible busy action in every theme', () => {
-  for (const [variant, color] of [['primary', '#fff'], ['danger', '#fff'], ['secondary', 'foreground'], ['ghost', 'accent']]) {
+  for (const [variant, color] of [['primary', 'onPrimary'], ['danger', '#fff'], ['secondary', 'foreground'], ['ghost', 'accent']]) {
     const { Button } = loadComponent('ui.tsx', {
       'react-native': { ...reactNative, ActivityIndicator: () => null },
-      '../lib/theme': { useTheme: () => ({ colors: { text: 'foreground', accent: 'accent' } }) },
+      '../lib/theme': { useTheme: () => ({ colors: { text: 'foreground', accent: 'accent', onPrimary: 'onPrimary' } }) },
     });
     const props = { label: 'Save budget changes', variant, onPress() {} };
     const idle = Button(props).props;

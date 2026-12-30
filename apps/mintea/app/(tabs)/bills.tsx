@@ -79,7 +79,7 @@ import {
 } from '../../components/SubscriptionReview';
 import { SubscriptionRateReviewDialog } from '../../components/SubscriptionRateReviewDialog';
 import { subscriptionReviewQueue } from '../../components/subscriptionSavingsComparison';
-import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconButton, Loading } from '../../components/ui';
+import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconButton, Loading, primaryInsetFocus, primarySurface, primaryText } from '../../components/ui';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 
 const SURFACE = 'overflow-hidden rounded-[22px]';
@@ -1871,7 +1871,7 @@ export default function Bills() {
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
             <View className={stackHeader ? 'flex-row flex-wrap items-center justify-between gap-3' : 'min-w-0 max-w-full shrink flex-row flex-wrap items-center gap-3'}>
-              <Text ref={billsHeading} tabIndex={-1} accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full shrink text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+              <Text ref={billsHeading} tabIndex={-1} accessibilityRole="header" aria-level={1} className="min-w-0 max-w-full shrink text-3xl font-display web:font-bold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
                 {width < 1024 ? 'Bills' : 'Bills & subscriptions'}
               </Text>
               {stackHeader ? refresh : null}
@@ -1886,9 +1886,9 @@ export default function Bills() {
               <FamilyBillSchedules compact={compactActions} focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
-                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${compactActions ? 'flex-1 px-2' : stackHeader ? 'grow px-3' : 'px-3'} ${FOCUS}`}>
-                {!stackHeader ? <DecorativeIcon name="add" size={19} color="#fff" /> : null}
-                <Text className="min-w-0 shrink text-center text-sm font-semibold text-white web:[overflow-wrap:anywhere]">{addLabel}</Text>
+                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-full py-2.5 ${primarySurface} disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${compactActions ? 'flex-1 px-2' : stackHeader ? 'grow px-3' : 'px-3.5'} ${primaryInsetFocus}`}>
+                {!stackHeader ? <DecorativeIcon name="add" size={19} color={colors.onPrimary} /> : null}
+                <Text className={`min-w-0 shrink text-center text-sm font-display web:font-bold ${primaryText} web:[overflow-wrap:anywhere]`}>{addLabel}</Text>
               </Pressable>
               {!stackHeader ? refresh : null}
             </View>

@@ -126,7 +126,7 @@ export function BillSummary({ totals, start, end, count, trackedCount, needsSetu
 }) {
   const showSetup = historyStatus === 'ready' && count === 0 && needsSetup;
   return (
-    <View className="overflow-hidden rounded-[22px] bg-[#0A4937] p-4 sm:p-6">
+    <View className="overflow-hidden rounded-[24px] bg-mint-800 p-4 sm:p-6">
       <LeafContours />
       <View className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <View className="min-w-0 max-w-full grow gap-1.5" accessibilityLiveRegion="polite" aria-live="polite">

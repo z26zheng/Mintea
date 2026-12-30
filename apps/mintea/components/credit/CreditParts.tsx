@@ -5,7 +5,7 @@ import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Polyline, Rect, Stop 
 import { scorePlot, type ScoreEntry } from '@mintea/core';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
-import { Button } from '../ui';
+import { Button, primaryInsetFocus, primarySurface, primaryText } from '../ui';
 
 export const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 export const emphasis = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
@@ -31,9 +31,9 @@ export function OfficialLink({ url, label, primary = false, name }: {
 }) {
   return (
     <Link href={url} target="_blank" rel="noopener noreferrer" accessibilityLabel={(name ?? label) + ' · opens an external site'}
-      className={`min-h-11 max-w-full rounded-xl px-1.5 py-3 text-sm font-semibold leading-5 ${ring} ${primary
-        ? 'bg-mint-600 px-4 text-center text-white hover:bg-mint-700'
-        : 'text-mint-800 underline hover:bg-mint-50 dark:text-mint-300 dark:hover:bg-ink-800'}`}>
+      className={`min-h-11 max-w-full py-3 text-sm leading-5 ${primary ? primaryInsetFocus : ring} ${primary
+        ? `rounded-full px-4 text-center font-display web:font-bold ${primarySurface} ${primaryText}`
+        : 'rounded-xl px-1.5 font-semibold text-mint-800 underline hover:bg-mint-50 dark:text-mint-300 dark:hover:bg-ink-800'}`}>
       {label + '\u00a0↗'}
     </Link>
   );

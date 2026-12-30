@@ -1,19 +1,34 @@
-# Landing artwork
+# Ritual artwork and type
 
-The built-in imagegen tool produced the illustration used in
-[the web hero](../../apps/mintea/public/static/landing/glass-mint-v1.webp) and
-[the native welcome screen](../../apps/mintea/assets/welcome-mint.jpg).
-The web version uses WebP at quality 87. The mobile version is a JPEG for
-the native image loader. The image is purely decorative. All
-financial text and interactions are implemented in the component.
+The [approved mint tea still life](../../apps/mintea/public/static/landing/ritual-mint-tea-v1.webp)
+is one 1672 × 941 WebP shared by the website, iOS and Android. The built-in
+image generator created the overhead photograph. The final edit replaced
+the matcha with a golden infusion and a floating sprig of spearmint.
+The cup is centered near 88% across and 22% down the frame. Keep the sprig
+visible when cropping to portrait. The original scene has no embedded
+text, device or financial information.
 
-## Generation prompt
+The web phone is rendered from HTML and SVG with fictional figures. The
+detailed chart retains its own inspection controls. Native builds overlay
+a tappable account card so people can open the sample on their own phone.
+The background stays decorative in every client.
 
-```text
-Use case: stylized-concept
-Asset type: premium editorial key visual for the right half of Mintea's personal finance homepage. A single square full-bleed image, no UI.
-Primary request: Create an art-directed tactile 3D studio still life of oversize sculptural mint leaves made of translucent emerald cast glass and a few luminous coin discs. The mood is fresh, optimistic, luxurious, minimal. Like a contemporary industrial design launch photographed in crisp morning sun. The sculpture is floating.
-Composition: Frame a generous airy center with the objects mostly at the perimeter. A very large curving mint leaf with elegant embossed veins sweeps from lower right to upper right, partly cropped at the right edge. At the bottom left a second smaller mint leaf curves upward. One or two smaller thick brushed champagne-gold coins with fine milled edges float at an angle near the upper left and lower right. Give one coin a simple embossed single mint leaf imprint. A real interactive app panel will be added later across the center, so leave the central 52 percent clean open space. Do not draw this panel or a placeholder.
-Color and lighting: Radiant pale pistachio and cool mint seamless studio background, luminous citrus light, refractive patterns of sunlight cast through rich green glass. Sculptural beveled edges, softly shadowed depth, realistic polished glass caustics and fine specs of gold in the coin rims. Singular, bold shapes with generous negative space. No text, no letters, no numbers, no dollar marks, no branding, no people, no interface, no charts, no device, no rectangular frames, no borders, no collage, no tiny clutter.
+The still has an immutable URL. If the art changes, version the filename,
+run `node scripts/landing-webp.mjs --print`, update the release pins and
+export fixtures, then run `node scripts/landing-webp.mjs` with dwebp.
 
-```
+## Type
+
+Manrope and Instrument Serif are bundled under the SIL Open Font License
+1.1. Web uses the Latin variable Manrope and italic Instrument Serif WOFF2
+files [served by Mintea](../../apps/mintea/public/assets/ritual/).
+Native builds embed Manrope SemiBold and Instrument Serif Italic through
+the Expo Font configuration. The TTFs come from `@expo-google-fonts/manrope`
+0.4.3 and `@expo-google-fonts/instrument-serif` 0.4.1. Native font names
+match the filenames and PostScript names. Rebuild native projects when
+changing these files.
+
+The [copyrights and full license](../../apps/mintea/public/assets/ritual/font_licenses.json)
+ship alongside the web fonts and as a standalone file in both app packages.
+The notices include the Manrope distribution's 2018 copyright and the 2019
+copyright in the embedded typeface.

@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../lib/theme';
 import { MinteaLockup } from './BrandMark';
 
-const mintArtwork = require('../assets/welcome-mint.jpg');
+const mintArtwork = require('../public/static/landing/ritual-mint-tea-v1.webp');
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950';
 
 function SetupStep({ title, children }: { title: string; children: ReactNode }) {
@@ -67,9 +67,9 @@ export function SetupScreen() {
             <View className="justify-center gap-5 md:min-w-0 md:flex-1">
               <Text
                 accessibilityRole="header" aria-level={1}
-                className="text-[44px] font-semibold leading-[47px] tracking-[-1.8px] text-ink-950 dark:text-ink-50 lg:text-[64px] lg:leading-[67px] lg:tracking-[-2.7px]"
+                className="text-[44px] font-display web:font-bold leading-[47px] tracking-[-1.8px] text-ink-950 dark:text-ink-50 lg:text-[64px] lg:leading-[67px] lg:tracking-[-2.7px]"
               >
-                Explore a sample <Text className="text-mint-800 dark:text-mint-300">household.</Text>
+                Explore a sample <Text className="font-editorial web:font-normal web:italic text-mint-800 dark:text-mint-300">household.</Text>
               </Text>
               <Text className="max-w-sm text-base leading-6 text-ink-600 dark:text-ink-300 sm:text-lg sm:leading-7">
                 Categorize a purchase, adjust a budget, or see how a monthly contribution changes a savings goal.
@@ -77,7 +77,7 @@ export function SetupScreen() {
               <Link href="/preview" push asChild>
                 <Pressable
                   accessibilityRole="link"
-                  className={`min-h-[54px] flex-row items-center justify-center gap-3 rounded-2xl bg-mint-700 px-5 py-3 hover:bg-mint-800 active:bg-mint-900 dark:bg-mint-300 dark:hover:bg-mint-200 sm:self-start ${focus}`}
+                  className={`min-h-[54px] flex-row items-center justify-center gap-3 rounded-full bg-mint-800 px-5 py-3 hover:bg-mint-700 active:bg-mint-900 dark:bg-mint-300 dark:hover:bg-mint-200 sm:self-start ${focus}`}
                 >
                   <Text className="text-center text-base font-semibold text-white dark:text-mint-950">Open interactive demo</Text>
                   <Ionicons aria-hidden name="arrow-forward" size={18} color={isDark ? colors.background : colors.surface} accessible={false} />
@@ -92,7 +92,7 @@ export function SetupScreen() {
             </View>
             <View className="min-h-[212px] overflow-hidden rounded-[28px] bg-mint-200 sm:min-h-[280px] md:min-h-[356px] md:flex-1 lg:min-h-[448px]">
               <Image source={mintArtwork} resizeMode="cover" accessible={false} importantForAccessibility="no"
-                accessibilityIgnoresInvertColors className="absolute inset-0 h-full w-full" />
+                accessibilityIgnoresInvertColors className="absolute right-0 top-0 h-full w-[170%] dark:opacity-60" />
             </View>
           </View>
           <View className="gap-2 border-t border-ink-200 pt-4 dark:border-ink-800 sm:pt-5">

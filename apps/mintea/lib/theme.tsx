@@ -29,6 +29,7 @@ export type ThemeColors = {
   textMuted: string;
   accent: string;
   accentSoft: string;
+  onPrimary: string;
   positive: string;
   negative: string;
   grid: string;
@@ -42,6 +43,7 @@ const light: ThemeColors = {
   textMuted: palette.ink[500],
   accent: palette.mint[600],
   accentSoft: palette.mint[100],
+  onPrimary: palette.white,
   positive: palette.positive,
   negative: palette.negative,
   grid: palette.ink[200],
@@ -55,7 +57,8 @@ const dark: ThemeColors = {
   textMuted: palette.ink[400],
   accent: palette.mint[400],
   accentSoft: palette.mint[900],
-  positive: "#3ECF8E",
+  onPrimary: palette.mint[950],
+  positive: "#A1DB86",
   negative: "#F87171",
   grid: palette.ink[800],
 };
