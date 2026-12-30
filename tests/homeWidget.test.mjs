@@ -8,6 +8,7 @@ import test from 'node:test';
 import xcode from 'xcode';
 import shortcuts from '../apps/mintea/plugins/withHomeShortcuts.cjs';
 import widget from '../apps/mintea/plugins/withHomeWidget.cjs';
+import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 import { createHomeShortcutInbox } from '../apps/mintea/lib/homeShortcuts.ts';
 
 const require = createRequire(import.meta.url);
@@ -105,6 +106,11 @@ test('iOS generates one embedded WidgetKit target with only a static source and 
   }]);
 
   const swift = await readFile(swiftPath, 'utf8');
+  assert.doesNotMatch(swift, /__MINTEA_WIDGET_/);
+  for (const [name, color] of [['panel', palette.ink[900]], ['tile', palette.ink[800]], ['mint', palette.mint[200]]]) {
+    const [r, g, b] = color.slice(1).match(/../g).map(channel => Number.parseInt(channel, 16));
+    assert.ok(swift.includes(`let ${name} = Color(red: ${r} / 255, green: ${g} / 255, blue: ${b} / 255)`));
+  }
   assert.match(swift, /supportedFamilies\(\[\.systemSmall, \.systemMedium\]\)/);
   assert.match(swift, /policy: \.never/);
   assert.match(swift, /Link\(destination: shortcut\.url\)/);
@@ -157,6 +163,10 @@ test('Android generates one private home receiver with three immutable, task-pre
   verifyWidgetLinks(java);
 
   const readXml = (resource) => XML.readXMLAsync({ path: join(source, 'res', resource) });
+  for (const folder of ['drawable', 'drawable-v31']) {
+    const panel = await readXml(`${folder}/mintea_widget_panel.xml`);
+    assert.equal(panel.shape.solid[0].$['android:color'], palette.ink[900]);
+  }
   const layout = await readXml('layout/mintea_home_widget.xml');
   const strings = await readXml('values/mintea_widget_strings.xml');
   const labels = new Map(strings.resources.string.map(({ $, _ }) => [$.name, _]));
@@ -196,6 +206,8 @@ test('Android generates one private home receiver with three immutable, task-pre
     const { shape } = await readXml(`${tile.$['android:background'].slice(1)}.xml`);
     const { vector } = await readXml(`drawable/${resource}.xml`);
     const background = shape.solid[0].$['android:color'];
+    assert.equal(background, id === 'add-transaction' ? palette.mint[800] : palette.ink[800]);
+    assert.equal(vector.path[0].$['android:fillColor'], palette.mint[200]);
     backgrounds.push(background);
     assert.ok(contrast('#FFFFFF', background) >= 4.5);
     assert.ok(contrast(vector.path[0].$['android:fillColor'], background) >= 3);

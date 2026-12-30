@@ -34,9 +34,7 @@ private struct ShortcutWidgetView: View {
   @Environment(\.widgetFamily) private var family
   @Environment(\.widgetRenderingMode) private var renderingMode
 
-  private let panel = Color(red: 23 / 255, green: 34 / 255, blue: 30 / 255)
-  private let tile = Color(red: 38 / 255, green: 51 / 255, blue: 46 / 255)
-  private let mint = Color(red: 163 / 255, green: 239 / 255, blue: 199 / 255)
+__MINTEA_WIDGET_COLORS__
 
   var body: some View {
     if #available(iOS 17.0, *) {

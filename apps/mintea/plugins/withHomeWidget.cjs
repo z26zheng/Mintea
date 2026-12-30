@@ -9,6 +9,7 @@ const mark = path.join(__dirname, '..', 'assets', 'favicon.png');
 const iosTargetName = 'MinteaWidgets';
 const androidClassName = 'MinteaHomeWidget';
 const actionsSlot = '__MINTEA_WIDGET_ACTIONS__';
+const widgetColors = { panel: palette.ink[900], tile: palette.ink[800], mint: palette.mint[200] };
 const symbols = { 'add-transaction': 'plus', activity: 'list.bullet', bills: 'calendar' };
 const route = (scheme, id) => `${scheme}://quick-action/${id}`;
 const resourceName = (id) => `mintea_widget_${id.replaceAll('-', '_')}`;
@@ -107,16 +108,16 @@ async function writeAndroidWidget(source, { packageName, activity, scheme }) {
     `res/drawable/${resourceName(id)}.xml`,
     `${xmlHeader}
 <vector ${xmlNamespace} android:width="18dp" android:height="18dp" android:viewportWidth="24" android:viewportHeight="24">
-  <path android:fillColor="${palette.mint[200]}" android:fillType="evenOdd" android:pathData="${vector}" />
+  <path android:fillColor="${widgetColors.mint}" android:fillType="evenOdd" android:pathData="${vector}" />
 </vector>
 `,
   ]));
   const labels = actions.map(({ id, title }) => `  <string name="${resourceName(id)}">${title}</string>`);
   const files = {
     ...drawables,
-    'res/drawable/mintea_widget_panel.xml': roundedDrawable(palette.ink[900], '24dp'),
-    'res/drawable-v31/mintea_widget_panel.xml': roundedDrawable(palette.ink[900], '@android:dimen/system_app_widget_background_radius'),
-    'res/drawable/mintea_widget_tile.xml': roundedDrawable(palette.ink[800], '12dp'),
+    'res/drawable/mintea_widget_panel.xml': roundedDrawable(widgetColors.panel, '24dp'),
+    'res/drawable-v31/mintea_widget_panel.xml': roundedDrawable(widgetColors.panel, '@android:dimen/system_app_widget_background_radius'),
+    'res/drawable/mintea_widget_tile.xml': roundedDrawable(widgetColors.tile, '12dp'),
     'res/drawable/mintea_widget_tile_primary.xml': roundedDrawable(palette.mint[800], '12dp'),
     'res/drawable/mintea_widget_brand_icon.xml': `${xmlHeader}
 <layer-list ${xmlNamespace}>
@@ -235,6 +236,13 @@ function configureIosTarget(project, config, bundleIdentifier) {
   }
 }
 
+// Embed the same RGB values as Android without loading app resources at runtime.
+function swiftColor([name, hex]) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`Invalid Mintea widget color for ${name}.`);
+  const [r, g, b] = Buffer.from(hex.slice(1), 'hex');
+  return `  private let ${name} = Color(red: ${r} / 255, green: ${g} / 255, blue: ${b} / 255)`;
+}
+
 async function writeIosWidget(projectRoot, scheme) {
   const widgetRoot = path.join(projectRoot, iosTargetName);
   const folder = path.join(templates, 'ios');
@@ -242,7 +250,9 @@ async function writeIosWidget(projectRoot, scheme) {
   const shortcutEntries = actions.map(({ id, title }) =>
     `    Self(id: "${id}", label: ${JSON.stringify(title)}, symbol: "${symbols[id]}", url: URL(string: "${route(scheme, id)}")!),`);
   await mkdir(widgetRoot, { recursive: true });
-  await writeFile(path.join(widgetRoot, 'MinteaWidget.swift'), swift.replace(actionsSlot, shortcutEntries.join('\n')), 'utf8');
+  const contents = swift.replace(actionsSlot, shortcutEntries.join('\n'))
+    .replace('__MINTEA_WIDGET_COLORS__', Object.entries(widgetColors).map(swiftColor).join('\n'));
+  await writeFile(path.join(widgetRoot, 'MinteaWidget.swift'), contents, 'utf8');
   await copyFile(path.join(folder, 'Info.plist'), path.join(widgetRoot, 'Info.plist'));
   await copyFile(mark, path.join(widgetRoot, 'MinteaWidgetMark.png'));
 }

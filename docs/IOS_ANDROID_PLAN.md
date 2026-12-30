@@ -91,6 +91,8 @@ Regenerate both projects when adopting [the new typefaces and artwork](design/la
 The phones use the same mint tea photograph and headline as the web.
 Tapping the balance opens sample accounts directly. The welcome screen
 moves the actions above the photo on short screens and at large text sizes.
+Both Home Screen widgets take their panel, tile and icon colors from
+the app palette at build time. The widgets show shortcuts only.
 The launcher icons and existing release restrictions stay in place.
 
 Repeat these checks on each release build with fictional data.
