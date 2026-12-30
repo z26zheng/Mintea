@@ -1,82 +1,19 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { verifyPrivateCheckIns } from './support/privateCheckInCalendar.mjs';
 import { canonicalMinteaOrigin as origin } from '../apps/mintea/lib/siteUrl.js';
-import { authOrigin, directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
+import { directory, verifyBrowserExport } from './support/isolatedWebExport.mjs';
+import { authStorageKey, clock, installSignedInWebExport, viewer } from './support/signedInWebExport.mjs';
 
 const enabled = Boolean(directory) && process.env.MINTEA_CARD_EXPORT_QA === '1';
-const authStorageKey = 'sb-' + new URL(authOrigin).hostname.split('.')[0] + '-auth-token';
 const authLock = 'mintea:auth-storage:v1';
-const clock = new Date('2028-01-24T18:00:00Z');
-const viewer = '77000000-0000-4000-8000-000000000001';
-const household = '77000000-0000-4000-8000-000000000002';
 
-function session() {
-  const metadata = { provider: 'email', providers: ['email'] };
-  const now = Math.floor(clock.getTime() / 1000);
-  const expires = now + 3600;
-  const user = {
-    id: viewer, role: 'authenticated', aud: 'authenticated', email: 'calendar-reader@example.test',
-    email_confirmed_at: clock.toISOString(), created_at: clock.toISOString(), app_metadata: metadata,
-    user_metadata: {}, factors: [],
-  };
-  const encode = data => Buffer.from(JSON.stringify(data)).toString('base64url');
-  const header = encode({ alg: 'HS256', typ: 'JWT' });
-  const payload = encode({
-    iss: authOrigin + '/auth/v1', aud: user.aud, sub: viewer, email: user.email, role: user.role,
-    app_metadata: metadata, aal: 'aal1', amr: [{ method: 'password', timestamp: now }],
-    session_id: '77000000-0000-4000-8000-000000000003', iat: now, exp: expires,
-  });
-  const signature = createHmac('sha256', 'fictional-calendar-export-only').update(header + '.' + payload).digest('base64url');
-  return {
-    user, token_type: 'bearer', access_token: [header, payload, signature].join('.'),
-    refresh_token: 'fictional-calendar-refresh', expires_at: expires, expires_in: 3600,
-  };
-}
-
-async function installRoutes(context) {
-  const saved = session();
-  const rejected = [];
-  const requests = [];
-  await context.addInitScript(({ origin, key, saved }) => {
-    if (location.origin !== origin || sessionStorage.getItem('calendar-fixture-loaded')) return;
-    localStorage.setItem(key, JSON.stringify(saved));
-    sessionStorage.setItem('calendar-fixture-loaded', '1');
-  }, { origin, key: authStorageKey, saved });
-  await context.route('**/*', async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const method = request.method();
-    if (url.origin === origin && ['GET', 'HEAD'].includes(method)) return serveWebFile(route, url);
-    const reject = () => { rejected.push([method, url.origin, url.pathname]); return route.abort(); };
-    if (url.origin !== authOrigin) return reject();
-    const headers = {
-      'access-control-allow-origin': origin,
-      'access-control-allow-headers': request.headers()['access-control-request-headers'] ??
-        'authorization, apikey, content-type, x-client-info, accept-profile, content-profile, range',
-      'access-control-allow-methods': 'GET, HEAD, OPTIONS, POST',
-    };
-    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    const reply = (json, status = 200) => route.fulfill({ json, status, headers });
-    const endpoint = url.pathname;
-    requests.push([method, endpoint]);
-    if (method === 'POST' && endpoint === '/rest/v1/rpc/mintea_signup_open' && request.postData() === '{}') return reply(false);
-    if (request.headers().authorization !== 'Bearer ' + saved.access_token) return reject();
-    if (method === 'GET') {
-      switch (endpoint) {
-        case '/auth/v1/user': return reply(saved.user);
-        case '/rest/v1/household_members': return reply([{ household_id: household, user_id: viewer, role: 'owner' }]);
-        case '/rest/v1/accounts': return reply([]);
-        case '/rest/v1/profiles':
-          return reply({ id: viewer, household_id: household, display_name: 'Fictional calendar reader', timezone: 'UTC' });
-        case '/rest/v1/households': return reply({ timezone: 'UTC' });
-        default: return reject();
-      }
-    }
-    if (method !== 'POST') return reject();
+function installRoutes(context) {
+  return installSignedInWebExport(context, ({ endpoint, method, request, reply }) => {
+    if (method === 'GET' && endpoint === '/rest/v1/accounts') return reply([]);
+    if (method !== 'POST') return;
     const body = request.postDataJSON();
     if (endpoint === '/rest/v1/rpc/read_credit_journal' && body.p_viewer === viewer && Object.keys(body).length === 1) {
       return reply({ code: 'PGRST000', message: 'Fictional journal outage' }, 503);
@@ -84,9 +21,7 @@ async function installRoutes(context) {
     if (endpoint === '/functions/v1/credit-report' && body.viewer === viewer && body.action === 'status' && Object.keys(body).length === 2) {
       return reply({ status: { phase: 'off', mode: null, id: null } });
     }
-    return reject();
   });
-  return { rejected, requests };
 }
 
 async function calendarFile(page, action) {
