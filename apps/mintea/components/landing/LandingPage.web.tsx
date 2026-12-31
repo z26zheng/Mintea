@@ -441,7 +441,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       if (restored === 'wait' && (fragment || initialReturn.current?.link === link)) {
         focusReturnedControl({ ...controls, opener: null, fallback: () => fragment ?? landingFragment(), scrollBlock: 'start' }, document);
       }
-      if (!fragment || restored !== 'focused') return;
+      // A quick Back in Chromium can leave the original link focused the
+      // entire time. It still needs the visibility check below.
+      const retained = restored === 'skip' && controls.opener && document.activeElement === controls.opener;
+      if (!fragment || (restored !== 'focused' && !retained)) return;
 
       // Back can restore the fragment's focus or just its scroll position
       // after the link was focused. Allow two paints for scroll restoration,

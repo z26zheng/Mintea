@@ -3558,7 +3558,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
   }
   function navigate({
     remount, entry = 'welcome', linkPresent = true, storyLink = true, originHash = '#features',
-    prefocused = fragment, modal = false, actionHref, section = '#features',
+    prefocused = fragment, modal = false, actionHref, section = '#features', retainFocus = false,
   }) {
     assert.equal(frames.size, 0);
     assert.equal(listeners.size, 0);
@@ -3582,7 +3582,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
 
     window.location.hash = section;
     window.history.state.id = entry;
-    document.activeElement = prefocused;
+    document.activeElement = retainFocus ? original : prefocused;
     fragment.scroll = undefined;
     dialogOpen = modal;
     const landing = remount ? LandingPage({}) : before;
@@ -3638,6 +3638,15 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     flushFrame();
     assert.equal(early.restored.scroll?.block, 'nearest');
     assert.equal(document.activeElement, early.restored);
+
+    if (!remount) {
+      const retained = navigate({ remount, retainFocus: true });
+      retained.restored.bounds = { top: 1087, bottom: 1177 };
+      flushFrame();
+      assert.equal(retained.restored.scroll?.block, 'nearest');
+      assert.equal(document.activeElement, retained.restored);
+      retained.cleanup();
+    }
 
     for (const interrupt of [
       () => listeners.get('wheel')(),
