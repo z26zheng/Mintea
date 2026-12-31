@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { prepareWorkerProject } from '../scripts/deploy-backend.mjs';
-import { startLocalGoTrue } from '../scripts/local-gotrue-fixture.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { launchHoldSql } from '../scripts/release/launch-scope.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, origin, readyForDistribution, release } from '../scripts/verify-production-readiness.mjs';
+import { startDistributionAuth } from './support/distributionAuth.mjs';
 import { withLedgerEdgeWorker } from './support/ledgerEdgeWorker.mjs';
 
 // Load each packaged index unmodified. Literal imports work with Deno's
@@ -104,8 +104,6 @@ test('maintenance and the exact packaged workers serve the disposable Auth and d
     });
   }, signal, {
     fixtureSql, serviceAccess: true, edgeAccess: true,
-    startAuth: options => startLocalGoTrue(options, resolve(process.env.MINTEA_LOCAL_AUTH_GOTRUE), signal, {
-      mail: { GOTRUE_DISABLE_SIGNUP: 'true', GOTRUE_MAILER_AUTOCONFIRM: 'false' },
-    }),
+    startAuth: options => startDistributionAuth(options, signal),
   });
 });

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkBuiltWebRevision, checkPublishedWebRevision as checkPublishedRelease, stampWebRelease } from '../scripts/check-client-export.mjs';
+import { checkBuiltWebRevision, checkPublishedWebRevision as checkPublishedRelease, stampWebRelease, webGoogleRequired } from '../scripts/check-client-export.mjs';
 import { verifyPublishedWeb } from '../scripts/verify-published-web.mjs';
 import { authActionFile, authActionHtml, authActionUrl } from '../scripts/auth-email-action.mjs';
 import { actionHeaders, actionResponse, withdrawalDocument, withdrawalResponse } from './support/authActionFixture.mjs';
@@ -17,7 +17,8 @@ const revision = 'a'.repeat(40);
 const previous = 'b'.repeat(40);
 const entryPath = '/_expo/static/js/web/entry.js';
 const stylesheetPath = '/_expo/static/css/entry.css';
-const entry = Buffer.from('\uFEFFconsole.log("Mintea");\n');
+const reviewedSignIn = webGoogleRequired ? 'mintea-web-google-v1' : 'mintea-email-only-v1';
+const entry = Buffer.from('\uFEFFconsole.log("Mintea","' + reviewedSignIn + '");\n');
 const css = Buffer.from('.flex-row { flex-direction: row; }\n');
 const integrity = `sha256-${createHash('sha256').update(entry).digest('base64')}`;
 const cssIntegrity = `sha256-${createHash('sha256').update(css).digest('base64')}`;
@@ -493,9 +494,28 @@ test('standalone revision checks compare legacy returns with bare Home on the sa
   }
 });
 
+test('each host must keep the reviewed sign-in client on a return even without a supplied manifest', async () => {
+  const other = '/_expo/static/js/web/other.js';
+  for (const origin of origins) {
+    const opposite = webGoogleRequired ? '"mintea-email-only-v1"' : '"mintea-web-google-v1"';
+    for (const signature of [opposite, '"mintea-web-google-v1","mintea-email-only-v1"', '"other"']) {
+      const alternate = Buffer.from('console.log(' + signature + ');');
+      const hash = 'sha256-' + createHash('sha256').update(alternate).digest('base64');
+      const otherPage = stamped.replace(entryPath, other).replace(integrity, hash);
+      await assert.rejects(checkPublishedWebRevision(revision, async url => {
+        if (url.endsWith(entryPath)) return javascript(entry);
+        if (url.endsWith(other)) return javascript(alternate);
+        if (url.endsWith(stylesheetPath)) return stylesheet();
+        if (url === origin + '/sign-in') return html(otherPage);
+        return html(pageDocument(new URL(url).pathname));
+      }), /active web client must have .* sign-in/);
+    }
+  }
+});
+
 test('an internally consistent deployment for the same revision can still differ from the verified prebuilt entries', async (t) => {
   const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
-  const changedEntry = Buffer.from('console.log("Other configuration");');
+  const changedEntry = Buffer.from('console.log("Other configuration","' + reviewedSignIn + '");');
   const changedIntegrity = `sha256-${createHash('sha256').update(changedEntry).digest('base64')}`;
   const request = async (url) => {
     const legacyHost = url.startsWith(origins[1] + '/');

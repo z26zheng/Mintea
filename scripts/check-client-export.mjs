@@ -52,6 +52,12 @@ const deletionReviewPath = '/security/delete-account';
 const connectReturnPath = '/settings';
 const connectReturn = connectReturnPath + '?section=profile&task=household-plan';
 const officialStoreOrigin = releaseIdentity.origin;
+// This selection changes only through a reviewed revision. Build inputs,
+// including the Vercel production environment, must agree with that revision.
+if (!['email-only', 'email-and-google'].includes(releaseIdentity.webSignIn)) {
+  throw new Error('Check the approved website sign-in policy in production-identity.json.');
+}
+export const webGoogleRequired = releaseIdentity.webSignIn === 'email-and-google';
 // The promotion job has no copy of the Vercel environment. Verify the
 // standalone document independently against the approved public destination.
 const withdrawalProject = `https://${project.projectRef}.supabase.co`;
@@ -167,27 +173,35 @@ function checkProductionWebsite(env, runner) {
     throw new Error('The canonical Mintea site requires a valid public publisher name and support email. Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL.');
   }
   const identity = checkReleaseIdentity(env);
-  requireHeldWebSignIn(env);
+  requireApprovedWebSignIn(env);
   return identity;
 }
 
-// This release has no approved public Google support identity or audience.
-// A failed check never edits hosted providers or disables existing sign-ins.
-function requireHeldWebSignIn(env) {
-  if (env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN !== 'false') {
+function requireApprovedWebSignIn(env) {
+  if (webGoogleRequired) {
+    if (env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN !== 'true') {
+      throw new Error('Set EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN to true for the approved Google web release.');
+    }
+    const origin = env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN;
+    if (origin && ![canonicalMinteaOrigin, legacyMinteaOrigin].includes(httpsSiteOrigin(origin))) {
+      throw new Error('Use an approved Mintea origin for the Google web release.');
+    }
+  } else if (env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN !== 'false') {
     throw new Error('Verify recovery for existing Google accounts before setting EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN to false for this release.');
   }
 }
 
-function checkHeldWebEntry(entries) {
-  if (!hasWebValue(entries, 'mintea-email-only-v1') || hasWebValue(entries, 'mintea-web-google-v1')) {
-    throw new Error('The active web client must have email-only sign-in for this release. Rebuild and verify returning access.');
+function checkApprovedWebEntry(entries) {
+  const google = hasWebValue(entries, 'mintea-web-google-v1');
+  const emailOnly = hasWebValue(entries, 'mintea-email-only-v1');
+  if (google === emailOnly || google !== webGoogleRequired) {
+    throw new Error('The active web client must have ' + releaseIdentity.webSignIn + ' sign-in for this release. Rebuild and verify returning access.');
   }
 }
 
 function productionWebConfig(env, storeWeb) {
   const store = storeWeb ? checkReleaseIdentity(env) : null;
-  if (store) requireHeldWebSignIn(env);
+  if (store) requireApprovedWebSignIn(env);
   const webOrigin = env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN;
   if (webOrigin && !httpsSiteOrigin(webOrigin)) {
     throw new Error('Set EXPO_PUBLIC_MINTEA_WEB_ORIGIN to an HTTPS DNS origin without a port, path, query or fragment for production web.');
@@ -500,8 +514,8 @@ function checkWebPages(directory, env, files, styles, entries, { origin, contact
   if (origin === officialStoreOrigin) {
     checkSiteMode(entries, Boolean(contact));
     if (contact && httpsSiteOrigin(env.EXPO_PUBLIC_SUPABASE_URL) === withdrawalProject) {
-      requireHeldWebSignIn(env);
-      checkHeldWebEntry(entries);
+      requireApprovedWebSignIn(env);
+      checkApprovedWebEntry(entries);
     }
   }
   if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
@@ -985,10 +999,20 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
       url: new URL(path, origin).href, kind: 'landingImage',
       label: `The published ${new URL(origin).host} landing image ${path}`, integrity,
     }));
-    await Promise.all([
+    const sources = await Promise.all([
       ...entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])),
       ...landingImages.map((entry) => checkPublishedAsset(entry, request, signal)),
     ]);
+    // Check each return page separately. A valid Home script cannot satisfy
+    // a second page that executes a different build on the same host.
+    const scripts = new Map(entries.map((entry, index) => [entry.url, sources[index]]));
+    const checked = new Set();
+    for (const assets of byPage) {
+      const urls = assets.filter(entry => entry.kind === 'script').map(entry => entry.url);
+      const signature = JSON.stringify(urls);
+      if (!checked.has(signature)) checkApprovedWebEntry(urls.map(url => scripts.get(url)));
+      checked.add(signature);
+    }
   }));
   await checkPublishedEmailPages(request, signal, withdrawalSupport);
 }
@@ -1084,7 +1108,7 @@ function verifyPublishedClient(env, scripts) {
     throw new Error('The published web entry is missing the configured site, publisher or support email.');
   }
   checkSiteMode(scripts, true);
-  checkHeldWebEntry(scripts);
+  checkApprovedWebEntry(scripts);
 }
 
 function distinctPublishedAssets(entries, label) {
@@ -1187,7 +1211,7 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
     if (!entries.some(({ kind, active, url }) => kind === 'script' && active && legacyClientScripts.has(url))) {
       throw new Error(`The published ${page} page does not load the expected public Supabase configuration.`);
     }
-    checkHeldWebEntry(entries.filter(({ kind, active }) => kind === 'script' && active)
+    checkApprovedWebEntry(entries.filter(({ kind, active }) => kind === 'script' && active)
       .map(({ url }) => legacySources.get(url)));
   }
   if (checkLegacy) await checkPublishedEmailPages(request, signal, config.contact.email);
