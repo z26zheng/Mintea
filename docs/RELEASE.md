@@ -2097,8 +2097,8 @@ checks cannot establish access to a mailbox.
    sign-in. The ordinary Vercel preview is an offline demo. Neither that
    preview nor a simulated client can prove real recovery. If the current
    flow cannot recover an account, keep its existing sign-in and stop.
-   A compatibility release retaining Google needs a separately reviewed
-   implementation or staging path. This production check requires Google off.
+   If that release would remove an existing sign-in method, stop and
+   follow the [Google compatibility review](#review-google-sign-in-for-the-website).
 3. **Authorize the exact web build only after those checks.** Until then,
    keep the current setting. Review the Vercel Git integration and the
    CLI pipeline before selecting `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`.
@@ -2114,7 +2114,7 @@ checks cannot establish access to a mailbox.
 5. Keep the upstream providers enabled for existing clients. To offer
    Google publicly, review a separate release after the consent screen
    shows `support@mintea-ai.app`, the audience is approved and returning
-   accounts work. The current checks must change with that review.
+   accounts work. Keep the installed app review separate.
 
 A reader who previously used Google can choose **Previously used Google?**, enter their existing verified
 email and select **Send reset link**. Opening the link in the initiating
@@ -2123,6 +2123,37 @@ existing account. If Google is shown but fails, use **Forgot your password?**
 with that same address. Confirm live provider and mail behavior separately.
 Android and iOS use their independent provider switches. Changing a client
 switch does not change the provider's public consent screen.
+
+### Review Google sign-in for the website
+
+The reviewed [release identity](../scripts/production-identity.json) pins
+the website login methods. Keep the current `email-only` decision until the
+review below is complete. A build variable alone cannot change it.
+
+1. Confirm the exact Google client on the hosted project. Check that
+   Google actually shows `support@mintea-ai.app`, the approved publisher
+   and domains. Verify the audience and requested scopes. Keep private
+   administrative mail separate. Do not use a customer account.
+2. On each existing site, verify an authorized returning account can sign
+   in, complete any MFA and see its original household. Test the original
+   tab, a canceled attempt, switching accounts, expired attempts and a
+   pending return across the upgrade. Preserve both sites and email recovery.
+   Never forward a code or copy a session between origins.
+3. For a separate release that keeps Google, propose changing only
+   `webSignIn` to `email-and-google` after recording that evidence privately.
+   Review that change through the protected branch. Rehearse the proposed
+   revision with `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=true` and the
+   approved web settings. Repeat on final main before upgrading.
+4. The Google selection requires email and Google enabled, the remaining
+   provider switches off, and the existing signup and service checks. A
+   closed signup alone does not prove that the returning user can sign in.
+   Check the explicit build selection, then check the active entry on
+   every return on both hosts. Repeat returning access after promotion.
+   If the client or service differs, stop distribution and restore access
+   using the reviewed rollback procedure.
+
+This review does not enable Google or Apple in a native package, close
+registration, activate a market, or verify the hosting plan.
 
 Serve the dedicated [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
 at `https://mintea-ai.app/auth/confirm` before syncing Auth templates. The

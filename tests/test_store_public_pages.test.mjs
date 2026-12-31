@@ -26,10 +26,10 @@ const settings = {
 };
 const officialSettings = { ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin };
 // Each synthetic release has its own reviewed identity, outside the source tree.
-async function verifierFor(record) {
+async function verifierFor(record, webSignIn) {
   const directory = mkdtempSync(join(tmpdir(), 'mintea-delivery-'));
   test.after(() => rmSync(directory, { recursive: true, force: true }));
-  const script = copyPublicVerifier(directory, record);
+  const script = copyPublicVerifier(directory, record, webSignIn);
   return (await import(pathToFileURL(script).href)).checkPublishedStorePages;
 }
 const checkPublishedStorePages = await verifierFor(settings);
@@ -149,6 +149,25 @@ function officialResponse({ origin: site, pathname, search }) {
   const headers = pathname === '/' ? { 'cache-control': 'public, max-age=60', 'referrer-policy': '' } : {};
   return html(markup(pathname, { canonical: officialOrigin + pathname }), headers);
 }
+
+test('a separately reviewed Google web release requires that client on both sites', async () => {
+  const verify = await verifierFor(officialSettings, 'email-and-google');
+  const serve = (changedHost, replacement) => async (url) => {
+    const parsed = new URL(url);
+    if (![entryScript, legacyScript].includes(parsed.pathname)) return officialResponse(parsed);
+    const values = parsed.origin === legacyOrigin ? legacySettings : officialSettings;
+    const marker = parsed.origin === changedHost ? replacement : 'mintea-web-google-v1';
+    return new Response(scriptBody(values).replace('mintea-email-only-v1', marker),
+      { headers: { 'content-type': 'application/javascript' } });
+  };
+  await verify(officialSettings, serve());
+  await assert.rejects(checkOfficialSite(officialSettings, serve()), /email-only sign-in/);
+  for (const host of [officialOrigin, legacyOrigin]) {
+    for (const replacement of ['', 'mintea-email-only-v1', 'mintea-web-google-v1","other":"mintea-email-only-v1']) {
+      await assert.rejects(verify(officialSettings, serve(host, replacement)), /email-and-google sign-in/);
+    }
+  }
+});
 
 test('checks the public pages, deletion review shell and app assets on the configured HTTPS origin without authentication', async () => {
   const seen = [];

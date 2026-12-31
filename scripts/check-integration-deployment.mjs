@@ -40,7 +40,7 @@ export async function inspectDeployment(env, request = fetch) {
     async (response) => compare(await metadata(response)));
 
   const before = await marker();
-  const { auth, signup, signupHeld } = await inspectPublicSignup(request, key);
+  const { auth, signup, signupHeld, providersReady } = await inspectPublicSignup(request, key);
   const workers = {};
   for (const name of clientFunctions) {
     workers[name] = await inspect(request, '/functions/v1/' + name, undefined,
@@ -49,7 +49,7 @@ export async function inspectDeployment(env, request = fetch) {
   const after = await marker();
   const revisionsMatch = [before, after, ...Object.values(workers)].every((value) => value === 'matched');
   const authObserved = Object.values(auth).every((value) => value !== null);
-  return { before, after, workers, auth, signup, signupHeld, revisionsMatch, authObserved };
+  return { before, after, workers, auth, signup, signupHeld, providersReady, revisionsMatch, authObserved };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -58,7 +58,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const report = await inspectDeployment(process.env);
     console.log(JSON.stringify(report, null, 2));
     console.log('Public metadata only. Verify release gates, sign-in, delivery and provider approvals separately.');
-    if (!report.revisionsMatch || !report.authObserved || !report.signupHeld) process.exitCode = 1;
+    if (!report.revisionsMatch || !report.authObserved || !report.signupHeld || !report.providersReady) process.exitCode = 1;
   } catch {
     console.error('Check the production public client settings and full Git revision. No arguments are accepted.');
     process.exitCode = 1;
