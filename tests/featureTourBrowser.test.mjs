@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { featureCount } from '../apps/mintea/components/landing/featureGuide.ts';
+import { featureCount, featureTopics } from '../apps/mintea/components/landing/featureGuide.ts';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
@@ -82,11 +82,20 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await guide.evaluate(node => node === document.activeElement));
   await button(guide, 'Expand all').click();
   assert.equal(await guide.locator('dt:visible').count(), featureCount);
+  assert.equal(await guide.getByRole('link').count(), Object.keys(featureTopics).length);
   await button(guide, 'Collapse all').click();
   assert.equal(await guide.locator('dt:visible').count(), 0);
   const search = guide.getByRole('searchbox', { name: 'Search all features' });
   await search.fill('CSV');
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Statement imports', 'Data exports']);
+  const importHelp = guide.getByRole('link', { name: 'Statement imports guide' });
+  assert.equal(await importHelp.getAttribute('href'), '/help?topic=import');
+  await search.press('Enter');
+  assert.ok(await guide.getByRole('group', { name: 'Feature results' }).evaluate(node => node === document.activeElement));
+  // With full keyboard access off, macOS WebKit uses Option-Tab to
+  // include links. Plain Tab skips the guides and jumps to the FAQ.
+  await page.keyboard.press(process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+  assert.ok(await importHelp.evaluate(node => node === document.activeElement));
   await search.press('Escape');
   assert.equal(await search.inputValue(), '');
   await search.fill('does-not-exist');
@@ -98,6 +107,15 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await selected('Credit');
   assert.ok(await tour.evaluate(node => node === document.activeElement));
   assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  await choose('Budget');
+  await choose('9 related tools for Budgeting');
+  const budgeting = button(guide, 'Budgeting');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await budgeting.getAttribute('aria-expanded'), 'true');
+  assert.ok(await budgeting.evaluate(node => node === document.activeElement));
+  assert.equal(await guide.locator('dt:visible').count(), 9);
+  await button(guide, 'See the budgeting example').click();
+  assert.match(await card.innerText(), /\$781\.90/);
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.locator('#features[data-playing]').waitFor();
@@ -111,5 +129,77 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.locator('#features[data-playing]').waitFor();
   await page.locator('#top').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
   await page.locator('#features[data-playing]').waitFor({ state: 'detached' });
+
+  // Even after the selected chapter links to the same help article, Back
+  // from a filtered match should refocus the link inside the directory.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await choose('Credit');
+  await choose('All ' + featureCount + ' features');
+  await search.fill('score history');
+  const scoreHelp = guide.getByRole('link', { name: 'Score history guide' });
+  const scoreHref = await scoreHelp.getAttribute('href');
+  assert.equal(scoreHref, '/help?topic=credit-score');
+  assert.equal(await tour.getByRole('link').getAttribute('href'), scoreHref);
+  await scoreHelp.click();
+  await page.waitForURL(canonicalMinteaOrigin + scoreHref);
+  await page.goBack();
+  await scoreHelp.waitFor();
+  await guide.locator('a[data-landing-guide="credit"]:focus').waitFor();
+  assert.equal(await search.inputValue(), 'score history');
+  await selected('Credit');
+  await choose('Goals');
+  assert.match(await card.innerText(), /2 months/);
+  await choose('Budget');
+  assert.match(await card.innerText(), /\$781\.90/);
+  // A guide can be unrelated to both the example and the open categories.
+  // The filter must survive Back, then reveal just those categories on clear.
+  await search.press('Escape');
+  await button(guide, 'Bills & subscriptions').click();
+  const expandedGroups = () => guide.locator('h3 button[aria-expanded=true]').evaluateAll(nodes => nodes.map(node => node.id));
+  assert.deepEqual(await expandedGroups(), ['feature-group-budget', 'feature-group-bills']);
+  const query = '  Score History  ';
+  await search.fill(query);
+  await scoreHelp.click();
+  await page.waitForURL(canonicalMinteaOrigin + scoreHref);
+  assert.equal(page.url(), canonicalMinteaOrigin + '/help?topic=credit-score');
+  await page.goBack();
+  await guide.locator('a[data-landing-tool="Score history"]:focus').waitFor();
+  await selected('Budget');
+  assert.equal(await search.inputValue(), query);
+  assert.equal(await page.evaluate(value => JSON.stringify(history.state)?.includes(value), query), false);
+  await search.press('Escape');
+  assert.deepEqual(await expandedGroups(), ['feature-group-budget', 'feature-group-bills']);
+  await search.fill(query);
+  // A fresh visit starts clean even when the previous page was filtered.
+  await page.goto(canonicalMinteaOrigin + '/#feature-index');
+  await page.reload();
+  await guide.waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === 'feature-index');
+  assert.equal(await search.inputValue(), '');
+  assert.deepEqual(await expandedGroups(), []);
+  // The same article covers reminders, duplicate entries and imports.
+  // Back must find the exact originating tool, even after filtering.
+  await search.fill('import reminders');
+  const reminderHelp = guide.getByRole('link', { name: 'Import reminders guide' });
+  await reminderHelp.click();
+  await page.waitForURL(canonicalMinteaOrigin + '/help?topic=import');
+  await page.goBack();
+  await reminderHelp.waitFor();
+  await guide.locator('a[data-landing-tool="Import reminders"]:focus').waitFor();
+  await button(guide, 'See the transactions & imports example').click();
+  await selected('Activity');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await choose('Pause feature animation');
+  await choose('Investing');
+  await tour.getByRole('link').click();
+  await page.waitForURL(canonicalMinteaOrigin + '/help?topic=holdings');
+  await page.goBack();
+  await tour.locator('a[data-landing-story]:focus').waitFor();
+  await selected('Investing');
+  assert.equal(await search.inputValue(), 'import reminders');
+  await search.press('Escape');
+  assert.deepEqual(await expandedGroups(), []);
+  await button(tour, 'Resume feature animation').waitFor();
+  assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   assert.deepEqual(issues, []);
 });

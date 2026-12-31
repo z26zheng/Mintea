@@ -1,13 +1,13 @@
 import { LisbonSkyline } from '../sample/LisbonSkyline.web';
-import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useImperativeHandle, useRef, useState, type Dispatch, type Ref, type SetStateAction } from 'react';
 import { budgetTotal, estimateSavingsGoal, formatFullDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   sampleBills, sampleBillSummary, sampleBudgetGroups, sampleContributions, sampleDate, sampleGoal, samplePurchase,
   sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
 } from '../../lib/sample';
-import { FeatureIcon, FeatureIndex, jumpToFeature } from './FeatureIndex.web';
+import { FeatureIcon, FeatureIndex, jumpToFeature, type FeatureIndexHandle, type FeatureIndexState } from './FeatureIndex.web';
 import { FeatureArt, useFeatureMotion } from './FeatureMotion.web';
-import { featureCount, type FeatureKey } from './featureGuide';
+import { featureCount, featureGuide, type FeatureKey } from './featureGuide';
 import {
   AccountsExample, ActivityExample, CashFlowExample, CreditExample, InvestingExample, PrivacyExample,
 } from './FeatureExamples.web';
@@ -45,7 +45,7 @@ const stories = [
   },
   {
     key: 'activity', label: 'Activity', question: 'Where did', emphasis: 'it go?',
-    body: 'Separate purchases, income and refunds. Find the transactions behind each total.',
+    body: 'Choose a type to see the total and up to three recent transactions.',
     action: 'Browse June activity',
   },
   {
@@ -55,7 +55,7 @@ const stories = [
   },
   {
     key: 'investing', label: 'Investing', question: 'How’s my', emphasis: 'portfolio?',
-    body: 'Choose a period to see the change in a retirement balance. Deposits count toward the balance.',
+    body: 'See how a retirement balance changed over a month, a quarter or a year, including deposits.',
     action: 'How to track returns', href: '/help?topic=holdings',
   },
   {
@@ -173,14 +173,27 @@ const examples = {
   activity: ActivityExample, report: CashFlowExample, investing: InvestingExample, credit: CreditExample, privacy: PrivacyExample,
 };
 
-export function MoneyStories({ initialSection, edits, onChange, returnHref }: ExampleProps & {
+export type FeatureTourState = { story: FeatureKey; directory: FeatureIndexState | undefined };
+export type MoneyStoriesHandle = { snapshot: () => FeatureTourState };
+
+export function MoneyStories({ ref, initialTour, initialSection, edits, onChange, returnHref, returnGroup, paused, pause }: ExampleProps & {
+  ref?: Ref<MoneyStoriesHandle>;
+  initialTour?: FeatureTourState | undefined;
   initialSection: SampleStory; returnHref?: string | undefined;
+  returnGroup?: string | null | undefined;
+  paused: boolean; pause: (value: boolean) => void;
 }) {
   const [story, choose] = useState(() =>
+    stories.find(item => item.key === initialTour?.story) ??
     stories.find(item => 'href' in item && item.href === returnHref) ??
+    stories.find(item => item.key === returnGroup) ??
     stories.find(item => item.key === initialSection) ?? stories[0]);
-  const [paused, pause] = useState(false);
   const stage = useFeatureMotion(paused);
+  const directory = useRef<FeatureIndexHandle>(null);
+  useImperativeHandle(ref, () => ({
+    snapshot: () => ({ story: story.key, directory: directory.current?.snapshot() }),
+  }), [story]);
+  const group = featureGuide.find(item => item.key === story.key)!;
   const swipe = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const index = stories.indexOf(story);
   const adjacent = (step: number) => stories[(index + step + stories.length) % stories.length]!;
@@ -264,7 +277,7 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref }: Ex
             if (Math.abs(dx) > Math.max(50, Math.abs(event.clientY - start.y) * 1.5)) choose(adjacent(dx < 0 ? 1 : -1));
           }}>
             <FeatureArt />
-            <div className="mt-example">
+            <div className="mt-example" key={story.key}>
               {stories.map(item => {
                 const Example = examples[item.key];
                 return (
@@ -275,11 +288,18 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref }: Ex
               })}
             </div>
           </div>
-          <LandingLink href={'href' in story ? story.href : sampleStoryLink(story.key, edits)}
-            className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
+          <div className="mt-story-actions">
+            <LandingLink href={'href' in story ? story.href : sampleStoryLink(story.key, edits)}
+              className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
+            <button type="button" className="mt-related" aria-controls="feature-index"
+              aria-label={group.tools.length + ' related tools for ' + group.name}
+              onClick={() => directory.current?.show(story.key)}>
+              {group.tools.length} related tools <Arrow />
+            </button>
+          </div>
         </div>
       </section>
-      <FeatureIndex onExplore={openStory} />
+      <FeatureIndex ref={directory} onExplore={openStory} returnGroup={returnGroup} initialIndex={initialTour?.directory} />
     </>
   );
 }

@@ -11,6 +11,31 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 
 ## December 2026 review
 
+### Discovering tools before sign-in
+
+The [Ritual feature tour](LANDING_PAGE_EVOLUTION_PLAN.md) pairs nine
+interactive examples with a searchable directory. A person bringing over
+a statement should be able to search for the name of their previous app,
+open import instructions and return to the same link. Someone searching
+for credit reporting, automatic savings or cancellation help should see
+what is available today before opening any service. Keep this information
+in the matching result, including when a search hides other entries.
+
+Before publishing changes to the directory, check the following.
+
+- Verify the count against distinct [tool descriptions](../apps/mintea/components/landing/featureGuide.ts)
+  and check that each linked article appears in signed-out Help or Privacy.
+- Use the same fixed sample amounts across the feature tour, phone and
+  demo. The investing chart includes contributions. Label these as changes
+  in balance so readers can tell them apart from investment returns.
+- Check both motion settings, narrow screens, 200% type, keyboard navigation
+  and touch. Keep illustrations clear of the sample dates and controls.
+  Do not advance, scroll or reveal balances without a reader’s action.
+- Use the [feature tests](../tests/featureTour.test.mjs) and
+  [WebKit exercise](../tests/featureTourBrowser.test.mjs) on a fictional
+  release export. Check that Back restores the right link when the same
+  page can open from two places.
+
 ### Editing categories, tags and accounts
 
 - Keep the currency, reporting type and tag colour identifiable in both themes.

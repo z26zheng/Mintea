@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react';
-import { featureCount, featureGuide, matchingFeatures, type FeatureKey } from './featureGuide';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
+import { FeatureJournal } from './FeatureJournal.web';
+import { LandingLink } from './LandingLink.web';
 
 const icons: Record<FeatureKey, string> = {
   budget: 'M10 3a9 9 0 1 0 11 11H10ZM14 2v8h8a9 9 0 0 0-8-8Z',
@@ -28,10 +30,37 @@ export function jumpToFeature(id: string) {
   target?.scrollIntoView({ block: 'start' });
 }
 
-export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => void }) {
-  const [search, setSearch] = useState('');
+export type FeatureIndexState = { search: string; expanded: readonly FeatureKey[] };
+export type FeatureIndexHandle = { show: (key: FeatureKey) => void; snapshot: () => FeatureIndexState };
+
+export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
+  ref?: Ref<FeatureIndexHandle>;
+  initialIndex?: FeatureIndexState | undefined;
+  onExplore: (key: FeatureKey) => void; returnGroup?: string | null | undefined;
+}) {
+  const [search, setSearch] = useState(initialIndex?.search ?? '');
   const input = useRef<HTMLInputElement>(null);
-  const [expanded, setExpanded] = useState<FeatureKey[]>([]);
+  const [expanded, setExpanded] = useState<readonly FeatureKey[]>(() => initialIndex?.expanded ??
+    featureGuide.filter(group => group.key === returnGroup).map(group => group.key));
+  // A chapter shortcut can target a group currently hidden by the filter.
+  // Focus it only once React has restored the heading and opened the list.
+  const requested = useRef<FeatureKey | null>(null);
+  useImperativeHandle(ref, () => ({
+    // Filtering temporarily opens every match. Keep the reader's own
+    // choices so clearing a restored search brings back exactly those groups.
+    snapshot: () => ({ search, expanded }),
+    show(key) {
+      requested.current = key;
+      setSearch('');
+      setExpanded(current => [...current.filter(item => item !== key), key]);
+    },
+  }), [search, expanded]);
+  useLayoutEffect(() => {
+    if (requested.current && !search) {
+      jumpToFeature('feature-group-' + requested.current);
+      requested.current = null;
+    }
+  }, [search, expanded]);
   const showAll = expanded.length === featureGuide.length;
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
@@ -44,18 +73,23 @@ export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => vo
     <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
       <div className="mt-index-intro">
         <h2 id="feature-index-title">All <em>{featureCount} features.</em></h2>
-        <p>Find a tool, check availability or jump back to a sample. No sign-in needed to explore.</p>
+        <p>Search for a task or open a category. The arrow beside a tool opens its guide.</p>
         <div className="mt-index-search">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
             <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
           </svg>
           <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
-            aria-label="Search all features" placeholder="Find a feature" value={search}
+            aria-label="Search all features" placeholder="Find a feature" value={search} aria-controls="feature-groups"
             onChange={event => setSearch(event.currentTarget.value)}
             onKeyDown={event => {
-              if (event.key === 'Escape' && search && !event.nativeEvent.isComposing) {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Escape' && search) {
                 event.preventDefault();
                 clear();
+              }
+              if (event.key === 'Enter' && filtered && count) {
+                event.preventDefault();
+                jumpToFeature('feature-groups');
               }
             }} />
           {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
@@ -73,25 +107,40 @@ export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => vo
             {showAll ? 'Collapse all' : 'Expand all'}
           </button>}
         </div>
+        {!filtered && <FeatureJournal />}
       </div>
-      <div id="feature-groups">
+      <div id="feature-groups" tabIndex={-1} role="group" aria-label="Feature results">
         {groups.map(({ key, name, tools }) => {
           const open = filtered || expanded.includes(key);
           const title = <><FeatureIcon name={key} /><span>{name}</span></>;
           return (
             <div key={key} className="mt-index-group">
               <h3>{filtered ? title : (
-                <button type="button" aria-expanded={open} aria-controls={'tools-' + key}
+                <button id={'feature-group-' + key} type="button" aria-expanded={open} aria-controls={'tools-' + key}
                   onClick={() => setExpanded(current => open ? current.filter(item => item !== key) : [...current, key])}>
                   {title}<span className="mt-index-plus" aria-hidden="true" />
                 </button>
               )}</h3>
-              {!open && <p>{tools.map(([tool]) => tool).join(' · ')}</p>}
+              {!open && <p>{tools.map(([tool]) => tool).join('\u00a0· ')}</p>}
               <div id={'tools-' + key} hidden={!open}>
                 <dl>
-                  {tools.map(([tool, description]) => (
-                    <div key={tool}><dt>{tool}</dt><dd>{description}</dd></div>
-                  ))}
+                  {tools.map(([tool, description]) => {
+                    const topic = featureTopics[tool];
+                    return (
+                      <div key={tool}>
+                        <dt>{topic ? (
+                          <LandingLink href={topic} data-landing-guide={key} data-landing-tool={tool} aria-label={tool + ' guide'}>
+                            {tool}
+                            <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M4 16 16 4M5 4h11v11" />
+                            </svg>
+                          </LandingLink>
+                        ) : tool}</dt>
+                        <dd>{description}</dd>
+                      </div>
+                    );
+                  })}
                 </dl>
                 <button type="button" onClick={() => onExplore(key)}>
                   See the {name.toLowerCase()} example <span aria-hidden="true">↗</span>
@@ -106,6 +155,14 @@ export function FeatureIndex({ onExplore }: { onExplore: (key: FeatureKey) => vo
             <p>Try “import”, “debt” or “receipts”.</p>
             <button type="button" onClick={clear}>Show all features</button>
           </div>
+        )}
+        {count > 0 && (filtered || expanded.length > 0) && (
+          <button className="mt-index-return" type="button" onClick={() => {
+            input.current?.focus({ preventScroll: true });
+            input.current?.scrollIntoView({ block: 'center' });
+          }}>
+            Back to feature search <span aria-hidden="true">↑</span>
+          </button>
         )}
       </div>
     </section>
