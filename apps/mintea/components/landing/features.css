@@ -389,6 +389,7 @@
 .mt-index-group h3 svg { color: var(--green); width: 25px; height: 25px; flex-shrink: 0; }
 .mt-index-group h3 button:hover { color: var(--green); }
 .mt-index-group h3 button { scroll-margin-top: 26px; }
+.mt-index-summary { display: none; }
 .mt-index-plus {
   display: grid;
   place-items: center;
@@ -714,6 +715,25 @@
   .mt-index { grid-template-columns: minmax(0,1fr); gap: 18px; }
   .mt-index-intro { position: static; }
   .mt-index-intro p { max-width: 32em; margin: 12px 0 18px; }
+  /* A collapsed category is one tap target. Its full list remains
+     available from the heading, Expand all, and search. */
+  .mt-index-group > p { display: none; }
+  .mt-index-group:has([aria-expanded=false]) { padding-block: 0; }
+  .mintea-landing .mt-index-group h3 button[aria-expanded=false] {
+    display: grid;
+    grid-template-columns: 25px minmax(0,1fr) auto;
+    row-gap: 1px;
+    padding-block: 14px 16px;
+  }
+  .mt-index-summary {
+    display: block;
+    grid-column: 2 / -1;
+    color: var(--muted);
+    font-size: .9375rem;
+    font-weight: 480;
+    line-height: 1.45;
+    letter-spacing: normal;
+  }
   .mt-story-grid { grid-template-rows: auto auto auto; grid-template-columns: minmax(0,1fr); row-gap: 24px; }
   .mt-story-copy { grid-area: auto; }
   .mt-stories .mt-story-details p { max-width: 30em; }
@@ -773,6 +793,10 @@
   .mt-stories .mt-tour-browse, .mintea-landing .mt-options button { padding-block: 8px; }
   .mt-hero .mt-story-link, .mt-story-grid .mt-story-link { overflow-wrap: anywhere; }
   .mt-index-group h3 svg { display: none; }
+  .mintea-landing .mt-index-group h3 button[aria-expanded=false] {
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  .mt-index-summary { grid-column: 1 / -1; }
 }
 /* Only the field stays in reach on a tall, single-column page. Let it
    scroll away with the heading on short screens or when text fills the row. */

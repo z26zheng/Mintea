@@ -75,6 +75,10 @@ preview discards its edits.
   choices and pause setting. Neither the search nor those choices are
   sent to a guide. A direct link to `/#feature-index` opens the directory.
   Filtering or folding a long list brings the first result back into view.
+  In the single-column layout each closed category shows its tool count
+  and a few examples. Tap the heading or its summary to see every tool
+  in the category. **Expand all** shows all descriptions in one list.
+  Wide layouts show all the tool names even when the category is closed.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.

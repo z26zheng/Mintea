@@ -3,6 +3,20 @@ import { asksForSupport, featureCount, featureGuide, featureTopics, matchingFeat
 import { FeatureJournal } from './FeatureJournal.web';
 import { LandingLink } from './LandingLink.web';
 
+// On a phone the longest category would otherwise list seventeen names
+// before the reader reaches the next button. Counts always come from the list.
+const highlights: Record<FeatureKey, string> = {
+  accounts: 'Balances and property',
+  activity: 'Imports, splits and rules',
+  budget: 'Limits and rollovers',
+  bills: 'Schedules and renewals',
+  goal: 'Goals and debt payoff',
+  report: 'Cash flow and trends',
+  investing: 'Holdings and returns',
+  credit: 'Scores and card usage',
+  privacy: 'App lock and sign-in',
+};
+
 const icons: Record<FeatureKey, string> = {
   budget: 'M10 3a9 9 0 1 0 11 11H10ZM14 2v8h8a9 9 0 0 0-8-8Z',
   bills: 'M5 3l2 1.5L9.5 3 12 4.5 14.5 3 17 4.5 19 3v18l-2-1.5-2.5 1.5-2.5-1.5L9.5 21 7 19.5 5 21ZM9 9h6m-6 5h3',
@@ -107,7 +121,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
               <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
             </svg>
-            <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
+            <input ref={input} type="search" autoComplete="off" autoCorrect="off" autoCapitalize="none"
+              enterKeyHint="search" maxLength={80} spellCheck={false}
               aria-label="Search all features" placeholder="Find a feature" value={search} aria-controls="feature-groups"
               onChange={event => filter(event.currentTarget.value)}
               onKeyDown={event => {
@@ -150,8 +165,12 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
             <div key={key} className="mt-index-group">
               <h3>{filtered ? title : (
                 <button id={'feature-group-' + key} type="button" aria-expanded={open} aria-controls={'tools-' + key}
+                  aria-label={name} aria-describedby={open ? undefined : 'feature-summary-' + key}
                   onClick={() => setExpanded(current => open ? current.filter(item => item !== key) : [...current, key])}>
                   {title}<span className="mt-index-plus" aria-hidden="true" />
+                  {!open && <span className="mt-index-summary" id={'feature-summary-' + key}>
+                    {tools.length} tools · {highlights[key]}
+                  </span>}
                 </button>
               )}</h3>
               {!open && <p>{tools.map(([tool]) => tool).join('\u00a0· ')}</p>}

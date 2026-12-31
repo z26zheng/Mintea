@@ -116,7 +116,30 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await inView(button(guide, 'Budgeting')));
   assert.ok(await inView(button(guide, 'Expand all')));
   assert.equal(await guide.locator('dt:visible').count(), 0);
+  assert.equal(await guide.locator('.mt-index-summary:visible').count(), 0);
+  assert.equal(await guide.locator('.mt-index-group > p:visible').count(), featureGuide.length);
   await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await search.getAttribute('enterkeyhint'), 'search');
+  assert.equal(await guide.locator('.mt-index-group > p:visible').count(), 0);
+  for (const { name, tools } of featureGuide) {
+    const header = button(guide, name);
+    const summary = header.locator('.mt-index-summary');
+    assert.equal(await header.getAttribute('aria-describedby'), await summary.getAttribute('id'));
+    assert.ok((await summary.innerText()).startsWith(tools.length + ' tools'));
+    assert.ok(await summary.evaluate(node => {
+      const text = node.getBoundingClientRect();
+      const hit = node.closest('button').getBoundingClientRect();
+      return text.height > 0 && hit.height >= 44 && text.top >= hit.top && text.bottom <= hit.bottom;
+    }), name);
+  }
+  const activity = button(guide, 'Transactions & imports');
+  await activity.locator('.mt-index-summary').click();
+  assert.equal(await activity.getAttribute('aria-expanded'), 'true');
+  assert.equal(await activity.getAttribute('aria-describedby'), null);
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(),
+    featureGuide.find(group => group.key === 'activity').tools.map(([title]) => title));
+  await activity.press('Space');
+  assert.equal(await activity.getAttribute('aria-expanded'), 'false');
   await button(guide, 'Expand all').click();
   await lastCategory();
   await button(guide, 'Back to feature search').click();

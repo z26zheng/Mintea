@@ -46,6 +46,9 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   Compare “log in” with “log out” and removing a manual account with
   deleting a Mintea login. “Send money” should explain that Mintea
   cannot send a payment. “Record a transfer” should lead to manual entry.
+  On a phone, tap the summary under **Transactions & imports**. Check
+  that the list matches its count and that **Expand all** still reaches
+  every tool, including at 200% text size.
 - **Homepage motion.** On phones and desktops, the closing photograph
   stays in place while steam rises and light moves across the glass.
   Tap the tea or use the keyboard to make a ripple. Pause the animation,
