@@ -413,6 +413,15 @@ function releaseWebExchange(reservation: AuthStorageEntry) {
     [[WEB_EXCHANGE_KEY, null], clearChooserDeadline], [reservation]).catch(() => false);
 }
 
+function webChooserExpiry(id: string | null | undefined, raw: string | null | undefined): number | null {
+  if (!id || !raw) return null;
+  try {
+    const deadline = JSON.parse(raw);
+    return deadline?.id === id && Number.isSafeInteger(deadline.expiresAt) && deadline.expiresAt > 0
+      ? deadline.expiresAt : null;
+  } catch { return null; }
+}
+
 // A cold Back can discard the only tab-local verifier. An older email link
 // may proceed after that chooser expires, never during a newer exchange.
 async function webExchangeVacantAfterExpiry(expectedId?: string): Promise<boolean> {
@@ -420,12 +429,8 @@ async function webExchangeVacantAfterExpiry(expectedId?: string): Promise<boolea
   if (id === null) return true;
   if (expectedId !== undefined && id !== expectedId) return false;
   const raw = await sessionStorage.getItem(WEB_OAUTH_DEADLINE);
-  if (!raw) return false;
-  try {
-    const deadline = JSON.parse(raw);
-    if (deadline?.id !== id || !Number.isSafeInteger(deadline.expiresAt) ||
-        deadline.expiresAt <= 0 || deadline.expiresAt > Date.now()) return false;
-  } catch { return false; }
+  const expiresAt = webChooserExpiry(id, raw);
+  if (expiresAt === null || expiresAt > Date.now()) return false;
   return sessionStorage.updateIfCurrent(authSessionKey, (session) => session === null,
     [[WEB_EXCHANGE_KEY, null], clearChooserDeadline], [[WEB_EXCHANGE_KEY, id], [WEB_OAUTH_DEADLINE, raw]]);
 }
@@ -501,6 +506,13 @@ function emailRequestRejected(error: EmailRequestError) {
 }
 
 const emailAttemptMetadataKeys = [EMAIL_LINK_KEY, INTENT_KEY, EMAIL_LINK_SENT_KEY, EMAIL_RETRY_KEY];
+
+function readEmailAttemptState() {
+  const keys = [...emailAttemptMetadataKeys, NATIVE_VERIFIER_KEY,
+    ...(Platform.OS === 'web' ? [WEB_EXCHANGE_KEY, WEB_OAUTH_DEADLINE] : [NATIVE_OAUTH_KEY])];
+  return Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
+}
+
 type EmailLinkFlow = 'signup' | 'recovery';
 type IssuedEmailAttempt = { attempt: string; metadata: AuthStorageEntry[]; verifier: string; task: string | null; expiresAt: number };
 
@@ -544,8 +556,12 @@ async function issuedEmailAttempt(entries: AuthStorageEntry[], flow: EmailLinkFl
       }
       if (flow === 'signup' || receipt.confirmed !== true) return null;
     }
-    // Only a known issued attempt with no competing return can be restored.
-    if (saved.get(returnKey) !== null || saved.get(EMAIL_RETRY_KEY)) return null;
+    // The Google chooser has its own tab-local verifier. An explicit retry
+    // retires that chooser, but a rejected send can preserve the last email.
+    // An exchange already in progress has no chooser deadline.
+    const pending = saved.get(returnKey);
+    if (saved.get(EMAIL_RETRY_KEY) || (pending !== null && (sessionId || Platform.OS !== 'web' ||
+        webChooserExpiry(pending, saved.get(WEB_OAUTH_DEADLINE)) === null))) return null;
     const task = await taskStorage.then(readTaskStorage);
     return {
       attempt,
@@ -624,7 +640,6 @@ async function requestConfirmation(email: string, password: string | null, ticke
   if (!authSessionKey || !current()) throw changed();
   const web = Platform.OS === 'web';
   const returnKey = web ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY;
-  const keys = [...emailAttemptMetadataKeys, NATIVE_VERIFIER_KEY, returnKey];
   const reservation: AuthStorageEntry[] = web ? [[returnKey, Crypto.randomUUID()]] : [];
   const retireReturn: AuthStorageEntry[] = web ? [[returnKey, null]] : [];
   let reserved = false;
@@ -645,7 +660,7 @@ async function requestConfirmation(email: string, password: string | null, ticke
     ...(web ? reservation : [[returnKey, null]] as const)];
   const matches = (): AuthStorageEntry[] => [...publishedAttempt(), [EMAIL_LINK_SENT_KEY, pendingReceipt]];
   async function send() {
-    const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
+    const expected = await readEmailAttemptState();
     const previous = await issuedEmailAttempt(expected, 'signup', email);
     const sent = await emailSendMarker('signup', attempt, email).catch(() => null);
     retry = pendingEmailRetry(attempt, previous, reservation[0]?.[1] ?? null);
@@ -653,11 +668,11 @@ async function requestConfirmation(email: string, password: string | null, ticke
       if (published) await finishRejectedEmailAttempt(sameLogin,
         [...matches(), [INTENT_KEY, inviteRecord]], taskIntent, previous, retireReturn[0]);
     };
-    const publishExpected = web ? [...expected.filter(([key]) => key !== returnKey), ...reservation] : expected;
+    const reserve = web ? [...reservation, clearChooserDeadline] : reservation;
+    const publishExpected = web ? Array.from(new Map([...expected, ...reserve])) : expected;
     // Reserve the blank browser before generating a verifier. It can become
     // blank again after another tab signs in and signs out during that work.
-    if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant,
-      web ? [...reservation, clearChooserDeadline] : reservation, expected)) throw changed();
+    if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant, reserve, expected)) throw changed();
     reserved = web;
     const publish = async (verifier: string) => {
       if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant,
@@ -2739,8 +2754,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       async function send() {
         await verifyReader();
         const returnKey = Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY;
-        const keys = [...emailAttemptMetadataKeys, NATIVE_VERIFIER_KEY, returnKey];
-        const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
+        const expected = await readEmailAttemptState();
         let resetSessionId: string | undefined;
         if (session) {
           if (mfaStatus !== 'ready' || isRecoveringPassword || !session.user.email || normalizeEmail(session.user.email) !== address) {
