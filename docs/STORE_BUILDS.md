@@ -344,6 +344,14 @@ result. A second POST can return false because the first one already
 finished. Check that the app reads the household’s saved zone and displays
 the correct month without an automatic second POST.
 
+Test both a dropped reply after a commit and a connection lost before a
+delayed commit. Pause and resume the app while the choice is still pending.
+Count one POST across those visits within the same sign-in. Try a second
+device that saves a different zone first. A false response on the first
+device must still lead to the saved calendar. Households with an existing
+choice, including UTC, should send no initialization POST. These checks
+cover the open app. A new sign-in starts with another household check.
+
 Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
 publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build
 in the local verification environment. Match the exact spelling, including any

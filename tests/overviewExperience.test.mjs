@@ -2083,7 +2083,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     queryKeys: { earliestFinancialActivity: [], financialChart: () => ['chart'] },
     summarizeNetWorth: () => ({}), hydrateTransactions: (rows) => rows,
   };
-  const read = ({ queryKey: [name], enabled }) => { calls.set(name, enabled); return reads[name] ?? successful(undefined); };
+  let profileRefresh;
+  const read = ({ queryKey: [name], enabled, refetchInterval }) => {
+    if (name === 'profile') profileRefresh = refetchInterval;
+    calls.set(name, enabled);
+    return reads[name] ?? successful(undefined);
+  };
   const router = { navigate: (href) => routes.push(href), setParams: ({ task }) => { dashboardTask = task; } };
   const navigation = {
     isFocused: () => dashboardFocused,
@@ -2163,7 +2168,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       './accountDisambiguation': accountDisambiguation, './auth': { useAuth: () => ({ queryViewer: 'reader' }) },
       './bankConnectionLabels': {},
     }),
-    '../../lib/useReportingDate': { useReportingDate: () => reportingDate },
+    '../../lib/useReportingDate': {
+      ...loadOverview('../../lib/useReportingDate.ts', shared),
+      useReportingDate: () => reportingDate,
+    },
     '../../lib/recurringBills': { useRecurringBills: (_review, _comparison, verifyHistory, focused) => {
       verifyBillHistory = verifyHistory;
       checkingBillsForOverview = focused;
@@ -2334,10 +2342,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     dashboardFocused = false;
     assert.doesNotMatch(render(), /Weekly review/);
     assert.equal(checkingBillsForOverview, false);
+    assert.equal(profileRefresh, undefined);
     dashboardFocused = true;
     online = false;
     assert.doesNotMatch(render(), /Weekly review/);
     assert.equal(checkingBillsForOverview, false);
+    assert.equal(profileRefresh, 300_000);
     online = true;
     assert.match(render(), /Weekly review/);
     actions.get('Tools')();

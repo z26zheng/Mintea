@@ -1,57 +1,133 @@
 import { useEffect } from 'react';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { adoptDeviceTimezoneForNewHousehold, getDeviceTimeZone, queryKeys } from '@mintea/core';
+import {
+  adoptDeviceTimezoneForNewHousehold, getDeviceTimeZone, queryKeys, readInitialReportingZone, type ProfileRow,
+} from '@mintea/core';
 
+import { useAccountAccess } from './accountAccessBoundary';
 import { useAuth } from './auth';
+
+// A temporary access check may hide the app and retire an in-flight query.
+// A new login gets a new scope. Nothing is persisted on the device.
+const unconfirmed = new WeakMap<object, Map<string, number>>();
+const recheckDelays = [0, 350, 1_500, 3_000, 5_000];
+
+// A connection can close before the database commits. Only recheck the
+// household, never retry the POST while its outcome is uncertain.
+function waitForRead(delay: number, signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener('abort', finish, { once: true });
+    if (signal.aborted) finish();
+  });
+}
 
 /** OAuth signups can lack time zone metadata. Existing households are never changed. */
 export function useAdoptDeviceTimezone(): void {
-  const { client, session } = useAuth();
+  const { client, session, sessionScope, isCurrentSession } = useAuth();
   const queryClient = useQueryClient();
+  const access = useAccountAccess();
+  const monitor = access?.managed && access.status === 'ready' ? access.monitor : undefined;
   const userId = session?.user.id;
+  const householdId = monitor?.lastVerifiedHousehold();
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !householdId || !monitor) return;
+    const scope = monitor.verifiedScope();
+    if (!scope) return;
     const currentProfile = (key: QueryKey) =>
       key[0] === queryKeys.profile[0] && (key.length === 1 || key[1] === userId);
 
-    // A duplicate effect can safely reuse the same in-flight call. The server
-    // finalizes this choice once, even when the device's own zone is UTC.
     void queryClient.fetchQuery({
-      queryKey: ['initial-reporting-zone', userId],
+      queryKey: ['initial-reporting-zone', userId, householdId],
       queryFn: async ({ signal }) => {
+        const verify = () => {
+          if (signal.aborted || monitor.getSnapshot().cache !== queryClient ||
+              monitor.verifiedScope() !== scope || !isCurrentSession()) {
+            throw new Error('Reporting calendar check canceled.');
+          }
+        };
+        const profiles = () => queryClient.getQueryCache().findAll({
+          predicate: ({ queryKey }) => currentProfile(queryKey),
+        });
         const refreshCalendar = async (confirmed: boolean) => {
           // Invalidation may reuse a pending first read from before the change.
           // Retire it, but don't touch a replacement login's queries.
-          if (signal.aborted) return;
+          verify();
+          if (!confirmed && !profiles().length) return;
           await queryClient.cancelQueries({
             fetchStatus: 'fetching',
             predicate: ({ queryKey }) => currentProfile(queryKey),
           });
-          if (signal.aborted) return;
+          verify();
           await queryClient.invalidateQueries({
             predicate: ({ queryKey }) => queryKey[0] === queryKeys.profile[0]
               ? currentProfile(queryKey) : confirmed && queryKey[0] !== 'initial-reporting-zone',
           });
         };
 
-        const zone = getDeviceTimeZone();
-        let changed: boolean;
-        try {
-          changed = await adoptDeviceTimezoneForNewHousehold(client, zone);
-        } catch (error) {
-          // The server might have committed before its reply was lost. Check
-          // the canonical profile without resending the write or reloading all data.
-          await refreshCalendar(false);
-          throw error;
+        // UTC by itself tells us nothing about eligibility. Check the server
+        // before sending a device zone, including on a later visit after loss.
+        verify();
+        const initial = await readInitialReportingZone(client, householdId, signal);
+        verify();
+        if (!initial.initial_timezone_pending) {
+          unconfirmed.get(sessionScope)?.delete(householdId);
+          // A different device may have won during the first profile read.
+          // Let an ordinary in-flight read finish without requesting it twice.
+          await Promise.all(profiles().map(query => query.promise?.catch(() => undefined)));
+          verify();
+          if (profiles().some(query => {
+            const profile = query.state.data as ProfileRow | undefined;
+            return profile?.id === userId && profile.household_id === householdId &&
+              profile.timezone !== initial.timezone;
+          })) await refreshCalendar(false);
+          return false;
         }
-        if (changed) await refreshCalendar(true);
-        return changed;
+
+        const attempts = unconfirmed.get(sessionScope) ?? new Map<string, number>();
+        if (!attempts.has(householdId)) {
+          const zone = getDeviceTimeZone();
+          attempts.set(householdId, 0);
+          unconfirmed.set(sessionScope, attempts);
+          const changed = await adoptDeviceTimezoneForNewHousehold(client, zone).catch(() => null);
+          verify();
+          if (changed !== null) {
+            // Even false can mean another device finalized a different zone.
+            attempts.delete(householdId);
+            await refreshCalendar(changed);
+            return changed;
+          }
+        }
+
+        // A pause may interrupt the sequence. Share one budget across visits,
+        // then rely on the single status read above and normal profile refreshes.
+        const next = attempts.get(householdId) ?? recheckDelays.length;
+        for (let index = next; index < recheckDelays.length; index++) {
+          const delay = recheckDelays[index];
+          if (delay) await waitForRead(delay, signal);
+          verify();
+          attempts.set(householdId, index + 1);
+          const saved = await readInitialReportingZone(client, householdId, signal).catch(() => null);
+          verify();
+          if (saved?.initial_timezone_pending === false) {
+            attempts.delete(householdId);
+            await refreshCalendar(false);
+            return false;
+          }
+        }
+        if (next < recheckDelays.length) await refreshCalendar(false);
+        throw new Error('Reporting calendar not yet confirmed.');
       },
       staleTime: Infinity,
       retry: false,
     }).catch(() => {
       // The reporting zone remains editable if the device zone is unavailable.
     });
-  }, [client, queryClient, userId]);
+  }, [client, householdId, isCurrentSession, monitor, queryClient, sessionScope, userId]);
 }

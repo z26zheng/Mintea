@@ -463,6 +463,9 @@ providers on staging.
 An account created without a time zone can start in UTC. Only the server
 can decide whether the household still needs its first reporting zone.
 Keep an explicit choice of UTC, even when the phone has a different zone.
+Check the household before sending the device zone. For a saved choice,
+expect no initialization request. A missed reply can arrive before the
+database commits, so a pending choice alone cannot justify a second save.
 
 Before release, test a month boundary on web, iOS and Android with a
 fictional household. Delay the first profile response, then drop the reply
@@ -470,9 +473,18 @@ after the server saves the zone. Check that Overview, Budget and Reports
 use the saved reporting day without a restart. On Android, repeat with
 a reused connection and an HTTP 408. Verify that each initial update
 sends one POST and the app checks the household’s saved zone. Repeat
-with the request interrupted before it reaches the server. Switch accounts or remove
-household access during the recheck and verify that no earlier household
-data appears.
+with the request interrupted before it reaches the server. Also close the
+connection while the database is still saving, pause the app and resume
+before the change commits. Within one running sign-in, allow at most five
+follow-up reads after a lost reply. Later visits can check the saved choice
+once without sending another time zone. If a second device saves first, both
+clients must show the winning calendar. Switch accounts or remove household
+access during a check and verify that no earlier household data appears.
+Keep the installed checks separate from the local database and browser
+results. Before opening household invitations, verify that a membership
+change during the initial save cannot act on a newly joined household.
+The client checks its own view of membership. The existing server operation
+derives the household from the current profile when it runs.
 
 ### Sign-in email
 
