@@ -131,6 +131,12 @@ unrelated network requests on their existing cookie settings.
    receiver got the file. Then choose one receiver and verify only that
    receiver gets the reviewed copy. Repeat after leaving and returning to
    Mintea. Closing the chooser alone does not confirm a save.
+4. On an emulator, recreate the Android Activity with the chooser open,
+   keeping the process alive. Leave the chooser open for over a minute.
+   A brief resume beneath it must neither send nor discard the file. Cancel,
+   verify zero reads, then preview a new export and select a destination.
+   Check that it reads only the new copy. Verify both temporary folders
+   disappear after their separate 60-second grace periods.
 
 ### Ritual on iOS and Android
 

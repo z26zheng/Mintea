@@ -1117,16 +1117,26 @@ test('Android disables the sole-app shortcut on the system chooser and grants on
   const chooser = read(sources + 'PrivateShare.kt');
   assert.match(bridge, /Name\("MinteaPrivateShare"\)/);
   assert.match(bridge, /Lifecycle\.State\.RESUMED/);
-  assert.match(bridge, /PrivateShare\.chooser\(activity, folder, filename\)\s+launcher\.launch\(0\)/);
+  const launch = /ActivityCompat\.startActivityForResult\(activity, PrivateShare\.chooser\(activity, folder, filename\), requestCode, null\)/;
+  assert.match(bridge, launch);
+  assert.doesNotMatch(bridge.replace(launch, '') + chooser, /startActivity|\.launch\(/);
   assert.match(chooser, /Intent\.createChooser\(send, [^)]+\)\s*\.putExtra\("android\.intent\.extra\.AUTO_LAUNCH_SINGLE_CHOICE", false\)/);
   assert.match(chooser, /FileProvider\.getUriForFile\(context, context\.packageName \+ "\.SharingFileProvider", file\)/);
   assert.match(chooser, /putExtra\(Intent\.EXTRA_STREAM, uri\)/);
   assert.match(chooser, /ClipData\.Item\(uri\)/);
   assert.match(chooser, /addFlags\(Intent\.FLAG_GRANT_READ_URI_PERMISSION\)/);
-  assert.doesNotMatch(bridge + chooser, /grantUriPermission|queryIntentActivities|packageManager|setPackage|startActivity|FLAG_GRANT_(WRITE|PERSISTABLE|PREFIX)/);
+  assert.doesNotMatch(bridge + chooser, /grantUriPermission|queryIntentActivities|packageManager|setPackage|FLAG_GRANT_(WRITE|PERSISTABLE|PREFIX)/);
   const formats = [...chooser.matchAll(/"(\w+)" -> "([^"]+)"/g)];
   assert.equal(formats.length, 7);
   for (const [, extension, mime] of formats) assert.equal(shareOptions('mintea-test.' + extension, mime).mimeType, mime);
+});
+
+test('the Android chooser waits for its own result across Activity replacement', () => {
+  const sources = new URL('../apps/mintea/modules/private-share/android/src/main/java/expo/modules/privateexport/', import.meta.url);
+  const bridge = readFileSync(new URL('PrivateShareModule.kt', sources), 'utf8');
+  assert.match(bridge, /OnActivityResult\s*\{\s*_,\s*\(requestCode\)\s*->\s*requests\.returned\(requestCode\)/);
+  assert.match(bridge, /requests\.present\s*\{ requestCode ->[^{}]*Lifecycle\.State\.RESUMED\)\s*ActivityCompat\.startActivityForResult/);
+  assert.doesNotMatch(bridge, /RegisterActivityContracts|OnActivityEntersForeground|withTimeout|delay\(/);
 });
 
 test('all Android exports use the explicit chooser, including before the API 29 public constant', async (t) => {

@@ -1,11 +1,8 @@
 package expo.modules.privateexport
 
-import android.content.Context
-import android.content.Intent
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import expo.modules.kotlin.activityresult.AppContextActivityResultContract
-import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -13,39 +10,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class PrivateShareModule : Module() {
-  private lateinit var launcher: AppContextActivityResultLauncher<Int, Unit>
-  private var presenting = false
-  private var nextChooser: Intent? = null
+  private val requests = ChooserRequests()
 
   override fun definition() = ModuleDefinition {
     Name("MinteaPrivateShare")
 
-    RegisterActivityContracts {
-      launcher = registerForActivityResult(object : AppContextActivityResultContract<Int, Unit> {
-        // Expo persists the contract input on rotation. Pass only a sentinel and consume
-        // the prepared chooser once, without persisting or replaying its private URI.
-        override fun createIntent(context: Context, input: Int): Intent =
-          checkNotNull(nextChooser).also { nextChooser = null }
-
-        // A dismissal is not proof of a save. Ignore any data returned by a recipient.
-        override fun parseResult(input: Int, resultCode: Int, intent: Intent?) = Unit
-      })
+    // Expo unregisters a contract's callback when the launching Activity dies.
+    // Its replacement can resume while covered. Wait for Android's actual result
+    // and ignore the recipient's data and status, including on cancellation.
+    OnActivityResult { _, (requestCode) ->
+      requests.returned(requestCode)
     }
 
     AsyncFunction("shareAsync") Coroutine { folder: String, filename: String ->
       withContext(Dispatchers.Main.immediate) {
-        check(!presenting)
-        presenting = true
-        try {
+        requests.present { requestCode ->
           val activity = appContext.throwingActivity
           // A Mintea dialog can own window focus while the host remains resumed.
           check(!activity.isFinishing && !activity.isDestroyed &&
             (activity as? LifecycleOwner)?.lifecycle?.currentState == Lifecycle.State.RESUMED)
-          nextChooser = PrivateShare.chooser(activity, folder, filename)
-          launcher.launch(0)
-        } finally {
-          nextChooser = null
-          presenting = false
+          ActivityCompat.startActivityForResult(activity, PrivateShare.chooser(activity, folder, filename), requestCode, null)
         }
       }
     }
