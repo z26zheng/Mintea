@@ -103,6 +103,9 @@ preview discards its edits.
   Click the names or heading to expand the category. Each category is one
   keyboard stop. Descriptions and guide links load only for open categories
   and search results.
+  Check “log in”, “log out here” and “remote logout” on the same phone.
+  Each should lead to a different guide. “Log out lost phone” should
+  explain when the other device loses access.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.

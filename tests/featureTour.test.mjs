@@ -419,6 +419,16 @@ test('bank services stay separate from Mintea support and edits to personal reco
   }
 });
 
+test('a lost phone, a local logout and getting back in lead to different guides', () => {
+  for (const [topic, queries] of [
+    ['other-sessions', ['remote logout', 'remote log out', 'log out lost phone', 'log off remotely', 'log out of my stolen phone']],
+    ['session', ['logout', 'log off', 'log out here', 'log out this phone', 'Where is the log out button?']],
+    ['sign-in', ['login', 'log in', 'sign in', 'Where is the log in button?', 'Password recovery']],
+  ]) {
+    for (const query of queries) assert.deepEqual(results(query).map(tool => featureTopics[tool]), ['/help?topic=' + topic], query);
+  }
+});
+
 test('similar feature searches lead to the specific steps for that device or service', () => {
   for (const [topic, queries] of [
     ['/help?topic=session', ['Switch users', 'sign out', 'sign out of all tabs in this browser']],

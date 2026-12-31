@@ -141,7 +141,7 @@ export const featureGuide: readonly Group[] = [
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout'],
-      ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost phone remote remotely signout'],
+      ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
       ['Account deletion', 'Review what deleting your entire Mintea account removes and how to request deletion if you’ve lost access.', 'close delete deleting personal data erase rights'],
     ],
