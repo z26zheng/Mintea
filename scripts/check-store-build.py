@@ -667,12 +667,17 @@ def check_ios_executable(executable):
                 f"The {executable.name} {arch} executable must use the iOS 26 device SDK or later.")
 
 
+def check_apple_signature(product):
+    # Without the leading "=", codesign reads -R as a filename.
+    run(["codesign", "--verify", "--deep", "--strict", "-R", "=anchor apple generic", str(product)],
+        "The iOS signature must verify with Apple signing authority.")
+
+
 def check_ios_product(product, identifier, build_number, team, widget=False, *, plaid_domain=None, wallet_picker=False):
     info = plistlib.loads((product / "Info.plist").read_bytes())
     wallet_picker = wallet_picker and not widget
     check_ios_info(info, identifier, build_number, widget, wallet_picker=wallet_picker)
-    run(["codesign", "--verify", "--deep", "--strict", "-R", "anchor apple generic", str(product)],
-        "The iOS signature must verify with Apple signing authority.")
+    check_apple_signature(product)
     if not widget:
         check_ios_localized_names(product)
     executable = info.get("CFBundleExecutable", "")
