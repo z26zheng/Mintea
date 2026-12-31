@@ -92,9 +92,13 @@ const stagedKey = (key: string) => `${key}.session-v2.staged`;
 const otherBank = (bank: Bank): Bank => bank === 'a' ? 'b' : 'a';
 let stageSequence = 0;
 
+// Adapters in this runtime can wrap the same Keychain and app storage with
+// different objects. Serialize the whole read, cleanup or publication by
+// logical key, including the wait for the native pointer write to finish.
+const pending = new Map<string, Promise<void>>();
+
 export function createNativeSessionStorage(secure: SecureSessionStorage, legacy: SessionStorage,
   newGeneration?: () => string) {
-  const pending = new Map<string, Promise<void>>();
   const removalFences = new Map<string, RemovalFence>();
   const retiredLegacy = new Set<string>();
   const inspected = new Set<string>();
@@ -217,7 +221,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     const sameInstallation = active.kind === 'bank' && active.generation
       ? await legacy.getItem(generationKey(key)) === active.generation
       : await legacy.getItem(retirementKey(key)) === '1';
-    // A second adapter may have replaced the login during the storage read.
+    // The in-process queue cannot exclude a change outside this runtime.
     if (await secure.getItem(key) !== raw) throw new Error('Saved sign-in changed. Try again.');
     if (sameInstallation) return raw;
     // Retire the pointer first. Writing the old marker before this succeeds
