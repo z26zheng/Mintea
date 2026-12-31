@@ -121,6 +121,22 @@ preview discards its edits.
 
 ### Verification and next steps
 
+On December 31, Chromium and WebKit each displayed all 100 tools.
+Separate checks covered 58 searches and nine layouts. At 390 × 844,
+the shorter summaries left six categories visible instead of three.
+The closed directory rendered 153 elements instead of 642. Opening all
+nine categories still showed all 100 descriptions and 54 guide links.
+In both browsers, the notebook showed the gold cover, then the ring
+chart, then the list and the line chart. Scrolling back closed it.
+
+When testing a guide, check the address bar as well as the open article.
+In a rapid automated run, WebKit rejected a history update on the 50th
+visit after 100 history writes in ten seconds. The article appeared
+with the previous URL. With 770 ms on each article, WebKit completed
+all 54 visits in one tab, restoring the search and focus after every
+return. The browser limit still applies. Repeat a keyboard return on
+the deployed site and verify that the search stays out of the URL.
+
 The December 30 local review covered the demo and a configured export
 with fictional data. At 320 and 390 pixels the demo action appeared
 before the interactive phone. In landscape the action stayed visible at
