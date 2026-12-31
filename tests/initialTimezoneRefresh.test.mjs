@@ -142,6 +142,49 @@ test('a failed replacement profile leaves the same sign-in free to confirm the c
   assert.deepEqual([writes, reads], [1, 2]);
 });
 
+for (const fails of [true, false]) {
+  test(`when Overview replaces a profile read and ${fails ? 'fails' : 'succeeds'}, the saved calendar stays recoverable`, async t => {
+    const cache = new QueryClient();
+    const key = ['profile'];
+    const check = ['initial-reporting-zone', 'reader', 'home'];
+    const saved = { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' };
+    const old = { ...saved, timezone: 'UTC' };
+    const original = Promise.withResolvers();
+    const focus = Promise.withResolvers();
+    let writes = 0;
+    let reads = 0;
+    cache.setQueryData(key, old);
+    const observer = new QueryObserver(cache, {
+      queryKey: key, retry: false, staleTime: 300_000,
+      queryFn: async () => [original.promise, focus.promise, saved][reads++],
+    });
+    const stop = observer.subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); });
+    const hook = loadHook(cache, () => 'reader', async () => { writes++; return true; },
+      () => ({ timezone: writes ? saved.timezone : old.timezone, initial_timezone_pending: !writes }));
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(reads, 1);
+    const returning = observer.refetch();
+    await settle();
+    assert.equal(reads, 2);
+    assert.equal(cache.getQueryState(key).fetchStatus, 'fetching');
+    if (fails) focus.reject(new Error('Connection interrupted'));
+    else focus.resolve(saved);
+    await returning;
+    await settle();
+    assert.equal(observer.getCurrentResult().isRefetchError, fails);
+    if (fails) assert.equal(cache.getQueryState(check).status, 'error');
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(cache.getQueryState(check).status, 'success');
+    original.resolve(old);
+    await settle();
+    assert.deepEqual(cache.getQueryData(key), saved);
+    assert.deepEqual([writes, reads], [1, fails ? 3 : 2]);
+  });
+}
+
 test('a calendar deadline leaves a newer manual profile refresh running', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const cache = new QueryClient();
