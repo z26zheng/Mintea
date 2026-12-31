@@ -56,9 +56,10 @@ preview discards its edits.
   to the example for that category. Each example also links straight to
   its related tools. The 51 guide links cover 40 public topics, with
   separate entry points when one article explains several tools.
-  Browser Back returns to the originating tool and keeps the fictional
-  choices and pause setting. Neither the search nor those choices are
-  sent to a guide. A direct link to `/#feature-index` opens the directory.
+  Browser Back returns to the originating tool with the same search,
+  open categories, selected example, fictional edits and pause setting.
+  The filter stays in memory for this visit. Guide links carry only the
+  public topic. A direct link to `/#feature-index` opens the directory.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
