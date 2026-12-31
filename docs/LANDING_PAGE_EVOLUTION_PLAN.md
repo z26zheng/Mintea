@@ -69,6 +69,9 @@ preview discards its edits.
   The filter stays in memory for this visit. Guide links carry only the
   public topic. A direct link to `/#feature-index` opens the directory.
   Filtering or folding a long list brings the first result back into view.
+  Check “log in”, “log out here” and “remote logout” on the same phone.
+  Each should lead to a different guide. “Log out lost phone” should
+  explain when the other device loses access.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.
