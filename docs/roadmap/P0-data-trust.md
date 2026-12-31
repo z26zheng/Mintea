@@ -478,7 +478,11 @@ connection while the database is still saving, pause the app and resume
 before the change commits. Within one running sign-in, allow at most five
 follow-up reads after a lost reply. Later visits can check the saved choice
 once without sending another time zone. If a second device saves first, both
-clients must show the winning calendar. Switch accounts or remove household
+clients must show the winning calendar. Leave Overview, change the zone
+on another device and return within five minutes. Check the new month
+without waiting for the timer. Hold a replacement profile read for 15
+seconds. Retry must become available and a late response must not replace
+the saved calendar. Switch accounts or remove household
 access during a check and verify that no earlier household data appears.
 Keep the installed checks separate from the local database and browser
 results. Before opening household invitations, verify that a membership
