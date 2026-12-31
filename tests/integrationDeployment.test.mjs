@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { copyPublicVerifier } from './publicIdentityFixture.mjs';
 import { clientFunctions, connectFunctions, origin, release } from '../scripts/verify-production-readiness.mjs';
 import { inspectDeployment } from '../scripts/check-integration-deployment.mjs';
 
@@ -25,6 +30,72 @@ function reply(url) {
   if (url === current || url === legacy) return Response.json(false);
   return new Response(null, { status: 204, headers: { 'x-mintea-release': version } });
 }
+
+test('the reviewed website policy controls the build and requires a working provider alongside the signup pause', async t => {
+  const reviewed = {
+    ...config, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://mintea-ai.app',
+    EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Fixture publisher',
+    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support@example.test',
+    EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'true',
+  };
+  function script(policy) {
+    const root = mkdtempSync(join(tmpdir(), 'mintea-auth-release-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const url = pathToFileURL(copyPublicVerifier(root, reviewed, policy));
+    mkdirSync(join(root, 'scripts/release'));
+    for (const name of ['verify-production-readiness.mjs', 'release/public-metadata.mjs']) {
+      copyFileSync(new URL('../scripts/' + name, import.meta.url), join(root, 'scripts', name));
+    }
+    return url;
+  }
+  for (const malformed of [null, '', 'google', true, 'email-and-google ']) {
+    await assert.rejects(import(script(malformed)), /approved website sign-in policy/);
+  }
+  const url = script('email-and-google');
+  const { checkProductionWebSettings } = await import(url);
+  const email = await import(script('email-only'));
+  for (const store of ['0', '1']) {
+    const selected = { ...reviewed, MINTEA_STORE_BUILD: store };
+    checkProductionWebSettings(selected);
+    assert.throws(() => email.checkProductionWebSettings(selected), /Verify recovery/);
+    for (const value of [undefined, '', 'false', 'True', 'true ']) {
+      assert.throws(() => checkProductionWebSettings({ ...selected, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value }));
+    }
+    for (const changed of [
+      { EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'https://wrong.example.com' },
+      { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'other@example.test' },
+      { EXPO_PUBLIC_SUPABASE_URL: 'https://wrong.example.com' },
+    ]) assert.throws(() => checkProductionWebSettings({ ...selected, ...changed }));
+  }
+  const { inspectPublicSignup, readyForDistribution, upstreamSignupHeld } =
+    await import(new URL('./verify-production-readiness.mjs', url));
+  const serve = (external, fault) => async (url, options) => {
+    if (url === fault) return Response.json(true);
+    if (url === auth) return Response.json({ ...settings, disable_signup: true, external });
+    if (url.endsWith('/mintea_distribution_version')) return Response.json(version);
+    if (options.method === 'POST') return new Response(null, { status: 401 });
+    return reply(url);
+  };
+  for (const change of [{}, { extra: false }]) {
+    const request = serve({ ...settings.external, ...change });
+    assert.equal(await upstreamSignupHeld(request, config.EXPO_PUBLIC_SUPABASE_ANON_KEY), true);
+    assert.equal(await readyForDistribution(config, request), true);
+  }
+  for (const change of [
+    { google: false }, { google: undefined }, { google: 'true' }, { google: null },
+    { phone: true }, { apple: true }, { apple: undefined }, { extra: true }, { extra: null },
+  ]) {
+    const request = serve({ ...settings.external, ...change });
+    const diagnostic = await inspectPublicSignup(request, config.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+    assert.equal(diagnostic.signupHeld, true);
+    assert.equal(diagnostic.providersReady, false);
+    assert.equal(await upstreamSignupHeld(request, config.EXPO_PUBLIC_SUPABASE_ANON_KEY), false);
+    assert.equal(await readyForDistribution(config, request), false);
+  }
+  for (const fault of [marker, auth, current, legacy, endpoints[0], origin + '/rest/v1/rpc/mintea_distribution_version']) {
+    assert.equal(await readyForDistribution(config, serve(settings.external, fault)), false);
+  }
+});
 
 test('reads a public release marker around the complete worker inventory and reports known Auth flags only', async () => {
   const calls = [];
