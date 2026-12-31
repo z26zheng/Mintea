@@ -458,6 +458,22 @@ focus to the field. Confirm a successful reset only in the matching session.
 Check interrupted Google return, recovery and sign-out against configured
 providers on staging.
 
+### First reporting day
+
+An account created without a time zone can start in UTC. Only the server
+can decide whether the household still needs its first reporting zone.
+Keep an explicit choice of UTC, even when the phone has a different zone.
+
+Before release, test a month boundary on web, iOS and Android with a
+fictional household. Delay the first profile response, then drop the reply
+after the server saves the zone. Check that Overview, Budget and Reports
+use the saved reporting day without a restart. On Android, repeat with
+a reused connection and an HTTP 408. Verify that each initial update
+sends one POST and the app checks the household’s saved zone. Repeat
+with the request interrupted before it reaches the server. Switch accounts or remove
+household access during the recheck and verify that no earlier household
+data appears.
+
 ### Sign-in email
 
 Open **Settings → Access → Sign-in email** or search for “change email”.
