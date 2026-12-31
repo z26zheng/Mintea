@@ -10,10 +10,14 @@ import { chunkKey, MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } fro
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
 const helpersUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
+// Simulate a separate JS runtime for tests that must be able to change
+// the native store while the current runtime holds its per-key queue.
+const otherRuntimeUrl = storageUrl + '?other-runtime';
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
-  return nextResolve(context.parentURL === storageUrl && specifier === '@mintea/core' ? helpersUrl : specifier, context);
+  return nextResolve([storageUrl, otherRuntimeUrl].includes(context.parentURL) && specifier === '@mintea/core' ? helpersUrl : specifier, context);
 } });
 const { createNativeExitWarning, createNativeSessionStorage } = await import(storageUrl);
+const otherRuntime = await import(otherRuntimeUrl);
 hook.deregister();
 
 const key = 'synthetic-auth-token';
@@ -57,7 +61,8 @@ function fixture() {
   const secure = memory();
   const legacy = memory();
   const open = () => createNativeSessionStorage(secure, legacy);
-  return { secure, legacy, open, storage: open() };
+  const outside = () => otherRuntime.createNativeSessionStorage(secure, legacy);
+  return { secure, legacy, open, outside, storage: open() };
 }
 
 function iosStore(secure, local) {
@@ -263,7 +268,56 @@ test('iOS can delete a pointer when a removal marker cannot be saved and the leg
   assert.equal(await iosStore(secure, legacy).getItem(key), null);
 });
 
-test('a delayed iOS reinstall check cannot retire a replacement login', { timeout: 5000 }, async () => {
+for (const pause of ['marker read', 'tombstone write', 'chunk cleanup']) {
+  test(`a delayed iOS ${pause} cannot retire a replacement login through another adapter`, { timeout: 5000 }, async () => {
+    const { secure, storage } = fixture();
+    await storage.setItem(key, oldValue);
+    const local = memory();
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const wait = async () => { started.resolve(); await resume.promise; };
+
+    // The adapters wrap the same native storage with distinct objects.
+    const stale = iosStore({
+      ...secure,
+      async setItem(name, value) {
+        if (pause === 'tombstone write' && name === key && value === 'session-v2:removed') await wait();
+        return secure.setItem(name, value);
+      },
+      async removeItem(name) {
+        if (pause === 'chunk cleanup' && name.startsWith(bankPrefix('a'))) await wait();
+        return secure.removeItem(name);
+      },
+    }, {
+      ...local,
+      async getItem(name) {
+        const saved = await local.getItem(name);
+        if (pause === 'marker read' && name === retiredKey) await wait();
+        return saved;
+      },
+    });
+    const newer = iosStore(secure, local);
+    const pending = stale.getItem(key);
+    await started.promise;
+    let completed = false;
+    const replacement = newer.setItem(key, newValue).then(() => { completed = true; });
+    let overtook;
+    try {
+      await newer.setItem('independent', 'other record');
+      assert.equal(await newer.getItem('independent'), 'other record');
+      await new Promise(resolve => setImmediate(resolve));
+      overtook = completed;
+    } finally {
+      resume.resolve();
+    }
+    assert.equal(await pending, null);
+    await replacement;
+    assert.equal(await iosStore(secure, local).getItem(key), newValue);
+    assert.equal(overtook, false);
+  });
+}
+
+test('a changed pointer from another runtime interrupts an iOS marker check', { timeout: 5000 }, async () => {
   const { secure, storage } = fixture();
   await storage.setItem(key, oldValue);
   const local = memory();
@@ -277,7 +331,7 @@ test('a delayed iOS reinstall check cannot retire a replacement login', { timeou
   const pending = stale.getItem(key);
   await started.promise;
   try {
-    await iosStore(secure, local).setItem(key, newValue);
+    await otherRuntime.createNativeSessionStorage(secure, local, randomUUID).setItem(key, newValue);
   } finally {
     resume.resolve();
   }
@@ -769,7 +823,7 @@ test('a rejected pointer write that never landed cannot publish a credential', a
 
 test('a canceled credential publication never rolls back a newer writer', async () => {
   for (const lost of [false, true]) {
-    const { secure, storage, open } = fixture();
+    const { secure, storage, open, outside } = fixture();
     await storage.setItem(key, oldValue);
     const entered = deferred();
     const resume = deferred();
@@ -786,7 +840,7 @@ test('a canceled credential publication never rolls back a newer writer', async 
       [[key, newValue]], [], () => assert.fail('A displaced writer must not publish.'));
     await entered.promise;
     current = false;
-    await open().setItem(key, 'replacement');
+    await outside().setItem(key, 'replacement');
     resume.resolve();
     assert.equal(await result, false);
     assert.equal(await open().getItem(key), 'replacement');
@@ -964,7 +1018,7 @@ test('replacing a pending conditional removal preserves the session and every re
 
 test('canceling after a staged removal cannot overwrite a newer session', async () => {
   for (const independentWriter of [false, true]) {
-    const { secure, storage, open } = fixture();
+    const { secure, storage, open, outside } = fixture();
     await storage.setItem(key, oldValue);
     const verifier = `${key}-code-verifier`;
     await storage.setItem(verifier, 'old verifier');
@@ -981,7 +1035,7 @@ test('canceling after a staged removal cannot overwrite a newer session', async 
     const removing = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, [verifier]);
     await entered.promise;
     current = false;
-    const newer = independentWriter ? open() : storage;
+    const newer = independentWriter ? outside() : storage;
     const write = newer.setItem(key, newValue);
     await newer.setItem(verifier, 'new verifier');
     if (independentWriter) await write;
@@ -1385,7 +1439,7 @@ test('a checked exit keeps its receipt and delays the exit callback until plaint
 
 test('a newer sign-in survives an exit waiting to verify legacy cleanup', { timeout: 5000 }, async () => {
   for (const retry of [false, true]) {
-    const { legacy, storage, open } = fixture();
+    const { legacy, storage, open, outside } = fixture();
     const original = session('reader', 'original');
     const next = JSON.stringify(session('reader', 'replacement'));
     await storage.setItem(key, JSON.stringify(original));
@@ -1410,7 +1464,7 @@ test('a newer sign-in survives an exit waiting to verify legacy cleanup', { time
     const remove = forgetLocalSession(storage, key, original, [], () => true,
       () => assert.fail('An earlier exit cannot complete over a replacement'));
     await entered.promise;
-    await open().setItem(key, next);
+    await outside().setItem(key, next);
     resume.resolve();
     assert.equal(await remove, null);
     assert.equal(await open().getItem(key), next);
