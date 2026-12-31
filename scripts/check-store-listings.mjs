@@ -55,8 +55,16 @@ function checkFreeExperience(listing, fields) {
   const review = fields.get(listing.review).replace(/\s+/g, ' ');
   assert(/\bMintea Free\b/.test(description) && /\b(?:manual(?:ly)?|by hand)\b/i.test(description) &&
     /\bimport\w*\b/i.test(description), `${listing.name} must explain manual entry and imports on Mintea Free.`);
-  assert(/\bnew account registration is paused\b/i.test(description),
+  assert(/\bnew account registration is paused\b/i.test(description.replace(/\s+/g, ' ')),
     `${listing.name} must tell prospective users that new account registration is paused.`);
+  if (listing.name === 'Google Play') {
+    const [opening] = description.split(/\n[^\S\n]*\n/, 1);
+    const first = opening.trim().replace(/\s+/g, ' ');
+    assert(/^Explore (?:the built-in |a )?fictional sample without signing in\./i.test(first) &&
+      /(?:^|[.!?] )Sign in with an existing Mintea account\b/i.test(first) &&
+      /(?:^|[.!?] )New account registration is paused in this release\./i.test(first),
+    'The opening Google Play paragraph must explain the signed-out sample, how to sign in with an existing account and the registration pause.');
+  }
   assert(/\bHousehold plan\b/.test(review) && /\bMintea Free\b/.test(review) &&
     /\bimport\w*\b/i.test(review) && /\bReview account deletion\b/.test(review),
   `${listing.name} must direct reviewers to Free, import and deletion controls.`);
