@@ -59,6 +59,13 @@ preview discards its edits.
   “What is this charge?” opens guidance on unfamiliar transactions.
   A lost card points to the issuer. A lost phone brings up both
   authenticator recovery and how to end other Mintea sessions.
+  “Access my account” opens sign-in help. “Who can access my account?”
+  finds Family settings. “Check my balance” points to saved values in
+  Overview. “Refresh my balance” explains the limits on bank updates.
+  Searching for “iPhone app” or “Android app” offers the web demo.
+  Use Back to return to the same link and question. “Android widgets”
+  still finds the widget instructions. Add download links only after
+  confirming the public store listings.
   Press Enter to focus the results. Searching for “settings” shows the
   privacy and account tools. For “contact support” or “Where is my data
   stored?”, Enter focuses the support or privacy policy link. A second

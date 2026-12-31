@@ -18,6 +18,10 @@ const highlights: Record<FeatureKey, string> = {
 };
 
 const resources = {
+  mobile: {
+    status: 'Mintea on mobile', title: 'Try Mintea in your browser',
+    description: 'Explore a sample budget on your phone or tablet without signing in. This page doesn’t offer iOS or Android downloads.',
+  },
   bank: {
     status: 'Bank and card services', title: 'Contact your bank directly',
     description: 'Use your bank’s official app or the number on your card or statement. Adding or removing a record in Mintea doesn’t open or close an account at your bank.',
@@ -234,6 +238,11 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
           </div>
         )}
         <div className="mt-index-actions">
+          {resource === 'mobile' && (
+            <LandingLink href="/preview" data-landing-guide="mobile" id="feature-mobile" aria-describedby="feature-message">
+              Open the web demo <span aria-hidden="true">↗</span>
+            </LandingLink>
+          )}
           {!count && <button type="button" onClick={clear}>Show all features</button>}
           {count > 0 && (filtered || expanded.length > 0) && (
             <button type="button" onClick={backToSearch}>
@@ -245,7 +254,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
               Read the privacy policy <span aria-hidden="true">↗</span>
             </LandingLink>
           )}
-          {resource !== 'bank' && (
+          {resource !== 'bank' && resource !== 'mobile' && (
             <LandingLink href="/help" data-landing-guide="support" id="feature-support">
               Open Mintea support <span aria-hidden="true">↗</span>
             </LandingLink>

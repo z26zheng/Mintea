@@ -13,7 +13,7 @@ export const featureGuide: readonly Group[] = [
   {
     key: 'accounts', name: 'Accounts & net worth', tools: [
       ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'add manual balance mortgage banking'],
-      ['Balance history', 'See how individual accounts changed your net worth between two dates. Review and correct eligible historical balances.', 'assets liabilities chart networth view change'],
+      ['Balance history', 'On Overview, choose View accounts to see saved balances or What changed? to compare net worth on two dates. Review or correct eligible historical balances. Check your bank for current figures.', 'assets liabilities chart networth view change'],
       ['Multiple currencies', 'Review balances by currency or check exchange rates and dates before combining them.', 'foreign usd cad fx'],
       ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
       ['Reconciliation', 'In Accounts, open your manual cash or card account and choose Reconcile. Check posted entries against your statement.', 'reconcile'],
@@ -137,7 +137,7 @@ export const featureGuide: readonly Group[] = [
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed paid Connect plan are paused.', 'pricing price billing cost registration'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up phone'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
-      ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
+      ['Device app lock', 'On a supported phone or tablet, open Settings → Access → Device app lock. Use that device’s passcode or biometrics when you return to Mintea. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout'],
@@ -262,17 +262,30 @@ function requestedTool(query: string) {
   // Drop “what if” only for specific help requests. Keep it for scenarios
   // like “What if I spend more?” in the regular feature search.
   const problem = phrase.replace(/^(?:what )?if /, '');
-  const access = problem.replace(/^(?:trouble|cant|cannot) /, '')
-    .replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
+  const login = problem.replace(/^(?:trouble|cant|cannot|unable) /, '');
+  const access = login.replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
   if (/^(?:sign|log|signing|logging) ?in(?:to)?$/.test(access)) return 'Sign-in & recovery';
+  // A locked-out reader needs the sign-in instructions. “Lost access”
+  // also occurs in the description of the account deletion process.
+  const accountAction = login.replace(/ (?:mintea|(?:mintea )?account)$/, '');
+  if (accountAction !== login && /^(?:access|accessing|get access|lost access|dont have access|get (?:back )?into|unlock)$/.test(accountAction)) {
+    return 'Sign-in & recovery';
+  }
+  if (/^(?:(?:im |am )?locked out|lost access)$/.test(accountAction) ||
+      /^(?:mintea )?account (?:access|(?:is )?locked)$/.test(login)) return 'Sign-in & recovery';
   if (/^(?:change|update|reset|forgot|forgotten|lost) (?:mintea )?password$/.test(problem)) return 'Sign-in & recovery';
-  if (/^(?:lost|lose) (?:phone|device)$/.test(problem)) return ['Sign-in protection', 'Sign out other devices'];
+  if (/^(?:(?:lost|lose) (?:phone|device)|(?:phone|device) (?:is |was )?(?:lost|stolen))$/.test(problem)) {
+    return ['Sign-in protection', 'Sign out other devices'];
+  }
   if (/^(?:lost|lose) authenticator(?: app)?$/.test(problem)) return 'Sign-in protection';
-  if (/^(?:mintea )?account (?:is |was )?(?:hacked|compromised)$/.test(problem)) {
+  if (/^(?:mintea )?account (?:is |was )?(?:hacked|compromised)$/.test(problem) ||
+      /^someone hacked (?:mintea )?account$/.test(problem)) {
     return ['Sign-in & recovery', 'Sign out other devices'];
   }
   if (/^(?:change|update) (?:sign in )?email(?: address)?$/.test(phrase)) return 'Sign-in email';
   if (['two factor', 'two step', '2 factor'].includes(phrase)) return 'Sign-in protection';
+  const unlock = phrase.replace(/^(?:use|enable|disable|turn on|turn off|set up) /, '');
+  if (/^(?:(?:iphone|android|ios) )?(?:app lock|face ?id|touch ?id|biometrics|fingerprint)$/.test(unlock)) return 'Device app lock';
 
   // Removing a financial account and deleting a Mintea login have very
   // different effects. Show both explanations for an ambiguous request.
@@ -288,6 +301,10 @@ function requestedTool(query: string) {
     return ['Bank connections', 'Household plan'];
   }
   if (/^(?:check|track|view|see) net ?worth$/.test(phrase)) return 'Balance history';
+  // “Check my balance” and “check exchange rates” need different guides.
+  const balance = phrase.replace(/^(?:check|view|see|show|whats|what is) /, '');
+  if (/^(?:(?:current|available|account|bank|bank account|credit card) )?balances?$/.test(balance)) return 'Balance history';
+  if (/^(?:refresh|sync) (?:bank )?balances?$/.test(phrase)) return 'Bank connections';
   if (/^(?:(?:add|create|track|edit) (?:new )?bill|new bill|auto ?pay|automatic payments?)$/.test(phrase)) return 'Bill calendar';
   if (/^(?:new|add|make) payment$/.test(phrase)) return ['Manual entries', 'Bill calendar'];
   if (/^(?:new|start|starting|set|set up|create|make|plan) (?:(?:monthly|household) )?budget$/.test(phrase)) return 'Monthly limits';
@@ -307,7 +324,8 @@ function requestedTool(query: string) {
     || /^(?:cant|cannot) find bank$/.test(problem)) return 'Bank coverage';
   if (/^simple ?fin(?: bridge)? (?:fees?|cost|price)$/.test(phrase)) return 'SimpleFIN Bridge';
   if (phrase === 'why did mintea charge') return ['Unfamiliar charges', 'Household plan'];
-  if (/^(?:what is this charge|whats this charge|why was charged)$/.test(phrase)) return 'Unfamiliar charges';
+  if (/^(?:what is this charge|whats this charge|why was charged|charge (?:didnt|did not) make)$/.test(phrase)) return 'Unfamiliar charges';
+  if (/^(?:why )?(?:card )?(?:was |ive been )?charged twice$/.test(phrase)) return ['Duplicate transactions', 'Unfamiliar charges'];
   if (phrase === 'import data') return ['Statement imports', 'Position imports'];
   if (planQuestions.has(phrase) || original === 'do you charge') return 'Household plan';
   if (/^(?:is (?:it|this) free|(?:monthly|annual) (?:price|fee|cost)|much (?:per )?(?:month|year))$/.test(phrase)) return 'Household plan';
@@ -343,21 +361,33 @@ export function asksForSupport(query: string) {
     && terms.every(term => filler.has(term) || supportTerms.has(term));
 }
 
-// Resource searches go to the actual policy or contact page. Never pass
-// the question to the destination, even when it contains personal details.
+// A platform name alone asks about availability. Keep specific requests
+// such as “Android widgets” and “download my data” in the tool directory.
+function asksForMobileApp(request: string) {
+  const app = request.replace(/^(?:is there|(?:does mintea )?have|get|download|install|is mintea on) | download$/g, '');
+  return /^(?:mintea )?(?:mobile|ios|android|iphone|ipad)(?: apps?)?$/.test(app) ||
+    /^(?:(?:mintea|your) app|app store|google play(?: store)?)$/.test(app) ||
+    (app !== request && (app === 'app' || app === 'mintea')) ||
+    /^(?:use mintea|is mintea(?: available)?) on (?:phone|iphone|ipad|ios|android)$/.test(request);
+}
+
+// Never pass the question to a destination, even when it contains personal details.
 export function featureResource(query: string) {
   if (asksForSupport(query)) return 'support';
   const raw = tokens(query);
+  const request = requestPhrase(raw).replace(/^(?:what )?if /, '');
+  if (asksForMobileApp(request)) return 'mobile';
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
-  const request = requestPhrase(raw).replace(/^(?:what )?if /, '');
   if (/^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
+      /^(?:locked out|lost access|(?:cant|cannot) (?:access|log in|sign in)) bank account$/.test(request) ||
       /^bank account (?:is |was )?(?:hacked|compromised)$/.test(request) ||
+      /^someone hacked bank account$/.test(request) ||
       /^(?:lost|stolen|someone stole) (?:(?:credit|debit) )?card$/.test(request) ||
-      /^(?:(?:credit|debit) )?card (?:was |is )?(?:lost|stolen)$/.test(request) ||
+      /^(?:(?:credit|debit) )?card (?:was |is )?(?:lost|stolen|missing)$/.test(request) ||
       /^(?:open(?: new)?|close|cancel) (?:bank account|(?:credit|debit) card)$/.test(request)) return 'bank';
   const subject = raw.filter(word => !filler.has(word) && word !== 'mintea').join(' ');
-  if (/^(?:(?:app |your )?privacy policy|data privacy|privacy notice|safe|secure)$/.test(subject) ||
+  if (/^(?:(?:app |your )?privacy policy|data privacy|privacy notice|(?:safe|secure)(?: use)?)$/.test(subject) ||
       /^accounts? (?:safe|secure)$/.test(subject) ||
       /^(?:(?:protect|store|use) (?:personal )?(?:information|data)|(?:personal )?(?:information|data) (?:safe|secure|stored|protected|handled))$/.test(subject)) {
     return 'policy';

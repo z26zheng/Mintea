@@ -229,6 +229,49 @@ test('signing in, switching users and signing out open different instructions', 
   assert.deepEqual(results('two factor'), ['Sign-in protection']);
 });
 
+test('a request for the mobile app offers the browser demo without hiding specific phone tasks', () => {
+  for (const query of ['iPhone app', 'Android', 'Is there an iPad app?', 'Does Mintea have an app?',
+    'Mobile app', 'App Store', 'Is Mintea on Google Play?', 'Android app download', 'Where can I download Mintea?',
+    'Can I use Mintea on my phone?']) {
+    assert.equal(featureResource(query), 'mobile', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  for (const query of ['iPhone widgets', 'Android widgets']) assert.deepEqual(results(query), ['Mobile widgets']);
+  for (const query of ['iOS app lock', 'Turn on Face ID', 'Set up Touch ID']) {
+    assert.deepEqual(results(query), ['Device app lock'], query);
+  }
+  assert.deepEqual(results('Download my data'), ['Data exports']);
+  assert.deepEqual(results('What features are free?'), ['Household plan']);
+});
+
+test('sign-in help stays separate from household access and account removal', () => {
+  for (const query of ['How can I access my account?', 'I can’t access my Mintea account', 'Help accessing my account',
+    'Get back into my account', 'Account access', 'I’m locked out', 'My account is locked', 'I lost access']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  assert.deepEqual(results('Who can access my account?'), ['Family access']);
+  assert.deepEqual(results('I want to delete my account'), ['Account deletion']);
+  assert.deepEqual(results('Someone hacked my account'), ['Sign-in & recovery', 'Sign out other devices']);
+  assert.deepEqual(results('My phone was stolen'), ['Sign-in protection', 'Sign out other devices']);
+  for (const query of ['Someone hacked my bank account', 'My credit card is missing', 'I can’t access my bank account']) {
+    assert.equal(featureResource(query), 'bank', query);
+  }
+  assert.equal(featureResource('Is it safe to use Mintea?'), 'policy');
+});
+
+test('viewing a saved balance, refreshing a bank and checking exchange rates are different tasks', () => {
+  for (const query of ['Check my balance', 'What’s my account balance?', 'View bank balances', 'Current balance',
+    'Available balance', 'What’s my net worth?', 'Check my credit card balance', 'View historical balances']) {
+    assert.deepEqual(results(query), ['Balance history'], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /View accounts.*saved balances.*Check your bank/);
+  }
+  assert.deepEqual(results('Refresh my balance'), ['Bank connections']);
+  assert.deepEqual(results('Check exchange rates'), ['Multiple currencies']);
+  assert.deepEqual(results('A charge I didn’t make'), ['Unfamiliar charges']);
+  assert.deepEqual(results('I’ve been charged twice'), ['Duplicate transactions', 'Unfamiliar charges']);
+  assert.deepEqual(results('Why was I charged twice?'), ['Duplicate transactions', 'Unfamiliar charges']);
+});
+
 test('financial accounts and a Mintea login have separate removal paths', () => {
   assert.deepEqual(results('remove account'), ['Account recovery', 'Account deletion']);
   assert.deepEqual(results('I need to remove an account'), results('remove account'));

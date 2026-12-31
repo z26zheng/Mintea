@@ -460,6 +460,27 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     }), label + ' description');
     assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   }
+  await search.fill('Access my account');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Sign-in & recovery']);
+  await search.fill('Check my balance');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Balance history']);
+  assert.match(await guide.locator('dd:visible').innerText(), /View accounts.*saved balances/);
+  await search.fill('iPhone app');
+  assert.equal(await guide.getByRole('status').innerText(), 'Mintea on mobile');
+  const demo = guide.getByRole('link', { name: 'Open the web demo', exact: true });
+  assert.equal(await guide.getByRole('link').count(), 1);
+  assert.equal(await demo.getAttribute('href'), '/preview');
+  assert.equal(await demo.getAttribute('aria-describedby'), 'feature-message');
+  assert.match(await guide.locator('#feature-message').innerText(), /without signing in.*doesn’t offer iOS or Android downloads/);
+  await search.press('Enter');
+  assert.ok(await demo.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Enter');
+  await page.waitForURL(canonicalMinteaOrigin + '/preview');
+  await page.goBack();
+  await guide.locator('#feature-mobile:focus').waitFor();
+  await checkReturn(demo, 'Web demo');
+  assert.equal(await search.inputValue(), 'iPhone app');
+  assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   await search.fill('Where is my data stored?');
   const policy = guide.getByRole('link', { name: 'Read the privacy policy', exact: true });
   assert.equal(await guide.getByRole('status').innerText(), 'Mintea privacy policy');
