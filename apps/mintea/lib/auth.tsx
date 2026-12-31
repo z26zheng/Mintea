@@ -28,7 +28,7 @@ import {
 } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
 import { clearWebSignInRecovery, noteWebSignOut } from './webSignInRecovery';
-import { takeInitialWebAuthReturn } from './webAuthStartup';
+import { takeInitialWebAuthReturn, webAuthReturnAddress } from './webAuthStartup';
 import { clearPlaidWebAttempt } from './plaidWebReturn';
 import { takeInitialPlaidWebReturn } from './plaidWebStartup';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
@@ -1810,7 +1810,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const callback = webReturn.current;
       // The SDK may be restoring a session when the reader leaves the callback.
       // Compare to the cleaned URL at entry, before waiting for initialization.
-      const location = callback ? window.location.href : null;
+      const location = callback ? webAuthReturnAddress() : null;
       normalBootstrap = !callback && !nativeReturn;
       if (normalBootstrap && !sessionEvent) {
         const saved = await readStoredSignIn();
@@ -1856,19 +1856,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const { code } = callback;
         const isOAuth = callback.info.flow === 'oauth';
         const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
-        if (code && !webExchange.current && window.location.href === location) {
+        if (code && !webExchange.current && webAuthReturnAddress() === location) {
           const exchange = async () => {
             if (signedOut) return null;
             if (!isOAuth) {
               const { scope } = boundary.snapshot();
               const isCurrent = () => active && !signedOut && expectedCallback === callbackEpoch.current &&
-                scope === boundary.snapshot().scope && window.location.href === location;
+                scope === boundary.snapshot().scope && webAuthReturnAddress() === location;
               const expected = await sessionForReturn(client, callback.info, isCurrent);
               return expected !== false && isCurrent() ? exchangeStoredCode(code, expected.session, isCurrent,
                 { requireRecovery: callback.info.flow === 'recovery', emailRecord: expected.emailRecord }) : null;
             }
             if (!authSessionKey || !oauth || bootSession) return null;
-            const isCurrent = () => active && window.location.href === location &&
+            const isCurrent = () => active && webAuthReturnAddress() === location &&
               oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
               expectedCallback === callbackEpoch.current &&
               readWebOAuthAttempt(oauth.id)?.verifier === oauth.verifier;
@@ -1912,7 +1912,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
-        if (linked || window.location.href === location) {
+        if (linked || webAuthReturnAddress() === location) {
           await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined, isOAuth ? oauth : undefined);
         }
       }

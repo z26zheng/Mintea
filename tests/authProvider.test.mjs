@@ -370,6 +370,10 @@ function authProvider(path, first, callback, {
     reconnect() { offline = false; networkListeners.forEach((listener) => listener(true)); },
     storageChanged(event = {}) { listeners.get('storage')?.({ key, newValue: items.get(key) ?? null, ...event }); },
     get exitCommits() { return exitCommits; },
+    navigateFragment(hash, event = 'hashchange') {
+      browser.location.hash = hash;
+      listeners.get(event)?.({ newURL: browser.location.href });
+    },
     resumeBrowser() { listeners.get('pageshow')?.({ persisted: true }); },
     unmount() {
       for (const slot of slots) slot?.cleanup?.();
@@ -3250,6 +3254,67 @@ test('Google sign-in started before the email-only cutover completes on both web
   }
 });
 
+test('rejecting a mixed Google return releases only its own slot and preserves email recovery', async () => {
+  for (const replacement of [false, true]) {
+    for (const suffix of ['&provider_token=fixture', '#provider_refresh_token=fixture']) {
+      const launch = authProvider('/sign-in', null);
+      launch.render();
+      await tick();
+      await launch.render().signInWithProvider('google');
+      const slot = boundaries.webExchangeKey(launch.key);
+      const proof = `${launch.key}-code-verifier`;
+      const saved = launch.items;
+      assert.ok(saved.has(slot));
+      saved.set(proof, 'earlier/recovery');
+      if (replacement) saved.set(slot, 'other-tab');
+      const view = authProvider(webOAuthReturn(launch) + suffix, null, knownSession('unexpected'), {
+        sharedItems: saved, tabStored: launch.tabItems,
+      });
+      view.render();
+      await tick();
+      assert.equal(view.browser.location.search, '?flow=oauth');
+      assert.equal(view.browser.location.hash, '');
+      assert.equal(view.render().authReturn?.outcome, 'failed');
+      assert.deepEqual(view.oauthExchanges, []);
+      assert.deepEqual(view.storedCodeExchanges, []);
+      assert.equal(view.render().session, null);
+      assert.equal(saved.has(view.key), false);
+      assert.equal(saved.get(proof), 'earlier/recovery');
+      assert.equal(saved.get(slot), replacement ? 'other-tab' : undefined);
+      const reset = authProvider('/reset-password?code=earlier', null, knownSession('intended'), { sharedItems: saved });
+      reset.render();
+      await tick();
+      assert.equal(reset.storedCodeExchanges.length, replacement ? 0 : 1);
+      assert.equal(reset.render().isRecoveringPassword, !replacement);
+      assert.equal(saved.get(slot), replacement ? 'other-tab' : undefined);
+      assert.equal(saved.has(proof), replacement);
+    }
+  }
+});
+
+test('a matching Google attempt cannot exchange a code accompanied by a provider token', async () => {
+  const launch = authProvider('/sign-in', null);
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google');
+  const path = webOAuthReturn(launch);
+  const returned = knownSession('returning');
+  const { verifier } = JSON.parse(launch.tabItems.get(`${launch.key}-web-oauth`));
+  for (const suffix of ['&provider_token=fixture', '#provider_refresh_token=fixture', '']) {
+    const view = authProvider(path + suffix, null, returned, { stored: launch.items, tabStored: launch.tabItems });
+    view.render();
+    await tick();
+    const auth = view.render();
+    assert.equal(view.browser.location.search, '?flow=oauth');
+    assert.equal(view.browser.location.hash, '');
+    assert.deepEqual(view.oauthExchanges, suffix ? [] : [['oauth-fixture', verifier]]);
+    assert.deepEqual(view.storedCodeExchanges, []);
+    assert.equal(auth.authReturn?.outcome, suffix ? 'failed' : 'success');
+    assert.deepEqual(auth.session, suffix ? null : returned);
+    assert.deepEqual(JSON.parse(view.items.get(view.key) ?? 'null'), auth.session);
+  }
+});
+
 test('a declined Google account choice restores only the matching browser switch prompt', async () => {
   for (const switching of [true, false]) {
     const launch = authProvider(switching ? '/sign-in?status=switch-account' : '/sign-in', null);
@@ -3281,14 +3346,21 @@ test('a web OAuth return cannot replace a browser session that is already active
   await tick();
   await launch.render().signInWithProvider('google');
   const replacement = knownSession('replacement');
-  const view = authProvider(webOAuthReturn(launch), replacement, knownSession('old-oauth'), { stored: launch.items, tabStored: launch.tabItems });
-  view.items.set(`${view.key}-code-verifier`, 'replacement-recovery-verifier');
-  view.render();
-  await tick();
-  assert.equal(view.render().session.user.id, replacement.user.id);
-  assert.deepEqual(view.oauthExchanges, []);
-  assert.deepEqual(view.calls, []);
-  assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-recovery-verifier');
+  for (const suffix of ['', '&provider_refresh_token=fixture', '#provider_token=fixture']) {
+    const view = authProvider(webOAuthReturn(launch) + suffix, replacement, knownSession('old-oauth'), {
+      stored: launch.items, tabStored: launch.tabItems,
+    });
+    view.items.set(`${view.key}-code-verifier`, 'replacement-recovery-verifier');
+    view.render();
+    await tick();
+    assert.equal(view.browser.location.search, '?flow=oauth');
+    assert.equal(view.browser.location.hash, '');
+    assert.equal(view.render().session.user.id, replacement.user.id);
+    assert.deepEqual(view.oauthExchanges, []);
+    assert.deepEqual(view.storedCodeExchanges, []);
+    assert.deepEqual(view.calls, []);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-recovery-verifier');
+  }
 });
 
 test('a replacement login wins a web OAuth race even without Web Locks', async () => {
@@ -3839,8 +3911,199 @@ test('web startup cleans auth returns before navigation and hands off each callb
   }
 });
 
+test('same-document credentials leave the other tab’s Google attempt and the current reader alone', async () => {
+  for (const original of [null, knownSession('already-signed-in')]) {
+    const launch = authProvider('/sign-in', null);
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google');
+    const pending = [...launch.tabItems];
+    const view = authProvider('/', original, knownSession('unexpected'), { sharedItems: launch.items });
+    view.render();
+    await tick();
+    const stored = [...view.items];
+    const tab = [...view.tabItems];
+    for (const fragment of ['#provider_refresh_token=fixture-marker', '#provider_token=fixture-marker',
+      '#provider%5ftoken=', '#refresh_token=fixture', '#type=recovery&access_token=fixture',
+      '#code=obsolete&provider_token=fixture', '#code=obsolete']) {
+      view.navigateFragment(fragment);
+      assert.equal(view.browser.location.hash, '');
+      await tick();
+      assert.deepEqual(view.render().session, original);
+      assert.deepEqual(view.oauthExchanges, []);
+      assert.deepEqual(view.storedCodeExchanges, []);
+      assert.deepEqual(view.revocations, []);
+      assert.deepEqual([...launch.tabItems], pending);
+      assert.deepEqual([...view.items], stored);
+      assert.deepEqual([...view.tabItems], tab);
+    }
+  }
+});
+
+test('same-document navigation before the first render retires a captured code', async () => {
+  const view = authProvider('/?code=issued', null, knownSession('obsolete'));
+  view.items.set(view.key + '-code-verifier', 'earlier-verifier');
+  view.visit('/help');
+  view.render();
+  await tick();
+  assert.equal(view.render().session, null);
+  assert.deepEqual(view.storedCodeExchanges, []);
+  assert.equal(view.items.has(view.key), false);
+});
+
+test('same-document credentials after startup do not interrupt or repeat the original exchange', async () => {
+  for (const method of ['google', 'recovery', 'home']) {
+    const launch = authProvider('/sign-in', null);
+    launch.render();
+    await tick();
+    const recovery = method === 'recovery';
+    if (method === 'google') await launch.render().signInWithProvider('google');
+    else launch.items.set(launch.key + '-code-verifier', recovery ? 'earlier-verifier/recovery' : 'earlier-verifier');
+    const incoming = method === 'google' ? webOAuthReturn(launch)
+      : recovery ? '/reset-password?code=issued' : '/?code=issued';
+    const pending = Promise.withResolvers();
+    const reader = knownSession('returning');
+    const view = authProvider(incoming, null, reader, {
+      sharedItems: launch.items, tabStored: launch.tabItems, deferExchange: pending.promise,
+    });
+    view.render();
+    await tick();
+    assert.equal(view.oauthExchanges.length + view.storedCodeExchanges.length, 1);
+    const clean = view.browser.location.href;
+    assert.equal(new URL(clean).searchParams.has('code'), false);
+    // The exchange completes before the queued hashchange event fires.
+    view.browser.location.hash = '#provider_refresh_token=fixture&code=unexpected';
+    pending.resolve();
+    await tick();
+    view.navigateFragment(view.browser.location.hash);
+    await tick();
+    assert.equal(view.browser.location.href, clean);
+    assert.deepEqual(view.render().session, reader);
+    assert.equal(view.render().isRecoveringPassword, recovery);
+    assert.equal(view.oauthExchanges.length + view.storedCodeExchanges.length, 1);
+    assert.deepEqual(view.revocations, []);
+  }
+});
+
+test('same-document credentials never hide an unrelated change to the return address', async () => {
+  for (const next of ['/sign-in#provider_token=fixture', '/?other=value#provider_token=fixture', '/#features']) {
+    const pending = Promise.withResolvers();
+    const view = authProvider('/?code=issued', null, knownSession('obsolete'), { deferExchange: pending.promise });
+    view.items.set(view.key + '-code-verifier', 'earlier-verifier');
+    view.render();
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['issued', 'earlier-verifier']]);
+    view.browser.location.href = view.browser.location.origin + next;
+    pending.resolve();
+    await tick();
+    assert.equal(view.render().session, null);
+    assert.equal(view.items.has(view.key), false);
+  }
+});
+
+test('same-document credentials do not excuse leaving a pending Google return', async () => {
+  for (const change of ['path', 'query', 'anchor']) {
+    const launch = authProvider('/sign-in', null);
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google');
+    const pending = Promise.withResolvers();
+    const view = authProvider(webOAuthReturn(launch), null, knownSession('obsolete'), {
+      sharedItems: launch.items, tabStored: launch.tabItems, deferExchange: pending.promise,
+    });
+    view.render();
+    await tick();
+    const slot = boundaries.webExchangeKey(view.key);
+    assert.equal(view.oauthExchanges.length, 1);
+    assert.equal(view.items.has(slot), true);
+    const address = view.browser.location;
+    if (change === 'path') address.pathname = '/help';
+    if (change === 'query') address.searchParams.set('other', 'updated');
+    address.hash = change === 'anchor' ? '#features' : '#provider_refresh_token=fixture';
+    pending.resolve();
+    await tick();
+    view.navigateFragment(address.hash);
+    await tick();
+    assert.equal(view.render().session, null);
+    assert.equal(view.items.has(view.key), false);
+    assert.equal(view.items.has(slot), false);
+    assert.equal(view.oauthExchanges.length, 1);
+    assert.deepEqual(view.storedCodeExchanges, []);
+  }
+});
+
+test('same-document credentials cannot turn an unavailable email change into a sign-in', async () => {
+  const view = authProvider('/auth/email-change?error=expired', null, knownSession('unexpected'));
+  view.render();
+  await tick();
+  view.navigateFragment('#provider_token=fixture&code=unexpected');
+  await tick();
+  assert.equal(view.browser.location.pathname + view.browser.location.search, '/auth/email-change?status=unavailable');
+  assert.equal(view.browser.location.hash, '');
+  assert.deepEqual(view.oauthExchanges, []);
+  assert.deepEqual(view.storedCodeExchanges, []);
+  assert.equal(view.render().session, null);
+});
+
+test('same-document returns keep the current route, history state and ordinary anchors', () => {
+  for (const path of ['/', '/auth/callback?flow=oauth', '/reset-password?from=help%20page']) {
+    const origin = 'https://example.test';
+    const location = new URL(origin + path);
+    const state = { key: 'live-entry' };
+    const listeners = new Map();
+    const writes = [];
+    const startup = loadWebAuthStartup({
+      location, addEventListener: (name, listener) => listeners.set(name, listener),
+      history: { state, replaceState(previous, _unused, address) {
+        assert.equal(previous, state);
+        writes.push(address);
+        location.href = new URL(address, location).href;
+      } },
+    });
+    assert.equal(startup.takeInitialWebAuthReturn(), null);
+    location.hash = '#provider_refresh_token=fixture';
+    const stale = { newURL: location.href };
+    listeners.get('popstate')?.({});
+    assert.equal(location.href, origin + path);
+    for (const hash of ['#features', '#pricing', '#main-content', '#code-example', '#about', '']) {
+      location.hash = hash;
+      listeners.get('hashchange')?.(stale);
+      assert.equal(location.href, origin + path + hash);
+    }
+    assert.equal(writes.length, 1);
+    assert.equal(startup.takeInitialWebAuthReturn(), null);
+    assert.equal(startup.startedWithHomeAuthReturn, false);
+  }
+});
+
+test('same-document credential cleanup never follows a fragment destination on history denial', () => {
+  const navigations = [];
+  const location = new URL('https://example.test/');
+  location.replace = url => navigations.push(url);
+  const listeners = new Map();
+  const startup = loadWebAuthStartup({
+    location, addEventListener: (name, listener) => listeners.set(name, listener),
+    history: { replaceState() { throw new Error('History unavailable'); } },
+  });
+  location.hash = '#provider_token=fixture&next=//elsewhere.example.test';
+  listeners.get('hashchange')?.({});
+  assert.deepEqual(navigations, ['https://example.test/']);
+  assert.equal(startup.takeInitialWebAuthReturn(), null);
+  location.href = 'https://example.test/reset-password?flow=recovery&next=untrusted#provider_token=fixture';
+  listeners.get('popstate')?.({});
+  assert.deepEqual(navigations, ['https://example.test/', 'https://example.test/reset-password']);
+  location.href = 'https://example.test/auth/email-change?status=unavailable#provider_token=fixture';
+  listeners.get('hashchange')?.({});
+  assert.equal(navigations.at(-1), 'https://example.test/auth/email-change?status=unavailable');
+  location.replace = () => { throw new Error('Navigation denied'); };
+  assert.doesNotThrow(() => listeners.get('hashchange')?.({}));
+  assert.equal(startup.takeInitialWebAuthReturn(), null);
+});
+
 test('legacy Home failures retain a safe retry after scrubbing the original address', async () => {
   for (const path of ['/?code=private-fixture', '/?error=private-fixture', '/?error_code=private-fixture',
+    '/?provider_token=private-fixture', '/#provider_token=private-fixture',
+    '/?provider_refresh_token=private-fixture', '/#provider_refresh_token=private-fixture',
     '/?error_description=private-fixture', '/#type=recovery&error=private-fixture', '/#access_token=private-fixture']) {
     const location = new URL('https://example.test' + path);
     const startup = loadWebAuthStartup({ location, history: {
@@ -4020,6 +4283,36 @@ test('a denied history update keeps startup available without an exchangeable co
     history: { replaceState() { throw new Error('History update denied'); } },
   });
   assert.equal(startup.takeInitialWebAuthReturn()?.code, null);
+  assert.equal(startup.takeInitialWebAuthReturn(), null);
+});
+
+test('a denied history update drops a provider token without following another destination', () => {
+  const origin = 'https://example.test';
+  for (const path of ['/?provider_token=fixture', '/auth/callback?flow=oauth&code=fixture#provider_refresh_token=other',
+    '/reset-password?code=fixture&provider_token=other&next=https://elsewhere.example']) {
+    const location = new URL(origin + path);
+    const replacements = [];
+    location.replace = (url) => replacements.push(url);
+    const startup = loadWebAuthStartup({
+      location,
+      history: { replaceState() { throw new Error('History unavailable'); } },
+    });
+    assert.deepEqual(replacements, [origin + location.pathname]);
+    assert.equal(startup.takeInitialWebAuthReturn().code, null);
+    assert.equal(startup.takeInitialWebAuthReturn(), null);
+  }
+});
+
+test('denied history and navigation never offer a mixed code for exchange', () => {
+  const location = new URL('https://example.test/auth/callback?flow=oauth&code=fixture#provider_token=other');
+  location.replace = () => { throw new Error('Navigation unavailable'); };
+  const startup = loadWebAuthStartup({
+    location,
+    history: { replaceState() { throw new Error('History unavailable'); } },
+  });
+  const result = startup.takeInitialWebAuthReturn();
+  assert.equal(result.info.hasTokens, true);
+  assert.equal(result.code, null);
   assert.equal(startup.takeInitialWebAuthReturn(), null);
 });
 
@@ -6656,6 +6949,30 @@ test('a cold native reset can exchange before the initial session notification a
   assert.equal(auth.isRecoveringPassword, true);
   assert.equal(auth.session.access_token, recovered.access_token);
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+});
+
+test('a native settings reset with a provider token preserves the original session', async () => {
+  const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+  const reader = knownSession('first');
+  for (const configuration of [ios, android]) {
+    for (const suffix of ['&provider_token=fixture', '#provider_refresh_token=fixture']) {
+      const view = authProvider('/', reader, knownSession('first', 1), {
+        ...configuration,
+        initialUrl: `mintea:///reset-password?flow=recovery&attempt=${attempt}&code=fixture-code${suffix}`,
+      });
+      view.items.set('mintea.auth-signed-in-reset', JSON.stringify({
+        attempt, sessionId: 'first-session', expiresAt: Date.now() + 60_000,
+      }));
+      view.items.set(`${view.key}-code-verifier`, 'fixture-verifier/recovery');
+      view.render();
+      await tick();
+      const auth = view.render();
+      assert.deepEqual(view.storedCodeExchanges, []);
+      assert.deepEqual(auth.session, reader);
+      assert.deepEqual(JSON.parse(view.items.get(view.key)), reader);
+      assert.equal(auth.isRecoveringPassword, false);
+    }
+  }
 });
 
 test('a live native settings reset can follow only its verified saved login during startup', async () => {

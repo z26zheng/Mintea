@@ -23,7 +23,9 @@ function captureWebAuthReturn(browser: Pick<Window, 'location' | 'history'>) {
   const clean = invitation || expiredHomeEmailLink ? location.pathname : cleanAuthReturn(href);
   const address = clean.startsWith('//') ? location.origin + clean : clean;
   const scrubbed = replaceAddress(history, address);
-  if (!scrubbed && invitation) {
+  if (!scrubbed && (invitation || info.hasTokens)) {
+    // Drop credentials even when replacing the current history entry fails.
+    // Keep the original origin and path, never a destination from the link.
     try { location.replace(location.origin + location.pathname); } catch { /* The browser may deny navigation as well. */ }
   }
   const help = scrubbed && invitation === 'instructions' ? 'account-invite'
@@ -68,6 +70,42 @@ const startedAtFreshWelcome = typeof window !== 'undefined' && Boolean(window.lo
 // Clear the address before that snapshot and keep only the exchange inputs.
 let initialWebReturn = typeof window !== 'undefined' && window.location && window.history
   ? captureWebAuthReturn(window) : null;
+let initialCodeAddress = initialWebReturn?.code ? window.location.href : null;
+
+function lateFragmentPath(location: Location) {
+  if (!location.hash) return null;
+  // This page permits only the fixed failure marker, just as at startup.
+  if (location.pathname.replace(/\/$/, '') === SIGN_IN_EMAIL_CHANGE_PATH) return emailChangeReturnPath(location.href);
+  const fragment = readAuthReturn(location.origin + location.pathname + location.hash);
+  return fragment.hasTokens || fragment.hasCode ? location.pathname + location.search : null;
+}
+
+// A response may arrive between a fragment change and its browser event.
+// Ignore only the part the listener discards. A real navigation, including
+// an ordinary anchor, must still invalidate an unfinished exchange.
+export function webAuthReturnAddress() {
+  const { location } = window;
+  const path = lateFragmentPath(location);
+  return path === null ? location.href : location.origin + path;
+}
+
+// Same-document navigation doesn't run startup again. Read the current
+// address because the event may describe an earlier history entry. Never
+// exchange a code or change the pending sign-in from this listener.
+if (typeof window !== 'undefined' && window.location && window.history) {
+  const clearLateFragment = () => {
+    const { location, history } = window;
+    const path = lateFragmentPath(location);
+    if (path === null) return;
+    if (!replaceAddress(history, path.startsWith('//') ? location.origin + path : path)) {
+      // Never send arbitrary query fields back to the server on fallback.
+      const safe = location.pathname.replace(/\/$/, '') === SIGN_IN_EMAIL_CHANGE_PATH ? path : location.pathname;
+      try { location.replace(location.origin + safe); } catch { /* Navigation may also be blocked. */ }
+    }
+  };
+  window.addEventListener?.('popstate', clearLateFragment, true);
+  window.addEventListener?.('hashchange', clearLateFragment, true);
+}
 
 // The router sees a clean Home address even when it was originally a
 // callback. Keep only the entry type once Auth consumes the exchange.
@@ -81,5 +119,8 @@ export function canShowWelcomeWhileOpening() {
 export function takeInitialWebAuthReturn() {
   const callback = initialWebReturn;
   initialWebReturn = null;
-  return callback;
+  // Back can leave the return page before the provider's first effect.
+  const address = initialCodeAddress;
+  initialCodeAddress = null;
+  return address === null || webAuthReturnAddress() === address ? callback : null;
 }

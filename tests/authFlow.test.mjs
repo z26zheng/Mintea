@@ -906,6 +906,19 @@ test('web auth accepts one PKCE code on the issued routes and refuses mixed cred
   ]) assert.equal(webAuthCode(`${returnOrigin}${suffix}`), null);
 });
 
+test('a provider token in either part of a return disqualifies an otherwise valid code', () => {
+  for (const route of ['/', '/auth/callback', '/reset-password']) {
+    for (const field of ['provider_token', 'provider_refresh_token']) {
+      for (const separator of ['&', '#']) {
+        const href = `${returnOrigin}${route}?code=sample${separator}${field}=fixture`;
+        assert.equal(readAuthReturn(href).hasTokens, true);
+        assert.equal(webAuthCode(href), null);
+        assert.equal(cleanAuthReturn(href), route);
+      }
+    }
+  }
+});
+
 test('auth return cleanup drops response parameters and leaves unrelated parameters intact', () => {
   assert.equal(
     cleanAuthReturn(`${returnOrigin}/auth/callback?flow=signup&attempt=sample&code=sample&source=test#access_token=sample&refresh_token=sample`),
