@@ -1,6 +1,6 @@
 # Mintea Landing Page Evolution Plan
 
-Updated December 30, 2026 · [Product review](PRODUCT_REVIEW.md)
+Updated December 31, 2026 · [Product review](PRODUCT_REVIEW.md)
 
 ## Current implementation
 
@@ -52,9 +52,15 @@ preview discards its edits.
 - **All features** lists [80 tools](../apps/mintea/components/landing/featureGuide.ts).
   Search by name, file type or familiar terms such as “Rocket Money”,
   “debt payoff” and “switch users”. A result explains any service limits.
-  Press Enter to focus the results. Open a guide for instructions or jump
-  to the example for that category. Each example also links straight to
-  its related tools. The 51 guide links cover 40 public topics, with
+  Features and Help recognize the same questions about free access,
+  linking a bank and cancelling a subscription. “Do I need a credit card?”
+  shows the free plan. “Credit card usage” shows card utilization.
+  Press Enter to focus the results. Searching for “settings” shows the
+  privacy and account tools. For “contact support”, Enter focuses the
+  support link. A second Enter opens Help without sending the query.
+  Open a guide for instructions or jump to the example for that category.
+  Each example links to its related tools.
+  The 51 guide links cover 40 public topics, with
   separate entry points when one article explains several tools.
   Browser Back returns to the originating tool with the same search,
   open categories, selected example, fictional edits and pause setting.

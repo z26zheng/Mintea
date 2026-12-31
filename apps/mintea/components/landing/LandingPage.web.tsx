@@ -445,20 +445,45 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       if (restored === 'wait' && (fragment || initialReturn.current?.link === link)) {
         focusReturnedControl({ ...controls, opener: null, fallback: () => fragment ?? landingFragment(), scrollBlock: 'start' }, document);
       }
-      if (!fragment || restored !== 'focused') return;
+      // A quick Back in Chromium can leave the original link focused the
+      // entire time. It still needs the visibility check below.
+      const retained = restored === 'skip' && controls.opener && document.activeElement === controls.opener;
+      // Someone can also reach the directory just by scrolling from the
+      // home page. WebKit restores that entry's scroll even without a hash.
+      if ((!fragment && !link.guide) || (restored !== 'focused' && !retained)) return;
 
-      // Browser Back can focus the saved fragment after we've focused the CTA.
-      const retry = requestAnimationFrame(() => {
-        stop();
-        if (window.location.hash === link.fragment && document.activeElement === fragment) {
+      // Back can restore the fragment's focus or just its scroll position
+      // after the link was focused. Allow two paints for scroll restoration,
+      // stopping immediately if the reader starts navigating.
+      const entry = window.history.state?.id;
+      const hash = window.location.hash;
+      let remaining = 2;
+      const settle = () => {
+        if (window.history.state?.id !== entry || window.location.hash !== hash ||
+            document.visibilityState !== 'visible') return stop();
+        if (fragment && document.activeElement === fragment) {
+          stop();
           focusReturnedControl(controls, document);
+          return;
         }
-      });
+        const opener = controls.opener;
+        if (!opener || document.activeElement !== opener || !page.current) return stop();
+        const bounds = opener.getBoundingClientRect();
+        const pane = page.current.getBoundingClientRect();
+        const clearance = link.guide ? Number.parseFloat(getComputedStyle(opener).scrollMarginTop) || 0 : 0;
+        if (bounds.top < pane.top + clearance || bounds.bottom > pane.bottom) {
+          opener.scrollIntoView({ block: scrollBlock, inline: 'nearest', behavior: 'instant' });
+        }
+        if (--remaining > 0) retry = requestAnimationFrame(settle);
+        else stop();
+      };
+      let retry = requestAnimationFrame(settle);
       function stop() {
         cancelAnimationFrame(retry);
         document.removeEventListener('focusin', onFocus, true);
         document.removeEventListener('pointerdown', stop, true);
         document.removeEventListener('keydown', stop, true);
+        document.removeEventListener('wheel', stop, true);
         stopRetry = undefined;
       }
       function onFocus(event: FocusEvent) {
@@ -468,6 +493,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       document.addEventListener('focusin', onFocus, true);
       document.addEventListener('pointerdown', stop, true);
       document.addEventListener('keydown', stop, true);
+      document.addEventListener('wheel', stop, { capture: true, passive: true });
     });
     return () => {
       cancelAnimationFrame(frame);

@@ -3566,9 +3566,11 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
       if (name === 'href') return this.href;
       if (name === 'data-landing-pricing' && this.section === '#pricing') return '';
       if (name === 'data-landing-ritual' && this.section === '#ritual') return '';
+      if (name === 'data-landing-guide' && this.href === '/help?topic=other-sessions') return 'privacy';
       return name === 'data-landing-story' && this.storyLink ? '' : null;
     }
     getClientRects() { return [{}]; }
+    getBoundingClientRect() { return this.bounds ?? { top: 100, bottom: 144 }; }
     focus() {
       if (document.activeElement === this) return;
       document.activeElement = this;
@@ -3585,7 +3587,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     ...require('react'), useState: initialSampleState, useRef: (current) => ({ current }), useCallback: (callback) => callback,
     useEffect: (effect) => effects.push(effect),
   }, 'expo-router': { useFocusEffect: (effect) => { focus = effect; } }, './MoneyStories.web': { Arrow: empty, MoneyStories } }, {
-    Element: Control, window, document,
+    Element: Control, window, document, getComputedStyle: () => ({ scrollMarginTop: '96px' }),
     requestAnimationFrame: (run) => { frames.set(++nextFrame, run); return nextFrame; },
     cancelAnimationFrame: (id) => frames.delete(id),
   });
@@ -3597,7 +3599,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
   }
   function navigate({
     remount, entry = 'welcome', linkPresent = true, storyLink = true, originHash = '#features',
-    prefocused = fragment, modal = false, actionHref, section = '#features',
+    prefocused = fragment, modal = false, actionHref, section = '#features', retainFocus = false,
   }) {
     assert.equal(frames.size, 0);
     assert.equal(listeners.size, 0);
@@ -3606,6 +3608,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     const home = {
       querySelectorAll: () => [original],
       querySelector: (selector) => { assert.equal(selector, section); return fragment; },
+      getBoundingClientRect: () => ({ top: 0, bottom: 568 }),
     };
     window.location.hash = originHash;
     window.history.state.id = 'welcome';
@@ -3620,7 +3623,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
 
     window.location.hash = section;
     window.history.state.id = entry;
-    document.activeElement = prefocused;
+    document.activeElement = retainFocus ? original : prefocused;
     fragment.scroll = undefined;
     dialogOpen = modal;
     const landing = remount ? LandingPage({}) : before;
@@ -3669,7 +3672,56 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     const early = navigate({ remount });
     assert.equal(document.activeElement, early.restored);
     assert.equal(early.restored.scroll?.behavior, 'instant');
+    early.restored.scroll = undefined;
     flushFrame();
+    assert.equal(early.restored.scroll, undefined);
+    early.restored.bounds = { top: 1087, bottom: 1177 };
+    flushFrame();
+    assert.equal(early.restored.scroll?.block, 'nearest');
+    assert.equal(document.activeElement, early.restored);
+
+    const noHash = navigate({ remount, originHash: '', section: '', prefocused: document.body,
+      actionHref: '/help?topic=other-sessions' });
+    assert.equal(document.activeElement, noHash.restored);
+    noHash.restored.scroll = undefined;
+    noHash.restored.bounds = { top: 24, bottom: 68 };
+    flushFrame();
+    assert.equal(noHash.restored.scroll?.block, 'nearest');
+    noHash.restored.scroll = undefined;
+    noHash.restored.bounds = { top: 4742, bottom: 4786 };
+    flushFrame();
+    assert.equal(noHash.restored.scroll?.behavior, 'instant');
+
+    if (!remount) {
+      const retained = navigate({ remount, retainFocus: true });
+      retained.restored.bounds = { top: 1087, bottom: 1177 };
+      flushFrame();
+      assert.equal(retained.restored.scroll?.block, 'nearest');
+      assert.equal(document.activeElement, retained.restored);
+      retained.cleanup();
+
+      const retainedGuide = navigate({ remount, originHash: '', section: '', retainFocus: true,
+        actionHref: '/help?topic=other-sessions' });
+      retainedGuide.restored.scroll = undefined;
+      retainedGuide.restored.bounds = { top: 1087, bottom: 1131 };
+      flushFrame();
+      assert.equal(retainedGuide.restored.scroll?.block, 'nearest');
+      assert.equal(document.activeElement, retainedGuide.restored);
+      retainedGuide.cleanup();
+    }
+
+    for (const interrupt of [
+      () => listeners.get('wheel')(),
+      () => { window.history.state.id = 'unrelated'; },
+      () => { window.location.hash = '#pricing'; },
+    ]) {
+      const reading = navigate({ remount });
+      reading.restored.scroll = undefined;
+      reading.restored.bounds = { top: -20, bottom: 24 };
+      interrupt();
+      flushFrame();
+      assert.equal(reading.restored.scroll, undefined);
+    }
 
     const late = navigate({ remount, prefocused: document.body });
     assert.equal(document.activeElement, late.restored);
