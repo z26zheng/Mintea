@@ -11,7 +11,7 @@ import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { nearestPlotMarker } from '../../lib/plot';
 import { getPublicSupportContact, publicSiteMode, publicWebSignInMode } from '../../lib/publicResources';
 import { landingSample, sampleDate, sampleHistory, sampleStart, type SampleEdits } from '../../lib/sample';
-import { Arrow, MoneyStories } from './MoneyStories.web';
+import { Arrow, MoneyStories, type FeatureTourState, type MoneyStoriesHandle } from './MoneyStories.web';
 import { RitualScene } from './RitualScene.web';
 import { HowItWorks } from './HowItWorks.web';
 import { FinalTeaScene } from './FinalTeaScene.web';
@@ -369,7 +369,10 @@ type ReturnLink = {
 };
 // Browser Back can remount Welcome. Keep the fictional choices in memory for
 // this history entry only. Guide URLs never carry edits or search text.
-let pendingReturn: { entry: string; link: ReturnLink; edits: SampleEdits; tourPaused: boolean; teaPaused: boolean } | undefined;
+let pendingReturn: {
+  entry: string; link: ReturnLink; edits: SampleEdits; tourPaused: boolean; teaPaused: boolean;
+  tour: FeatureTourState | undefined;
+} | undefined;
 
 function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<ReturnLink, 'position'>): node is HTMLAnchorElement {
   return node !== undefined && node.getAttribute('href') === link.href &&
@@ -401,6 +404,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const focusedRouteLink = useRef<HTMLAnchorElement | null>(null);
   const clickOrigin = useRef<{ entry: string | null; hash: string } | null>(null);
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
+  const stories = useRef<MoneyStoriesHandle>(null);
   const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
   const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
   const storyHref = initialReturn.current?.link.story ? initialReturn.current.link.href : undefined;
@@ -572,7 +576,12 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         if (position < 0) return;
         const link = { ...destination, position };
         routeOpener.current = { node, link };
-        if (origin?.entry) pendingReturn = { entry: origin.entry, link, edits, tourPaused, teaPaused };
+        if (origin?.entry) {
+          // Only the public tour's own links need its filter. Keep typing
+          // local to the directory and read it once, on navigation.
+          const tour = link.guide || link.story ? stories.current?.snapshot() : undefined;
+          pendingReturn = { entry: origin.entry, link, edits, tourPaused, teaPaused, tour };
+        }
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
@@ -682,7 +691,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         )}
         {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
         {resumeExit ? null : <>
-          <MoneyStories initialSection={sample.section} edits={edits} onChange={onChange} paused={tourPaused} pause={pauseTour}
+          <MoneyStories ref={stories} initialTour={initialReturn.current?.tour}
+            initialSection={sample.section} edits={edits} onChange={onChange} paused={tourPaused} pause={pauseTour}
             returnHref={storyHref} returnGroup={initialReturn.current?.link.guide} />
           <HowItWorks />
         </>}
