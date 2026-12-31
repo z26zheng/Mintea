@@ -18,15 +18,18 @@ import { authenticatorErrorMessage, isAuthenticatorCode, readMfaStatus } from '.
 import { chunkKey } from '../packages/core/src/domain/secureChunks.ts';
 
 const nativeStorageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
+const restartedStorageUrl = nativeStorageUrl + '?restarted';
 const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
 const plaidStorageUrl = new URL('../apps/mintea/lib/plaidWebReturn.ts', import.meta.url).href;
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   if (context.parentURL === plaidStorageUrl && ['./plaidWebCallback', './webAuthStorage'].includes(specifier)) {
     return nextResolve(specifier + '.ts', context);
   }
-  return nextResolve(context.parentURL === nativeStorageUrl && specifier === '@mintea/core' ? chunksUrl : specifier, context);
+  return nextResolve([nativeStorageUrl, restartedStorageUrl].includes(context.parentURL) &&
+    specifier === '@mintea/core' ? chunksUrl : specifier, context);
 } });
 const { createNativeExitWarning, createNativeSessionStorage } = await import(nativeStorageUrl);
+const restartedRuntime = await import(restartedStorageUrl);
 const { createPlaidWebReturn } = await import(plaidStorageUrl);
 hook.deregister();
 
@@ -2528,8 +2531,9 @@ test('Back before native sign-in activation leaves no restorable account, even o
     const rejected = assert.rejects(signingIn, /sign-in changed/i);
     try {
       assert.equal(view.render().session, null, phase);
-      // No continuation (including compensating deletion) runs before this restart.
-      assert.equal(await createNativeSessionStorage(secure, legacy).getItem(key), null, phase);
+      // A restart keeps the same native data, without the old runtime's
+      // in-memory queue. No continuation or compensating deletion has run.
+      assert.equal(await restartedRuntime.createNativeSessionStorage(secure, legacy).getItem(key), null, phase);
     } finally {
       resume.resolve();
       await rejected;
