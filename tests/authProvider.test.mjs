@@ -2954,6 +2954,29 @@ test('Google sign-in started before the email-only cutover completes on both web
   }
 });
 
+test('a matching Google attempt cannot exchange a code accompanied by a provider token', async () => {
+  const launch = authProvider('/sign-in', null);
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google');
+  const path = webOAuthReturn(launch);
+  const returned = knownSession('returning');
+  const { verifier } = JSON.parse(launch.tabItems.get(`${launch.key}-web-oauth`));
+  for (const suffix of ['&provider_token=fixture', '#provider_refresh_token=fixture', '']) {
+    const view = authProvider(path + suffix, null, returned, { stored: launch.items, tabStored: launch.tabItems });
+    view.render();
+    await tick();
+    const auth = view.render();
+    assert.equal(view.browser.location.search, '?flow=oauth');
+    assert.equal(view.browser.location.hash, '');
+    assert.deepEqual(view.oauthExchanges, suffix ? [] : [['oauth-fixture', verifier]]);
+    assert.deepEqual(view.storedCodeExchanges, []);
+    assert.equal(auth.authReturn?.outcome, suffix ? 'failed' : 'success');
+    assert.deepEqual(auth.session, suffix ? null : returned);
+    assert.deepEqual(JSON.parse(view.items.get(view.key) ?? 'null'), auth.session);
+  }
+});
+
 test('a declined Google account choice restores only the matching browser switch prompt', async () => {
   for (const switching of [true, false]) {
     const launch = authProvider(switching ? '/sign-in?status=switch-account' : '/sign-in', null);
@@ -2985,14 +3008,21 @@ test('a web OAuth return cannot replace a browser session that is already active
   await tick();
   await launch.render().signInWithProvider('google');
   const replacement = knownSession('replacement');
-  const view = authProvider(webOAuthReturn(launch), replacement, knownSession('old-oauth'), { stored: launch.items, tabStored: launch.tabItems });
-  view.items.set(`${view.key}-code-verifier`, 'replacement-recovery-verifier');
-  view.render();
-  await tick();
-  assert.equal(view.render().session.user.id, replacement.user.id);
-  assert.deepEqual(view.oauthExchanges, []);
-  assert.deepEqual(view.calls, []);
-  assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-recovery-verifier');
+  for (const suffix of ['', '&provider_refresh_token=fixture', '#provider_token=fixture']) {
+    const view = authProvider(webOAuthReturn(launch) + suffix, replacement, knownSession('old-oauth'), {
+      stored: launch.items, tabStored: launch.tabItems,
+    });
+    view.items.set(`${view.key}-code-verifier`, 'replacement-recovery-verifier');
+    view.render();
+    await tick();
+    assert.equal(view.browser.location.search, '?flow=oauth');
+    assert.equal(view.browser.location.hash, '');
+    assert.equal(view.render().session.user.id, replacement.user.id);
+    assert.deepEqual(view.oauthExchanges, []);
+    assert.deepEqual(view.storedCodeExchanges, []);
+    assert.deepEqual(view.calls, []);
+    assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement-recovery-verifier');
+  }
 });
 
 test('a replacement login wins a web OAuth race even without Web Locks', async () => {
@@ -3541,6 +3571,8 @@ test('web startup cleans auth returns before navigation and hands off each callb
 
 test('legacy Home failures retain a safe retry after scrubbing the original address', async () => {
   for (const path of ['/?code=private-fixture', '/?error=private-fixture', '/?error_code=private-fixture',
+    '/?provider_token=private-fixture', '/#provider_token=private-fixture',
+    '/?provider_refresh_token=private-fixture', '/#provider_refresh_token=private-fixture',
     '/?error_description=private-fixture', '/#type=recovery&error=private-fixture', '/#access_token=private-fixture']) {
     const location = new URL('https://example.test' + path);
     const startup = loadWebAuthStartup({ location, history: {
@@ -3720,6 +3752,36 @@ test('a denied history update keeps startup available without an exchangeable co
     history: { replaceState() { throw new Error('History update denied'); } },
   });
   assert.equal(startup.takeInitialWebAuthReturn()?.code, null);
+  assert.equal(startup.takeInitialWebAuthReturn(), null);
+});
+
+test('a denied history update drops a provider token without following another destination', () => {
+  const origin = 'https://example.test';
+  for (const path of ['/?provider_token=fixture', '/auth/callback?flow=oauth&code=fixture#provider_refresh_token=other',
+    '/reset-password?code=fixture&provider_token=other&next=https://elsewhere.example']) {
+    const location = new URL(origin + path);
+    const replacements = [];
+    location.replace = (url) => replacements.push(url);
+    const startup = loadWebAuthStartup({
+      location,
+      history: { replaceState() { throw new Error('History unavailable'); } },
+    });
+    assert.deepEqual(replacements, [origin + location.pathname]);
+    assert.equal(startup.takeInitialWebAuthReturn().code, null);
+    assert.equal(startup.takeInitialWebAuthReturn(), null);
+  }
+});
+
+test('denied history and navigation never offer a mixed code for exchange', () => {
+  const location = new URL('https://example.test/auth/callback?flow=oauth&code=fixture#provider_token=other');
+  location.replace = () => { throw new Error('Navigation unavailable'); };
+  const startup = loadWebAuthStartup({
+    location,
+    history: { replaceState() { throw new Error('History unavailable'); } },
+  });
+  const result = startup.takeInitialWebAuthReturn();
+  assert.equal(result.info.hasTokens, true);
+  assert.equal(result.code, null);
   assert.equal(startup.takeInitialWebAuthReturn(), null);
 });
 
@@ -6356,6 +6418,30 @@ test('a cold native reset can exchange before the initial session notification a
   assert.equal(auth.isRecoveringPassword, true);
   assert.equal(auth.session.access_token, recovered.access_token);
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+});
+
+test('a native settings reset with a provider token preserves the original session', async () => {
+  const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+  const reader = knownSession('first');
+  for (const configuration of [ios, android]) {
+    for (const suffix of ['&provider_token=fixture', '#provider_refresh_token=fixture']) {
+      const view = authProvider('/', reader, knownSession('first', 1), {
+        ...configuration,
+        initialUrl: `mintea:///reset-password?flow=recovery&attempt=${attempt}&code=fixture-code${suffix}`,
+      });
+      view.items.set('mintea.auth-signed-in-reset', JSON.stringify({
+        attempt, sessionId: 'first-session', expiresAt: Date.now() + 60_000,
+      }));
+      view.items.set(`${view.key}-code-verifier`, 'fixture-verifier/recovery');
+      view.render();
+      await tick();
+      const auth = view.render();
+      assert.deepEqual(view.storedCodeExchanges, []);
+      assert.deepEqual(auth.session, reader);
+      assert.deepEqual(JSON.parse(view.items.get(view.key)), reader);
+      assert.equal(auth.isRecoveringPassword, false);
+    }
+  }
 });
 
 test('a live native settings reset can follow only its verified saved login during startup', async () => {

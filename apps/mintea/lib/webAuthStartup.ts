@@ -23,7 +23,9 @@ function captureWebAuthReturn(browser: Pick<Window, 'location' | 'history'>) {
   const clean = invitation || expiredHomeEmailLink ? location.pathname : cleanAuthReturn(href);
   const address = clean.startsWith('//') ? location.origin + clean : clean;
   const scrubbed = replaceAddress(history, address);
-  if (!scrubbed && invitation) {
+  if (!scrubbed && (invitation || info.hasTokens)) {
+    // Drop credentials even when replacing the current history entry fails.
+    // Keep the original origin and path, never a destination from the link.
     try { location.replace(location.origin + location.pathname); } catch { /* The browser may deny navigation as well. */ }
   }
   const help = scrubbed && invitation === 'instructions' ? 'account-invite'
