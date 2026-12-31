@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import test from 'node:test';
-import { startLocalGoTrue } from '../scripts/local-gotrue-fixture.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { origin, readyForDistribution, release } from '../scripts/verify-production-readiness.mjs';
+import { startDistributionAuth } from './support/distributionAuth.mjs';
 import { notificationMailReviewSql } from './support/notificationMailCapacity.mjs';
 
 const revision = 'dc'.repeat(20);
@@ -40,8 +39,6 @@ const fixtureSql = `
 test('web and store readiness reflect the current holds even when signup is at capacity and the publication marker still matches', {
   skip: process.env.MINTEA_LOCAL_ENROLLMENT_QA !== '1', timeout: 120000,
 }, async t => {
-  const executable = process.env.MINTEA_LOCAL_AUTH_GOTRUE;
-  assert.ok(executable, 'Specify the reviewed local GoTrue binary.');
   const signal = AbortSignal.any([t.signal, AbortSignal.timeout(105000)]);
   await withLedgerFixture(async ({ edge, service, auth }) => {
     const change = async setting => {
@@ -97,8 +94,6 @@ test('web and store readiness reflect the current holds even when signup is at c
     }
   }, signal, {
     fixtureSql, serviceAccess: true, edgeAccess: true,
-    startAuth: options => startLocalGoTrue(options, resolve(executable), signal, {
-      mail: { GOTRUE_DISABLE_SIGNUP: 'true', GOTRUE_MAILER_AUTOCONFIRM: 'false' },
-    }),
+    startAuth: options => startDistributionAuth(options, signal),
   });
 });
