@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { featureCount, featureTopics } from '../apps/mintea/components/landing/featureGuide.ts';
+import { featureCount, featureGuide, featureTopics } from '../apps/mintea/components/landing/featureGuide.ts';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
@@ -138,6 +138,12 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.fill('sign out everywhere');
   assert.ok(await inView(guide.getByRole('status')));
   assert.ok(await inView(guide.getByRole('link', { name: 'Sign out other devices guide' })));
+  await search.fill('card statements');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Card statements']);
+  const instructions = guide.locator('dd:visible');
+  assert.ok(await inView(instructions));
+  assert.match(await instructions.innerText(), /Statements → Plan a statement/);
+  assert.equal(await guide.locator('dt:visible a').count(), 0);
   await search.press('Escape');
   for (const [width, height, scale] of [[667, 375, 100], [390, 844, 200]]) {
     await page.setViewportSize({ width, height });
@@ -153,7 +159,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.fill('CSV');
   assert.ok(Math.abs((await search.boundingBox()).y - before) < 2);
   await page.setViewportSize({ width: 1280, height: 720 });
-  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Statement imports', 'Data exports']);
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(),
+    ['Statement imports', 'Business & rental', 'Position imports', 'Annual sales statement', 'Data exports']);
   const importHelp = guide.getByRole('link', { name: 'Statement imports guide' });
   assert.equal(await importHelp.getAttribute('href'), '/help?topic=import');
   await search.press('Enter');
@@ -187,12 +194,14 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await tour.evaluate(node => node === document.activeElement));
   assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   await choose('Budget');
-  await choose('9 related tools for Budgeting');
+  const budgetTools = featureGuide.find(group => group.key === 'budget').tools;
+  await choose(budgetTools.length + ' related tools for Budgeting');
   const budgeting = button(guide, 'Budgeting');
   assert.equal(await search.inputValue(), '');
   assert.equal(await budgeting.getAttribute('aria-expanded'), 'true');
   assert.ok(await budgeting.evaluate(node => node === document.activeElement));
-  assert.equal(await guide.locator('dt:visible').count(), 9);
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), budgetTools.map(([name]) => name));
+  assert.match(await guide.innerText(), /Test a purchase/);
   await button(guide, 'See the budgeting example').click();
   assert.match(await card.innerText(), /\$781\.90/);
 

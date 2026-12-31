@@ -6,17 +6,18 @@ export type FeatureKey = SampleStory | 'investing' | 'credit' | 'privacy';
 type Tool = readonly [name: string, description: string, aliases?: string];
 type Group = { key: FeatureKey; name: string; tools: readonly Tool[] };
 
-// Each description should stand on its own in a filtered result. In particular,
-// searching for a paused service should still explain what is available.
+// Each description should stand on its own in a filtered result. If a tool
+// has no public guide, name its starting screen and the control to look for.
+// A paused service should still explain what is available.
 export const featureGuide: readonly Group[] = [
   {
     key: 'accounts', name: 'Accounts & net worth', tools: [
       ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'add manual balance mortgage banking'],
-      ['Balance history', 'See how individual accounts changed your net worth between two dates.', 'assets liabilities chart networth'],
+      ['Balance history', 'See how individual accounts changed your net worth between two dates. Review and correct eligible historical balances.', 'assets liabilities chart networth'],
       ['Multiple currencies', 'Review balances by currency or check exchange rates and dates before combining them.', 'foreign usd cad fx'],
       ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
-      ['Reconciliation', 'Check a statement against posted activity in a manual cash or card account.', 'reconcile'],
-      ['Duplicate accounts', 'Compare accounts that may be copies of each other and check the history of past merges.', 'merge'],
+      ['Reconciliation', 'In Accounts, open your manual cash or card account and choose Reconcile. Check posted entries against your statement.', 'reconcile'],
+      ['Duplicate accounts', 'In Accounts, choose Review duplicates to compare possible matches between linked accounts or see past merges.', 'merge history'],
       ['Account recovery', 'Restore an eligible manual account privately within 30 days of removing it.', 'recently removed deleted hidden recover'],
       ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds'],
       ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed'],
@@ -25,41 +26,50 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'activity', name: 'Transactions & imports', tools: [
-      ['Manual entries', 'Record income, purchases, refunds and transfers. Correct the account or undo an eligible removal.', 'add transactions expenses'],
-      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving.', 'apple card quickbooks rocketmoney migrate migration mint csv switching old app upload bank'],
+      ['Manual entries', 'Choose Add transaction in Transactions (Activity on phones) to record income, purchases, refunds or transfers.', 'entry expenses manually'],
+      ['Save confirmation', 'Unsure whether an entry saved? Look for Check recording in Activity in the original app session or browser tab before trying again.', 'manual transaction saved twice interrupted retry'],
+      ['Move a transaction', 'Open an eligible entry in Activity and choose Actions → Move to another account. Both accounts must be private, manual and in the same currency.', 'correct wrong account purchase'],
+      ['Transaction recovery', 'In Activity, open Recently removed within ten minutes to restore your last eligible manual entry.', 'undo removal recover deleted transaction'],
+      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving.', 'apple card quickbooks rocketmoney migrate migration mint csv switching old app upload bank manual'],
       ['Import reminders', 'After importing a statement, save one check-in or six monthly dates to your calendar. You still import each file yourself.', 'schedule'],
       ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge purchases'],
       ['Unfamiliar charges', 'Check the merchant, date and amount against your statement. Contact your bank promptly about unauthorized charges. Mintea cannot open a dispute.', 'wrong unknown unrecognized suspicious fraudulent card transaction purchase'],
-      ['Activity search', 'Combine words, exact amounts and filters to find a purchase or refund. Save a search to use again.', 'transactions merchant'],
+      ['Activity search', 'Combine words, exact amounts and filters to find a purchase or refund. Save a search to use again.', 'transactions merchant text'],
       ['Split purchases', 'Divide a purchase across categories by amount or percentage. Edit the split later.', 'splits'],
-      ['Receipt calculator', 'Type prices or paste text to allocate tax and split a receipt. Existing attachments remain available. New uploads and scanning are paused.', 'ocr scan photo'],
+      ['Receipt calculator', 'Type prices or paste text to allocate tax and split a receipt. Existing attachments remain available. New uploads and scanning are paused.', 'ocr scan photo link attach'],
       ['Categories & tags', 'Organize categories into groups, add memos and tag purchases across accounts.', 'notes labels rename'],
       ['Bulk edits', 'Select up to 100 entries, review which ones qualify and change their category together. Undo a mistaken change.', 'categorize batch multiple categories'],
       ['Bank corrections', 'Check the original date and amount on an eligible bank entry and restore either value.', 'bank restore override'],
       ['Transaction rules', 'Match a merchant or description to a category, tag or cleaner merchant name.', 'automatic categorization'],
-      ['Review queue', 'Check a suggested category and look into unusually large purchases before accepting a change.'],
+      ['Review queue', 'Open Needs review in Transactions (Activity on phones) to check suggested categories and unusually large purchases.'],
       ['Transfer matching', 'Pair the two sides of a transfer so a card payment doesn’t count as spending twice. Matching never moves money.', 'credit'],
     ],
   },
   {
     key: 'budget', name: 'Budgeting', tools: [
-      ['Monthly limits', 'Start with one spending cap or set individual USD limits for groceries, dining and other categories.', 'budget categories planner'],
-      ['Tag plans', 'Give a project or trip its own monthly USD limit across categories. A tagged purchase still counts once in the main budget.', 'cap'],
+      ['Monthly limits', 'Start with one spending cap or set individual USD limits for groceries, dining and other categories.', 'budget categories planner create set up'],
+      ['Tag plans', 'In Budget, open Tag plans to set a private monthly USD limit for a trip or project. Purchases still count once in the main budget.', 'cap'],
       ['Flexible spending', 'Reserve money for fixed costs and see how much is left to share across flexible categories.'],
-      ['Weekly pace', 'Check spending against a seven-day target and see what that pace means for the month.'],
-      ['Daily spending room', 'See how much of your flexible budget is left per day through the end of the month.', 'spend today available'],
-      ['Irregular expenses', 'Plan ahead for annual renewals, tuition and other costs that skip a month.'],
-      ['Rollovers', 'Review how unused room or overspending changes next month’s limits before applying it.', 'carry forward'],
-      ['Copy & reset limits', 'Copy missing limits from last month or preview a reset based on three months of spending.', 'history'],
+      ['Weekly pace', 'Open Weekly pace in Budget to compare spending with a seven-day target and see what it means for the month.'],
+      ['Daily spending room', 'In this month’s Budget, check Daily room through month end to see how much flexible spending you have left per day.', 'spend today available'],
+      ['Irregular expenses', 'In Budget, open Irregular targets (Targets on smaller screens) and choose New target to plan for tuition or an annual renewal.'],
+      ['Rollovers', 'In Budget, open a category limit and choose Review carry-forward. Preview the effect of unused room or overspending under Options → Review last month’s limits.', 'roll over'],
+      ['Copy & reset limits', 'Open Options in Budget to copy missing limits from last month or preview a reset based on three months of spending.', 'history'],
+      ['Purchase preview', 'Choose Test a purchase in this month’s Budget. See how much would be left in a category and per day without recording a purchase.', 'what if compare budget'],
+      ['Savings preview', 'In Budget, choose Preview savings goals to see how planned contributions fit your flexible spending room. Your budget and balances stay the same.', 'private goals'],
       ['Purchase review', 'Find spending outside your plan and check exactly which purchases and credits count toward a limit.', 'unplanned refunds'],
     ],
   },
   {
     key: 'bills', name: 'Bills & subscriptions', tools: [
-      ['Bill calendar', 'Check upcoming and overdue bills, move a due date or skip one payment. Marking a bill paid never sends money.', 'add track pay recurring reminders schedule subscriptions'],
-      ['Calendar export', 'Save upcoming bills to a calendar file with reminders for the day before each payment.', 'ics'],
-      ['Recurring charges', 'Review possible subscriptions from posted purchases before tracking a renewal.', 'detection'],
-      ['Renewal history', 'Compare confirmed charges by month, spot price changes and check for a final charge after cancellation.', 'subscription'],
+      ['Bill calendar', 'Open Calendar in Bills to check overdue bills, move a due date or skip a payment. Marking a bill paid never sends money.', 'add track pay recurring reminders schedule upcoming'],
+      ['Calendar export', 'In Bills, open Calendar → Calendar reminders. Add the file to your calendar for a reminder one day before each bill. The file includes bill names and dates.', 'ics save'],
+      ['Subscription schedules', 'Open Bills → Subscriptions → Add subscription. Enter the price and how often it repeats to preview the first year of charges before saving.', 'track subscription renewals annual cost'],
+      ['Recurring charges', 'Open Bills → Manage → Estimates to review repeating payments from posted purchases before tracking a subscription.', 'detection renewal'],
+      ['Renewal history', 'In Bills → Subscriptions, open Posted subscription spending to compare charges by month. Check Review for price changes or charges after cancellation.', 'payment history annual renewals'],
+      ['Duplicate subscriptions', 'In Bills → Subscriptions → Review, check whether you’re paying for the same service on two accounts.', 'double charges'],
+      ['Subscription savings', 'In Bills → Subscriptions, choose Compare potential savings. Estimate what you could save over the next year without changing or cancelling a service.', 'cost cut subscriptions'],
+      ['Confirmed rates', 'In Bills → Subscriptions → Active, choose Track a confirmed rate on an eligible private subscription. Compare the first charge with the agreed price.', 'bill discount negotiated rate verify'],
       ['Subscription cancellation', 'Find provider instructions, draft a request and set a personal calendar follow-up. New staffed requests are paused.', 'cancel guides concierge template'],
       ['Bill negotiation', 'Compare the first-year cost of two offers and prepare your own request. New staffed requests are paused.', 'negotiate'],
       ['Bill request history', 'Check the status of an existing request privately. Confirm any service changes with the provider. New requests are paused.', 'concierge'],
@@ -70,38 +80,46 @@ export const featureGuide: readonly Group[] = [
       ['Savings goals', 'Set a target and a deadline. Compare how much you need each month with your current pace.'],
       ['Contributions', 'Set reminders for deposits and record money you set aside. Undo a mistaken entry. Automated transfers are unavailable.', 'recurring savings automatic'],
       ['Cash forecast', 'Adjust expected paychecks and bills to find the lowest projected balance before payday.', 'outlook cash flow income'],
-      ['Scenario comparison', 'Compare two plans side by side to see how a change affects future cash.', 'what if'],
-      ['Purchase planner', 'Try a price, timeline and monthly costs to see how much cash would remain.', 'afford buy'],
-      ['Debt payoff', 'Compare interest and payoff dates with the snowball and avalanche methods.', 'pay off loan apr credit card'],
+      ['Scenario comparison', 'In Plan → Cash flow, open Monthly scenarios. Compare two saved plans side by side to see how a change affects future cash.', 'what if spend earn save more less'],
+      ['Purchase planner', 'Try a price, timeline and monthly costs to see how much cash would remain.', 'afford buy what if'],
+      ['Debt payoff', 'Compare interest and payoff dates with the snowball and avalanche methods.', 'pay off loan apr credit card planner'],
     ],
   },
   {
     key: 'report', name: 'Reports & insights', tools: [
-      ['Cash flow', 'Follow income into spending and savings, then inspect the entries behind the totals.', 'sankey money going cashflow chart'],
+      ['Cash flow', 'In Reports, open Cash flow to follow income into spending and savings. Open a total to inspect its entries.', 'sankey money going cashflow chart'],
       ['Savings rate', 'See the percentage of net income left after spending, and review the credits counted as income.', 'inflows'],
-      ['Spending trends', 'Compare categories and merchants over time, with refunds counted against spending.', 'track tracker tracking money going spent expenses'],
-      ['Spending calendar', 'Choose a date to see its purchases and check how the month unfolded.'],
-      ['Weekly review', 'Compare the last seven days with the week before and look ahead to the next bills.', 'overview recap summary spending spent'],
-      ['Business & rental', 'Select tags for a side business or property to see income, expenses and refunds together.', 'profit loss'],
-      ['Saved reports', 'Name a report and reopen it with the same settings and current figures.'],
-      ['Ask Mintea', 'Ask a supported question in English and see the transactions behind the answer. Answers are calculated locally.', 'questions'],
-      ['Share a report', 'Preview a cash flow image with amounts hidden. Choose whether to reveal figures before sharing.', 'export png'],
+      ['Spending trends', 'Open Trends in Reports to compare categories and merchants over time. Refunds reduce spending.', 'track tracker tracking money going spent expenses'],
+      ['Spending calendar', 'In Reports, open Calendar and choose a date to see its purchases.'],
+      ['Weekly review', 'Open Weekly review from Overview or the More menu. Compare the last seven days with the week before and look ahead to upcoming bills.', 'recap summary spending spent'],
+      ['Business & rental', 'In Reports → Business, select tags for a side business or property. Review income, expenses and refunds, then export the statement as a CSV.', 'profit loss'],
+      ['Saved reports', 'Open Saved reports in Reports, under Tools on small screens. Reopen a named personal report with the same settings and current figures.'],
+      ['Ask Mintea', 'In Reports → Cash flow, choose Ask Mintea (Ask on small screens). Your device answers supported questions in English and shows the transactions behind each answer.'],
+      ['Share a report', 'In Reports, choose Share image in your personal Cash flow or Trends view. Preview it with amounts hidden before deciding whether to reveal them.', 'export png'],
     ],
   },
   {
     key: 'investing', name: 'Investments', tools: [
-      ['Portfolio allocation', 'See how much of a portfolio sits in each holding.', 'track tracker tracking investments investing stocks assets'],
-      ['Position imports', 'Add holdings by hand or import positions with their quantities and prices.', 'track investments stocks'],
-      ['Cost basis', 'Record purchase lots to track cost and review gains and losses.', 'tax'],
-      ['Performance', 'Separate deposits and withdrawals from the change in an investment’s value.', 'dietz returns'],
-      ['Position movers', 'Rank changes between two dates and see how unit prices and quantities affected each holding.'],
-      ['Return comparisons', 'Compare time-weighted returns for two eligible accounts over the same dates and currency.', 'benchmark'],
+      ['Portfolio allocation', 'See how much of a portfolio sits in each holding.', 'track tracker tracking investments investing stocks assets shares'],
+      ['Position imports', 'Add holdings by hand or choose Import CSV in Investments. Choose Get CSV template for the column names, quantities and prices.', 'track stocks upload'],
+      ['Portfolio overlap', 'Open Overlap under Portfolio exposure in Investments to spot repeated holdings across accounts. Funds appear as individual investments.', 'concentration diversification ticker'],
+      ['Allocation targets', 'In Investments → Overview, choose Compare allocation targets to try a different mix of asset classes or a hypothetical cash deposit. No trades are placed.', 'rebalance weights portfolio'],
+      ['Price history', 'In Investments → Positions, open a holding and choose Price history. Record a dated unit price and the quantity you held if known.', 'stock historical prices'],
+      ['Cost basis', 'In Investments → Positions, choose Open purchase lots on your holding. Record costs and fees privately. Unrealized gains use the basis entered on the holding.', 'tax losses'],
+      ['Recorded sales', 'In Investments, open Recorded sales under Investing tools when shown. Record a sale from your statement and reconcile purchase lots. Mintea never places a trade.', 'broker sold sell stock realized capital gains losses'],
+      ['Annual sales statement', 'From Recorded sales in Investments, choose Review annual statement. Pick a year and export a CSV of your recorded sales for personal use.', 'yearly investment sales tax proceeds'],
+      ['Performance', 'Separate deposits and withdrawals from the change in an investment’s value.', 'dietz returns portfolio'],
+      ['Position movers', 'In Investments, choose Movers and two recorded dates. See how unit prices and quantities affected each holding’s value.'],
+      ['Return comparisons', 'In Investments, choose Compare account returns for two eligible accounts in the same currency. Compare time-weighted returns over the same dates.'],
+      ['Benchmark comparison', 'In Investments → Account return, choose Compare a benchmark when a time-weighted return is available. Enter a total return for the same dates and currency.', 'index performance'],
     ],
   },
   {
     key: 'credit', name: 'Credit & protection', tools: [
       ['Score history', 'Record a credit score you already have. Compare and export scores from the same source and model. Mintea does not pull your credit file.', 'check track bureau manual fico vantagescore reporting'],
-      ['Card utilization', 'Compare a balance with its credit limit and estimate the payment needed to reach a target. No payment is sent.', 'usage calculator'],
+      ['Credit limits', 'In Accounts, open a manual card you own. Set or update Credit limit, or clear the field to remove the limit from Mintea.', 'credit card edit'],
+      ['Card utilization', 'In Credit center, choose Estimate a card payment to see what it would take to reach your target usage. No payment is sent.', 'calculator credit limit balance'],
+      ['Card statements', 'In Accounts, open a credit card and choose Statements → Plan a statement. See the payment in Bills and your cash forecast. Make the payment through your bank.', 'minimum due date reminder'],
       ['Card reminders', 'Pick a schedule and review a year of card check-ins before saving the dates to your calendar.', 'reminder'],
       ['Report check-ins', 'Record private credit report review dates, export them or make a calendar reminder for your next review.'],
       ['Free credit reports', 'Find the official US site to request your report directly. Mintea does not pull your credit file.', 'annualcreditreport equifax experian transunion'],
@@ -112,8 +130,8 @@ export const featureGuide: readonly Group[] = [
     key: 'privacy', name: 'Privacy & settings', tools: [
       ['Home layout', 'Reorder cards or hide balances, names and charts on Overview. Choose a light, dark or system appearance.', 'dashboard customize theme mode screen privacy mask'],
       ['App search', 'Find a page, a task or a transaction from Overview. On the web, open search with Command K or Ctrl K.', 'shortcuts keyboard global'],
-      ['Reporting time zone', 'Set the time zone your household uses to decide when one reporting day ends and the next begins.', 'timezone calendar'],
-      ['Mobile widgets', 'Open a shortcut from your home screen without displaying a balance or a purchase.', 'android ios iphone'],
+      ['Reporting time zone', 'In Settings → Profile, set the time zone your household uses to decide when one reporting day ends and the next begins.', 'timezone calendar'],
+      ['Mobile widgets', 'Add Mintea shortcuts to your home screen for quick access to new entries, Activity and Bills. No balances or purchases appear on the widget.', 'android ios iphone'],
       ['Family access', 'Review who can see accounts, make a shared account private or leave a household. New sharing is paused.', 'invite joint partner permissions'],
       ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing price billing cost registration'],
@@ -125,7 +143,7 @@ export const featureGuide: readonly Group[] = [
       ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users signout'],
       ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost phone remote remotely signout'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
-      ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'close delete data erase rights'],
+      ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'close delete deleting data erase rights'],
     ],
   },
 ];
@@ -196,15 +214,19 @@ function tokens(value: string): string[] {
 }
 
 function words(value: string) {
-  return tokens(value).map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
+  // Match the phrase “what if” as a unit. The separate words also occur
+  // in unrelated descriptions such as “what gets removed … if you’ve lost access”.
+  return tokens(value.replace(/\bwhat[\s-]+if\b/gi, 'whatif'))
+    .map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
 }
 
 const conversational = new Set(['a', 'an', 'the', 'my', 'to', 'can', 'how', 'do', 'i', 'me', 'please', 'of', 'with']);
 const filler = new Set([...conversational, 'does', 'and', 'get', 'where',
   'for', 'from', 'is', 'on', 'what', 'find', 'show', 'you', 'support', 'in',
   'all', 'see', 'it', 'much', 'which', 'about', 'are', 'button', 'will', 'should', 'this']);
-const indexedTools = new Map(featureGuide.flatMap(group =>
-  group.tools.map(tool => [tool, words(tool.join(' '))] as const)));
+const tools = featureGuide.flatMap(group => group.tools);
+const indexedTools = new Map(tools.map(tool => [tool, words(tool.join(' '))] as const));
+const namedTools = new Map(tools.map(([name]) => [name.toLowerCase(), name]));
 
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
@@ -217,6 +239,7 @@ function requestedTool(query: string) {
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
   if (['signup', 'sign up', 'register', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
+  if (/^(?:where )?(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
   const service = serviceSearch(raw.join(' '));
   if (!service) return;
   // An article can cover several tools. Distinguish recording a review
@@ -240,7 +263,10 @@ export function asksForSupport(query: string) {
 export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
   if (asksForSupport(query)) return [];
-  const requested = requestedTool(query);
+  // A displayed label is more specific than the same words scattered
+  // across descriptions, e.g. “Card statements” versus statement imports.
+  // Keep punctuation here so “Credit & protection” still opens the category.
+  const requested = namedTools.get(query.trim().toLowerCase()) ?? requestedTool(query);
   if (requested) {
     const group = featureGuide.find(group => group.tools.some(([name]) => name === requested));
     if (group) return [{ ...group, tools: group.tools.filter(([name]) => name === requested) }];

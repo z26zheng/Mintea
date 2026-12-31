@@ -22,14 +22,71 @@ test('the feature index counts distinct tools and every displayed name leads to 
   assert.equal(new Set(results('')).size, featureCount);
   for (const group of featureGuide) {
     for (const [name, description] of group.tools) {
-      assert.ok(results(name).includes(name));
+      assert.deepEqual(results(' ' + name.toLowerCase() + ' '), [name], name);
       assert.ok(description.length > 20, name);
     }
   }
 });
 
+test('every tool with no public guide names a place the reader can start', () => {
+  const startingPoint = /\b(?:Accounts|Activity|Budget|Bills|Plan|Reports|Overview|Investments|Credit center|Settings|home screen)\b/;
+  for (const { tools } of featureGuide) {
+    for (const [name, description] of tools) {
+      if (!featureTopics[name]) assert.match(description, startingPoint, name);
+    }
+  }
+  assert.deepEqual(results('Card statements'), ['Card statements']);
+  assert.deepEqual(results('Credit protection'), ['Credit protection']);
+  assert.deepEqual(results('Credit & protection'), featureGuide.find(group => group.key === 'credit').tools.map(([name]) => name));
+});
+
+test('CSV searches distinguish transactions, positions and downloadable statements', () => {
+  assert.deepEqual(results('  cSv  '), ['Statement imports', 'Business & rental', 'Position imports', 'Annual sales statement', 'Data exports']);
+  assert.deepEqual(results('Do you support CSV import?'), ['Statement imports', 'Position imports']);
+  assert.deepEqual(results('import holdings'), ['Position imports']);
+  assert.deepEqual(results('CSV template'), ['Position imports']);
+  assert.deepEqual(results('export CSV'), ['Business & rental', 'Annual sales statement', 'Data exports']);
+  assert.deepEqual(results('export sales CSV'), ['Annual sales statement']);
+  assert.deepEqual(results('export business CSV'), ['Business & rental']);
+  assert.deepEqual(results('export transactions'), ['Data exports']);
+});
+
+test('common actions lead to the right controls and distinguish planning from execution', () => {
+  for (const [query, name, instruction] of [
+    ['How do I find a transaction?', 'Activity search', /filters/],
+    ['Where can I find a refund?', 'Activity search', /filters/],
+    ['add manual entry', 'Manual entries', /Add transaction/],
+    ['set up a monthly budget', 'Monthly limits', /USD limits/],
+    ['saved twice', 'Save confirmation', /Check recording/],
+    ['move transaction', 'Move a transaction', /Move to another account/],
+    ['undo removal', 'Transaction recovery', /Recently removed within ten minutes/],
+    ['test a purchase', 'Purchase preview', /without recording a purchase/],
+    ['preview savings goals', 'Savings preview', /balances stay the same/],
+    ['add a subscription', 'Subscription schedules', /first year of charges/],
+    ['What could I save on subscriptions?', 'Subscription savings', /Compare potential savings/],
+    ['duplicate subscriptions', 'Duplicate subscriptions', /Subscriptions → Review/],
+    ['Track a confirmed rate', 'Confirmed rates', /Subscriptions → Active/],
+    ['price changes', 'Renewal history', /Posted subscription spending/],
+    ['Plan a statement', 'Card statements', /through your bank/],
+    ['set a credit limit', 'Credit limits', /manual card you own/],
+    ['credit card usage', 'Card utilization', /No payment is sent/],
+    ['portfolio overlap', 'Portfolio overlap', /Portfolio exposure/],
+    ['rebalance portfolio', 'Allocation targets', /No trades are placed/],
+    ['stock price history', 'Price history', /Investments → Positions/],
+    ['capital gains', 'Recorded sales', /never places a trade/],
+    ['annual statement', 'Annual sales statement', /Review annual statement/],
+    ['benchmark', 'Benchmark comparison', /same dates and currency/],
+  ]) {
+    assert.deepEqual(results(query), [name], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], instruction, query);
+  }
+  assert.deepEqual(results('what if'), ['Purchase preview', 'Scenario comparison', 'Purchase planner']);
+  assert.deepEqual(results('what-if scenarios'), ['Scenario comparison']);
+  assert.deepEqual(results('What if I spend more?'), ['Scenario comparison']);
+  assert.deepEqual(results('What if I buy this?'), ['Purchase planner']);
+});
+
 test('the directory supports compound terms, file extensions and service availability without a server', () => {
-  assert.deepEqual(results('  cSv  '), ['Statement imports', 'Data exports']);
   assert.deepEqual(results('CAMT.053'), ['Statement imports']);
   assert.deepEqual(results('avalanche payoff'), ['Debt payoff']);
   assert.deepEqual(results('2FA'), ['Sign-in protection']);
@@ -65,7 +122,6 @@ test('specific tasks take precedence over words shared by an entire category', (
   assert.deepEqual(results('How do I import transactions?'), ['Statement imports', 'Duplicate transactions']);
   assert.deepEqual(results('import'), ['SimpleFIN Bridge', 'Statement imports', 'Import reminders', 'Duplicate transactions', 'Position imports']);
   assert.deepEqual(results('how to add a credit card'), ['Manual accounts']);
-  assert.deepEqual(results('Do you support CSV import?'), ['Statement imports']);
   assert.deepEqual(results('Show me duplicate purchases'), ['Duplicate transactions']);
   assert.deepEqual(results('Where do I find my credit score?'), ['Score history']);
   assert.deepEqual(results('credit report freeze'), ['Credit protection']);
@@ -157,7 +213,7 @@ test('similar feature searches lead to the specific steps for that device or ser
     ['/help?topic=session', ['Switch users', 'sign out', 'sign out of all tabs in this browser']],
     ['/help?topic=other-sessions', ['Sign out other devices', 'log out of every session', 'sign out everywhere except here']],
     ['/help?topic=authenticator', ['two-step verification', 'authenticator', 'MFA']],
-    ['/privacy?topic=screen', ['app lock', 'Device app lock', 'Face ID', 'device PIN', 'biometrics']],
+    ['/privacy?topic=screen', ['app lock', 'Device app lock', 'Face ID', 'PIN', 'device PIN', 'biometrics']],
     ['/help?topic=bank', ['Plaid', 'disconnect bank']],
     ['/help?topic=simplefin', ['SimpleFIN', 'Manage SimpleFIN access', 'forget SimpleFIN Bridge']],
   ]) {

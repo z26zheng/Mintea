@@ -33,11 +33,16 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   or $200 to finish four months later. The example keeps the $2,400
   starting balance and assumes deposits at month end beginning in July.
 - **Find a feature.** The web tour pairs nine examples with a directory of
-  [83 tools](../../apps/mintea/components/landing/featureGuide.ts). Search
+  [100 tools](../../apps/mintea/components/landing/featureGuide.ts). Search
   for “app lock” or “sign out everywhere” to see which control affects one
   device and which affects other sessions. Open the guide and use Back.
   The same tool should have focus, with the start of its explanation in
   view. Search text stays out of the address and the guide request.
+  For tools without a public guide, check the directions in the result.
+  “Card statements” should lead to payment planning in Accounts and
+  “import holdings” should explain where to find the CSV template.
+  Check that a search for “CSV” also includes transaction imports,
+  business and rental statements, recorded sales and data exports.
 - **Homepage motion.** On phones and desktops, the closing photograph
   stays in place while steam rises and light moves across the glass.
   Tap the tea or use the keyboard to make a ripple. Pause the animation,
