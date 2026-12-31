@@ -19,9 +19,11 @@ is 0.1.0. **Mintea** is the public app name.
 Run `node scripts/check-store-listings.mjs` after editing the paste-ready
 English fields. It matches both names to the Mintea app configuration,
 checks each character or UTF-8 byte budget and validates Apple keywords.
-It also checks the Free review paths and flags common claims about
-unavailable services. Read the final copy alongside the build. A text
-check cannot establish which features the server allows.
+It checks that the Play description opens with the signed-out sample,
+existing-account sign-in instructions and the registration pause. It also
+checks the Free review paths and flags common claims about unavailable
+services. Read the final copy alongside the build. A text check cannot
+establish which features the server allows.
 
 ## Verify the held release
 
