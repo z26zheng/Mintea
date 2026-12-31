@@ -116,6 +116,42 @@ test('everyday names find the intended tool without hiding more specific matches
   assert.ok(results('price changes').includes('Renewal history'));
 });
 
+test('complete questions lead to the same task as Help, including requests with a merchant name', () => {
+  for (const [query, tool] of [
+    ['Do I need a credit card?', 'Household plan'],
+    ['What is included for free?', 'Household plan'],
+    ['Cancel my Mintea subscription', 'Household plan'],
+    ['How do I cancel my gym subscription?', 'Subscription cancellation'],
+    ['Lower my internet bill', 'Bill negotiation'],
+    ['Plaid alternatives', 'Bank coverage'],
+    ['Can I use Mintea without a bank?', 'Manual accounts'],
+    ['Import transactions without linking a bank account', 'Statement imports'],
+    ['Create a category', 'Categories & tags'],
+    ['Turn off email alerts', 'Alerts'],
+    ['Current credit score', 'Score history'],
+    ['Add a credit report review date', 'Report check-ins'],
+    ['Manage SimpleFIN access', 'Bank connections'],
+  ]) assert.deepEqual(results(query), [tool], query);
+  assert.match(matchingFeatures('Do I need a credit card?')[0].tools[0][1], /without a trial or payment card/);
+  assert.deepEqual(results('credit card usage'), ['Card utilization']);
+  assert.deepEqual(results('cancellation guides'), ['Subscription cancellation']);
+});
+
+test('account tasks are distinct from financial entries and from one another', () => {
+  for (const query of ['sign up', 'signup', 'register', 'How do I create a Mintea account?']) {
+    assert.deepEqual(results(query), ['Household plan'], query);
+  }
+  assert.deepEqual(results('How do I get started?'), ['Manual accounts']);
+  assert.deepEqual(results('signup region'), ['Profile & region']);
+  assert.deepEqual(results('log off my other phone'), ['Session controls']);
+  assert.deepEqual(results('log off this device'), ['Session controls']);
+  assert.deepEqual(results('sign out of all devices'), ['Session controls']);
+  assert.deepEqual(results('joint accounts'), ['Family access']);
+  assert.deepEqual(results('migrate from Monarch'), ['Statement imports']);
+  assert.deepEqual(results('export transactions'), ['Data exports']);
+  assert.deepEqual(results('delete my data'), ['Account deletion']);
+});
+
 test('contact requests lead to support without taking over questions about supported features', () => {
   for (const text of ['Contact support', 'support email', 'How can I contact you?', 'customer service', 'Help', 'Mintea support']) {
     assert.equal(asksForSupport(text), true, text);

@@ -214,6 +214,13 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   await page.goto(canonicalMinteaOrigin + '/#feature-index');
   await page.waitForFunction(() => document.activeElement?.id === 'feature-index');
+  await search.fill('Do I need a credit card?');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Household plan']);
+  assert.match(await guide.innerText(), /without a trial or payment card/);
+  await search.fill('Cancel my North Trail Fitness subscription');
+  const cancellation = guide.getByRole('link', { name: 'Subscription cancellation guide' });
+  assert.equal(await cancellation.getAttribute('href'), '/help?topic=subscriptions');
+  assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   await search.fill('two-factor authentication');
   assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
   await search.fill('contact support');
