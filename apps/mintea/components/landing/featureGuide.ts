@@ -185,7 +185,7 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
   'Account deletion': '/privacy?topic=delete',
 };
 
-function tokens(value: string) {
+function tokens(value: string): string[] {
   return value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[’']/g, '').match(/[a-z0-9]+/g) ?? [];
 }
 
