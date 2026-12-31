@@ -44,8 +44,20 @@ for (const engine of ['chromium', 'webkit']) {
         page.setDefaultTimeout(15_000);
         const button = name => page.getByRole('button', { name, exact: true });
         const heading = name => page.getByRole('heading', { name, exact: true }).waitFor({ state: 'visible' });
-        await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
-        await page.locator('[data-mintea-sign-in="mintea-email-only-v1"]').waitFor({ state: 'visible' });
+        // A return may have already replaced the address with Home. Following
+        // another link to that document can skip startup altogether.
+        for (const initial of ['/', '/?code=obsolete&provider_token=fixture']) {
+          await page.goto(origin + initial, { waitUntil: 'domcontentloaded' });
+          await page.waitForURL(origin + '/');
+          await page.locator('[data-mintea-sign-in="mintea-email-only-v1"]').waitFor({ state: 'visible' });
+          for (const field of ['provider_refresh_token', 'provider_token']) {
+            assert.equal(await page.goto(origin + '/#' + field + '=fixture'), null);
+            await page.waitForFunction(() => !location.hash);
+            assert.equal(page.url(), origin + '/');
+          }
+          assert.equal(await page.goto(origin + '/#features'), null);
+          assert.equal(await page.evaluate(() => location.hash), '#features');
+        }
         await page.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' });
         await heading('Sign in to Mintea');
         assert.equal(await button('Continue with Google').count(), 0);

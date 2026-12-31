@@ -28,7 +28,7 @@ import {
 } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
 import { clearWebSignInRecovery, noteWebSignOut } from './webSignInRecovery';
-import { takeInitialWebAuthReturn } from './webAuthStartup';
+import { takeInitialWebAuthReturn, webAuthReturnAddress } from './webAuthStartup';
 import { clearPlaidWebAttempt } from './plaidWebReturn';
 import { takeInitialPlaidWebReturn } from './plaidWebStartup';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
@@ -1777,7 +1777,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (callback && !signedOut) {
         const { code } = callback;
         const isOAuth = callback.info.flow === 'oauth';
-        const location = window.location.href;
+        const location = webAuthReturnAddress();
         const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
         if (code && !webExchange.current) {
           const exchange = async () => {
@@ -1785,7 +1785,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             if (!isOAuth) {
               const { scope } = boundary.snapshot();
               const isCurrent = () => active && !signedOut && expectedCallback === callbackEpoch.current &&
-                scope === boundary.snapshot().scope && window.location.href === location;
+                scope === boundary.snapshot().scope && webAuthReturnAddress() === location;
               const expected = await sessionForReturn(client, callback.info, isCurrent);
               return expected !== false && isCurrent() ? exchangeStoredCode(code, expected.session, isCurrent,
                 { requireRecovery: callback.info.flow === 'recovery', emailRecord: expected.emailRecord }) : null;
@@ -1828,7 +1828,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
-        if (isOAuth || linked || window.location.href === location) {
+        if (isOAuth || linked || webAuthReturnAddress() === location) {
           await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined, isOAuth ? oauth : undefined);
         }
       }
