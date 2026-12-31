@@ -2884,7 +2884,69 @@ test('leaving a Google return before startup finishes never starts an exchange',
   }
 });
 
-test('Back reloading the form releases its own chooser and preserves a newer one', async () => {
+test('a copied tab cannot cancel the Google chooser in the original tab', async () => {
+  for (const navigation of ['navigate', 'reload', 'back_forward', 'unavailable', 'denied', 'stale expiry']) {
+    const sharedItems = new Map();
+    const launch = authProvider('/sign-in', null, null, { sharedItems });
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google');
+    const key = `${launch.key}-web-oauth`;
+    const slot = boundaries.webExchangeKey(launch.key);
+    const attempt = JSON.parse(launch.tabItems.get(key));
+    assert.equal(sharedItems.get(slot), attempt.id);
+    assert.deepEqual(JSON.parse(sharedItems.get(`${key}-deadline`)), { id: attempt.id, expiresAt: attempt.expiresAt });
+    // A new window can inherit a snapshot of the opener's sessionStorage.
+    const copy = authProvider('/sign-in', null, null, { sharedItems, tabStored: launch.tabItems });
+    if (navigation === 'stale expiry') {
+      copy.tabItems.set(key, JSON.stringify({ ...attempt, expiresAt: 0 }));
+    } else if (navigation !== 'unavailable') {
+      copy.browser.performance = { getEntriesByType(type) {
+        if (navigation === 'denied') throw new Error('Navigation timing unavailable');
+        return type === 'navigation' ? [{ type: navigation }] : [];
+      } };
+    }
+    copy.render();
+    await tick();
+    assert.equal(copy.tabItems.has(key), false);
+    assert.equal(copy.render().session, null);
+    copy.render().cancelWebSignIn();
+    await tick();
+    assert.equal(sharedItems.get(slot), attempt.id, navigation);
+    const reader = knownSession('original');
+    const returned = authProvider(webOAuthReturn(launch), null, reader, { sharedItems, tabStored: launch.tabItems });
+    returned.render();
+    await tick();
+    assert.deepEqual(returned.oauthExchanges, [['oauth-fixture', attempt.verifier]]);
+    assert.deepEqual(returned.render().session, reader);
+    assert.equal(sharedItems.has(slot), false);
+    assert.equal(sharedItems.has(`${key}-deadline`), false);
+  }
+});
+
+test('a copied tab can release a matching expired Google chooser', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const sharedItems = new Map();
+  const launch = authProvider('/sign-in', null, null, { sharedItems });
+  launch.render();
+  await tick();
+  await launch.render().signInWithProvider('google');
+  const key = `${launch.key}-web-oauth`;
+  const slot = boundaries.webExchangeKey(launch.key);
+  const attempt = JSON.parse(launch.tabItems.get(key));
+  assert.equal(sharedItems.get(slot), attempt.id);
+  t.mock.timers.tick(attempt.expiresAt - Date.now());
+  const copy = authProvider('/sign-in', null, null, { sharedItems, tabStored: launch.tabItems });
+  copy.render();
+  await tick();
+  assert.equal(sharedItems.has(slot), false);
+  assert.equal(sharedItems.has(`${key}-deadline`), false);
+  assert.equal(copy.tabItems.has(key), false);
+  assert.equal(copy.render().session, null);
+});
+
+test('Back reloading the form drops its proof and leaves a live chooser alone until expiry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   for (const replacement of [null, 'another-tab']) {
     const sharedItems = new Map();
     const launch = authProvider('/sign-in', null, null, { sharedItems });
@@ -2894,19 +2956,129 @@ test('Back reloading the form releases its own chooser and preserves a newer one
     const slot = boundaries.webExchangeKey(launch.key);
     sharedItems.set(proof, 'legacy');
     await launch.render().signInWithProvider('google');
-    assert.ok(sharedItems.has(slot));
+    const id = sharedItems.get(slot);
+    assert.ok(id);
     if (replacement) sharedItems.set(slot, replacement);
     const reload = authProvider('/sign-in', null, null, { sharedItems, tabStored: launch.tabItems });
+    reload.browser.performance = { getEntriesByType: type => type === 'navigation' ? [{ type: 'back_forward' }] : [] };
     reload.render();
     await tick();
     assert.equal(reload.tabItems.has(`${launch.key}-web-oauth`), false);
-    assert.equal(sharedItems.get(slot) ?? null, replacement);
+    assert.equal(sharedItems.get(slot), replacement ?? id);
     assert.equal(sharedItems.get(proof), 'legacy');
+    t.mock.timers.tick(10 * 60_000 - 1);
+    const premature = authProvider('/?code=old', null, knownSession('reader'), { sharedItems });
+    premature.render();
+    await tick();
+    assert.deepEqual(premature.storedCodeExchanges, []);
+    assert.equal(sharedItems.get(proof), 'legacy');
+    assert.equal(sharedItems.get(slot), replacement ?? id);
+    t.mock.timers.tick(1);
     const earlier = authProvider('/?code=old', null, knownSession('reader'), { sharedItems });
     earlier.render();
     await tick();
     assert.equal(earlier.storedCodeExchanges.length, replacement ? 0 : 1);
     assert.equal(sharedItems.get(slot) ?? null, replacement);
+    if (!replacement) assert.equal(sharedItems.has(`${launch.key}-web-oauth-deadline`), false);
+  }
+});
+
+test('a copied tab can deliberately begin a new Google sign-in without an older return taking it over', async () => {
+  const sharedItems = new Map();
+  const first = authProvider('/sign-in', null, null, { sharedItems });
+  first.render();
+  await tick();
+  await first.render().signInWithProvider('google');
+  const copy = authProvider('/sign-in', null, null, { sharedItems, tabStored: first.tabItems });
+  copy.render();
+  await tick();
+  await copy.render().signInWithProvider('google');
+  const slot = boundaries.webExchangeKey(first.key);
+  const key = `${first.key}-web-oauth`;
+  const current = JSON.parse(copy.tabItems.get(key));
+  assert.notEqual(current.id, JSON.parse(first.tabItems.get(key)).id);
+  const old = authProvider(webOAuthReturn(first), null, knownSession('older'), { sharedItems, tabStored: first.tabItems });
+  old.render();
+  await tick();
+  assert.deepEqual(old.oauthExchanges, []);
+  assert.equal(old.render().session, null);
+  assert.equal(sharedItems.get(slot), current.id);
+  assert.equal(JSON.parse(sharedItems.get(`${key}-deadline`)).id, current.id);
+  const chosen = knownSession('newer');
+  const completed = authProvider(webOAuthReturn(copy), null, chosen, { sharedItems, tabStored: copy.tabItems });
+  completed.render();
+  await tick();
+  assert.deepEqual(completed.oauthExchanges, [['oauth-fixture', current.verifier]]);
+  assert.deepEqual(completed.render().session, chosen);
+  assert.equal(sharedItems.has(slot), false);
+  assert.equal(sharedItems.has(`${key}-deadline`), false);
+});
+
+test('a copied tab can replace a Google chooser with password sign-in or an email request', async () => {
+  for (const action of ['password', 'reset', 'rejected reset']) {
+    const sharedItems = new Map();
+    const launch = authProvider('/sign-in', null, null, { sharedItems });
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google');
+    const slot = boundaries.webExchangeKey(launch.key);
+    const deadline = boundaries.webChooserDeadlineKey(launch.key);
+    const copy = authProvider(action === 'password' ? '/sign-in' : '/forgot-password', null, null, {
+      sharedItems, tabStored: launch.tabItems,
+      ...(action === 'rejected reset' && { resetRequest: () => ({
+        error: { status: 429, code: 'over_email_send_rate_limit', message: 'Rate limit' },
+      }) }),
+    });
+    copy.render();
+    await tick();
+    assert.ok(sharedItems.has(slot) && sharedItems.has(deadline), action);
+    const reader = knownSession('chosen');
+    if (action === 'password') {
+      copy.setPasswordSession(reader);
+      await copy.render().signIn(reader.user.email, 'Fictional password');
+      assert.deepEqual(copy.render().session, reader);
+    } else {
+      const request = copy.render().requestPasswordReset(reader.user.email);
+      if (action === 'reset') await request;
+      else await assert.rejects(request, /too many attempts/i);
+      assert.equal(sharedItems.has(`${copy.key}-code-verifier`), action === 'reset');
+    }
+    assert.equal(sharedItems.has(slot), false, action);
+    assert.equal(sharedItems.has(deadline), false, action);
+    const before = new Map(sharedItems);
+    const late = authProvider(webOAuthReturn(launch), null, knownSession('older'), {
+      sharedItems, tabStored: launch.tabItems,
+    });
+    late.render();
+    await tick();
+    assert.deepEqual(late.oauthExchanges, [], action);
+    assert.deepEqual(sharedItems, before, action);
+  }
+});
+
+test('an expired chooser cannot free a changed reservation while checking an older return', async () => {
+  for (const change of ['other login', 'updated deadline', 'invalid', 'missing']) {
+    const sharedItems = new Map();
+    const slot = boundaries.webExchangeKey('sb-project-auth-token');
+    const deadline = 'sb-project-auth-token-web-oauth-deadline';
+    const proof = 'sb-project-auth-token-code-verifier';
+    sharedItems.set(slot, 'old');
+    sharedItems.set(proof, 'verifier');
+    if (change !== 'missing') sharedItems.set(deadline, change === 'invalid' ? '{' : JSON.stringify({ id: 'old', expiresAt: 1 }));
+    const view = authProvider('/?code=old', null, knownSession('reader'), {
+      sharedItems,
+      afterStorageRead: (key) => {
+        if (key !== deadline) return;
+        if (change === 'other login') sharedItems.set(slot, 'new');
+        if (change === 'updated deadline') sharedItems.set(deadline, JSON.stringify({ id: 'old', expiresAt: Date.now() + 1000 }));
+      },
+    });
+    view.render();
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [], change);
+    assert.equal(view.render().session, null, change);
+    assert.equal(sharedItems.get(proof), 'verifier', change);
+    assert.equal(sharedItems.get(slot), change === 'other login' ? 'new' : 'old', change);
   }
 });
 
@@ -3048,6 +3220,10 @@ test('Back, a replacement sign-in and restarting OAuth retire only the old brows
     } else if (exit === 'recovery') await launch.render().requestPasswordReset('replacement@example.test');
     else await launch.render().signInWithProvider('google');
 
+    await tick();
+    const reserved = exit === 'Back reloads form' || exit === 'new OAuth';
+    assert.equal(signIn.items.has(boundaries.webExchangeKey(launch.key)), reserved, exit);
+    assert.equal(signIn.items.has(boundaries.webChooserDeadlineKey(launch.key)), reserved, exit);
     const view = authProvider(callback, null, reader, { stored: signIn.items, tabStored: signIn.tabItems });
     view.render();
     await tick();
@@ -7266,6 +7442,7 @@ test('a browser that signed out during the Google chooser cannot accept the olde
   other.render();
   await tick();
   await other.render().signOut();
+  assert.equal(sharedItems.has(boundaries.webChooserDeadlineKey(launch.key)), false);
   const incoming = authProvider(webOAuthReturn(launch), null, knownSession('stale'), {
     sharedItems, tabStored: launch.tabItems,
   });

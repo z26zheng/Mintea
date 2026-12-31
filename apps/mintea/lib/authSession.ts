@@ -207,6 +207,7 @@ export async function forgetLocalSession(
 }
 
 export const webExchangeKey = (sessionKey: string) => `${sessionKey}-pending-return`;
+export const webChooserDeadlineKey = (sessionKey: string) => `${sessionKey}-web-oauth-deadline`;
 
 /** Give the SDK its own view of shared storage, separate from app reads and sign-out. */
 export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKey: string,
@@ -217,7 +218,8 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
   const verifierKey = sessionKey + '-code-verifier';
   const userKey = sessionKey + '-user';
   // Implicit SDK sign-out (expiry or revocation) also retires browser returns.
-  const browserExit: AuthStorageEntry[] = 'readSessionSnapshot' in storage ? [[webExchangeKey(sessionKey), null]] : [];
+  const browserExit: AuthStorageEntry[] = 'readSessionSnapshot' in storage
+    ? [[webExchangeKey(sessionKey), null], [webChooserDeadlineKey(sessionKey), null]] : [];
   let lastRead: string | null = null;
   let failedRefresh: CleanupSnapshot | null = null;
   // Supabase coalesces refresh calls on this client. Match only the returned
