@@ -3,8 +3,11 @@
 Continue in the [existing phone and tablet draft](../STORE_SUBMISSION.md#google-play-organization-and-draft)
 for Mintea Free. Verify **Finance**, free distribution and **No** for
 **Contains ads**. Confirm the signed build and production settings support
-the listing and declarations. Check that new registration is paused before
-submitting this copy for review.
+the listing and declarations. Before sharing reviewer credentials or
+submitting the draft, follow the [held release checklist](../STORE_SUBMISSION.md#verify-the-held-release).
+Verify that new registration and new bank connections are both paused on
+each approved web host and in the exact signed Play build against the
+approved backend.
 [Store listing fields](https://support.google.com/googleplay/android-developer/answer/9859152?hl=en) · [App content declarations](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
 
 ## Organization, developer name and contacts
@@ -12,11 +15,11 @@ submitting this copy for review.
 - Use the verified organization's exact legal name and address in the
   linked organization payments profile. Confirm both against its D&B
   record before verifying the Play Console Organization account.
-- Use **Mintea** in the app name field. Keep the public developer display
-  name separate from the legal name. Preview the developer profile to
-  confirm the publisher and contact information Play displays. Check the
-  name against the [same approved publisher record](../STORE_SUBMISSION.md#verify-the-upload-file)
-  used for the public site and the Apple seller.
+- Use **Mintea** in the app name field. Keep the accepted public developer
+  display name. It can differ from the legal publisher name.
+- Match the Play organization’s legal name to the [approved publisher record](../STORE_SUBMISSION.md#verify-the-upload-file)
+  used for the public site and the Apple seller. Preview the developer
+  profile to confirm the display name and public contact details.
 - Use a work contact for account verification and the approved public
   support contact in the listing. Supply fictional reviewer credentials
   only in the secure **App access** fields.
