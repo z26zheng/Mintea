@@ -60,7 +60,9 @@ preview discards its edits.
   stored?”, Enter focuses the support or privacy policy link. A second
   Enter opens the page without sending the query.
   Open a guide for instructions or jump to the example for that category.
-  Each example links to its related tools.
+  Each example links to its related tools. When you choose **See the
+  budgeting example**, the question updates before keyboard focus
+  reaches it. Choosing the current example also returns focus.
   The 54 guide links cover 42 public topics. The other 46 entries give
   directions in the description. To plan a card payment, start in
   Accounts. To compare an account with a benchmark, open Investments.
@@ -130,6 +132,10 @@ In both browsers, the notebook showed the gold cover, then the ring
 chart, then the list and the line chart. Scrolling back closed it.
 
 When testing a guide, check the address bar as well as the open article.
+Use the keyboard to jump from a category to a different example and then
+back to the same one. Check the region’s full question as soon as it
+receives focus, including the space between the two lines.
+
 In a rapid automated run, WebKit rejected a history update on the 50th
 visit after 100 history writes in ten seconds. The article appeared
 with the previous URL. With 770 ms on each article, WebKit completed

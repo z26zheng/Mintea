@@ -1,5 +1,5 @@
 import { LisbonSkyline } from '../sample/LisbonSkyline.web';
-import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { budgetTotal, estimateSavingsGoal, formatFullDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   sampleBills, sampleBillSummary, sampleBudgetGroups, sampleContributions, sampleDate, sampleGoal, samplePurchase,
@@ -190,9 +190,18 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref, retu
   const adjacent = (step: number) => stories[(index + step + stories.length) % stories.length]!;
   const assigned = edits.assignments[samplePurchase.id] === 'Groceries';
   const paidCount = edits.paid.length;
-  const openStory = (key: FeatureKey) => {
-    choose(stories.find(item => item.key === key)!);
+  // A directory shortcut should announce the requested example when the
+  // region receives focus. Its label changes in the next React commit.
+  const fromDirectory = useRef(false);
+  useLayoutEffect(() => {
+    if (!fromDirectory.current) return;
+    fromDirectory.current = false;
     jumpToFeature('features');
+  }, [story]);
+  const openStory = (key: FeatureKey) => {
+    if (story.key === key) return jumpToFeature('features');
+    fromDirectory.current = true;
+    choose(stories.find(item => item.key === key)!);
   };
   return (
     <>

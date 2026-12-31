@@ -4210,6 +4210,7 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
     '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
+      useLayoutEffect: empty,
       useRef: current => ({ current }),
       useMemo: (compute) => compute(),
       useState(initial) {

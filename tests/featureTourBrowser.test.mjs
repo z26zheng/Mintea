@@ -67,6 +67,24 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   const guide = page.locator('#feature-index');
   const button = (root, name) => root.getByRole('button', { name, exact: true });
   const choose = name => button(tour, name).click();
+  const openExample = async (shortcut, expectedQuestion) => {
+    // A check after the click misses a stale label at the instant of focus.
+    const names = await tour.evaluateHandle(region => {
+      const captured = [];
+      region.addEventListener('focus', () => {
+        const label = document.getElementById(region.getAttribute('aria-labelledby'));
+        captured.push(label?.getAttribute('aria-label'));
+      }, { once: true });
+      return captured;
+    });
+    try {
+      await shortcut.press('Enter');
+      await page.waitForFunction(() => document.activeElement?.id === 'features');
+      assert.deepEqual(await names.jsonValue(), [expectedQuestion]);
+    } finally {
+      await names.dispose();
+    }
+  };
   const selected = async name => {
     assert.equal(await button(tour, name).getAttribute('aria-pressed'), 'true');
     const heading = tour.getByRole('heading');
@@ -279,7 +297,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await search.evaluate(node => node === document.activeElement));
   await search.fill('credit score');
   assert.match(await guide.innerText(), /does not pull/);
-  await guide.getByRole('button', { name: /See the credit/ }).click();
+  await openExample(guide.getByRole('button', { name: /See the credit/ }), 'Has my score changed?');
   await selected('Credit');
   assert.ok(await tour.evaluate(node => node === document.activeElement));
   assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
@@ -292,7 +310,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await budgeting.evaluate(node => node === document.activeElement));
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), budgetTools.map(([name]) => name));
   assert.match(await guide.innerText(), /Test a purchase/);
-  await button(guide, 'See the budgeting example').click();
+  await openExample(button(guide, 'See the budgeting example'), 'What’s left to spend?');
   assert.match(await card.innerText(), /\$781\.90/);
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
