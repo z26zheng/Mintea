@@ -125,7 +125,9 @@ export async function readInitialReportingZone(client: MinteaClient, householdId
 export async function adoptDeviceTimezoneForNewHousehold(
   client: MinteaClient,
   deviceTimeZone: string,
+  signal?: RequestSignal,
 ): Promise<boolean> {
   if (!deviceTimeZone) return false;
-  return unwrap(await client.rpc('initialize_reporting_timezone', { p_timezone: deviceTimeZone }));
+  const request = client.rpc('initialize_reporting_timezone', { p_timezone: deviceTimeZone });
+  return unwrap(await (signal ? request.abortSignal(signal) : request));
 }
