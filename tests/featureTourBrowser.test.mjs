@@ -69,7 +69,11 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   const choose = name => button(tour, name).click();
   const selected = async name => {
     assert.equal(await button(tour, name).getAttribute('aria-pressed'), 'true');
-    assert.equal(await tour.getByRole('heading').count(), 1);
+    const heading = tour.getByRole('heading');
+    assert.equal(await heading.count(), 1);
+    const question = (await heading.textContent()).trim().replace(/\s+/g, ' ');
+    assert.equal(await heading.getAttribute('aria-label'), question);
+    assert.equal(await page.getByRole('region', { name: question, exact: true }).count(), 1);
     assert.equal(await tour.getByRole('link').count(), 1);
     assert.equal(await card.locator('.mt-example-page:visible').count(), 1);
   };
@@ -90,6 +94,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await selected('Bills');
   await tour.getByRole('checkbox', { name: /Radio Wave/ }).press('Space');
   await choose('Goals');
+  await selected('Goals');
   await choose('$800');
   assert.match(await card.innerText(), /2 months/);
 

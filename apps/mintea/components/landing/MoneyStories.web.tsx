@@ -243,7 +243,10 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref, retu
                 const showOutcome = item.key === 'budget' ? assigned : item.key === 'bills' && paidCount > 0;
                 return (
                   <div key={item.key} inert={item !== story} aria-hidden={item !== story}>
-                    <h2 id={item === story ? 'features-title' : undefined}>{item.question}{' '}<br /><em>{item.emphasis}</em></h2>
+                    {/* Keep a word boundary in the spoken heading when the visual line break swallows the space. */}
+                    <h2 id={item === story ? 'features-title' : undefined} aria-label={`${item.question} ${item.emphasis}`}>
+                      {item.question}{' '}<br /><em>{item.emphasis}</em>
+                    </h2>
                     {outcome ? (
                       <div className="mt-story-description">
                         <p aria-hidden={showOutcome}>{item.body}</p>

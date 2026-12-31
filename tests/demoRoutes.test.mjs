@@ -4244,6 +4244,12 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
     const example = pages[active].props.children;
     const html = renderToStaticMarkup(tree);
     assert.equal(html.match(/id="features-title"/g)?.length, 1);
+    for (const panel of details) {
+      const heading = findElement(panel, 'h2');
+      const text = Children.toArray(heading.props.children);
+      const emphasis = findElement(heading, 'em');
+      assert.equal(heading.props['aria-label'], `${text[0]} ${emphasis.props.children}`);
+    }
     const description = findElement(details[active], 'p', props => !props['aria-hidden']).props.children;
     return { tree, description, example: example.type(example.props),
       html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };
