@@ -94,8 +94,10 @@ preview discards its edits.
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
   draw as their values appear. On large screens a pocket ledger opens
   and turns a page as you scroll past the categories in browsers with
-  scroll timelines. Pause the tour to stop its motion. Reduced motion
-  keeps the information and controls in place without animation.
+  scroll timelines. The gold mark on the closed cover gives way to the
+  inside pocket and a ring chart, then to a list and a line chart. Scroll
+  back to close it. Pausing the tour or choosing reduced motion keeps
+  the cover closed and leaves the directory usable.
   Decorative movement stops off screen and in hidden tabs.
 - **How it works** illustrates a checking balance, a receipt and the net
   cash flow. Each illustration links to the corresponding activity in the

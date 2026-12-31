@@ -5,6 +5,40 @@ import { featureCount, featureGuide, featureTopics } from '../apps/mintea/compon
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
+async function checkJournal(page, guide) {
+  await page.setViewportSize({ width: 1280, height: 890 });
+  const journal = guide.locator('.mt-journal');
+  await journal.waitFor();
+  const read = async (fraction, cover, leaf) => {
+    await guide.evaluate((node, fraction) => {
+      const pane = node.closest('.mintea-landing');
+      const bounds = node.getBoundingClientRect();
+      const offset = bounds.top - pane.getBoundingClientRect().top;
+      pane.scrollBy({ top: offset + (bounds.height - pane.clientHeight) * fraction, behavior: 'instant' });
+    }, fraction);
+    await journal.locator('.mt-journal-' + cover).waitFor();
+    await journal.locator('.mt-journal-' + leaf).waitFor();
+    // On WebKit the inside pocket used to cover the monogram, and the
+    // page of transactions could end up underneath the open cover.
+    assert.deepEqual(await journal.locator('.mt-journal-cover > :visible, .mt-journal-leaf > :visible')
+      .evaluateAll(nodes => nodes.map(node => node.className)), ['mt-journal-' + leaf, 'mt-journal-' + cover]);
+    if (leaf === 'verso') {
+      assert.ok(await journal.evaluate(node => {
+        const layer = name => Number(getComputedStyle(node.querySelector('.mt-journal-' + name)).zIndex);
+        return layer('leaf') > layer('cover');
+      }));
+    }
+  };
+  await read(.94, 'leather', 'paper');
+  if (await page.evaluate(() => CSS.supports('animation-timeline: view()'))) {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await read(.94, 'lining', 'verso');
+    await read(.47, 'lining', 'paper');
+    await read(0, 'leather', 'paper');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  }
+}
+
 test('the tour keeps a single example active and lets readers find a tool, return and pause motion', {
   skip: !directory || process.env.MINTEA_EMAIL_WEBKIT_QA !== '1',
   timeout: 90_000,
@@ -134,6 +168,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     assert.equal(await header.getAttribute('aria-expanded'), 'false');
     assert.equal(await target.locator('a').count(), 0);
   }
+  await checkJournal(page, guide);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await search.getAttribute('enterkeyhint'), 'search');
   assert.equal(await guide.locator('.mt-index-names:visible').count(), 0);

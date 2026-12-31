@@ -500,7 +500,8 @@
   margin-left: 50%;
   width: 44%;
   aspect-ratio: 140 / 184;
-  transform-style: preserve-3d;
+  perspective: 1000px;
+  perspective-origin: left center;
   transform: rotateX(17deg) translateX(-48%) rotateZ(-12deg);
   border-radius: 3% 9% 9% 3%;
   background: #173721;
@@ -509,7 +510,6 @@
 .mt-journal-body > div, .mt-journal-body > div > div {
   position: absolute;
   inset: 0;
-  transform-style: preserve-3d;
   transform-origin: left center;
   border-radius: inherit;
 }
@@ -528,16 +528,21 @@
 }
 .mt-journal-body .mt-journal-leaf {
   inset: 1.2% 2% 3.6% 0;
+  z-index: 1;
   transform: translateZ(5px);
 }
-.mt-journal-body .mt-journal-cover { transform: translateZ(9px); }
-.mt-journal-body > div > div { backface-visibility: hidden; }
+.mt-journal-body .mt-journal-cover { z-index: 2; transform: translateZ(9px); }
+/* WebKit can paint both sides of a nested 3D surface, showing the pocket
+   through the closed cover. Turn each sheet as a single plane and exchange
+   its two faces edge-on. Without motion the front always faces the reader. */
+.mt-journal-paper, .mt-journal-leather { visibility: var(--mt-front, visible); }
 .mt-journal-pages, .mt-journal-paper, .mt-journal-verso {
   background: linear-gradient(to right, #c6b994, #fff7de 13%, #fffff6 95%, #efe5c6);
 }
 .mt-journal-body .mt-journal-verso, .mt-journal-body .mt-journal-lining {
+  visibility: var(--mt-back, hidden);
   transform-origin: center;
-  transform: rotateY(180deg);
+  transform: scaleX(-1);
   border-radius: 9% 3% 3% 9%;
 }
 .mt-journal-verso { background: linear-gradient(to left, #c4b790, #fff7df 12%, #fffdf2); }
@@ -552,8 +557,14 @@
 .mt-journal-leather svg { filter: drop-shadow(0 1px 0 #171d13); }
 .mt-journal-lining { box-shadow: -4px 10px 18px #3525052b; }
 @keyframes mt-lay-flat { to { transform: rotateX(12deg) translateX(0) rotateZ(-4deg); } }
-@keyframes mt-open-cover { to { transform: translateZ(9px) rotateY(-176deg); } }
-@keyframes mt-turn-page { to { transform: translateZ(10px) rotateY(-169deg); } }
+@keyframes mt-open-cover {
+  from { --mt-front: visible; --mt-back: hidden; }
+  to { --mt-front: hidden; --mt-back: visible; transform: translateZ(9px) rotateY(-176deg); z-index: 0; }
+}
+@keyframes mt-turn-page {
+  from { --mt-front: visible; --mt-back: hidden; }
+  to { --mt-front: hidden; --mt-back: visible; transform: translateZ(10px) rotateY(-169deg); }
+}
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .mt-index { view-timeline-name: --mt-directory; }
