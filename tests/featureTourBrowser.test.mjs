@@ -329,6 +329,18 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     }), label + ' description');
     assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   }
+  await search.fill('Where is my data stored?');
+  const policy = guide.getByRole('link', { name: 'Read the privacy policy', exact: true });
+  assert.equal(await guide.getByRole('status').innerText(), 'Mintea privacy policy');
+  assert.equal(await policy.getAttribute('href'), '/privacy');
+  await search.press('Enter');
+  assert.ok(await policy.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Enter');
+  await page.waitForURL(canonicalMinteaOrigin + '/privacy');
+  await page.goBack();
+  await guide.locator('#feature-policy:focus').waitFor();
+  await checkReturn(policy, 'Privacy policy');
+  assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   await page.setViewportSize({ width: 320, height: 568 });
   await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
   await search.fill('contact support');

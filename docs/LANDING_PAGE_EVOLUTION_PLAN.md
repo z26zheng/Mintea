@@ -56,8 +56,9 @@ preview discards its edits.
   linking a bank and cancelling a subscription. “Do I need a credit card?”
   shows the free plan. “Credit card usage” shows card utilization.
   Press Enter to focus the results. Searching for “settings” shows the
-  privacy and account tools. For “contact support”, Enter focuses the
-  support link. A second Enter opens Help without sending the query.
+  privacy and account tools. For “contact support” or “Where is my data
+  stored?”, Enter focuses the support or privacy policy link. A second
+  Enter opens the page without sending the query.
   Open a guide for instructions or jump to the example for that category.
   Each example links to its related tools.
   The 54 guide links cover 42 public topics. The other 46 entries give

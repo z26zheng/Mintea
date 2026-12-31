@@ -62,7 +62,7 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'bills', name: 'Bills & subscriptions', tools: [
-      ['Bill calendar', 'Open Calendar in Bills to check overdue bills, move a due date or skip a payment. Marking a bill paid never sends money.', 'add track pay recurring reminders schedule upcoming'],
+      ['Bill calendar', 'Choose Add bill in Bills. Open Calendar to check overdue bills, move a due date or skip a payment. Marking a bill paid never sends money.', 'track pay recurring reminders schedule upcoming'],
       ['Calendar export', 'In Bills, open Calendar → Calendar reminders. Add the file to your calendar for a reminder one day before each bill. The file includes bill names and dates.', 'ics save'],
       ['Subscription schedules', 'Open Bills → Subscriptions → Add subscription. Enter the price and how often it repeats to preview the first year of charges before saving.', 'track tracker subscription renewals annual cost'],
       ['Recurring charges', 'Open Bills → Manage → Estimates to review repeating payments from posted purchases before tracking a subscription.', 'detection renewal expenses transactions'],
@@ -138,7 +138,7 @@ export const featureGuide: readonly Group[] = [
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
       ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
-      ['Sign-in & recovery', 'Use the same sign-in method as before. For a forgotten Mintea password, request a reset link and open it on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
+      ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout'],
       ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost phone remote remotely signout'],
@@ -234,16 +234,18 @@ function requestedTool(query: string) {
   const raw = tokens(query);
   // Retain “all” and “this” when identifying which device to sign out.
   const phrase = raw.filter(word => !conversational.has(word)).join(' ')
-    .replace(/^where (?:is )?/, '').replace(/ button$/, '');
+    .replace(/^(?:where (?:is )?|(?:you )?help |want |need (?:help )?)/, '').replace(/ button$/, '');
   const session = sessionSearch(phrase);
   if (session === 'other-sessions') return 'Sign out other devices';
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
   // In a word search “log in” loses “in” and can match “log out”.
   // Recognize the whole request before dropping prepositions.
-  if (/^(?:switch|sign in|log in) (?:as )?(?:another|different) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
-  const access = phrase.replace(/^(?:help|trouble|cant|cannot) /, '')
+  if (/^switch(?:ing)? (?:accounts?|users?|profiles?)$/.test(phrase) ||
+      /^(?:switch|sign ?in(?:to)?|log ?in(?:to)?) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
+  const access = phrase.replace(/^(?:trouble|cant|cannot) /, '')
     .replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
   if (/^(?:sign|log|signing|logging) ?in(?:to)?$/.test(access)) return 'Sign-in & recovery';
+  if (/^(?:change|update|reset|forgot) (?:mintea )?password$/.test(phrase)) return 'Sign-in & recovery';
   if (['two factor', 'two step', '2 factor'].includes(phrase)) return 'Sign-in protection';
 
   // Removing a financial account and deleting a Mintea login have very
@@ -252,18 +254,22 @@ function requestedTool(query: string) {
   if (phrase === 'remove mintea account') return 'Account deletion';
   if (/^(?:remove|delete) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
   if (/^(?:remove|delete|disconnect) (?:bank|linked)(?: account)?$/.test(phrase)) return 'Bank connections';
-  if (phrase === 'remove credit card') return ['Account recovery', 'Bank connections'];
+  if (/^(?:remove|delete) credit card$/.test(phrase)) return ['Account recovery', 'Bank connections'];
   if (phrase === 'add account') return ['Manual accounts', 'Bank connections'];
+  if (/^(?:check|track|view|see) net ?worth$/.test(phrase)) return 'Balance history';
+  if (/^(?:(?:add|create|track|edit) (?:new )?bill|new bill|auto ?pay|automatic payments?)$/.test(phrase)) return 'Bill calendar';
+  if (/^(?:new|add|make) payment$/.test(phrase)) return ['Manual entries', 'Bill calendar'];
   if (/^(?:new|start|starting|set|set up|create) budget$/.test(phrase)) return 'Monthly limits';
   if (phrase === 'remaining budget') return 'Daily spending room';
   if (/^(?:send|move|transfer|moving) (?:money|funds)$/.test(phrase)) {
     return ['Transfer matching', 'Contributions'];
   }
-  if (/^(?:send payment|bank transfers?|(?:move|transfer)(?: money| funds)? between accounts)$/.test(phrase)) return 'Transfer matching';
+  if (/^(?:send payment|(?:make|send) transfer|bank transfers?|(?:move|transfer)(?: money| funds)? between accounts)$/.test(phrase)) return 'Transfer matching';
   if (/^(?:add|record|log|new) (?:money|deposit|paycheck|transfer|transaction|entry)$/.test(phrase)) return 'Manual entries';
   if (/^(?:which|what) banks(?: are supported| you support| does mintea support)?$/.test(phrase)
     || /^(?:does mintea|you) support bank$/.test(phrase)) return 'Bank coverage';
   if (['signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
+  if (/^(?:is (?:it|this) free|(?:monthly|annual) (?:price|fee|cost)|much (?:per )?(?:month|year))$/.test(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   if (/^(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
   const service = serviceSearch(raw.join(' '));
@@ -286,9 +292,20 @@ export function asksForSupport(query: string) {
     && terms.every(term => filler.has(term) || supportTerms.has(term));
 }
 
+// Resource searches go to the actual policy or contact page. Never pass
+// the question to the destination, even when it contains personal details.
+export function featureResource(query: string) {
+  if (asksForSupport(query)) return 'support';
+  const subject = tokens(query).filter(word => !filler.has(word) && word !== 'mintea').join(' ');
+  if (/^(?:(?:app |your )?privacy policy|data privacy|privacy notice|safe|secure)$/.test(subject) ||
+      /^(?:(?:protect|store|use) (?:personal )?(?:information|data)|(?:personal )?(?:information|data) (?:safe|secure|stored|protected))$/.test(subject)) {
+    return 'policy';
+  }
+}
+
 export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
-  if (asksForSupport(query)) return [];
+  if (featureResource(query)) return [];
   // A displayed label is more specific than the same words scattered
   // across descriptions, e.g. “Card statements” versus statement imports.
   // Keep punctuation here so “Credit & protection” still opens the category.

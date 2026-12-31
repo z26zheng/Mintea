@@ -1,5 +1,5 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { asksForSupport, featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
+import { featureCount, featureGuide, featureResource, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
 import { FeatureJournal } from './FeatureJournal.web';
 import { LandingLink } from './LandingLink.web';
 
@@ -15,6 +15,17 @@ const highlights: Record<FeatureKey, string> = {
   investing: 'Holdings and returns',
   credit: 'Scores and card usage',
   privacy: 'App lock and sign-in',
+};
+
+const resources = {
+  policy: {
+    status: 'Mintea privacy policy', title: 'How Mintea uses your data',
+    description: 'Read what Mintea stores, who can see it and how to make a privacy request.',
+  },
+  support: {
+    status: 'Help and contact options', title: 'How can we help?',
+    description: 'Find answers, get back into your account or see how to reach us.',
+  },
 };
 
 const icons: Record<FeatureKey, string> = {
@@ -89,7 +100,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
   const count = groups.reduce((total, group) => total + group.tools.length, 0);
-  const support = !count && asksForSupport(search);
+  const resource = count ? undefined : featureResource(search);
+  const info = resource && resources[resource];
   const filter = (value: string) => {
     alignResults.current = value !== search;
     setSearch(value);
@@ -133,7 +145,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
                 }
                 if (event.key === 'Enter' && filtered) {
                   event.preventDefault();
-                  jumpToFeature(support ? 'feature-support' : 'feature-groups');
+                  jumpToFeature(resource ? 'feature-' + resource : 'feature-groups');
                 }
               }} />
             {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
@@ -144,7 +156,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
           </div>
         </div>
         <div className="mt-index-info">
-          <span role="status" aria-atomic="true">{support ? 'Help and contact options' : filtered
+          <span role="status" aria-atomic="true">{info ? info.status : filtered
             ? count === 1 ? '1 matching feature' : count + ' matching features'
             : featureGuide.length + ' categories'}</span>
           {!filtered && <button type="button" aria-controls="feature-groups"
@@ -203,8 +215,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
         })}
         {!count && (
           <div className="mt-index-empty">
-            <h3>{support ? 'How can we help?' : 'No matching features'}</h3>
-            <p>{support ? 'Find answers, get back into your account or see how to reach us.' : 'Try “import”, “debt” or “receipts”.'}</p>
+            <h3>{info?.title ?? 'No matching features'}</h3>
+            <p>{info?.description ?? 'Try “import”, “debt” or “receipts”.'}</p>
           </div>
         )}
         <div className="mt-index-actions">
@@ -213,6 +225,11 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
             <button type="button" onClick={backToSearch}>
               Back to feature search <span aria-hidden="true">↑</span>
             </button>
+          )}
+          {(resource === 'policy' || (!filtered && !expanded.length)) && (
+            <LandingLink href="/privacy" data-landing-guide="policy" id="feature-policy">
+              Read the privacy policy <span aria-hidden="true">↗</span>
+            </LandingLink>
           )}
           <LandingLink href="/help" data-landing-guide="support" id="feature-support">
             Open Mintea support <span aria-hidden="true">↗</span>

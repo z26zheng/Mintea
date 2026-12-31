@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { asksForSupport, featureCount, featureGuide, featureTopics, matchingFeatures } from '../apps/mintea/components/landing/featureGuide.ts';
+import { asksForSupport, featureCount, featureGuide, featureResource, featureTopics, matchingFeatures } from '../apps/mintea/components/landing/featureGuide.ts';
 import { guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { landingSample, sampleStoryLink } from '../apps/mintea/lib/sample.ts';
 
@@ -210,11 +210,13 @@ test('account tasks are distinct from financial entries and from one another', (
 
 test('signing in, switching users and signing out open different instructions', () => {
   for (const query of ['login', 'Log in', 'Where is the log in button?', 'How do I sign in?',
-    'I can’t log into my account', 'Help signing in', 'Sign in with Apple', 'Google login', 'Password recovery']) {
+    'I can’t log into my account', 'Help signing in', 'Sign in with Apple', 'Google login', 'Password recovery',
+    'Can you help me log in?', 'I need to sign in', 'How do I change my password?']) {
     assert.deepEqual(results(query), ['Sign-in & recovery'], query);
     assert.equal(featureTopics[results(query)[0]], '/help?topic=sign-in');
   }
-  for (const query of ['Sign in with another account', 'Log in as a different user', 'Switch profiles', 'Where is sign out?']) {
+  for (const query of ['Sign in with another account', 'Log in as a different user', 'Switch profiles', 'Where is sign out?',
+    'Switching accounts', 'Sign in with a second account', 'Sign into another account']) {
     assert.deepEqual(results(query), ['Session controls'], query);
   }
   assert.deepEqual(results('Where do I log out of all my devices?'), ['Sign out other devices']);
@@ -225,9 +227,11 @@ test('signing in, switching users and signing out open different instructions', 
 
 test('financial accounts and a Mintea login have separate removal paths', () => {
   assert.deepEqual(results('remove account'), ['Account recovery', 'Account deletion']);
+  assert.deepEqual(results('I need to remove an account'), results('remove account'));
   assert.deepEqual(results('remove manual account'), ['Account recovery']);
   assert.deepEqual(results('remove bank account'), ['Bank connections']);
   assert.deepEqual(results('remove a credit card'), ['Account recovery', 'Bank connections']);
+  assert.deepEqual(results('delete my credit card'), results('remove a credit card'));
   assert.deepEqual(results('remove credit limit'), ['Credit limits']);
   assert.deepEqual(results('remove my Mintea account'), ['Account deletion']);
   assert.deepEqual(results('How do I add an account?'), ['Manual accounts', 'Bank connections']);
@@ -242,12 +246,39 @@ test('sending money explains the limits of a transfer, recording one opens the l
     assert.match(descriptions[1], /Automated transfers are unavailable/);
   }
   assert.deepEqual(results('transfer between accounts'), ['Transfer matching']);
+  assert.deepEqual(results('Can I make a transfer?'), ['Transfer matching']);
   for (const query of ['record a transfer', 'add a deposit', 'new transaction', 'add money']) {
     assert.deepEqual(results(query), ['Manual entries'], query);
     assert.match(matchingFeatures(query)[0].tools[0][1], /only updates your records/);
   }
   assert.deepEqual(results('move a transaction'), ['Move a transaction']);
   assert.deepEqual(results('pay a bill'), ['Bill calendar']);
+  assert.deepEqual(results('new payment'), ['Manual entries', 'Bill calendar']);
+  for (const query of ['Add a bill', 'new bill', 'create a new bill', 'autopay', 'automatic payments']) {
+    assert.deepEqual(results(query), ['Bill calendar'], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /Add bill.*never sends money/);
+  }
+});
+
+test('questions about the app price stay distinct from spending estimates', () => {
+  for (const query of ['Is this free?', 'Is it free?', 'Monthly price', 'Annual fee', 'How much per month?']) {
+    assert.deepEqual(results(query), ['Household plan'], query);
+  }
+  assert.deepEqual(results('Track my net worth'), ['Balance history']);
+  assert.deepEqual(results('cost basis'), ['Cost basis']);
+  assert.deepEqual(results('free credit reports'), ['Free credit reports']);
+});
+
+test('privacy questions lead to the policy and leave specific account controls searchable', () => {
+  for (const text of ['Privacy policy', 'Is Mintea safe?', 'Where is my data stored?', 'Is my data secure?',
+    'How does Mintea protect my data?', 'How do you use my personal information?', 'Data privacy']) {
+    assert.equal(featureResource(text), 'policy', text);
+    assert.deepEqual(results(text), [], text);
+  }
+  for (const text of ['privacy', 'screen privacy', 'delete my data', 'protect my account', 'security', 'data exports']) {
+    assert.equal(featureResource(text), undefined, text);
+    assert.ok(results(text).length, text);
+  }
 });
 
 test('everyday descriptions find common budgeting, tracking and settings tasks', () => {
