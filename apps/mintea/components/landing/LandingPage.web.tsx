@@ -330,35 +330,29 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
   );
 }
 
-function ClosingScene({ primary, label, accountAction, configured, authPending }: {
+function ClosingScene({ primary, label, accountAction, configured, authPending, children }: {
   primary: Href; label: string; accountAction?: AccountAction | undefined; configured: boolean; authPending: boolean;
+  children: ReactNode;
 }) {
-  const section = useRef<HTMLElement>(null);
-  const getProgress = useCallback(() => {
-    const target = section.current;
-    const root = target?.closest('.mintea-landing');
-    if (!target || !root) return 1;
-    const bounds = target.getBoundingClientRect();
-    const travel = Math.max(1, Math.min(root.clientHeight * 0.75, bounds.height));
-    return (root.clientHeight - bounds.top) / travel;
-  }, []);
+  const action = <LandingLink key={label} href={primary} data-landing-ritual="" data-landing-account={accountAction}
+    className="mt-pill mt-bright">{label}<Arrow /></LandingLink>;
   return (
-    <section className="landing-final-cta landing-leaf-journey mt-shell" ref={section}>
+    <section className="landing-final-cta mt-shell" id="ritual" aria-labelledby="ritual-title" tabIndex={authPending ? undefined : -1}>
       <div className="mt-last-copy">
-        <h2>Ready for your first check-in?</h2>
+        <h2 id="ritual-title">Ready for your <em>first check-in?</em></h2>
         {configured ? (
           <AccountActionSlot labels={['Try the demo', 'Open app']} className="mt-pill mt-bright" arrow>
-            {authPending ? null : <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
+            {authPending ? null : action}
           </AccountActionSlot>
-        ) : <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
+        ) : action}
       </div>
-      <FinalTeaScene className="landing-final-tea-scene" getProgress={getProgress} />
+      {children}
     </section>
   );
 }
 
 const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
-type ReturnFragment = '#features' | '#feature-index' | '#pricing';
+type ReturnFragment = '#features' | '#feature-index' | '#pricing' | '#ritual';
 
 function returnFragment(node: HTMLAnchorElement, hash?: string): ReturnFragment | null {
   // Following an example to the directory (or back) moves focus in-page.
@@ -366,6 +360,7 @@ function returnFragment(node: HTMLAnchorElement, hash?: string): ReturnFragment 
   if (hash === '#features' || hash === '#feature-index') {
     return node.getAttribute('data-landing-story') !== null || node.getAttribute('data-landing-guide') !== null ? hash : null;
   }
+  if (hash === '#ritual' && node.getAttribute('data-landing-ritual') !== null) return hash;
   return hash === '#pricing' && node.getAttribute('data-landing-pricing') !== null ? hash : null;
 }
 type ReturnLink = {
@@ -375,7 +370,7 @@ type ReturnLink = {
 // Browser Back can remount Welcome. Keep the fictional choices in memory for
 // this history entry only. Guide URLs never carry edits or search text.
 let pendingReturn: {
-  entry: string; link: ReturnLink; edits: SampleEdits; paused: boolean;
+  entry: string; link: ReturnLink; edits: SampleEdits; tourPaused: boolean; teaPaused: boolean;
   tour: FeatureTourState | undefined;
 } | undefined;
 
@@ -390,7 +385,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
-  return ['top', 'morning', 'features', 'feature-index', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
+  return ['top', 'morning', 'features', 'feature-index', 'how', 'pricing', 'questions', 'ritual', 'main-content', 'about', 'purchase'].includes(section)
     ? document.getElementById(section) : null;
 }
 
@@ -420,7 +415,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
     const back = initialReturn.current;
     return back && !back.link.href.startsWith('/preview?') ? back.edits : sample.edits;
   });
-  const [tourPaused, pauseTour] = useState(initialReturn.current?.paused ?? false);
+  const [tourPaused, pauseTour] = useState(initialReturn.current?.tourPaused ?? false);
+  const [teaPaused, pauseTea] = useState(initialReturn.current?.teaPaused ?? false);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
@@ -441,7 +437,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         (link.href === '/reset-password' ? headline.current : null);
       const fragment = link.fragment && window.location.hash === link.fragment
         ? page.current?.querySelector<HTMLElement>(link.fragment) : null;
-      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: fragment ?? null };
+      // WebKit can remount the page at the top. Scrolling only as far as
+      // the last action clips its focus ring and leaves the tea offscreen.
+      const scrollBlock: ScrollLogicalPosition = exact?.getAttribute('data-landing-ritual') === '' ? 'center' : 'nearest';
+      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: fragment ?? null, scrollBlock };
       const restored = focusReturnedControl(controls, document);
       if (restored === 'wait' && (fragment || initialReturn.current?.link === link)) {
         focusReturnedControl({ ...controls, opener: null, fallback: () => fragment ?? landingFragment(), scrollBlock: 'start' }, document);
@@ -555,7 +554,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           // Only the public tour's own links need its filter. Keep typing
           // local to the directory and read it once, on navigation.
           const tour = link.guide || link.story ? stories.current?.snapshot() : undefined;
-          pendingReturn = { entry: origin.entry, link, edits, paused: tourPaused, tour };
+          pendingReturn = { entry: origin.entry, link, edits, tourPaused, teaPaused, tour };
         }
       }
     }}>
@@ -683,8 +682,12 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             ))}
           </div>
         </section>
-        {resumeExit ? null : <ClosingScene primary={primary} label={signedIn ? label : 'Try the demo'}
-          accountAction={accountAction} configured={configured} authPending={authPending} />}
+        {resumeExit ? null : (
+          <ClosingScene primary={primary} label={signedIn ? label : 'Try the demo'}
+            accountAction={accountAction} configured={configured} authPending={authPending}>
+            <FinalTeaScene paused={teaPaused} pause={pauseTea} />
+          </ClosingScene>
+        )}
         {publicContact ? <PublicCompany contact={publicContact} /> : null}
       </main>
       <footer className="mt-shell mt-foot">

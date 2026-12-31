@@ -242,7 +242,7 @@
   margin-left: -.046em;
   word-spacing: .027em;
 }
-.mt-hero h1 em, .mt-morning h2 em, .mt-story-copy h2 em {
+.mt-hero h1 em, .mt-morning h2 em, .mt-story-copy h2 em, .mt-last-copy h2 em {
   color: var(--green);
   font: italic 400 1.18em/.89 "InstrumentSerif-Italic", Georgia, serif;
   letter-spacing: -.031em;
@@ -1122,15 +1122,16 @@
   display: flex;
   align-items: center;
   overflow: hidden;
-  background: #1c3a28;
+  background: #0a2015;
   min-height: clamp(400px, 39vw, 590px);
-  padding: clamp(42px, 6vw, 96px);
+  padding: clamp(42px, 5.7vw, 86px);
   border-radius: var(--round);
   color: #fffcf4;
   position: relative;
 }
-.mt-last-copy { position: relative; z-index: 1; width: 58%; }
-.mt-last-copy h2 { max-width: 10em; }
+.mt-last-copy { position: relative; z-index: 1; width: 46%; }
+.mt-last-copy h2 { font-size: clamp(2.55rem, 5.05vw, 4.95rem); }
+.mt-last-copy h2 em { display: block; color: #e1f2b7; padding-top: .09em; }
 .mintea-landing .mt-bright { color: #0a2017; background: #e6f6c0; font-size: 1.125rem; margin-top: 34px; min-height: 56px; padding: 13px 26px; width: fit-content; }
 .mintea-landing .mt-bright:hover { background: #f0fdda; }
 .mt-company {
@@ -1203,35 +1204,115 @@
 .mt-foot .mt-brand svg { width: 32px; height: 32px; }
 
 .landing-final-tea-scene {
-  container-type: inline-size;
-  grid-column: 1 / -1;
-  height: 100%;
+  position: absolute;
   inset: 0;
-  min-height: 0 !important;
-  position: absolute !important;
-  width: 100%;
+  overflow: hidden;
   z-index: 0;
 }
-
-/* The still uses the same framing as sceneLayout in leafChoreography.
-   Its square is centered on the cup and sized to the camera's field of view. */
-.landing-final-tea-poster {
-  background: radial-gradient(ellipse, rgba(195, 255, 200, .06), transparent 68%);
-  height: 100%;
-  width: auto;
-  max-width: none;
-  left: 65.5%;
-  top: 50%;
+.mt-tea-frame {
   position: absolute;
-  transform: translate(-50%, -50%);
-  mask-image: linear-gradient(transparent, #000 10%);
+  inset: 0;
+  container: tea / size;
 }
-.landing-final-tea-scene[data-ready="true"] .landing-final-tea-poster { visibility: hidden; }
-@container (max-width: 1120px) {
-  .landing-final-tea-poster { height: 73.6%; left: 69%; }
+/* The picture and its light share the same optical frame at every crop.
+   On a short, wide panel leave room above the glass for the rising steam. */
+.mt-tea-frame picture, .mt-tea-effects {
+  display: block;
+  position: absolute;
+  width: clamp(85%, 178cqh, 90%);
+  aspect-ratio: 1672 / 941;
+  top: 50%;
+  right: 0;
+  transform: translateY(-48%);
+  mask-image: linear-gradient(90deg, transparent, #0004 28%, #000 46%);
 }
-@container (max-width: 820px) {
-  .landing-final-tea-poster { height: 56.4%; left: 64.5%; top: 58%; }
+@container tea (aspect-ratio < 2 / 1) {
+  .mt-tea-frame picture, .mt-tea-effects {
+    mask-image: linear-gradient(90deg, transparent, #0004 28%, #000 46%),
+      linear-gradient(transparent, #000 13%, #000 82%, transparent);
+    mask-composite: intersect;
+  }
+}
+.landing-final-tea-poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mt-tea-light {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 67%;
+  height: 100%;
+  pointer-events: none;
+}
+.mintea-landing .mt-tea-water {
+  position: absolute;
+  left: 51.5%;
+  top: 21.5%;
+  width: 31%;
+  height: 24.5%;
+  border-radius: 50%;
+  touch-action: manipulation;
+  outline-color: white;
+  outline-offset: 2px;
+}
+.mintea-landing .mt-tea-toggle {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  bottom: clamp(14px, 2vw, 28px);
+  right: clamp(14px, 2vw, 28px);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid #fff8da99;
+  color: #fff9e9;
+  background: #0b1c10ad;
+}
+.mintea-landing .mt-tea-toggle:hover { background: #112b18; }
+.landing-final-tea-scene[data-missing] { display: none; }
+.landing-final-cta:has([data-missing]) {
+  padding-block: clamp(36px, 6vw, 84px);
+  min-height: 0;
+  background: radial-gradient(ellipse at 88% 115%, #38502c, #0a2015 74%);
+}
+.landing-final-cta:has([data-missing]) .mt-last-copy {
+  width: 100%;
+  padding-block: 0;
+  text-align: center;
+}
+.landing-final-cta:has([data-missing]) .mt-bright { margin-inline: auto; }
+@container landing (max-width: 46rem) {
+  .landing-final-cta {
+    display: block;
+    padding: 0;
+    min-height: 0;
+  }
+  .mt-last-copy {
+    margin-inline: auto;
+    padding: clamp(32px, 7vw, 52px) 16px 0;
+    width: 100%;
+    text-align: center;
+  }
+  .landing-final-cta .mt-last-copy h2 { font-size: clamp(2.12rem, 10.7vw, 4rem); }
+  .mt-last-copy .mt-bright { margin-inline: auto; }
+  .landing-final-tea-scene { position: relative; height: min(76cqw, 510px); }
+  .mt-tea-frame picture, .mt-tea-effects {
+    width: min(155%, 1020px);
+    left: 50%;
+    right: auto;
+    top: 0;
+    transform: translateX(-68%);
+    mask-image: linear-gradient(transparent, #000 14%),
+      linear-gradient(90deg, transparent 30%, #000 42%, #000 93%, transparent);
+    mask-composite: intersect;
+  }
+}
+@media (forced-colors: active) {
+  .landing-final-tea-scene { display: none; }
+  .landing-final-cta { border: 1px solid CanvasText; min-height: 0; padding-block: 3rem; }
+  .mt-last-copy { padding-block: 0; width: 100%; }
+  .mintea-landing .mt-bright { border: 1px solid LinkText; }
 }
 
 @keyframes mt-settle { from { opacity: .65; transform: translateY(5px); } to { opacity: 1; transform: none; } }
@@ -1438,10 +1519,7 @@
   .mt-limit > div, .mt-example-head > span { font-size: .875rem; }
   .mt-steps li p { margin-top: 9px; }
   .mt-faq summary { padding-block: 21px; }
-  .landing-final-cta { align-items: start; padding: 36px 26px 176px; }
-  .mt-last-copy { width: 100%; }
   .mintea-landing .mt-bright { min-height: 48px; font-size: 1rem; margin-top: 22px; }
-  .landing-final-tea-poster { height: 288px; left: 59%; bottom: -48px; top: auto; transform: translateX(-50%); }
   .mt-foot { flex-wrap: wrap; row-gap: 10px; padding-block: 26px; }
   .mt-foot nav { gap: 17px; }
 }
@@ -1507,6 +1585,12 @@
 @container landing (max-width: 13rem) {
   .mt-hero h1 { font-size: 1.75rem; }
   .mt-balance { width: calc(100% - 8px); padding-inline: max(.375rem, 3cqw); }
+}
+@container landing (max-width: 11.5rem) {
+  /* With enlarged type, keep “check-in” and the short action together. */
+  .landing-final-cta .mt-last-copy h2 { font-size: 1.75rem; }
+  .mt-last-copy .mt-bright { padding-inline: 14px; }
+  .mt-last-copy .mt-bright svg { display: none; }
 }
 @media (max-height: 498px) and (min-width: 620px) {
   .mt-topbar { min-height: 64px; }

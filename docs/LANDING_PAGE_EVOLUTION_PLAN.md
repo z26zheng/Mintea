@@ -60,6 +60,8 @@ preview discards its edits.
   open categories, selected example, fictional edits and pause setting.
   The filter stays in memory for this visit. Guide links carry only the
   public topic. A direct link to `/#feature-index` opens the directory.
+  Filtering or folding a long list returns the first result to view while
+  leaving the sticky search or fold control available.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
@@ -72,9 +74,18 @@ preview discards its edits.
   cash flow. Each illustration links to the corresponding activity in the
   fictional household. The drawings use CSS and SVG with sample values.
   The call to action and description remain readable without motion.
-- The closing tea scene stays inside its panel. Small screens and people who
-  prefer reduced motion receive the poster. The page scrolls normally and
-  does not require a timed sequence to read it.
+- The closing scene at `/#ritual` frames a glass cup of golden mint tea
+  beside the final action on wide screens and below it on phones.
+  A single image stays visible while steam rises, light catches the glass
+  and a drop lands in the tea. Tap the tea or activate **Ripple the mint
+  tea** with the keyboard for another ripple. Up to three taps can overlap.
+  When a wave reaches the glass, the corresponding ribs send a pulse of
+  light across the saucer. A pause button stops motion.
+  Motion also stops offscreen and in hidden tabs. Reduced motion and
+  data saving keep the still. A manual pause survives changes to device
+  motion settings, canvas resets and a round trip to the demo. Browser
+  Back returns keyboard focus to the link that opened the demo. The link
+  remains available even if both sizes of the photograph fail to load.
 - The homepage describes manual entry and bank linking separately and says
   exactly what a bill reminder does. No fictional testimonial, bank-coverage
   figure, plan purchase, or store link is used.
@@ -90,6 +101,14 @@ focus ring obscuring the answer. The company and support columns stack
 when enlarging text leaves too little room. The tea stayed in frame in portrait
 and landscape tablet layouts. Light and dark appearances retained the
 balance, budget and bill controls.
+
+The closing scene fit 22 Chromium layouts and 11 WebKit layouts from 320
+to 2560 pixels wide, including 200% text. Both browsers stopped rendering
+when the cup left the viewport. In each browser, blocking the large photo
+loaded the smaller version. Blocking both left a centred link. Disabling
+canvas or blocking the animation script kept the photograph visible.
+With data saving enabled each browser fetched just the smaller photograph
+for the scene. With reduced motion enabled neither requested the animation.
 
 The interactive phone now keeps its three tab targets inside the frame
 on short landscape screens. At 620 × 360 the former layout clipped the
@@ -123,12 +142,15 @@ root, keep `MINTEA_PRIVACY_WEB_REVISION` set to the revision used for the export
 ```sh
 MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_EMAIL_WEBKIT_QA=1 \
   node --experimental-strip-types --test --test-concurrency=1 \
-  tests/ritualWelcomeBrowser.test.mjs tests/reportImageBrowser.test.mjs
+  tests/ritualWelcomeBrowser.test.mjs tests/featureTourBrowser.test.mjs \
+  tests/reportImageBrowser.test.mjs
 ```
 
 This checks the usable area of the phone controls, keyboard navigation,
 the effect of categorizing a purchase, privacy mode, the pause control
-and changes to the system motion preference while Mintea is open.
+and changes to the system motion preference while Mintea is open. The
+tour check also covers filtering an expanded directory, following an
+article and returning to the exact tool with the keyboard.
 The [report test](roadmap/P2-reports.md#verification) checks the file
 that a reader can share. Set `MINTEA_PRIVACY_CHROMIUM` to the path of
 an installed headless Chromium executable to repeat that test there.
@@ -174,7 +196,15 @@ institutions, privacy commitments and app-store links after verification.
 ### Web startup and page recovery
 
 Production web builds request the selected page on demand. The closing
-animation can load its rendering library when it approaches the viewport.
+animation loads a small Canvas 2D module once the photograph is ready
+and at least 18% of the scene is visible. It needs no WebGL or 3D model.
+In the December 30 demo exports the deferred animation script shrank
+from 917,587 to 6,535 bytes, or from 217,822 to 2,979 bytes with gzip.
+The WebP images are separate. The new desktop photograph is 198,372 bytes
+and the smaller one is 39,140 bytes. The previous poster was 29,980 bytes.
+Repeat these measurements after artwork or renderer changes by comparing
+the exported `finalTeaRuntime-*.js` file and `static/landing/tea-still*`.
+
 Check signed-out home, the resettable preview and a direct private link.
 A failed initial script leaves a visible reload path. If one page fails
 later, other tabs retain their mounted forms until a full reload.

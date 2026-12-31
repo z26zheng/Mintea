@@ -3536,7 +3536,7 @@ test('a new Welcome instance consumes the feature choices only for its own guide
   }
 });
 
-test('Back to Welcome restores story and pricing links over browser fragment focus while respecting user focus and modals', () => {
+test('Back to Welcome restores story, pricing and closing links over fragment focus while respecting user focus and modals', () => {
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
     ...featureModules,
     '../sample/LisbonSkyline.web': lisbonSkyline, './LandingLink.web': landingLink,
@@ -3550,7 +3550,7 @@ test('Back to Welcome restores story and pricing links over browser fragment foc
   let dialogOpen = false;
   const document = {
     body: {}, visibilityState: 'visible', querySelectorAll: () => dialogOpen ? [dialog] : [],
-    getElementById: (id) => id === 'features' || id === 'pricing' ? fragment : null,
+    getElementById: (id) => ['features', 'pricing', 'ritual'].includes(id) ? fragment : null,
     addEventListener: (name, listener) => listeners.set(name, listener),
     removeEventListener: (name) => listeners.delete(name),
   };
@@ -3564,7 +3564,8 @@ test('Back to Welcome restores story and pricing links over browser fragment foc
     closest(selector) { return this.href && selector.includes('a[data-landing-preview]') ? this : null; }
     getAttribute(name) {
       if (name === 'href') return this.href;
-      if (name === 'data-landing-pricing' && this.pricingLink) return '';
+      if (name === 'data-landing-pricing' && this.section === '#pricing') return '';
+      if (name === 'data-landing-ritual' && this.section === '#ritual') return '';
       return name === 'data-landing-story' && this.storyLink ? '' : null;
     }
     getClientRects() { return [{}]; }
@@ -3596,15 +3597,15 @@ test('Back to Welcome restores story and pricing links over browser fragment foc
   }
   function navigate({
     remount, entry = 'welcome', linkPresent = true, storyLink = true, originHash = '#features',
-    prefocused = fragment, modal = false, pricingHref,
+    prefocused = fragment, modal = false, actionHref, section = '#features',
   }) {
     assert.equal(frames.size, 0);
     assert.equal(listeners.size, 0);
-    const original = new Control(pricingHref ?? launchHref, !pricingHref && storyLink);
-    original.pricingLink = Boolean(pricingHref);
+    const original = new Control(actionHref ?? launchHref, !actionHref && storyLink);
+    original.section = section;
     const home = {
       querySelectorAll: () => [original],
-      querySelector: (selector) => { assert.equal(selector, pricingHref ? '#pricing' : '#features'); return fragment; },
+      querySelector: (selector) => { assert.equal(selector, section); return fragment; },
     };
     window.location.hash = originHash;
     window.history.state.id = 'welcome';
@@ -3617,16 +3618,16 @@ test('Back to Welcome restores story and pricing links over browser fragment foc
     before.props.onClick({ defaultPrevented: true, target: original, currentTarget: home });
     original.isConnected = !remount && linkPresent;
 
-    window.location.hash = pricingHref ? '#pricing' : '#features';
+    window.location.hash = section;
     window.history.state.id = entry;
     document.activeElement = prefocused;
     fragment.scroll = undefined;
     dialogOpen = modal;
     const landing = remount ? LandingPage({}) : before;
     let restored = original;
-    if (remount && pricingHref) {
-      restored = new Control(pricingHref);
-      restored.pricingLink = true;
+    if (remount && actionHref) {
+      restored = new Control(actionHref);
+      restored.section = section;
     } else if (remount) {
       const story = renderToStaticMarkup(findElement(landing, MoneyStories));
       const href = /<a href="([^"]+)" class="mt-story-link" data-landing-story=""/.exec(story)?.[1]?.replaceAll('&amp;', '&');
@@ -3646,18 +3647,22 @@ test('Back to Welcome restores story and pricing links over browser fragment foc
   }
 
   for (const remount of [false, true]) {
-    for (const pricingHref of ['/help?topic=import', '/preview', '/sign-in?mode=sign-up', '/dashboard']) {
-      const pricing = { remount, pricingHref, originHash: '#pricing' };
-      const link = navigate(pricing);
+    for (const [section, actionHref] of [
+      ['#pricing', '/help?topic=import'], ['#pricing', '/preview'], ['#pricing', '/sign-in?mode=sign-up'],
+      ['#pricing', '/dashboard'], ['#ritual', '/preview'], ['#ritual', '/dashboard'],
+    ]) {
+      const action = { remount, actionHref, section, originHash: section };
+      const link = navigate(action);
       assert.equal(document.activeElement, link.restored);
+      assert.equal(link.restored.scroll.block, section === '#ritual' ? 'center' : 'nearest');
       fragment.focus();
       flushFrame();
       assert.equal(document.activeElement, link.restored);
-      navigate({ ...pricing, prefocused: other });
+      navigate({ ...action, prefocused: other });
       assert.equal(document.activeElement, other);
-      navigate({ ...pricing, originHash: '#features' });
+      navigate({ ...action, originHash: '#features' });
       assert.equal(document.activeElement, fragment);
-      navigate({ ...pricing, linkPresent: false, prefocused: document.body });
+      navigate({ ...action, linkPresent: false, prefocused: document.body });
       assert.equal(document.activeElement, fragment);
     }
 

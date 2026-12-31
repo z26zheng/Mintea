@@ -132,5 +132,128 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.ok((await ambient()).every(([name]) => name === 'none'));
   assert.equal(await pause.count(), 0);
+
+  const closing = page.locator('#ritual');
+  const photo = closing.locator('img');
+  const canvas = closing.locator('canvas');
+  const control = name => closing.getByRole('button', { name });
+  const center = () => closing.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  // A resize can replace the picture source while WebKit is decoding
+  // the old one. Wait for the intended size before measuring the crop.
+  const waitForPhoto = () => page.waitForFunction(() => {
+    const img = document.querySelector('#ritual img');
+    const expected = matchMedia('(min-width: 1024px), (min-resolution: 1.25dppx)').matches ? 1672 : 896;
+    return img?.complete && img.naturalWidth === expected;
+  });
+  for (const [width, height] of [[320, 568], [390, 844], [700, 420], [768, 1024], [1024, 768], [1440, 860]]) {
+    await page.setViewportSize({ width, height });
+    await center();
+    await waitForPhoto();
+    await photo.evaluate(img => img.decode());
+    assert.equal(await canvas.count(), 0);
+    const scene = await closing.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const image = node.querySelector('img').getBoundingClientRect();
+      const copy = node.querySelector('.mt-last-copy').getBoundingClientRect();
+      // Outer bounds of the saucer and handle in the 1672 × 941 photograph.
+      const left = image.x + .438 * image.width;
+      const top = image.y + .14 * image.height;
+      const right = image.x + .933 * image.width;
+      const bottom = image.y + .807 * image.height;
+      return {
+        clear: copy.right < left || copy.bottom < top,
+        framed: left >= bounds.left && right <= bounds.right && top >= bounds.top && bottom <= bounds.bottom,
+        overflow: node.scrollWidth > node.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(scene, { clear: true, framed: true, overflow: false }, JSON.stringify({ width, height, scene }));
+  }
+
+  // Enable motion only after coming into view. A late load used to leave
+  // the still frozen for the entire first visit.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const pauseTea = control('Pause tea animation');
+  const water = control('Ripple the mint tea');
+  await pauseTea.waitFor();
+  const still = await photo.getAttribute('src');
+  await water.press('Enter');
+  await pauseTea.click();
+  await control('Resume tea animation').waitFor();
+  assert.equal(await water.count(), 0);
+  // Compare the moving layer alone, inside the page. Composited PNGs
+  // include the photo and focus outlines, and diffing two large buffers
+  // can exhaust a test runner's memory.
+  const teaMoved = () => canvas.evaluate(async node => {
+    const ctx = node.getContext('2d');
+    const pixels = () => new Uint32Array(ctx.getImageData(0, 0, node.width, node.height).data.buffer);
+    const before = pixels();
+    const until = performance.now() + 150;
+    while (performance.now() < until) await new Promise(requestAnimationFrame);
+    const after = pixels();
+    return before.length !== after.length || before.some((pixel, i) => pixel !== after[i]);
+  });
+  assert.equal(await teaMoved(), false, 'the paused surface must stay still');
+  assert.equal(await photo.getAttribute('src'), still);
+  // Simulate the surface recycling at the same width. The photograph and
+  // user's pause survive it, even though the drawing transform was lost.
+  const transform = () => canvas.evaluate(node => {
+    const { a, d, e } = node.getContext('2d').getTransform();
+    return [a, d, e];
+  });
+  const original = await transform();
+  assert.ok(original[2] < 0);
+  await canvas.evaluate(node => {
+    node.dispatchEvent(new Event('contextlost'));
+    node.width = node.width;
+  });
+  await control('Resume tea animation').waitFor({ state: 'detached' });
+  assert.ok(await photo.isVisible());
+  await canvas.evaluate(node => node.dispatchEvent(new Event('contextrestored')));
+  await control('Resume tea animation').waitFor();
+  assert.deepEqual(await transform(), original);
+  assert.equal(await water.count(), 0);
+  assert.equal(await teaMoved(), false, 'restoring the canvas must keep the manual pause');
+  await control('Resume tea animation').click();
+  await water.click();
+  assert.equal(await teaMoved(), true, 'the restored surface should animate after resuming');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await center();
+  await waitForPhoto();
+  await water.click();
+  await pauseTea.click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await canvas.waitFor({ state: 'detached' });
+  assert.equal(await closing.getByRole('button').count(), 0);
+  assert.ok(await photo.isVisible());
+  // A temporary OS preference can take away the controls. Restoring them
+  // should not undo an explicit pause.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await control('Resume tea animation').waitFor();
+  assert.equal(await water.count(), 0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await canvas.waitFor({ state: 'detached' });
+  // If the network loses both photographs the call to action should
+  // still fit on a small display, without an empty picture frame.
+  await photo.evaluate(node => node.dispatchEvent(new Event('error')));
+  await closing.locator('.landing-final-tea-scene').waitFor({ state: 'hidden' });
+  assert.ok(await closing.getByRole('link').isVisible());
+  assert.ok((await closing.boundingBox()).height < 400);
+
+  await page.goto(canonicalMinteaOrigin + '/#ritual');
+  await page.reload();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await pauseTea.click();
+  await closing.getByRole('link', { name: 'Try the demo' }).press('Enter');
+  await page.waitForURL(canonicalMinteaOrigin + '/preview');
+  await page.goBack();
+  await closing.locator('a[data-landing-ritual]:focus').waitFor();
+  await control('Resume tea animation').waitFor();
+  assert.ok(await closing.getByRole('link').evaluate(node => {
+    const { top, bottom } = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const margin = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+    return top >= margin && bottom + margin <= innerHeight;
+  }), 'the entire keyboard focus ring should be visible after Back');
+  assert.equal(await water.count(), 0);
   assert.deepEqual(blocked, []);
 });

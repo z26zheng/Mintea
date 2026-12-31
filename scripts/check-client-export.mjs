@@ -89,8 +89,7 @@ const publishedReturns = authDestinations.flatMap((path) => {
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
-// LandingPage's hero image and FinalTeaScene's static fallback. The leaf GLB
-// is an enhancement that can fail independently of these two still images.
+// The hero image and both sizes of the closing scene must work without motion.
 const requiredLandingImages = Object.entries(landingImagePins);
 const releaseAttribute = 'data-mintea-revision';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
