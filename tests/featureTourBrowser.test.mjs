@@ -83,10 +83,34 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await button(guide, 'Expand all').click();
   assert.equal(await guide.locator('dt:visible').count(), featureCount);
   assert.equal(await guide.getByRole('link').count(), Object.keys(featureTopics).length);
-  await button(guide, 'Collapse all').click();
-  assert.equal(await guide.locator('dt:visible').count(), 0);
   const search = guide.getByRole('searchbox', { name: 'Search all features' });
+  const inView = locator => locator.evaluate(node => {
+    const bounds = node.getBoundingClientRect();
+    const pane = node.closest('.mintea-landing').getBoundingClientRect();
+    return bounds.top >= pane.top && bounds.bottom <= pane.bottom;
+  });
+  const lastCategory = async () => {
+    await guide.getByRole('heading').last().evaluate(node => node.scrollIntoView({ block: 'start' }));
+    assert.equal(await inView(guide.locator('.mt-index-group h3').first()), false);
+    assert.ok(await inView(search));
+  };
+  await lastCategory();
+  await search.fill('How do I close my account?');
+  assert.ok(await inView(guide.getByRole('link', { name: 'Account deletion guide' })));
+  assert.ok(await inView(search));
+  assert.ok(await search.evaluate(node => node === document.activeElement));
+  await search.press('Escape');
+  await lastCategory();
+  await button(guide, 'Collapse all').click();
+  assert.ok(await inView(button(guide, 'Budgeting')));
+  assert.ok(await inView(button(guide, 'Expand all')));
+  assert.equal(await guide.locator('dt:visible').count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await search.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const before = (await search.boundingBox()).y;
   await search.fill('CSV');
+  assert.ok(Math.abs((await search.boundingBox()).y - before) < 2);
+  await page.setViewportSize({ width: 1280, height: 720 });
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Statement imports', 'Data exports']);
   const importHelp = guide.getByRole('link', { name: 'Statement imports guide' });
   assert.equal(await importHelp.getAttribute('href'), '/help?topic=import');
@@ -96,6 +120,15 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   // include links. Plain Tab skips the guides and jumps to the FAQ.
   await page.keyboard.press(process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
   assert.ok(await importHelp.evaluate(node => node === document.activeElement));
+  // A negative bottom margin used to paint the keyboard ring through
+  // the first line of the guide description.
+  assert.ok(await importHelp.evaluate(link => {
+    const style = getComputedStyle(link);
+    const bounds = link.getBoundingClientRect();
+    const description = link.closest('dt').nextElementSibling.getBoundingClientRect();
+    const ring = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+    return bounds.height >= 44 && bounds.bottom + Math.max(0, ring) <= description.top;
+  }));
   await search.press('Escape');
   assert.equal(await search.inputValue(), '');
   await search.fill('does-not-exist');

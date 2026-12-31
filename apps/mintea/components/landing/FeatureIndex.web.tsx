@@ -40,6 +40,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
 }) {
   const [search, setSearch] = useState(initialIndex?.search ?? '');
   const input = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const alignResults = useRef(false);
   const [expanded, setExpanded] = useState<readonly FeatureKey[]>(() => initialIndex?.expanded ??
     featureGuide.filter(group => group.key === returnGroup).map(group => group.key));
   // A chapter shortcut can target a group currently hidden by the filter.
@@ -50,6 +52,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
     // choices so clearing a restored search brings back exactly those groups.
     snapshot: () => ({ search, expanded }),
     show(key) {
+      alignResults.current = false;
       requested.current = key;
       setSearch('');
       setExpanded(current => [...current.filter(item => item !== key), key]);
@@ -60,14 +63,29 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
       jumpToFeature('feature-group-' + requested.current);
       requested.current = null;
     }
+    // In the two-column layout the search box stays put while the list
+    // scrolls. Shrinking a long list can put the FAQ under the reader's
+    // cursor. Restore the first match without moving focus or scrolling on
+    // every key in the stacked phone layout.
+    if (!alignResults.current) return;
+    alignResults.current = false;
+    const list = results.current;
+    const pane = list?.closest('.mintea-landing');
+    if (list && pane && list.getBoundingClientRect().top < pane.getBoundingClientRect().top) {
+      list.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
   }, [search, expanded]);
   const showAll = expanded.length === featureGuide.length;
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
   const count = groups.reduce((total, group) => total + group.tools.length, 0);
+  const filter = (value: string) => {
+    alignResults.current = value !== search;
+    setSearch(value);
+  };
   const clear = () => {
-    setSearch('');
     input.current?.focus();
+    filter('');
   };
   return (
     <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
@@ -80,7 +98,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
           </svg>
           <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
             aria-label="Search all features" placeholder="Find a feature" value={search} aria-controls="feature-groups"
-            onChange={event => setSearch(event.currentTarget.value)}
+            onChange={event => filter(event.currentTarget.value)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
               if (event.key === 'Escape' && search) {
@@ -103,13 +121,16 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
             ? count === 1 ? '1 matching feature' : count + ' matching features'
             : featureGuide.length + ' categories'}</span>
           {!filtered && <button type="button" aria-controls="feature-groups"
-            onClick={() => setExpanded(showAll ? [] : featureGuide.map(group => group.key))}>
+            onClick={() => {
+              alignResults.current = true;
+              setExpanded(showAll ? [] : featureGuide.map(group => group.key));
+            }}>
             {showAll ? 'Collapse all' : 'Expand all'}
           </button>}
         </div>
         {!filtered && <FeatureJournal />}
       </div>
-      <div id="feature-groups" tabIndex={-1} role="group" aria-label="Feature results">
+      <div id="feature-groups" ref={results} tabIndex={-1} role="group" aria-label="Feature results">
         {groups.map(({ key, name, tools }) => {
           const open = filtered || expanded.includes(key);
           const title = <><FeatureIcon name={key} /><span>{name}</span></>;
