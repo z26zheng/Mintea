@@ -101,7 +101,7 @@ test('the directory supports compound terms, file extensions and service availab
   assert.deepEqual(results('Change multiple categories'), ['Bulk edits']);
   assert.deepEqual(results('bulk edit'), ['Bulk edits']);
   assert.deepEqual(results('tag plan'), ['Tag plans']);
-  assert.deepEqual(results('How do I reset my password?'), ['Password recovery']);
+  assert.deepEqual(results('How do I reset my password?'), ['Sign-in & recovery']);
   assert.deepEqual(results('crédit score'), ['Score history']);
   assert.deepEqual(results('dark mode'), ['Home layout']);
   assert.ok(results('credit score').includes('Score history'));
@@ -206,6 +206,60 @@ test('account tasks are distinct from financial entries and from one another', (
   assert.deepEqual(results('migrate from Monarch'), ['Statement imports']);
   assert.deepEqual(results('export transactions'), ['Data exports']);
   assert.deepEqual(results('delete my data'), ['Account deletion']);
+});
+
+test('signing in, switching users and signing out open different instructions', () => {
+  for (const query of ['login', 'Log in', 'Where is the log in button?', 'How do I sign in?',
+    'I can’t log into my account', 'Help signing in', 'Sign in with Apple', 'Google login', 'Password recovery']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+    assert.equal(featureTopics[results(query)[0]], '/help?topic=sign-in');
+  }
+  for (const query of ['Sign in with another account', 'Log in as a different user', 'Switch profiles', 'Where is sign out?']) {
+    assert.deepEqual(results(query), ['Session controls'], query);
+  }
+  assert.deepEqual(results('Where do I log out of all my devices?'), ['Sign out other devices']);
+  assert.deepEqual(results('bank login'), ['Manual accounts']);
+  assert.deepEqual(results('FaceID'), ['Device app lock']);
+  assert.deepEqual(results('two factor'), ['Sign-in protection']);
+});
+
+test('financial accounts and a Mintea login have separate removal paths', () => {
+  assert.deepEqual(results('remove account'), ['Account recovery', 'Account deletion']);
+  assert.deepEqual(results('remove manual account'), ['Account recovery']);
+  assert.deepEqual(results('remove bank account'), ['Bank connections']);
+  assert.deepEqual(results('remove a credit card'), ['Account recovery', 'Bank connections']);
+  assert.deepEqual(results('remove credit limit'), ['Credit limits']);
+  assert.deepEqual(results('remove my Mintea account'), ['Account deletion']);
+  assert.deepEqual(results('How do I add an account?'), ['Manual accounts', 'Bank connections']);
+  assert.deepEqual(results('Which banks do you support?'), ['Bank coverage']);
+});
+
+test('sending money explains the limits of a transfer, recording one opens the ledger instructions', () => {
+  for (const query of ['send money', 'move funds', 'transfer money']) {
+    assert.deepEqual(results(query), ['Transfer matching', 'Contributions'], query);
+    const descriptions = matchingFeatures(query).flatMap(group => group.tools.map(tool => tool[1]));
+    assert.match(descriptions[0], /cannot send money/);
+    assert.match(descriptions[1], /Automated transfers are unavailable/);
+  }
+  assert.deepEqual(results('transfer between accounts'), ['Transfer matching']);
+  for (const query of ['record a transfer', 'add a deposit', 'new transaction', 'add money']) {
+    assert.deepEqual(results(query), ['Manual entries'], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /only updates your records/);
+  }
+  assert.deepEqual(results('move a transaction'), ['Move a transaction']);
+  assert.deepEqual(results('pay a bill'), ['Bill calendar']);
+});
+
+test('everyday descriptions find common budgeting, tracking and settings tasks', () => {
+  for (const [query, tool] of [
+    ['transaction history', 'Activity search'], ['receipt scanner', 'Receipt calculator'],
+    ['new budget', 'Monthly limits'], ['remaining budget', 'Daily spending room'],
+    ['spending by category', 'Spending trends'], ['income breakdown', 'Cash flow'],
+    ['subscription tracker', 'Subscription schedules'], ['recurring expenses', 'Recurring charges'],
+    ['create a goal', 'Savings goals'], ['save for a trip', 'Savings goals'],
+    ['credit rating', 'Score history'], ['change the theme', 'Home layout'],
+    ['invite my spouse', 'Family access'], ['set up notifications', 'Alerts'],
+  ]) assert.deepEqual(results(query), [tool], query);
 });
 
 test('similar feature searches lead to the specific steps for that device or service', () => {

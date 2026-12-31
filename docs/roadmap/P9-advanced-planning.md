@@ -43,6 +43,9 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   “import holdings” should explain where to find the CSV template.
   Check that a search for “CSV” also includes transaction imports,
   business and rental statements, recorded sales and data exports.
+  Compare “log in” with “log out” and removing a manual account with
+  deleting a Mintea login. “Send money” should explain that Mintea
+  cannot send a payment. “Record a transfer” should lead to manual entry.
 - **Homepage motion.** On phones and desktops, the closing photograph
   stays in place while steam rises and light moves across the glass.
   Tap the tea or use the keyboard to make a ripple. Pause the animation,

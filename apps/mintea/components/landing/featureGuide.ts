@@ -13,12 +13,12 @@ export const featureGuide: readonly Group[] = [
   {
     key: 'accounts', name: 'Accounts & net worth', tools: [
       ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'add manual balance mortgage banking'],
-      ['Balance history', 'See how individual accounts changed your net worth between two dates. Review and correct eligible historical balances.', 'assets liabilities chart networth'],
+      ['Balance history', 'See how individual accounts changed your net worth between two dates. Review and correct eligible historical balances.', 'assets liabilities chart networth view change'],
       ['Multiple currencies', 'Review balances by currency or check exchange rates and dates before combining them.', 'foreign usd cad fx'],
       ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
       ['Reconciliation', 'In Accounts, open your manual cash or card account and choose Reconcile. Check posted entries against your statement.', 'reconcile'],
       ['Duplicate accounts', 'In Accounts, choose Review duplicates to compare possible matches between linked accounts or see past merges.', 'merge history'],
-      ['Account recovery', 'Restore an eligible manual account privately within 30 days of removing it.', 'recently removed deleted hidden recover'],
+      ['Account recovery', 'In Accounts, review what Remove account affects before you confirm. Only eligible manual accounts can be restored privately within 30 days.', 'recently removed deleted hidden recover'],
       ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds'],
       ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed'],
       ['SimpleFIN Bridge', 'Review or forget a saved connection to this separate paid service. Past entries stay in Mintea. New connections and imports are paused.', 'simple fin manage access disconnect remove import receipt'],
@@ -26,7 +26,7 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'activity', name: 'Transactions & imports', tools: [
-      ['Manual entries', 'Choose Add transaction in Transactions (Activity on phones) to record income, purchases, refunds or transfers.', 'entry expenses manually'],
+      ['Manual entries', 'Choose Add transaction in Transactions (Activity on phones) to record income, purchases, refunds or transfers. This only updates your records.', 'entry expenses manually deposit'],
       ['Save confirmation', 'Unsure whether an entry saved? Look for Check recording in Activity in the original app session or browser tab before trying again.', 'manual transaction saved twice interrupted retry'],
       ['Move a transaction', 'Open an eligible entry in Activity and choose Actions → Move to another account. Both accounts must be private, manual and in the same currency.', 'correct wrong account purchase'],
       ['Transaction recovery', 'In Activity, open Recently removed within ten minutes to restore your last eligible manual entry.', 'undo removal recover deleted transaction'],
@@ -34,20 +34,20 @@ export const featureGuide: readonly Group[] = [
       ['Import reminders', 'After importing a statement, save one check-in or six monthly dates to your calendar. You still import each file yourself.', 'schedule'],
       ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge purchases'],
       ['Unfamiliar charges', 'Check the merchant, date and amount against your statement. Contact your bank promptly about unauthorized charges. Mintea cannot open a dispute.', 'wrong unknown unrecognized suspicious fraudulent card transaction purchase'],
-      ['Activity search', 'Combine words, exact amounts and filters to find a purchase or refund. Save a search to use again.', 'transactions merchant text'],
+      ['Activity search', 'Combine words, exact amounts and filters to find a purchase or refund. Save a search to use again.', 'transactions merchant text history'],
       ['Split purchases', 'Divide a purchase across categories by amount or percentage. Edit the split later.', 'splits'],
-      ['Receipt calculator', 'Type prices or paste text to allocate tax and split a receipt. Existing attachments remain available. New uploads and scanning are paused.', 'ocr scan photo link attach'],
+      ['Receipt calculator', 'Type prices or paste text to allocate tax and split a receipt. Existing attachments remain available. New uploads and scanning are paused.', 'ocr scan scanner photo photograph link attach'],
       ['Categories & tags', 'Organize categories into groups, add memos and tag purchases across accounts.', 'notes labels rename'],
       ['Bulk edits', 'Select up to 100 entries, review which ones qualify and change their category together. Undo a mistaken change.', 'categorize batch multiple categories'],
       ['Bank corrections', 'Check the original date and amount on an eligible bank entry and restore either value.', 'bank restore override'],
       ['Transaction rules', 'Match a merchant or description to a category, tag or cleaner merchant name.', 'automatic categorization'],
       ['Review queue', 'Open Needs review in Transactions (Activity on phones) to check suggested categories and unusually large purchases.'],
-      ['Transfer matching', 'Pair the two sides of a transfer so a card payment doesn’t count as spending twice. Matching never moves money.', 'credit'],
+      ['Transfer matching', 'Mintea cannot send money. After a transfer between your accounts, match the two entries so a card payment doesn’t count as spending twice.', 'credit pair funds'],
     ],
   },
   {
     key: 'budget', name: 'Budgeting', tools: [
-      ['Monthly limits', 'Start with one spending cap or set individual USD limits for groceries, dining and other categories.', 'budget categories planner create set up'],
+      ['Monthly limits', 'Start with one spending cap or set individual USD limits for groceries, dining and other categories.', 'budget categories planner create set up new'],
       ['Tag plans', 'In Budget, open Tag plans to set a private monthly USD limit for a trip or project. Purchases still count once in the main budget.', 'cap'],
       ['Flexible spending', 'Reserve money for fixed costs and see how much is left to share across flexible categories.'],
       ['Weekly pace', 'Open Weekly pace in Budget to compare spending with a seven-day target and see what it means for the month.'],
@@ -57,15 +57,15 @@ export const featureGuide: readonly Group[] = [
       ['Copy & reset limits', 'Open Options in Budget to copy missing limits from last month or preview a reset based on three months of spending.', 'history'],
       ['Purchase preview', 'Choose Test a purchase in this month’s Budget. See how much would be left in a category and per day without recording a purchase.', 'what if compare budget'],
       ['Savings preview', 'In Budget, choose Preview savings goals to see how planned contributions fit your flexible spending room. Your budget and balances stay the same.', 'private goals'],
-      ['Purchase review', 'Find spending outside your plan and check exactly which purchases and credits count toward a limit.', 'unplanned refunds'],
+      ['Purchase review', 'Find spending outside your plan and check exactly which purchases and credits count toward a limit.', 'unplanned refunds budget progress'],
     ],
   },
   {
     key: 'bills', name: 'Bills & subscriptions', tools: [
       ['Bill calendar', 'Open Calendar in Bills to check overdue bills, move a due date or skip a payment. Marking a bill paid never sends money.', 'add track pay recurring reminders schedule upcoming'],
       ['Calendar export', 'In Bills, open Calendar → Calendar reminders. Add the file to your calendar for a reminder one day before each bill. The file includes bill names and dates.', 'ics save'],
-      ['Subscription schedules', 'Open Bills → Subscriptions → Add subscription. Enter the price and how often it repeats to preview the first year of charges before saving.', 'track subscription renewals annual cost'],
-      ['Recurring charges', 'Open Bills → Manage → Estimates to review repeating payments from posted purchases before tracking a subscription.', 'detection renewal'],
+      ['Subscription schedules', 'Open Bills → Subscriptions → Add subscription. Enter the price and how often it repeats to preview the first year of charges before saving.', 'track tracker subscription renewals annual cost'],
+      ['Recurring charges', 'Open Bills → Manage → Estimates to review repeating payments from posted purchases before tracking a subscription.', 'detection renewal expenses transactions'],
       ['Renewal history', 'In Bills → Subscriptions, open Posted subscription spending to compare charges by month. Check Review for price changes or charges after cancellation.', 'payment history annual renewals'],
       ['Duplicate subscriptions', 'In Bills → Subscriptions → Review, check whether you’re paying for the same service on two accounts.', 'double charges'],
       ['Subscription savings', 'In Bills → Subscriptions, choose Compare potential savings. Estimate what you could save over the next year without changing or cancelling a service.', 'cost cut subscriptions'],
@@ -77,7 +77,7 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'goal', name: 'Saving & planning', tools: [
-      ['Savings goals', 'Set a target and a deadline. Compare how much you need each month with your current pace.'],
+      ['Savings goals', 'Set a target and a deadline. Compare how much you need each month with your current pace.', 'new create add tracker save trip vacation'],
       ['Contributions', 'Set reminders for deposits and record money you set aside. Undo a mistaken entry. Automated transfers are unavailable.', 'recurring savings automatic'],
       ['Cash forecast', 'Adjust expected paychecks and bills to find the lowest projected balance before payday.', 'outlook cash flow income'],
       ['Scenario comparison', 'In Plan → Cash flow, open Monthly scenarios. Compare two saved plans side by side to see how a change affects future cash.', 'what if spend earn save more less'],
@@ -87,9 +87,9 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'report', name: 'Reports & insights', tools: [
-      ['Cash flow', 'In Reports, open Cash flow to follow income into spending and savings. Open a total to inspect its entries.', 'sankey money going cashflow chart'],
+      ['Cash flow', 'In Reports, open Cash flow to follow income into spending and savings. Open a total to inspect its entries.', 'sankey money going cashflow chart breakdown monthly'],
       ['Savings rate', 'See the percentage of net income left after spending, and review the credits counted as income.', 'inflows'],
-      ['Spending trends', 'Open Trends in Reports to compare categories and merchants over time. Refunds reduce spending.', 'track tracker tracking money going spent expenses'],
+      ['Spending trends', 'Open Trends in Reports to compare categories and merchants over time. Refunds reduce spending.', 'track tracker tracking money going spent expenses breakdown by category'],
       ['Spending calendar', 'In Reports, open Calendar and choose a date to see its purchases.'],
       ['Weekly review', 'Open Weekly review from Overview or the More menu. Compare the last seven days with the week before and look ahead to upcoming bills.', 'recap summary spending spent'],
       ['Business & rental', 'In Reports → Business, select tags for a side business or property. Review income, expenses and refunds, then export the statement as a CSV.', 'profit loss'],
@@ -116,7 +116,7 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'credit', name: 'Credit & protection', tools: [
-      ['Score history', 'Record a credit score you already have. Compare and export scores from the same source and model. Mintea does not pull your credit file.', 'check track bureau manual fico vantagescore reporting'],
+      ['Score history', 'Record a credit score you already have. Compare and export scores from the same source and model. Mintea does not pull your credit file.', 'check track bureau manual fico vantagescore reporting rating'],
       ['Credit limits', 'In Accounts, open a manual card you own. Set or update Credit limit, or clear the field to remove the limit from Mintea.', 'credit card edit'],
       ['Card utilization', 'In Credit center, choose Estimate a card payment to see what it would take to reach your target usage. No payment is sent.', 'calculator credit limit balance'],
       ['Card statements', 'In Accounts, open a credit card and choose Statements → Plan a statement. See the payment in Bills and your cash forecast. Make the payment through your bank.', 'minimum due date reminder'],
@@ -128,22 +128,22 @@ export const featureGuide: readonly Group[] = [
   },
   {
     key: 'privacy', name: 'Privacy & settings', tools: [
-      ['Home layout', 'Reorder cards or hide balances, names and charts on Overview. Choose a light, dark or system appearance.', 'dashboard customize theme mode screen privacy mask'],
+      ['Home layout', 'Reorder cards or hide balances, names and charts on Overview. Choose a light, dark or system appearance.', 'dashboard customize change theme mode screen privacy mask'],
       ['App search', 'Find a page, a task or a transaction from Overview. On the web, open search with Command K or Ctrl K.', 'shortcuts keyboard global'],
       ['Reporting time zone', 'In Settings → Profile, set the time zone your household uses to decide when one reporting day ends and the next begins.', 'timezone calendar'],
       ['Mobile widgets', 'Add Mintea shortcuts to your home screen for quick access to new entries, Activity and Bills. No balances or purchases appear on the widget.', 'android ios iphone'],
-      ['Family access', 'Review who can see accounts, make a shared account private or leave a household. New sharing is paused.', 'invite joint partner permissions'],
+      ['Family access', 'Review who can see accounts, make a shared account private or leave a household. New sharing is paused.', 'invite joint partner spouse wife husband permissions'],
       ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing price billing cost registration'],
-      ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop'],
+      ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
-      ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id touch fingerprint pin security'],
-      ['Password recovery', 'Request a reset link and finish on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
+      ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
+      ['Sign-in & recovery', 'Use the same sign-in method as before. For a forgotten Mintea password, request a reset link and open it on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
-      ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users signout'],
+      ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout'],
       ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost phone remote remotely signout'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
-      ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'close delete deleting data erase rights'],
+      ['Account deletion', 'Review what deleting your entire Mintea account removes and how to request deletion if you’ve lost access.', 'close delete deleting personal data erase rights'],
     ],
   },
 ];
@@ -201,7 +201,7 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
   'Alerts': '/help?topic=alert-email',
   'Sign-in protection': '/help?topic=authenticator',
   'Device app lock': '/privacy?topic=screen',
-  'Password recovery': '/help?topic=sign-in',
+  'Sign-in & recovery': '/help?topic=sign-in',
   'Sign-in email': '/help?topic=sign-in-email',
   'Session controls': '/help?topic=session',
   'Sign out other devices': '/help?topic=other-sessions',
@@ -233,13 +233,39 @@ const namedTools = new Map(tools.map(([name]) => [name.toLowerCase(), name]));
 function requestedTool(query: string) {
   const raw = tokens(query);
   // Retain “all” and “this” when identifying which device to sign out.
-  const phrase = raw.filter(word => !conversational.has(word)).join(' ');
+  const phrase = raw.filter(word => !conversational.has(word)).join(' ')
+    .replace(/^where (?:is )?/, '').replace(/ button$/, '');
   const session = sessionSearch(phrase);
   if (session === 'other-sessions') return 'Sign out other devices';
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
-  if (['signup', 'sign up', 'register', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
+  // In a word search “log in” loses “in” and can match “log out”.
+  // Recognize the whole request before dropping prepositions.
+  if (/^(?:switch|sign in|log in) (?:as )?(?:another|different) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
+  const access = phrase.replace(/^(?:help|trouble|cant|cannot) /, '')
+    .replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
+  if (/^(?:sign|log|signing|logging) ?in(?:to)?$/.test(access)) return 'Sign-in & recovery';
+  if (['two factor', 'two step', '2 factor'].includes(phrase)) return 'Sign-in protection';
+
+  // Removing a financial account and deleting a Mintea login have very
+  // different effects. Show both explanations for an ambiguous request.
+  if (phrase === 'remove account') return ['Account recovery', 'Account deletion'];
+  if (phrase === 'remove mintea account') return 'Account deletion';
+  if (/^(?:remove|delete) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
+  if (/^(?:remove|delete|disconnect) (?:bank|linked)(?: account)?$/.test(phrase)) return 'Bank connections';
+  if (phrase === 'remove credit card') return ['Account recovery', 'Bank connections'];
+  if (phrase === 'add account') return ['Manual accounts', 'Bank connections'];
+  if (/^(?:new|start|starting|set|set up|create) budget$/.test(phrase)) return 'Monthly limits';
+  if (phrase === 'remaining budget') return 'Daily spending room';
+  if (/^(?:send|move|transfer|moving) (?:money|funds)$/.test(phrase)) {
+    return ['Transfer matching', 'Contributions'];
+  }
+  if (/^(?:send payment|bank transfers?|(?:move|transfer)(?: money| funds)? between accounts)$/.test(phrase)) return 'Transfer matching';
+  if (/^(?:add|record|log|new) (?:money|deposit|paycheck|transfer|transaction|entry)$/.test(phrase)) return 'Manual entries';
+  if (/^(?:which|what) banks(?: are supported| you support| does mintea support)?$/.test(phrase)
+    || /^(?:does mintea|you) support bank$/.test(phrase)) return 'Bank coverage';
+  if (['signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
-  if (/^(?:where )?(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
+  if (/^(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
   const service = serviceSearch(raw.join(' '));
   if (!service) return;
   // An article can cover several tools. Distinguish recording a review
@@ -268,8 +294,10 @@ export function matchingFeatures(query: string) {
   // Keep punctuation here so “Credit & protection” still opens the category.
   const requested = namedTools.get(query.trim().toLowerCase()) ?? requestedTool(query);
   if (requested) {
-    const group = featureGuide.find(group => group.tools.some(([name]) => name === requested));
-    if (group) return [{ ...group, tools: group.tools.filter(([name]) => name === requested) }];
+    const names = Array.isArray(requested) ? requested : [requested];
+    return featureGuide.map(group => ({
+      ...group, tools: group.tools.filter(([name]) => names.includes(name)),
+    })).filter(group => group.tools.length);
   }
   const queryWords = words(query);
   const terms = queryWords.filter(term => !filler.has(term));

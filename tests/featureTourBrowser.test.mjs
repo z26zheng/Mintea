@@ -144,6 +144,17 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await inView(instructions));
   assert.match(await instructions.innerText(), /Statements → Plan a statement/);
   assert.equal(await guide.locator('dt:visible a').count(), 0);
+  await search.fill('log in');
+  const signInHelp = guide.getByRole('link', { name: 'Sign-in & recovery guide' });
+  assert.equal(await signInHelp.getAttribute('href'), '/help?topic=sign-in');
+  assert.ok(await inView(signInHelp));
+  await search.fill('log out');
+  assert.equal(await guide.locator('dt:visible a').getAttribute('href'), '/help?topic=session');
+  await search.fill('remove account');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Account recovery', 'Account deletion']);
+  await search.fill('send money');
+  assert.match(await instructions.first().innerText(), /cannot send money/);
+  assert.ok(await inView(instructions.first()));
   await search.press('Escape');
   for (const [width, height, scale] of [[667, 375, 100], [390, 844, 200]]) {
     await page.setViewportSize({ width, height });

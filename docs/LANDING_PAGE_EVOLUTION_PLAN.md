@@ -65,10 +65,12 @@ preview discards its edits.
   Accounts. To compare an account with a benchmark, open Investments.
   A full tool name returns just that entry. Searching for “CSV” shows
   two ways to import data and three ways to export it.
-  Readers can go straight to device app lock, signing out other devices
-  or managing a saved SimpleFIN
-  connection. Each has its own entry, so readers can distinguish these tasks
-  from two-factor sign-in, local sign-out and ordinary bank updates.
+  “Log in” finds sign-in help. “Log out” explains how to end a session.
+  “Remove account” shows separate instructions for removing a manual
+  account and deleting a Mintea login. Device app lock, signing out
+  other devices and managing a saved SimpleFIN connection have their
+  own entries. This keeps them distinct from two-factor sign-in, local
+  sign-out and ordinary bank updates.
   Browser Back returns to the originating tool and keeps the fictional
   choices and pause setting. Neither the search nor those choices are
   sent to a guide. A direct link to `/#feature-index` opens the directory.
