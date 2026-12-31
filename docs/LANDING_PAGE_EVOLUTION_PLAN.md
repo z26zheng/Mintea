@@ -56,9 +56,10 @@ preview discards its edits.
   to the example for that category. Each example also links straight to
   its related tools. The 51 guide links cover 40 public topics, with
   separate entry points when one article explains several tools.
-  Browser Back returns to the originating tool and keeps the fictional
-  choices and pause setting. Neither the search nor those choices are
-  sent to a guide. A direct link to `/#feature-index` opens the directory.
+  Browser Back returns to the originating tool with the same search,
+  open categories, selected example, fictional edits and pause setting.
+  The filter stays in memory for this visit. Guide links carry only the
+  public topic. A direct link to `/#feature-index` opens the directory.
   Filtering or folding a long list returns the first result to view while
   leaving the sticky search or fold control available.
 - The introduction draws in the headline and sets the phone on the desk.

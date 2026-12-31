@@ -3496,6 +3496,46 @@ test('a remounted welcome page only restores the initiating link on the same bro
   assert.equal(restored.length, 1);
 });
 
+test('a new Welcome instance consumes the feature choices only for its own guide or example return', () => {
+  const window = { location: { hash: '#features' }, history: { state: { id: 'welcome' } } };
+  const MoneyStories = () => null;
+  const tour = { story: 'budget', directory: { search: 'Score History', expanded: ['bills', 'goal'] } };
+  let focus;
+  class Element {
+    constructor(attributes) { this.attributes = attributes; }
+    closest() { return this; }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+  }
+  const LandingPage = loadLanding({
+    react: { ...require('react'), useState: initialSampleState, useCallback: fn => fn, useEffect: empty, useRef: current => ({ current }) },
+    'expo-router': { useFocusEffect: effect => { focus = effect; } },
+    './MoneyStories.web': { Arrow: empty, MoneyStories },
+  }, { Element, window, requestAnimationFrame: empty });
+  const guide = { href: '/help?topic=credit-score', 'data-landing-guide': 'credit', 'data-landing-tool': 'Score history' };
+  for (const [link, entry, capture] of [
+    [guide, 'welcome', true],
+    [guide, 'other', true],
+    [{ href: '/preview?section=budget', 'data-landing-story': '' }, 'welcome', true],
+    [{ href: guide.href }, 'welcome', false],
+    [{ href: '/sign-in' }, 'welcome', false],
+    [{ href: '/dashboard', 'data-landing-account': 'open-app' }, 'welcome', false],
+  ]) {
+    const target = new Element(link);
+    window.history.state.id = 'welcome';
+    const page = LandingPage({});
+    findElement(page, MoneyStories).props.ref.current = { snapshot: capture ? () => tour : unexpected };
+    page.props.onClickCapture();
+    window.history.state.id = 'next';
+    page.props.onClick({ target, defaultPrevented: true, currentTarget: { querySelectorAll: () => [target] } });
+    window.history.state.id = entry;
+    const returned = findElement(LandingPage({}), MoneyStories);
+    assert.equal(returned.props.initialTour, capture && entry === 'welcome' ? tour : undefined);
+    focus();
+    window.history.state.id = 'welcome';
+    assert.equal(findElement(LandingPage({}), MoneyStories).props.initialTour, undefined);
+  }
+});
+
 test('Back to Welcome restores story, pricing and closing links over fragment focus while respecting user focus and modals', () => {
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
     ...featureModules,
@@ -4140,6 +4180,7 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
     '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
+      useImperativeHandle: empty,
       useRef: current => ({ current }),
       useMemo: (compute) => compute(),
       useState(initial) {
