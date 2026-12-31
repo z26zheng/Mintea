@@ -49,7 +49,7 @@ preview discards its edits.
     deposits, manual score entries and a masked household. They link to
     the relevant public instructions. A score example never requests a
     credit file. Hiding balances removes the numbers from the spoken view.
-- **All features** lists [80 tools](../apps/mintea/components/landing/featureGuide.ts).
+- **All features** lists [83 tools](../apps/mintea/components/landing/featureGuide.ts).
   Search by name, file type or familiar terms such as “Rocket Money”,
   “debt payoff” and “switch users”. A result explains any service limits.
   Features and Help recognize the same questions about free access,
@@ -60,8 +60,10 @@ preview discards its edits.
   support link. A second Enter opens Help without sending the query.
   Open a guide for instructions or jump to the example for that category.
   Each example links to its related tools.
-  The 51 guide links cover 40 public topics, with
-  separate entry points when one article explains several tools.
+  The 54 guide links cover 42 public topics. Readers can go straight to
+  device app lock, signing out other devices or managing a saved SimpleFIN
+  connection. Each has its own entry, so readers can distinguish these tasks
+  from two-factor sign-in, local sign-out and ordinary bank updates.
   Browser Back returns to the originating tool and keeps the fictional
   choices and pause setting. Neither the search nor those choices are
   sent to a guide. A direct link to `/#feature-index` opens the directory.

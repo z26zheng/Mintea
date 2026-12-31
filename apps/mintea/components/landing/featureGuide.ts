@@ -18,8 +18,9 @@ export const featureGuide: readonly Group[] = [
       ['Reconciliation', 'Check a statement against posted activity in a manual cash or card account.', 'reconcile'],
       ['Duplicate accounts', 'Compare accounts that may be copies of each other and check the history of past merges.', 'merge'],
       ['Account recovery', 'Restore an eligible manual account privately within 30 days of removing it.', 'recently removed deleted hidden recover'],
-      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links, repairs and SimpleFIN imports are paused.', 'add connect plaid sync syncing linking institutions feeds'],
-      ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot'],
+      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds'],
+      ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed'],
+      ['SimpleFIN Bridge', 'Review or forget a saved connection to this separate paid service. Past entries stay in Mintea. New connections and imports are paused.', 'simple fin manage access disconnect remove import receipt'],
     ],
   },
   {
@@ -117,10 +118,12 @@ export const featureGuide: readonly Group[] = [
       ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing price billing cost registration'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop'],
-      ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Separately, use app lock to protect Mintea on a supported device.', 'protect account security mfa 2fa authentication 2 step verification biometric face id passcode'],
+      ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
+      ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id touch fingerprint pin security'],
       ['Password recovery', 'Request a reset link and finish on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
-      ['Session controls', 'Switch accounts, sign out here or stop other devices from renewing their sessions.', 'log out logout switch users everywhere lost phone remote signout'],
+      ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users signout'],
+      ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost phone remote remotely signout'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
       ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'close delete data erase rights'],
     ],
@@ -139,6 +142,7 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
   'Account recovery': '/help?topic=restore',
   'Bank connections': '/help?topic=bank',
   'Bank coverage': '/help?topic=unsupported-bank',
+  'SimpleFIN Bridge': '/help?topic=simplefin',
   'Statement imports': '/help?topic=import',
   'Import reminders': '/help?topic=import',
   'Duplicate transactions': '/help?topic=import',
@@ -178,9 +182,11 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
   'Household plan': '/help?topic=pricing',
   'Alerts': '/help?topic=alert-email',
   'Sign-in protection': '/help?topic=authenticator',
+  'Device app lock': '/privacy?topic=screen',
   'Password recovery': '/help?topic=sign-in',
   'Sign-in email': '/help?topic=sign-in-email',
   'Session controls': '/help?topic=session',
+  'Sign out other devices': '/help?topic=other-sessions',
   'Data exports': '/privacy?topic=export',
   'Account deletion': '/privacy?topic=delete',
 };
@@ -206,7 +212,9 @@ function requestedTool(query: string) {
   const raw = tokens(query);
   // Retain “all” and “this” when identifying which device to sign out.
   const phrase = raw.filter(word => !conversational.has(word)).join(' ');
-  if (sessionSearch(phrase)) return 'Session controls';
+  const session = sessionSearch(phrase);
+  if (session === 'other-sessions') return 'Sign out other devices';
+  if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
   if (['signup', 'sign up', 'register', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   const service = serviceSearch(raw.join(' '));
@@ -215,7 +223,6 @@ function requestedTool(query: string) {
   // date from finding a score, and importing a file from later reminders.
   if (service.topic === 'credit-score') return raw.includes('review') ? 'Report check-ins' : 'Score history';
   if (service.topic === 'import') return 'Statement imports';
-  if (service.topic === 'simplefin') return 'Bank connections';
   return Object.keys(featureTopics).find(name => featureTopics[name] === '/help?topic=' + service.topic);
 }
 

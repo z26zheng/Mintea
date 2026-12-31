@@ -224,6 +224,21 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.fill('two-factor authentication');
   assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [query, label, path] of [
+    ['app lock', 'Device app lock', '/privacy?topic=screen'],
+    ['sign out everywhere', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['manage SimpleFIN access', 'SimpleFIN Bridge', '/help?topic=simplefin'],
+  ]) {
+    await search.fill(query);
+    const link = guide.getByRole('link', { name: label + ' guide', exact: true });
+    await link.click();
+    await page.waitForURL(canonicalMinteaOrigin + path);
+    await page.goBack();
+    await page.waitForFunction(title => document.activeElement?.getAttribute('data-landing-tool') === title, label);
+    assert.ok(await inView(link), label);
+    assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
+  }
   await page.setViewportSize({ width: 320, height: 568 });
   await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
   await search.fill('contact support');

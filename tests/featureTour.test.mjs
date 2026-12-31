@@ -63,7 +63,7 @@ test('specific tasks take precedence over words shared by an entire category', (
     for (const [tool] of tools) assert.ok(matches.includes(tool), name + ' / ' + tool);
   }
   assert.deepEqual(results('How do I import transactions?'), ['Statement imports', 'Duplicate transactions']);
-  assert.deepEqual(results('import'), ['Bank connections', 'Statement imports', 'Import reminders', 'Duplicate transactions', 'Position imports']);
+  assert.deepEqual(results('import'), ['SimpleFIN Bridge', 'Statement imports', 'Import reminders', 'Duplicate transactions', 'Position imports']);
   assert.deepEqual(results('how to add a credit card'), ['Manual accounts']);
   assert.deepEqual(results('Do you support CSV import?'), ['Statement imports']);
   assert.deepEqual(results('Show me duplicate purchases'), ['Duplicate transactions']);
@@ -76,7 +76,7 @@ test('specific tasks take precedence over words shared by an entire category', (
   assert.deepEqual(results('dispute a charge'), ['Unfamiliar charges']);
   assert.deepEqual(results('edit my display name'), ['Profile & region']);
   assert.deepEqual(results('screen privacy'), ['Home layout']);
-  assert.deepEqual(results('sign out everywhere'), ['Session controls']);
+  assert.deepEqual(results('sign out everywhere'), ['Sign out other devices']);
   assert.deepEqual(results('How much can I spend today?'), ['Daily spending room']);
   assert.deepEqual(results('What does Mintea cost?'), ['Household plan']);
   assert.deepEqual(results('pay off debt'), ['Debt payoff']);
@@ -94,7 +94,7 @@ test('specific tasks take precedence over words shared by an entire category', (
 });
 
 test('everyday names find the intended tool without hiding more specific matches', () => {
-  for (const text of ['two factor authentication', '2-factor authentication', 'two-step verification', 'app lock']) {
+  for (const text of ['two factor authentication', '2-factor authentication', 'two-step verification']) {
     assert.deepEqual(results(text), ['Sign-in protection'], text);
   }
   assert.deepEqual(results('Where is the log out button?'), ['Session controls']);
@@ -130,7 +130,7 @@ test('complete questions lead to the same task as Help, including requests with 
     ['Turn off email alerts', 'Alerts'],
     ['Current credit score', 'Score history'],
     ['Add a credit report review date', 'Report check-ins'],
-    ['Manage SimpleFIN access', 'Bank connections'],
+    ['Manage SimpleFIN access', 'SimpleFIN Bridge'],
   ]) assert.deepEqual(results(query), [tool], query);
   assert.match(matchingFeatures('Do I need a credit card?')[0].tools[0][1], /without a trial or payment card/);
   assert.deepEqual(results('credit card usage'), ['Card utilization']);
@@ -143,13 +143,29 @@ test('account tasks are distinct from financial entries and from one another', (
   }
   assert.deepEqual(results('How do I get started?'), ['Manual accounts']);
   assert.deepEqual(results('signup region'), ['Profile & region']);
-  assert.deepEqual(results('log off my other phone'), ['Session controls']);
+  assert.deepEqual(results('log off my other phone'), ['Sign out other devices']);
   assert.deepEqual(results('log off this device'), ['Session controls']);
-  assert.deepEqual(results('sign out of all devices'), ['Session controls']);
+  assert.deepEqual(results('sign out of all devices'), ['Sign out other devices']);
   assert.deepEqual(results('joint accounts'), ['Family access']);
   assert.deepEqual(results('migrate from Monarch'), ['Statement imports']);
   assert.deepEqual(results('export transactions'), ['Data exports']);
   assert.deepEqual(results('delete my data'), ['Account deletion']);
+});
+
+test('similar feature searches lead to the specific steps for that device or service', () => {
+  for (const [topic, queries] of [
+    ['/help?topic=session', ['Switch users', 'sign out', 'sign out of all tabs in this browser']],
+    ['/help?topic=other-sessions', ['Sign out other devices', 'log out of every session', 'sign out everywhere except here']],
+    ['/help?topic=authenticator', ['two-step verification', 'authenticator', 'MFA']],
+    ['/privacy?topic=screen', ['app lock', 'Device app lock', 'Face ID', 'device PIN', 'biometrics']],
+    ['/help?topic=bank', ['Plaid', 'disconnect bank']],
+    ['/help?topic=simplefin', ['SimpleFIN', 'Manage SimpleFIN access', 'forget SimpleFIN Bridge']],
+  ]) {
+    for (const query of queries) assert.deepEqual(results(query).map(tool => featureTopics[tool]), [topic], query);
+  }
+  assert.match(matchingFeatures('app lock')[0].tools[0][1], /supported phone or tablet/);
+  assert.match(matchingFeatures('sign out everywhere')[0].tools[0][1], /until their current access expires/);
+  assert.match(matchingFeatures('SimpleFIN')[0].tools[0][1], /imports are paused/);
 });
 
 test('contact requests lead to support without taking over questions about supported features', () => {
