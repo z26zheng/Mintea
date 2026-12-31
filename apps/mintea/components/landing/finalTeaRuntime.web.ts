@@ -1,10 +1,11 @@
 import { createSteam, steamHeight, steamWidth } from './teaSteam';
-import { contactPoint, dropAt, impact, rimLight, rippleAt, teaSurface } from './teaSurface';
+import { contactPoint, dropAt, impact, rimAngle, rimLight, rippleAt, teaSurface } from './teaSurface';
 
 export type TeaAnimation = {
   play(): void;
   pause(): void;
   ripple(u?: number, v?: number): void;
+  highlight(u?: number): void;
   dispose(): void;
 };
 type Light = CanvasRenderingContext2D;
@@ -117,7 +118,12 @@ function drawCaustics(ctx: Light, seconds: number, touches: Touch[]) {
   ctx.restore();
 }
 
-function drawLight(ctx: Light, seconds: number, touches: Touch[]) {
+function lightOnRim(ctx: Light, angle: number, strength: number) {
+  glint(ctx, 1122 + 293 * Math.cos(angle), 287 + 156 * Math.sin(angle),
+    strength, -Math.atan(.53 / Math.tan(angle)));
+}
+
+function drawLight(ctx: Light, seconds: number, touches: Touch[], reflection: number, brightness: number) {
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   drawCaustics(ctx, seconds, touches);
@@ -125,9 +131,8 @@ function drawLight(ctx: Light, seconds: number, touches: Touch[]) {
   // individual facets on the handle and the saucer.
   const phase = seconds % cycle;
   const arc = Math.min(phase / 3.4, 1);
-  const theta = Math.PI * (.94 - .83 * arc);
-  glint(ctx, 1122 + 293 * Math.cos(theta), 287 + 156 * Math.sin(theta),
-    .96 * Math.sin(arc * Math.PI), -Math.atan(.53 / Math.tan(theta)));
+  lightOnRim(ctx, Math.PI * (.94 - .83 * arc), (1 - brightness) * .96 * Math.sin(arc * Math.PI));
+  lightOnRim(ctx, reflection, brightness * .88);
   glint(ctx, 1459, 333, .86 * Math.exp(-4 * (phase - 3.25) ** 2), -.48);
   glint(ctx, 875, 582, .69 * Math.exp(-4 * (phase - 5.45) ** 2), .07);
   glint(ctx, 1268, 661, .72 * Math.exp(-5 * (phase - 7.6) ** 2), -.65);
@@ -168,6 +173,10 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
   let frame = 0;
   const touches: Touch[] = [];
   let disposed = false;
+  let target: number | undefined;
+  let reflection = 0;
+  let brightness = 0;
+  let lastSteam = -1;
 
   function paint(context: Light, steam: Light) {
     context.clearRect(crop, 0, 1672 - crop, 941);
@@ -176,9 +185,14 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
     while (touches.length && seconds - touches[0]!.time > 2.22) touches.shift();
     for (const touch of touches) drawRipples(context, pool, touch.point, seconds - touch.time);
     drawDrop(context, age);
-    drawLight(context, seconds, touches);
-    fill(seconds);
-    steam.putImageData(vapour, 0, 0);
+    drawLight(context, seconds, touches, reflection, brightness);
+    // The mist moves slowly. Reuse its last frame during fast ripples
+    // and pointer movement instead of recalculating it at display speed.
+    if (seconds - lastSteam >= .04) {
+      fill(seconds);
+      steam.putImageData(vapour, 0, 0);
+      lastSteam = seconds;
+    }
     context.drawImage(mist, 719, -26, 687, 342);
   }
 
@@ -186,8 +200,13 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
     const delta = last === undefined ? 0 : now - last;
     const age = seconds % cycle - 1.52;
     // Idle steam needs fewer frames than a falling bead of water.
-    if (last === undefined || delta >= (touches.length || (age >= -.9 && age < 1) ? 16 : 41)) {
-      seconds += Math.min(.08, delta / 1000);
+    const tracking = target === undefined ? brightness > .01 : brightness < .99 || Math.abs(target - reflection) > .005;
+    if (last === undefined || delta >= (tracking || touches.length || (age >= -.9 && age < 1) ? 16 : 41)) {
+      const elapsed = Math.min(.08, delta / 1000);
+      seconds += elapsed;
+      const ease = 1 - Math.exp(-elapsed * 15);
+      brightness += ((target === undefined ? 0 : 1) - brightness) * ease;
+      if (target !== undefined) reflection += (target - reflection) * ease;
       last = now;
       paint(ctx, air);
     }
@@ -197,6 +216,7 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
     cancelAnimationFrame(frame);
     frame = 0;
     last = undefined;
+    target = undefined;
   };
   let backingWidth = 0;
   const size = () => {
@@ -218,6 +238,10 @@ export function createTeaAnimation(canvas: HTMLCanvasElement): TeaAnimation | nu
       if (!frame && !disposed) frame = requestAnimationFrame(tick);
     },
     pause,
+    highlight(u) {
+      target = u === undefined ? undefined : rimAngle(u);
+      if (target !== undefined && brightness < .01) reflection = target;
+    },
     ripple(u, v) {
       // Let neighbouring taps overlap, with a fixed bound on draw work.
       if (touches.length === 3) touches.shift();

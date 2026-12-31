@@ -108,8 +108,9 @@ preview discards its edits.
 - The closing scene at `/#ritual` frames a glass cup of golden mint tea
   beside the final action on wide screens and below it on phones.
   A single image stays visible while steam rises, light catches the glass
-  and a drop lands in the tea. Tap the tea or activate **Ripple the mint
-  tea** with the keyboard for another ripple. Up to three taps can overlap.
+  and a drop lands in the tea. Move the pointer over the glass to catch
+  the light on the rim. Tap the tea, bowl or handle, or activate **Ripple
+  the mint tea** with the keyboard. Up to three ripples can overlap.
   When a wave reaches the glass, the corresponding ribs send a pulse of
   light across the saucer. A pause button stops motion.
   Motion also stops offscreen and in hidden tabs. Reduced motion and

@@ -175,6 +175,34 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   const pauseTea = control('Pause tea animation');
   const water = control('Ripple the mint tea');
   await pauseTea.waitFor();
+  // The bowl and handle are separate parts of the image, but use the
+  // same button as the tea. Leave the saucer and stone free for scrolling.
+  const checkGlass = async () => {
+    assert.equal(await water.count(), 1);
+    const hits = await water.evaluate(button => {
+      const rect = button.closest('.mt-tea-frame').querySelector('img').getBoundingClientRect();
+      return [[1120, 318], [1110, 565], [1525, 405], [1110, 710], [1530, 650]].map(([x, y]) =>
+        document.elementFromPoint(rect.left + rect.width * x / 1672, rect.top + rect.height * y / 941) === button);
+    });
+    assert.deepEqual(hits, [true, true, true, false, false]);
+  };
+  await checkGlass();
+  // Move against the direction of the automatic sweep. The hotspot must
+  // follow the pointer on the front lip even after the sweep has ended.
+  for (const x of [1280, 972]) {
+    const box = await photo.boundingBox();
+    await page.mouse.move(box.x + box.width * x / 1672, box.y + box.height * 320 / 941);
+    await page.waitForFunction(x => {
+      const ctx = document.querySelector('#ritual canvas').getContext('2d');
+      const t = ctx.getTransform();
+      const y = 287 + 156 * Math.sqrt(1 - ((x - 1120) / 293) ** 2);
+      const px = Math.round(t.a * (x + 2) + t.e);
+      const py = Math.round(t.d * y + t.f);
+      const data = ctx.getImageData(px - 3, py - 3, 7, 7).data;
+      return data.some((value, i) => i % 4 === 3 && value > 155);
+    }, x);
+  }
+  await page.mouse.move(0, 0);
   const still = await photo.getAttribute('src');
   await water.press('Enter');
   await pauseTea.click();
@@ -219,6 +247,7 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.setViewportSize({ width: 390, height: 844 });
   await center();
   await waitForPhoto();
+  await checkGlass();
   await water.click();
   await pauseTea.click();
   await page.emulateMedia({ reducedMotion: 'reduce' });
