@@ -3529,6 +3529,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
       return name === 'data-landing-story' && this.storyLink ? '' : null;
     }
     getClientRects() { return [{}]; }
+    getBoundingClientRect() { return this.bounds ?? { top: 100, bottom: 144 }; }
     focus() {
       if (document.activeElement === this) return;
       document.activeElement = this;
@@ -3566,6 +3567,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     const home = {
       querySelectorAll: () => [original],
       querySelector: (selector) => { assert.equal(selector, section); return fragment; },
+      getBoundingClientRect: () => ({ top: 0, bottom: 568 }),
     };
     window.location.hash = originHash;
     window.history.state.id = 'welcome';
@@ -3629,7 +3631,26 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     const early = navigate({ remount });
     assert.equal(document.activeElement, early.restored);
     assert.equal(early.restored.scroll?.behavior, 'instant');
+    early.restored.scroll = undefined;
     flushFrame();
+    assert.equal(early.restored.scroll, undefined);
+    early.restored.bounds = { top: 1087, bottom: 1177 };
+    flushFrame();
+    assert.equal(early.restored.scroll?.block, 'nearest');
+    assert.equal(document.activeElement, early.restored);
+
+    for (const interrupt of [
+      () => listeners.get('wheel')(),
+      () => { window.history.state.id = 'unrelated'; },
+      () => { window.location.hash = '#pricing'; },
+    ]) {
+      const reading = navigate({ remount });
+      reading.restored.scroll = undefined;
+      reading.restored.bounds = { top: -20, bottom: 24 };
+      interrupt();
+      flushFrame();
+      assert.equal(reading.restored.scroll, undefined);
+    }
 
     const late = navigate({ remount, prefocused: document.body });
     assert.equal(document.activeElement, late.restored);
