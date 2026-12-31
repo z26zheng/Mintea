@@ -1,4 +1,4 @@
-const { withXcodeProject } = require('expo/config-plugins');
+const { withEntitlementsPlist, withXcodeProject } = require('expo/config-plugins');
 const { checkIosStoreSignIn, isStoreBuild } = require('../../../scripts/public-client.cjs');
 
 const phaseName = 'Verify Mintea Store Signing';
@@ -15,7 +15,7 @@ const script = [
 ].join('\n');
 
 module.exports = function withIosStoreSigning(config) {
-  return withXcodeProject(config, (mod) => {
+  config = withXcodeProject(config, (mod) => {
     const store = isStoreBuild(process.env);
     if (store) checkIosStoreSignIn(process.env, mod.extra?.nativeSignIn);
     const project = mod.modResults;
@@ -33,6 +33,12 @@ module.exports = function withIosStoreSigning(config) {
       });
       host.firstTarget.buildPhases.unshift(host.firstTarget.buildPhases.pop());
     }
+    return mod;
+  });
+  // Expo auto-applies expo-notifications even when push is off. Its mod runs
+  // before this one and otherwise leaves a development APNs entitlement.
+  return withEntitlementsPlist(config, (mod) => {
+    if (!mod.extra?.nativePushProjectId) delete mod.modResults['aps-environment'];
     return mod;
   });
 };

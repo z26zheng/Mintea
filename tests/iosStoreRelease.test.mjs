@@ -12,7 +12,7 @@ import { buildImportRows, detectColumns, parseTransactionCsvForReview } from '..
 
 const require = createRequire(import.meta.url);
 const { default: plist } = require('@expo/plist');
-const { IOSConfig } = require('expo/config-plugins');
+const { IOSConfig, withPlugins } = require('expo/config-plugins');
 const configFile = new URL('../apps/mintea/app.config.js', import.meta.url);
 const { expo } = require('../apps/mintea/app.json');
 const privacyTypes = [
@@ -51,6 +51,37 @@ test('iOS store privacy covers app collection and adds device identifiers only w
       NSPrivacyCollectedDataTypeTracking: false,
       NSPrivacyCollectedDataTypePurposes: [appFunctionality],
     })));
+  }
+});
+
+test('iOS prebuild keeps APNs scoped to the configured push project even with Expo auto-linking', async () => {
+  const projectRoot = dirname(fileURLToPath(configFile));
+  const project = '22ae6da9-67e7-477f-8eda-fdb837a3c4ab';
+  const unrelated = {
+    'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+    'com.apple.developer.financekit.transaction-picker': true,
+  };
+  for (const env of [{}, { MINTEA_STORE_BUILD: '1' }, { EAS_BUILD_PROFILE: 'production' }]) {
+    for (const enabled of [false, true]) {
+      const config = expoConfig({
+        ...env, MINTEA_EAS_PROJECT_ID: project,
+        EXPO_PUBLIC_MINTEA_NATIVE_PUSH: String(enabled), EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: project,
+      });
+      // Expo also applies the installed notifications plugin after the app's explicit plugins.
+      const prepared = withPlugins({ ...config, _internal: { projectRoot } }, [...config.plugins, 'expo-notifications']);
+      const generate = async (existing) => (await prepared.mods.ios.entitlements({
+        ...prepared, modRequest: { projectRoot }, modResults: structuredClone(existing),
+      })).modResults;
+      const mode = env.MINTEA_STORE_BUILD || env.EAS_BUILD_PROFILE ? 'production' : 'development';
+      const expected = enabled ? { ...unrelated, 'aps-environment': mode } : unrelated;
+      assert.deepEqual(await generate(unrelated), expected);
+      assert.deepEqual(await generate(expected), expected);
+      if (!enabled) {
+        for (const prior of ['development', 'production']) {
+          assert.deepEqual(await generate({ ...unrelated, 'aps-environment': prior }), unrelated);
+        }
+      }
+    }
   }
 });
 
