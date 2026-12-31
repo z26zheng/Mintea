@@ -3,7 +3,7 @@
 // both the schema and all Edge endpoints speak this contract.
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { checkProductionClientTarget } from './check-client-export.mjs';
+import { checkProductionClientTarget, webGoogleRequired } from './check-client-export.mjs';
 import { metadata } from './release/public-metadata.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
@@ -111,9 +111,16 @@ async function publicValue(request, apiKey, path) {
 }
 
 const flag = value => typeof value === 'boolean' ? value : null;
-async function authFlags(request, apiKey) {
+function approvedProviders(auth, external) {
+  if (!webGoogleRequired) return auth.email === true;
+  if (auth.email !== true || auth.google !== true || auth.apple !== false || auth.phone !== false) return false;
+  return Object.entries(external).every(([name, enabled]) =>
+    enabled === (name === 'email' || name === 'google'));
+}
+
+async function readAuth(request, apiKey) {
   const settings = await publicValue(request, apiKey, '/auth/v1/settings');
-  return {
+  const auth = {
     email: flag(settings?.external?.email),
     google: flag(settings?.external?.google),
     apple: flag(settings?.external?.apple),
@@ -122,6 +129,9 @@ async function authFlags(request, apiKey) {
     signupDisabled: flag(settings?.disable_signup),
     emailAutoconfirm: flag(settings?.mailer_autoconfirm),
   };
+  // Closing registration doesn't establish continued access. Use the same
+  // bounded settings response for both decisions and expose no extra fields.
+  return { auth, providersReady: approvedProviders(auth, settings?.external) };
 }
 
 const held = auth => auth.signupDisabled === true && auth.anonymous === false &&
@@ -130,23 +140,25 @@ const held = auth => auth.signupDisabled === true && auth.anonymous === false &&
 // The original database may have neither registration RPC. Its upstream
 // Auth settings must already protect existing readers before any cutover.
 export async function upstreamSignupHeld(request, apiKey) {
-  return held(await authFlags(request, apiKey));
+  const { auth, providersReady } = await readAuth(request, apiKey);
+  return held(auth) && providersReady;
 }
 
 // Read all three flags for the release gate and operator diagnostic, even
 // without a publication marker. Never initiate a signup or sign-in request.
 export async function inspectPublicSignup(request, apiKey) {
-  const auth = await authFlags(request, apiKey);
+  const { auth, providersReady } = await readAuth(request, apiKey);
   const signup = {
     currentOpen: flag(await publicValue(request, apiKey, '/rest/v1/rpc/mintea_signup_open')),
     legacyOpen: flag(await publicValue(request, apiKey, '/rest/v1/rpc/mintea_registration_available')),
   };
   const signupHeld = held(auth) && signup.currentOpen === false && signup.legacyOpen === false;
-  return { auth, signup, signupHeld };
+  return { auth, signup, signupHeld, providersReady };
 }
 
 export async function publicSignupHeld(request, apiKey) {
-  return (await inspectPublicSignup(request, apiKey)).signupHeld;
+  const { signupHeld, providersReady } = await inspectPublicSignup(request, apiKey);
+  return signupHeld && providersReady;
 }
 
 export async function readyForDistribution(env, request = fetch, plaidCallbacks = {}) {
