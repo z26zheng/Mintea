@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 30, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
+Updated December 31, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
 
 ## What a household should be able to do
 
@@ -18,6 +18,13 @@ sizes. Before release, repeat the [cross-platform review](UI_UX_MODERNIZATION_PR
 on the final builds, including keyboard, screen-reader and reduced-motion
 checks. The design change leaves registration and provider availability
 under the existing launch controls.
+
+The web candidate has nine interactive examples and a searchable
+[feature directory](roadmap/P9-advanced-planning.md#first-visit-and-weekly-review).
+Before publishing, follow a result into Help and back on a phone. Confirm
+the title and opening lines are visible, including when the
+search field stays at the top. Check the closing mint tea scene with
+motion on and off. The demo must remain usable if the image fails to load.
 
 ## Market and privacy clearance
 
