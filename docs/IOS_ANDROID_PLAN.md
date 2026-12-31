@@ -111,6 +111,27 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
+### Android 8 sign-in and exports
+
+Use fictional accounts on Android 8 (API 26) with and without a WebView
+provider, then repeat on the current Android version. Mintea authenticates
+Supabase requests with explicit credentials. Its Android API calls should
+work without opening the WebView cookie store. Keep browser sign-in and
+unrelated network requests on their existing cookie settings.
+
+1. Sign in, open a transaction and a saved receipt, go Home and return.
+   Force a cold start. Verify access before showing the ledger. Exercise a
+   token refresh separately and confirm that a late response cannot replace
+   a newer login. Count WebView lookups separately from failed requests.
+2. Preview a statement without approving it. Verify zero additions.
+   Switch accounts and check the second household cannot see the first
+   household’s rows or file selection. Sign out and reopen the app.
+3. Test a CSV export with one eligible app installed and again with two.
+   Require a deliberate choice in both cases. Cancel first and verify no
+   receiver got the file. Then choose one receiver and verify only that
+   receiver gets the reviewed copy. Repeat after leaving and returning to
+   Mintea. Closing the chooser alone does not confirm a save.
+
 ### Ritual on iOS and Android
 
 Regenerate both projects when adopting [the new typefaces and artwork](design/landing-art.md).

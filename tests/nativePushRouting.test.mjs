@@ -86,6 +86,8 @@ test('the release hold overrides a legacy Expo project before enrollment and pre
   const removalCalls = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, 'https://fixture.example.test/rest/v1/rpc/revoke_native_push_device');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.headers.apikey, 'fixture');
     const payload = JSON.parse(options.body);
     assert.deepEqual(payload, { p_id: storedBinding.id, p_proof: storedBinding.proof });
     removalCalls.push(payload.p_id);

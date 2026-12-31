@@ -23,6 +23,15 @@ const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 
 export const isSupabaseConfigured = Boolean(url && anonKey);
 
+// Supabase uses explicit headers. Expo otherwise consults Android's WebView
+// cookie store on each request, even on devices with no WebView provider.
+// Keep this local to the SDK clients so browser sign-in is unaffected.
+function withoutCookies(send: typeof fetch): typeof fetch {
+  return (input, init) => send(input, { ...init, credentials: 'omit' });
+}
+
+const androidFetch = Platform.OS === 'android' ? withoutCookies(globalThis.fetch) : undefined;
+
 /**
  * Built lazily rather than at import time so a missing `.env.local` shows the
  * setup screen instead of a white screen and a stack trace.
@@ -35,7 +44,7 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
       url,
       anonKey,
       storage: sdkSessionStorage,
-      fetch: sdkSessionStorage.fetch,
+      fetch: Platform.OS === 'android' ? withoutCookies(sdkSessionStorage.fetch) : sdkSessionStorage.fetch,
       // AuthProvider exchanges PKCE returns only on the routes Mintea issues.
       detectSessionInUrl: false,
     })
@@ -61,7 +70,7 @@ export async function withWebOAuthClient<T>(verifier: string | null,
     storageKey,
     ...(signal || beforeRequest || emailEndpoint ? { fetch: async (input, init) => {
       if (beforeRequest) await beforeRequest();
-      const response = await globalThis.fetch(input, { ...init, signal });
+      const response = await (androidFetch ?? globalThis.fetch)(input, { ...init, signal });
       // The SDK can drop the HTTP status when an upstream 429 has no JSON
       // body. Observe only this isolated operation's email POST.
       if (response.status === 429 && emailEndpoint && init?.method === 'POST') {
@@ -69,7 +78,7 @@ export async function withWebOAuthClient<T>(verifier: string | null,
         if (target.origin === emailEndpoint.origin && target.pathname === emailEndpoint.pathname) emailThrottle?.onThrottle();
       }
       return response;
-    } } : {}),
+    } } : { fetch: androidFetch }),
     storage: {
       getItem: (key) => key === verifierKey ? verifier : null,
       setItem: (key, value) => {
@@ -122,7 +131,7 @@ export async function withSignInEmailClient<T>(session: Session, isCurrent: () =
           throw new Error('This device cannot start a secure email change.');
         }
       }
-      const response = await globalThis.fetch(input, { ...init, redirect: 'error', signal: controller.signal });
+      const response = await (androidFetch ?? globalThis.fetch)(input, { ...init, redirect: 'error', signal: controller.signal });
       // An upstream 429 without JSON can lose its status in the SDK.
       if (init.method === 'PUT' && response.status === 429) onThrottle?.();
       return response;
@@ -205,7 +214,7 @@ export async function withSignInMfaClient<T>(session: Session, operation: MfaOpe
 export function sessionDataClient(client: MinteaClient, accessToken: () => Promise<string | null>): MinteaClient {
   let constructing = true;
   const data = createClient<Database>(url, anonKey, {
-    global: { headers: { 'X-Client-Info': 'mintea/ledger-v2' } },
+    global: { headers: { 'X-Client-Info': 'mintea/ledger-v2' }, fetch: androidFetch },
     // The SDK makes an eager Realtime token read inside its constructor.
     // Real requests run after construction and always use the session guard.
     accessToken: () => constructing ? Promise.resolve(null) : accessToken(),
