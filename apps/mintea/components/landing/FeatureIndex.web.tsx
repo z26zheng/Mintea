@@ -30,29 +30,34 @@ export function jumpToFeature(id: string) {
   target?.scrollIntoView({ block: 'start' });
 }
 
-export type FeatureIndexHandle = { show: (key: FeatureKey) => void };
+export type FeatureIndexState = { search: string; expanded: readonly FeatureKey[] };
+export type FeatureIndexHandle = { show: (key: FeatureKey) => void; snapshot: () => FeatureIndexState };
 
-export function FeatureIndex({ ref, onExplore, returnGroup }: {
+export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
   ref?: Ref<FeatureIndexHandle>;
+  initialIndex?: FeatureIndexState | undefined;
   onExplore: (key: FeatureKey) => void; returnGroup?: string | null | undefined;
 }) {
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialIndex?.search ?? '');
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const alignResults = useRef(false);
-  const [expanded, setExpanded] = useState<FeatureKey[]>(() =>
+  const [expanded, setExpanded] = useState<readonly FeatureKey[]>(() => initialIndex?.expanded ??
     featureGuide.filter(group => group.key === returnGroup).map(group => group.key));
   // A chapter shortcut can target a group currently hidden by the filter.
   // Focus it only once React has restored the heading and opened the list.
   const requested = useRef<FeatureKey | null>(null);
   useImperativeHandle(ref, () => ({
+    // Filtering temporarily opens every match. Keep the reader's own
+    // choices so clearing a restored search brings back exactly those groups.
+    snapshot: () => ({ search, expanded }),
     show(key) {
       alignResults.current = false;
       requested.current = key;
       setSearch('');
       setExpanded(current => [...current.filter(item => item !== key), key]);
     },
-  }), []);
+  }), [search, expanded]);
   useLayoutEffect(() => {
     if (requested.current && !search) {
       jumpToFeature('feature-group-' + requested.current);
