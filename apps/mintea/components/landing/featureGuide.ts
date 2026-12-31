@@ -245,7 +245,7 @@ function requestedTool(query: string) {
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
   // In a word search “log in” loses “in” and can match “log out”.
   // Recognize the whole request before dropping prepositions.
-  if (/^(?:switch(?:ing)? (?:accounts?|users?|profiles?)|change users?)$/.test(phrase) ||
+  if (/^(?:switch(?:ing)? (?:accounts?|users?|profiles?)|change (?:accounts?|users?))$/.test(phrase) ||
       /^(?:switch|change|sign ?in(?:to)?|log ?in(?:to)?) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
   const access = phrase.replace(/^(?:trouble|cant|cannot) /, '')
     .replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
@@ -306,6 +306,9 @@ export function asksForSupport(query: string) {
   // Match a complete contact request before the keyword “touch” can
   // select Touch ID. “Contact my bank” still belongs to the bank.
   const phrase = requestPhrase(tokens(query));
+  // Asking for our address is different from changing a sign-in address.
+  if (/^(?:(?:what is|whats) )?(?:your|minteas) (?:support )?email(?: address)?$/.test(phrase) ||
+      /^email (?:you|mintea(?: support)?)$/.test(phrase)) return true;
   if (/^get in touch(?: (?:your|mintea|support|someone|human|team))*$/.test(phrase) ||
       /^(?:talk|speak) (?:someone|(?:real )?(?:person|human)|(?:mintea )?support)$/.test(phrase)) return true;
   const terms = words(query);

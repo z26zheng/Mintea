@@ -220,7 +220,7 @@ test('signing in, switching users and signing out open different instructions', 
     assert.equal(featureTopics[results(query)[0]], '/help?topic=sign-in');
   }
   for (const query of ['Sign in with another account', 'Log in as a different user', 'Switch profiles', 'Where is sign out?',
-    'Switching accounts', 'Sign in with a second account', 'Sign into another account']) {
+    'Switching accounts', 'Change account', 'How do I change accounts?', 'Sign in with a second account', 'Sign into another account']) {
     assert.deepEqual(results(query), ['Session controls'], query);
   }
   assert.deepEqual(results('Where do I log out of all my devices?'), ['Sign out other devices']);
@@ -371,15 +371,19 @@ test('similar feature searches lead to the specific steps for that device or ser
 test('contact requests lead to support without taking over questions about supported features', () => {
   for (const text of ['Contact support', 'support email', 'How can I contact you?', 'customer service', 'Help', 'Mintea support',
     'How do I get in touch?', 'Get in touch with Mintea support', 'Can I get in touch with your support team?',
+    'How do I email you?', 'Can I email Mintea?', 'Your email address', 'What is your support email?',
+    'What’s Mintea’s email address?', 'What’s your email?',
     'Can I speak to someone?', 'I want to talk to a real person']) {
     assert.equal(asksForSupport(text), true, text);
     assert.equal(featureResource(text), 'support', text);
     assert.deepEqual(results(text), [], text);
   }
   for (const text of ['Do you support CSV import?', 'Do you support Plaid?', 'bank support', 'contact my bank',
-    'Get in touch with my bank', 'Touch ID', 'email', '']) {
+    'Get in touch with my bank', 'Touch ID', 'email', 'What is my email address?', 'Change my account email', '']) {
     assert.equal(asksForSupport(text), false, text);
   }
+  assert.deepEqual(results('Change my account email'), ['Sign-in email']);
+  assert.deepEqual(results('What is my email address?'), ['Sign-in email']);
   assert.deepEqual(results('Touch ID'), ['Device app lock']);
   assert.deepEqual(results('Do you support Plaid?'), ['Bank connections']);
 });
