@@ -1,3 +1,4 @@
+import { requireOptionalNativeModule } from 'expo';
 import * as DocumentPicker from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -116,6 +117,8 @@ function cleanInterruptedExports() {
 
 cleanInterruptedExports();
 
+type PrivateShare = { shareAsync(folder: string, filename: string): Promise<void> };
+
 let sharing = false;
 export async function sharePrivateFile(filename: string, contents: string | Uint8Array, mime: string,
   { encoding, isCurrent, verifyBeforeHandoff, handoff }:
@@ -134,6 +137,10 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
   let opened = false;
   const fileError = 'Could not prepare this file. Check storage space and sharing availability, then try again.';
   try {
+    // Expo Sharing can automatically send to the only compatible Android app.
+    // A binary missing our explicit chooser must never fall back to that path.
+    const chooser = Platform.OS === 'android' ? requireOptionalNativeModule<PrivateShare>('MinteaPrivateShare') : null;
+    if (Platform.OS === 'android' && typeof chooser?.shareAsync !== 'function') throw new Error(fileError);
     await prepareFileHandoff(async (signal) => {
       let available: boolean;
       try {
@@ -156,7 +163,8 @@ export async function sharePrivateFile(filename: string, contents: string | Uint
       if (!file.size) throw new Error(fileError);
       if (!canPresent()) return false;
       handoff?.onHandoff();
-      await Sharing.shareAsync(file.uri, options);
+      if (chooser) await chooser.shareAsync(folder.name, filename);
+      else await Sharing.shareAsync(file.uri, options);
       // Dismissal is also reported on cancellation. Never claim a file was saved.
       opened = true;
       return true;
