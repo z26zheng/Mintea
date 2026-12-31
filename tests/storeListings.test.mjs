@@ -68,6 +68,8 @@ test('the opening Play paragraph explains the sample, existing sign-in and regis
   assert.throws(() => edit(text => text.replace(/Sign in with an existing Mintea account[^.]*\./,
     'If you have an existing Mintea account, see the Help page.')), error);
   assert.throws(() => edit(text => text.replace('Sign in with', 'Do not sign in with')), error);
+  assert.throws(() => edit(text => text.replace(' to use your saved records.', '? Not in this release.')), error);
+  assert.throws(() => edit(text => text.replace('saved records.', 'saved records. Access unavailable.')), error);
   assert.throws(() => edit(text => text.replace(' New account registration', '\n \t\nNew account registration')), error);
   assert.doesNotThrow(() => edit(text => text.replace('existing Mintea', 'existing\nMintea')
     .replace('registration is', 'registration\nis')));
