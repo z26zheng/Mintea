@@ -723,7 +723,7 @@ export function readAuthReturn(href: string): AuthReturn {
     flow,
     attempt: query.get('attempt'),
     hasCode: has('code'),
-    hasTokens: has('access_token') || has('refresh_token'),
+    hasTokens: has('access_token') || has('refresh_token') || has('provider_token') || has('provider_refresh_token'),
     hasError: has('error') || has('error_code') || has('error_description'),
   };
 }
