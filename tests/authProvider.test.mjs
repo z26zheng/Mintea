@@ -2954,6 +2954,44 @@ test('Google sign-in started before the email-only cutover completes on both web
   }
 });
 
+test('rejecting a mixed Google return releases only its own slot and preserves email recovery', async () => {
+  for (const replacement of [false, true]) {
+    for (const suffix of ['&provider_token=fixture', '#provider_refresh_token=fixture']) {
+      const launch = authProvider('/sign-in', null);
+      launch.render();
+      await tick();
+      await launch.render().signInWithProvider('google');
+      const slot = boundaries.webExchangeKey(launch.key);
+      const proof = `${launch.key}-code-verifier`;
+      const saved = launch.items;
+      assert.ok(saved.has(slot));
+      saved.set(proof, 'earlier/recovery');
+      if (replacement) saved.set(slot, 'other-tab');
+      const view = authProvider(webOAuthReturn(launch) + suffix, null, knownSession('unexpected'), {
+        sharedItems: saved, tabStored: launch.tabItems,
+      });
+      view.render();
+      await tick();
+      assert.equal(view.browser.location.search, '?flow=oauth');
+      assert.equal(view.browser.location.hash, '');
+      assert.equal(view.render().authReturn?.outcome, 'failed');
+      assert.deepEqual(view.oauthExchanges, []);
+      assert.deepEqual(view.storedCodeExchanges, []);
+      assert.equal(view.render().session, null);
+      assert.equal(saved.has(view.key), false);
+      assert.equal(saved.get(proof), 'earlier/recovery');
+      assert.equal(saved.get(slot), replacement ? 'other-tab' : undefined);
+      const reset = authProvider('/reset-password?code=earlier', null, knownSession('intended'), { sharedItems: saved });
+      reset.render();
+      await tick();
+      assert.equal(reset.storedCodeExchanges.length, replacement ? 0 : 1);
+      assert.equal(reset.render().isRecoveringPassword, !replacement);
+      assert.equal(saved.get(slot), replacement ? 'other-tab' : undefined);
+      assert.equal(saved.has(proof), replacement);
+    }
+  }
+});
+
 test('a matching Google attempt cannot exchange a code accompanied by a provider token', async () => {
   const launch = authProvider('/sign-in', null);
   launch.render();
