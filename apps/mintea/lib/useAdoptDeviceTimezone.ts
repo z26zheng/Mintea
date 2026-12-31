@@ -69,10 +69,34 @@ export function useAdoptDeviceTimezone(): void {
             predicate: ({ queryKey }) => currentProfile(queryKey),
           });
           verify();
-          await queryClient.invalidateQueries({
+          // Other views may refresh after a confirmed save. A slow Activity
+          // read must not block the next calendar check.
+          void queryClient.invalidateQueries({
             predicate: ({ queryKey }) => queryKey[0] === queryKeys.profile[0]
               ? currentProfile(queryKey) : confirmed && queryKey[0] !== 'initial-reporting-zone',
-          });
+          }).catch(() => {});
+          const pending = new Map(profiles().filter(query => query.state.fetchStatus === 'fetching')
+            .map(query => [query, query.promise] as const));
+          try {
+            await withQueryDeadline(signal, () => Promise.allSettled(pending.values()), unverified);
+          } catch (error) {
+            verify();
+            // Retire only the requests we started. A newer Settings refresh
+            // can share a query key. Reverting a stalled first load would
+            // leave the screen loading indefinitely instead of offering Retry.
+            await queryClient.cancelQueries({
+              predicate: query => !!query.promise && pending.get(query) === query.promise,
+            }, { revert: false });
+            throw error;
+          }
+          verify();
+          // Overview can supersede a read while the previous value still
+          // reports success. Leave the new request alone and allow a recheck
+          // until it replaces the invalidated calendar.
+          if (profiles().some(query => query.isActive() &&
+              (query.state.isInvalidated || query.state.status !== 'success'))) {
+            throw new Error(unverified);
+          }
         };
 
         // UTC by itself tells us nothing about eligibility. Check the server
@@ -91,6 +115,8 @@ export function useAdoptDeviceTimezone(): void {
           }, unverified).catch(() => false);
           verify();
           if (!finished || profiles().some(query => {
+            // Retry a retired first read or an unsuccessful replacement.
+            if (query.isActive() && query.state.fetchStatus === 'idle' && query.state.status !== 'success') return true;
             const profile = query.state.data as ProfileRow | undefined;
             return profile?.id === userId && profile.household_id === householdId &&
               profile.timezone !== initial.timezone;

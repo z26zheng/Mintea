@@ -47,6 +47,183 @@ function loadHook(cache, reader, adopt, readChoice, monitor = {
   return hook;
 }
 
+test('an unrelated refetch cannot keep calendar initialization open', async t => {
+  const cache = new QueryClient();
+  const pending = Promise.withResolvers();
+  const observer = new QueryObserver(cache, {
+    queryKey: ['activity'], queryFn: () => pending.promise, retry: false,
+  });
+  const stop = observer.subscribe(() => {});
+  t.after(() => { stop(); cache.clear(); });
+  loadHook(cache, () => 'reader', async () => true).useAdoptDeviceTimezone();
+  await settle();
+  assert.equal(cache.getQueryState(['initial-reporting-zone', 'reader', 'home']).status, 'success');
+  assert.equal(cache.getQueryState(['activity']).fetchStatus, 'fetching');
+  pending.resolve('complete');
+  await settle();
+  assert.equal(cache.getQueryData(['activity']), 'complete');
+});
+
+for (const cached of [true, false]) {
+  test(`a stalled replacement profile releases the check with ${cached ? 'old' : 'no'} cached data`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const cache = new QueryClient();
+    const key = ['profile', 'reader'];
+    const pending = Promise.withResolvers();
+    const saved = { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' };
+    const earlier = { ...saved, timezone: 'UTC' };
+    let writes = 0;
+    let reads = 0;
+    const signals = [];
+    const stalledReads = cached ? 1 : 2;
+    if (cached) cache.setQueryData(key, earlier);
+    const observer = new QueryObserver(cache, {
+      queryKey: key, retry: 1, staleTime: 300_000,
+      queryFn: async ({ signal }) => {
+        if (++reads > stalledReads) return saved;
+        signals.push(signal);
+        return pending.promise;
+      },
+    });
+    const stop = observer.subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); });
+    const hook = loadHook(cache, () => 'reader', async () => { writes++; return true; },
+      () => ({ timezone: writes ? saved.timezone : earlier.timezone, initial_timezone_pending: !writes }));
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(reads, stalledReads);
+    t.mock.timers.tick(15_000);
+    await settle();
+    assert.equal(cache.getQueryState(['initial-reporting-zone', 'reader', 'home']).fetchStatus, 'idle');
+    assert.equal(signals.length, stalledReads);
+    assert.ok(signals.every(signal => signal.aborted));
+    assert.equal(observer.getCurrentResult().isPending, false);
+    assert.equal(observer.getCurrentResult().isError, true);
+    assert.equal(observer.getCurrentResult().isRefetchError, cached);
+    if (cached) assert.deepEqual(observer.getCurrentResult().data, earlier);
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.deepEqual(cache.getQueryData(key), saved);
+    pending.resolve(earlier);
+    await settle();
+    assert.deepEqual(cache.getQueryData(key), saved);
+    assert.deepEqual([writes, reads], [1, stalledReads + 1]);
+  });
+}
+
+test('a failed replacement profile leaves the same sign-in free to confirm the calendar', async t => {
+  const cache = new QueryClient();
+  const key = ['profile'];
+  const saved = { id: 'reader', household_id: 'home', timezone: 'Europe/Paris' };
+  const earlier = { ...saved, timezone: 'UTC' };
+  cache.setQueryData(key, earlier);
+  let reads = 0;
+  let writes = 0;
+  const observer = new QueryObserver(cache, {
+    queryKey: key, retry: false, staleTime: 300_000,
+    queryFn: async () => {
+      if (++reads === 1) throw new Error('Connection interrupted');
+      return saved;
+    },
+  });
+  const stop = observer.subscribe(() => {});
+  t.after(() => { stop(); cache.clear(); });
+  const hook = loadHook(cache, () => 'reader', async () => { writes++; return true; },
+    () => ({ timezone: writes ? saved.timezone : earlier.timezone, initial_timezone_pending: !writes }));
+  const check = ['initial-reporting-zone', 'reader', 'home'];
+  hook.useAdoptDeviceTimezone();
+  await settle();
+  assert.equal(cache.getQueryState(check).status, 'error');
+  assert.equal(observer.getCurrentResult().isRefetchError, true);
+  hook.useAdoptDeviceTimezone();
+  await settle();
+  assert.equal(cache.getQueryState(check).status, 'success');
+  assert.deepEqual(cache.getQueryData(key), saved);
+  assert.deepEqual([writes, reads], [1, 2]);
+});
+
+for (const fails of [true, false]) {
+  test(`when Overview replaces a profile read and ${fails ? 'fails' : 'succeeds'}, the saved calendar stays recoverable`, async t => {
+    const cache = new QueryClient();
+    const key = ['profile'];
+    const check = ['initial-reporting-zone', 'reader', 'home'];
+    const saved = { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' };
+    const old = { ...saved, timezone: 'UTC' };
+    const original = Promise.withResolvers();
+    const focus = Promise.withResolvers();
+    let writes = 0;
+    let reads = 0;
+    cache.setQueryData(key, old);
+    const observer = new QueryObserver(cache, {
+      queryKey: key, retry: false, staleTime: 300_000,
+      queryFn: async () => [original.promise, focus.promise, saved][reads++],
+    });
+    const stop = observer.subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); });
+    const hook = loadHook(cache, () => 'reader', async () => { writes++; return true; },
+      () => ({ timezone: writes ? saved.timezone : old.timezone, initial_timezone_pending: !writes }));
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(reads, 1);
+    const returning = observer.refetch();
+    await settle();
+    assert.equal(reads, 2);
+    assert.equal(cache.getQueryState(key).fetchStatus, 'fetching');
+    if (fails) focus.reject(new Error('Connection interrupted'));
+    else focus.resolve(saved);
+    await returning;
+    await settle();
+    assert.equal(observer.getCurrentResult().isRefetchError, fails);
+    if (fails) assert.equal(cache.getQueryState(check).status, 'error');
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(cache.getQueryState(check).status, 'success');
+    original.resolve(old);
+    await settle();
+    assert.deepEqual(cache.getQueryData(key), saved);
+    assert.deepEqual([writes, reads], [1, fails ? 3 : 2]);
+  });
+}
+
+test('a calendar deadline leaves a newer manual profile refresh running', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cache = new QueryClient();
+  const global = ['profile'];
+  const personal = ['profile', 'reader'];
+  const old = { id: 'reader', household_id: 'home', timezone: 'UTC' };
+  const saved = { ...old, timezone: 'Europe/Paris' };
+  const first = Promise.withResolvers();
+  const manual = Promise.withResolvers();
+  let reads = 0;
+  const observe = (key, read) => {
+    cache.setQueryData(key, old);
+    const observer = new QueryObserver(cache, {
+      queryKey: key, queryFn: read, retry: false, staleTime: 300_000,
+    });
+    const stop = observer.subscribe(() => {});
+    t.after(stop);
+    return observer;
+  };
+  observe(global, () => first.promise);
+  const inSettings = observe(personal, () => ++reads === 1 ? first.promise : manual.promise);
+  t.after(() => cache.clear());
+  loadHook(cache, () => 'reader', async () => true).useAdoptDeviceTimezone();
+  await settle();
+  assert.equal(reads, 1);
+  const refresh = inSettings.refetch();
+  await settle();
+  assert.equal(reads, 2);
+  t.mock.timers.tick(15_000);
+  await settle();
+  assert.equal(cache.getQueryState(global).fetchStatus, 'idle');
+  assert.equal(cache.getQueryState(personal).fetchStatus, 'fetching');
+  manual.resolve(saved);
+  assert.deepEqual((await refresh).data, saved);
+  first.resolve(old);
+  await settle();
+  assert.deepEqual(cache.getQueryData(personal), saved);
+});
+
 test('one initial reporting zone update refreshes mounted data only once across concurrent and later visits', async t => {
   const cache = new QueryClient();
   t.after(() => cache.clear());
