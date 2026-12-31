@@ -55,6 +55,10 @@ preview discards its edits.
   Features and Help recognize the same questions about free access,
   linking a bank and cancelling a subscription. “Do I need a credit card?”
   shows the free plan. “Credit card usage” shows card utilization.
+  In Features, “Do you charge for Mintea?” explains the household plan.
+  “What is this charge?” opens guidance on unfamiliar transactions.
+  A lost card points to the issuer. A lost phone brings up both
+  authenticator recovery and how to end other Mintea sessions.
   Press Enter to focus the results. Searching for “settings” shows the
   privacy and account tools. For “contact support” or “Where is my data
   stored?”, Enter focuses the support or privacy policy link. A second

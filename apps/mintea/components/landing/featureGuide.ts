@@ -235,10 +235,22 @@ function requestPhrase(raw: string[]) {
     .replace(/^help /, '').replace(/ button$/, '');
 }
 
+// “Do you charge for Mintea?” asks about the plan. “What is this charge?”
+// asks about a transaction. Don't turn a single word like “fee” into pricing.
+const planQuestions = new Set([
+  'signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account', 'does mintea make money',
+  'much is it', 'much is this', 'does it cost money', 'does mintea cost money', 'is mintea free app',
+  'what features are free', 'which features are free', 'what is included in mintea free',
+  'free trial', 'is there free trial', 'offer free trial', 'does mintea offer free trial',
+  'charge for mintea', 'charge fee', 'does mintea charge fee', 'what you charge', 'much you charge',
+  'much does mintea charge', 'is there monthly fee', 'is there annual fee',
+]);
+
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(query: string) {
   const raw = tokens(query);
+  const original = raw.join(' ');
   const phrase = requestPhrase(raw);
   const session = sessionSearch(phrase);
   if (session === 'other-sessions') return 'Sign out other devices';
@@ -247,10 +259,18 @@ function requestedTool(query: string) {
   // Recognize the whole request before dropping prepositions.
   if (/^(?:switch(?:ing)? (?:accounts?|users?|profiles?)|change (?:accounts?|users?))$/.test(phrase) ||
       /^(?:switch|change|sign ?in(?:to)?|log ?in(?:to)?) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
-  const access = phrase.replace(/^(?:trouble|cant|cannot) /, '')
+  // Drop “what if” only for specific help requests. Keep it for scenarios
+  // like “What if I spend more?” in the regular feature search.
+  const problem = phrase.replace(/^(?:what )?if /, '');
+  const access = problem.replace(/^(?:trouble|cant|cannot) /, '')
     .replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
   if (/^(?:sign|log|signing|logging) ?in(?:to)?$/.test(access)) return 'Sign-in & recovery';
-  if (/^(?:change|update|reset|forgot) (?:mintea )?password$/.test(phrase)) return 'Sign-in & recovery';
+  if (/^(?:change|update|reset|forgot|forgotten|lost) (?:mintea )?password$/.test(problem)) return 'Sign-in & recovery';
+  if (/^(?:lost|lose) (?:phone|device)$/.test(problem)) return ['Sign-in protection', 'Sign out other devices'];
+  if (/^(?:lost|lose) authenticator(?: app)?$/.test(problem)) return 'Sign-in protection';
+  if (/^(?:mintea )?account (?:is |was )?(?:hacked|compromised)$/.test(problem)) {
+    return ['Sign-in & recovery', 'Sign out other devices'];
+  }
   if (/^(?:change|update) (?:sign in )?email(?: address)?$/.test(phrase)) return 'Sign-in email';
   if (['two factor', 'two step', '2 factor'].includes(phrase)) return 'Sign-in protection';
 
@@ -272,6 +292,7 @@ function requestedTool(query: string) {
   if (/^(?:new|add|make) payment$/.test(phrase)) return ['Manual entries', 'Bill calendar'];
   if (/^(?:new|start|starting|set|set up|create|make|plan) (?:(?:monthly|household) )?budget$/.test(phrase)) return 'Monthly limits';
   if (/^share (?:budget|finances|accounts?)(?: (?:partner|spouse|husband|wife|family))?$/.test(phrase) ||
+      /^use (?:it|mintea) (?:partner|spouse|husband|wife|family)$/.test(phrase) ||
       /^(?:add|invite) (?:partner|spouse|husband|wife|someone|user)(?: (?:family|household|budget|account))?$/.test(phrase)) return 'Family access';
   if (phrase === 'remaining budget') return 'Daily spending room';
   if (/^(?:send|move|transfer|moving) (?:money|funds)$/.test(phrase)) {
@@ -281,13 +302,17 @@ function requestedTool(query: string) {
       /^(?:move|transfer)(?: money| funds)? between (?:two )?(?:bank )?accounts$/.test(phrase)) return 'Transfer matching';
   if (/^(?:add|record|log|new) (?:money|deposit|paycheck|transfer|transaction|entry)$/.test(phrase)) return 'Manual entries';
   if (/^(?:which|what) banks(?: are supported| you support| does mintea support)?$/.test(phrase)
-    || /^(?:does mintea )?support bank$/.test(phrase)) return 'Bank coverage';
+    || /^(?:does mintea )?support bank$/.test(phrase)
+    || /^bank (?:isnt|is not|not) (?:supported|listed|found|showing up)$/.test(problem)
+    || /^(?:cant|cannot) find bank$/.test(problem)) return 'Bank coverage';
+  if (/^simple ?fin(?: bridge)? (?:fees?|cost|price)$/.test(phrase)) return 'SimpleFIN Bridge';
+  if (phrase === 'why did mintea charge') return ['Unfamiliar charges', 'Household plan'];
+  if (/^(?:what is this charge|whats this charge|why was charged)$/.test(phrase)) return 'Unfamiliar charges';
   if (phrase === 'import data') return ['Statement imports', 'Position imports'];
-  if (['signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account', 'does mintea make money'].includes(phrase)) return 'Household plan';
+  if (planQuestions.has(phrase) || original === 'do you charge') return 'Household plan';
   if (/^(?:is (?:it|this) free|(?:monthly|annual) (?:price|fee|cost)|much (?:per )?(?:month|year))$/.test(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   if (/^(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
-  const original = raw.join(' ');
   const service = serviceSearch(original) ?? (phrase !== original ? serviceSearch(phrase) : undefined);
   if (!service) return;
   // An article can cover several tools. Distinguish recording a review
@@ -323,12 +348,16 @@ export function featureResource(query: string) {
   const raw = tokens(query);
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
-  const request = requestPhrase(raw);
+  const request = requestPhrase(raw).replace(/^(?:what )?if /, '');
   if (/^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
+      /^bank account (?:is |was )?(?:hacked|compromised)$/.test(request) ||
+      /^(?:lost|stolen|someone stole) (?:(?:credit|debit) )?card$/.test(request) ||
+      /^(?:(?:credit|debit) )?card (?:was |is )?(?:lost|stolen)$/.test(request) ||
       /^(?:open(?: new)?|close|cancel) (?:bank account|(?:credit|debit) card)$/.test(request)) return 'bank';
   const subject = raw.filter(word => !filler.has(word) && word !== 'mintea').join(' ');
   if (/^(?:(?:app |your )?privacy policy|data privacy|privacy notice|safe|secure)$/.test(subject) ||
-      /^(?:(?:protect|store|use) (?:personal )?(?:information|data)|(?:personal )?(?:information|data) (?:safe|secure|stored|protected))$/.test(subject)) {
+      /^accounts? (?:safe|secure)$/.test(subject) ||
+      /^(?:(?:protect|store|use) (?:personal )?(?:information|data)|(?:personal )?(?:information|data) (?:safe|secure|stored|protected|handled))$/.test(subject)) {
     return 'policy';
   }
 }

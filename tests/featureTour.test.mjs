@@ -265,17 +265,41 @@ test('sending money explains the limits of a transfer, recording one opens the l
 });
 
 test('questions about the app price stay distinct from spending estimates', () => {
-  for (const query of ['Is this free?', 'Is it free?', 'Monthly price', 'Annual fee', 'How much per month?']) {
+  for (const query of ['Is this free?', 'Is it free?', 'Monthly price', 'Annual fee', 'How much per month?',
+    'Do you charge?', 'Do you charge for Mintea?', 'Do you charge a fee?', 'How much do you charge?',
+    'How much is it?', 'What features are free?', 'Does it cost money?', 'Is there a free trial?']) {
     assert.deepEqual(results(query), ['Household plan'], query);
   }
+  assert.deepEqual(results('SimpleFIN fees'), ['SimpleFIN Bridge']);
+  assert.deepEqual(results('What is this charge?'), ['Unfamiliar charges']);
+  assert.deepEqual(results('Why did Mintea charge me?'), ['Unfamiliar charges', 'Household plan']);
+  assert.ok(!results('charge').includes('Household plan'));
   assert.deepEqual(results('Track my net worth'), ['Balance history']);
   assert.deepEqual(results('cost basis'), ['Cost basis']);
   assert.deepEqual(results('free credit reports'), ['Free credit reports']);
 });
 
+test('help with lost access distinguishes devices, bank accounts and Mintea accounts', () => {
+  for (const query of ['I lost my password', 'What if I forgot my password?', 'What if I can’t sign in?']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  assert.deepEqual(results('What if I lost my authenticator?'), ['Sign-in protection']);
+  assert.deepEqual(results('What if I lost my phone?'), ['Sign-in protection', 'Sign out other devices']);
+  assert.deepEqual(results('My Mintea account was compromised'), ['Sign-in & recovery', 'Sign out other devices']);
+  for (const text of ['My bank account was hacked', 'My card was stolen', 'What if I lost my debit card?']) {
+    assert.equal(featureResource(text), 'bank', text);
+    assert.deepEqual(results(text), [], text);
+  }
+  for (const text of ['What if my bank isn’t supported?', 'Bank not found', 'My bank is not listed']) {
+    assert.deepEqual(results(text), ['Bank coverage'], text);
+  }
+  assert.deepEqual(results('Can I use Mintea with my partner?'), ['Family access']);
+});
+
 test('privacy questions lead to the policy and leave specific account controls searchable', () => {
   for (const text of ['Privacy policy', 'Is Mintea safe?', 'Where is my data stored?', 'Is my data secure?',
-    'How does Mintea protect my data?', 'How do you use my personal information?', 'Data privacy']) {
+    'How does Mintea protect my data?', 'How do you use my personal information?', 'Data privacy',
+    'Are my accounts safe?', 'How is my personal data handled?']) {
     assert.equal(featureResource(text), 'policy', text);
     assert.deepEqual(results(text), [], text);
   }
