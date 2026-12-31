@@ -6,6 +6,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import ts from 'typescript';
 
 import { accountAccessFingerprint, createAccountAccessMonitor, keepPersonalPlans } from '../apps/mintea/lib/accountAccess.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 
 const file = new URL('../apps/mintea/lib/useAdoptDeviceTimezone.ts', import.meta.url);
@@ -22,6 +23,7 @@ function loadHook(cache, reader, adopt, readChoice, monitor = {
   const started = new Set();
   const dependencies = {
     react: { useEffect: run => run() },
+    './requestDeadline': deadlines,
     '@tanstack/react-query': { useQueryClient: () => cache },
     './accountAccessBoundary': { useAccountAccess: () => ({ managed: true, status: 'ready', monitor }) },
     './auth': { useAuth: () => {
@@ -382,6 +384,92 @@ test('a still-pending choice after the last check remains read-only on a later v
   assert.equal(cache.getQueryData(key).timezone, 'America/Los_Angeles');
   assert.equal(events.filter(event => event === 'write').length, 1);
 });
+
+test('a transient status read failure still allows the next bounded check', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cache = new QueryClient();
+  t.after(() => cache.clear());
+  const key = ['profile'];
+  const saved = { id: 'reader', household_id: 'home', timezone: 'Asia/Tokyo' };
+  cache.setQueryData(key, { ...saved, timezone: 'UTC' });
+  const stop = new QueryObserver(cache, {
+    queryKey: key, staleTime: 300_000, retry: false, queryFn: async () => saved,
+  }).subscribe(() => {});
+  t.after(stop);
+  let writes = 0;
+  let reads = 0;
+  const hook = loadHook(cache, () => 'reader', async () => {
+    writes++;
+    throw new Error('Lost');
+  }, async () => {
+    if (++reads === 2) throw new Error('Temporarily unavailable');
+    return { timezone: reads === 1 ? 'UTC' : saved.timezone, initial_timezone_pending: reads === 1 };
+  });
+  hook.useAdoptDeviceTimezone();
+  await settle();
+  assert.equal(cache.getQueryData(key).timezone, 'UTC');
+  t.mock.timers.tick(350);
+  await settle();
+  assert.deepEqual(cache.getQueryData(key), saved);
+  assert.deepEqual([writes, reads], [1, 3]);
+});
+
+for (const step of ['initial read', 'save', 'recheck', 'old profile']) {
+  test(`a stalled ${step} cannot block checking the saved calendar on the same login`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const cache = new QueryClient();
+    const profile = ['profile'];
+    const pending = Promise.withResolvers();
+    const saved = { id: 'reader', household_id: 'home', timezone: 'America/New_York' };
+    let stale = step === 'old profile';
+    let writes = 0;
+    let reads = 0;
+    let stuck;
+    const observer = new QueryObserver(cache, {
+      queryKey: profile, staleTime: 300_000, retry: false,
+      queryFn: async () => {
+        if (stale) {
+          stale = false;
+          return pending.promise;
+        }
+        return saved;
+      },
+    });
+    if (!stale) cache.setQueryData(profile, { ...saved, timezone: 'UTC' });
+    const stop = observer.subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); });
+    const hook = loadHook(cache, () => 'reader', async (_client, _zone, signal) => {
+      writes++;
+      if (step === 'save') {
+        stuck = signal;
+        return pending.promise;
+      }
+      throw new Error('Interrupted');
+    }, (_, signal) => {
+      reads++;
+      if ((step === 'initial read' && reads === 1) || (step === 'recheck' && reads === 2)) {
+        stuck = signal;
+        return pending.promise;
+      }
+      if (reads === 1 && step !== 'old profile') return { timezone: 'UTC', initial_timezone_pending: true };
+      return { timezone: saved.timezone, initial_timezone_pending: false };
+    });
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    t.mock.timers.tick(15_000);
+    await settle();
+    if (step !== 'old profile') assert.equal(stuck?.aborted, true);
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.deepEqual(cache.getQueryData(profile), saved);
+    assert.equal(writes, Number(step === 'save' || step === 'recheck'));
+    assert.equal(reads, step === 'old profile' ? 1 : step === 'recheck' ? 3 : 2);
+    // Even an ignored abort can deliver a result later.
+    pending.resolve(step === 'old profile' ? { ...saved, timezone: 'UTC' } : true);
+    await settle();
+    assert.deepEqual(cache.getQueryData(profile), saved);
+  });
+}
 
 test('a real pause and resume before the first commit can recheck but cannot resend the zone', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

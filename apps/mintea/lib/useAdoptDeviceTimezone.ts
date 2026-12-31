@@ -6,11 +6,13 @@ import {
 
 import { useAccountAccess } from './accountAccessBoundary';
 import { useAuth } from './auth';
+import { RequestDeadlineError, withQueryDeadline } from './requestDeadline';
 
 // A temporary access check may hide the app and retire an in-flight query.
 // A new login gets a new scope. Nothing is persisted on the device.
 const unconfirmed = new WeakMap<object, Map<string, number>>();
 const recheckDelays = [0, 350, 1_500, 3_000, 5_000];
+const unverified = 'Reporting calendar not yet confirmed.';
 
 // A connection can close before the database commits. Only recheck the
 // household, never retry the POST while its outcome is uncertain.
@@ -55,6 +57,8 @@ export function useAdoptDeviceTimezone(): void {
         const profiles = () => queryClient.getQueryCache().findAll({
           predicate: ({ queryKey }) => currentProfile(queryKey),
         });
+        const check = () => withQueryDeadline(signal,
+          request => readInitialReportingZone(client, householdId, request), unverified);
         const refreshCalendar = async (confirmed: boolean) => {
           // Invalidation may reuse a pending first read from before the change.
           // Retire it, but don't touch a replacement login's queries.
@@ -74,15 +78,19 @@ export function useAdoptDeviceTimezone(): void {
         // UTC by itself tells us nothing about eligibility. Check the server
         // before sending a device zone, including on a later visit after loss.
         verify();
-        const initial = await readInitialReportingZone(client, householdId, signal);
+        const initial = await check();
         verify();
         if (!initial.initial_timezone_pending) {
           unconfirmed.get(sessionScope)?.delete(householdId);
           // A different device may have won during the first profile read.
           // Let an ordinary in-flight read finish without requesting it twice.
-          await Promise.all(profiles().map(query => query.promise?.catch(() => undefined)));
+          const reads = profiles().filter(query => query.state.fetchStatus === 'fetching');
+          const finished = !reads.length || await withQueryDeadline(signal, async () => {
+            await Promise.all(reads.map(query => query.promise?.catch(() => undefined)));
+            return true;
+          }, unverified).catch(() => false);
           verify();
-          if (profiles().some(query => {
+          if (!finished || profiles().some(query => {
             const profile = query.state.data as ProfileRow | undefined;
             return profile?.id === userId && profile.household_id === householdId &&
               profile.timezone !== initial.timezone;
@@ -95,7 +103,8 @@ export function useAdoptDeviceTimezone(): void {
           const zone = getDeviceTimeZone();
           attempts.set(householdId, 0);
           unconfirmed.set(sessionScope, attempts);
-          const changed = await adoptDeviceTimezoneForNewHousehold(client, zone).catch(() => null);
+          const changed = await withQueryDeadline(signal,
+            request => adoptDeviceTimezoneForNewHousehold(client, zone, request), unverified).catch(() => null);
           verify();
           if (changed !== null) {
             // Even false can mean another device finalized a different zone.
@@ -113,8 +122,11 @@ export function useAdoptDeviceTimezone(): void {
           if (delay) await waitForRead(delay, signal);
           verify();
           attempts.set(householdId, index + 1);
-          const saved = await readInitialReportingZone(client, householdId, signal).catch(() => null);
+          const saved = await check().catch(error => error instanceof RequestDeadlineError ? null : undefined);
           verify();
+          // A stalled connection should not hold the same cached query open
+          // through four more deadlines. Check the profile and yield to a later visit.
+          if (saved === null) break;
           if (saved?.initial_timezone_pending === false) {
             attempts.delete(householdId);
             await refreshCalendar(false);
@@ -122,7 +134,7 @@ export function useAdoptDeviceTimezone(): void {
           }
         }
         if (next < recheckDelays.length) await refreshCalendar(false);
-        throw new Error('Reporting calendar not yet confirmed.');
+        throw new Error(unverified);
       },
       staleTime: Infinity,
       retry: false,
