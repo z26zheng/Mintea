@@ -20,7 +20,7 @@ export const featureGuide: readonly Group[] = [
       ['Duplicate accounts', 'In Accounts, choose Review duplicates to compare possible matches between linked accounts or see past merges.', 'merge history'],
       ['Account recovery', 'In Accounts, review what Remove account affects before you confirm. Only eligible manual accounts can be restored privately within 30 days.', 'recently removed deleted hidden recover'],
       ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds integrations'],
-      ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed'],
+      ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed mx finicity'],
       ['SimpleFIN Bridge', 'Review or forget a saved connection to this separate paid service. Past entries stay in Mintea. New connections and imports are paused.', 'simple fin manage access disconnect remove import receipt'],
     ],
   },
@@ -70,7 +70,7 @@ export const featureGuide: readonly Group[] = [
       ['Duplicate subscriptions', 'In Bills → Subscriptions → Review, check whether you’re paying for the same service on two accounts.', 'double charges'],
       ['Subscription savings', 'In Bills → Subscriptions, choose Compare potential savings. Estimate what you could save over the next year without changing or cancelling a service.', 'cost cut subscriptions'],
       ['Confirmed rates', 'In Bills → Subscriptions → Active, choose Track a confirmed rate on an eligible private subscription. Compare the first charge with the agreed price.', 'bill discount negotiated rate verify'],
-      ['Subscription cancellation', 'Find provider instructions, draft a request and set a personal calendar follow-up. New staffed requests are paused.', 'cancel guides concierge template'],
+      ['Subscription cancellation', 'Find provider instructions, draft a request and set a personal calendar follow-up. New staffed requests are paused.', 'cancel guides concierge template gym membership'],
       ['Bill negotiation', 'Compare the first-year cost of two offers and prepare your own request. New staffed requests are paused.', 'negotiate'],
       ['Bill request history', 'Check the status of an existing request privately. Confirm any service changes with the provider. New requests are paused.', 'concierge'],
     ],
@@ -80,8 +80,8 @@ export const featureGuide: readonly Group[] = [
       ['Savings goals', 'Set a target and a deadline. Compare how much you need each month with your current pace.', 'new create add tracker save trip vacation'],
       ['Contributions', 'Set reminders for deposits and record money you set aside. Undo a mistaken entry. Automated transfers are unavailable.', 'recurring savings automatic'],
       ['Cash forecast', 'Adjust expected paychecks and bills to find the lowest projected balance before payday.', 'outlook cash flow income'],
-      ['Scenario comparison', 'In Plan → Cash flow, open Monthly scenarios. Compare two saved plans side by side to see how a change affects future cash.', 'what if spend earn save more less'],
-      ['Purchase planner', 'Try a price, timeline and monthly costs to see how much cash would remain.', 'afford buy what if'],
+      ['Scenario comparison', 'In Plan → Cash flow, open Monthly scenarios. Edit Usual monthly income and compare two saved plans to see how a change affects future cash.', 'what if spend earn save more less'],
+      ['Purchase planner', 'Try a price, timeline and monthly costs to see how much cash would remain.', 'afford buy what if house home'],
       ['Debt payoff', 'Compare interest and payoff dates with the snowball and avalanche methods.', 'pay off loan apr credit card planner'],
     ],
   },
@@ -134,7 +134,7 @@ export const featureGuide: readonly Group[] = [
       ['Mobile widgets', 'Add Mintea shortcuts to your home screen for quick access to new entries, Activity and Bills. No balances or purchases appear on the widget.', 'android ios iphone'],
       ['Family access', 'Existing Family members can share a budget. In Family → People, review who can see accounts. Make a shared account private or leave a household. New sharing is paused.', 'invite joint partner spouse wife husband permissions'],
       ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
-      ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing price billing cost registration'],
+      ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed paid Connect plan are paused.', 'pricing price billing cost registration'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up phone'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
       ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
@@ -283,7 +283,7 @@ function requestedTool(query: string) {
   if (/^(?:which|what) banks(?: are supported| you support| does mintea support)?$/.test(phrase)
     || /^(?:does mintea )?support bank$/.test(phrase)) return 'Bank coverage';
   if (phrase === 'import data') return ['Statement imports', 'Position imports'];
-  if (['signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
+  if (['signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account', 'does mintea make money'].includes(phrase)) return 'Household plan';
   if (/^(?:is (?:it|this) free|(?:monthly|annual) (?:price|fee|cost)|much (?:per )?(?:month|year))$/.test(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   if (/^(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
@@ -317,7 +317,13 @@ export function asksForSupport(query: string) {
 // the question to the destination, even when it contains personal details.
 export function featureResource(query: string) {
   if (asksForSupport(query)) return 'support';
-  const subject = tokens(query).filter(word => !filler.has(word) && word !== 'mintea').join(' ');
+  const raw = tokens(query);
+  // A real account or card must be opened or closed with its issuer.
+  // "Remove my bank account" still explains disconnecting it here.
+  const request = requestPhrase(raw);
+  if (/^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
+      /^(?:open(?: new)?|close|cancel) (?:bank account|(?:credit|debit) card)$/.test(request)) return 'bank';
+  const subject = raw.filter(word => !filler.has(word) && word !== 'mintea').join(' ');
   if (/^(?:(?:app |your )?privacy policy|data privacy|privacy notice|safe|secure)$/.test(subject) ||
       /^(?:(?:protect|store|use) (?:personal )?(?:information|data)|(?:personal )?(?:information|data) (?:safe|secure|stored|protected))$/.test(subject)) {
     return 'policy';

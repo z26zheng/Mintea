@@ -60,7 +60,9 @@ preview discards its edits.
   stored?”, Enter focuses the support or privacy policy link. A second
   Enter opens the page without sending the query.
   “How do I get in touch?” opens the same support options. “Touch ID”
-  finds device app lock. A question about sharing a budget leads to
+  finds device app lock. “Contact my bank” points to the bank’s own
+  app or official phone number. Opening or closing a real account
+  requires the bank. A question about sharing a budget leads to
   Family access and explains the pause on new sharing. A question
   about making a budget leads to monthly limits.
   Open a guide for instructions or jump to the example for that category.

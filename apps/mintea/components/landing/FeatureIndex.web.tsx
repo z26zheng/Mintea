@@ -18,6 +18,10 @@ const highlights: Record<FeatureKey, string> = {
 };
 
 const resources = {
+  bank: {
+    status: 'Bank and card services', title: 'Contact your bank directly',
+    description: 'Use your bank’s official app or the number on your card or statement. Adding or removing a record in Mintea doesn’t open or close an account at your bank.',
+  },
   policy: {
     status: 'Mintea privacy policy', title: 'How Mintea uses your data',
     description: 'Read what Mintea stores, who can see it and how to make a privacy request.',
@@ -150,7 +154,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
                 }
                 if (event.key === 'Enter' && filtered) {
                   event.preventDefault();
-                  jumpToFeature(resource ? 'feature-' + resource : 'feature-groups');
+                  jumpToFeature(resource && resource !== 'bank' ? 'feature-' + resource : 'feature-groups');
                 }
               }} />
             {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
@@ -174,7 +178,9 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
         </div>
         {!filtered && <FeatureJournal />}
       </div>
-      <div id="feature-groups" ref={results} tabIndex={-1} role="group" aria-label="Feature results">
+      <div id="feature-groups" ref={results} tabIndex={-1} role="group"
+        aria-label={resource === 'bank' ? info?.title : 'Feature results'}
+        aria-describedby={!count ? 'feature-message' : undefined}>
         {groups.map(({ key, name, tools }) => {
           const open = filtered || expanded.includes(key);
           const title = <><FeatureIcon name={key} /><span>{name}</span></>;
@@ -224,7 +230,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
         {!count && (
           <div className="mt-index-empty">
             <h3>{info?.title ?? 'No matching features'}</h3>
-            <p>{info?.description ?? 'Try “import”, “debt” or “receipts”.'}</p>
+            <p id="feature-message">{info?.description ?? 'Try “import”, “debt” or “receipts”.'}</p>
           </div>
         )}
         <div className="mt-index-actions">
@@ -239,9 +245,11 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
               Read the privacy policy <span aria-hidden="true">↗</span>
             </LandingLink>
           )}
-          <LandingLink href="/help" data-landing-guide="support" id="feature-support">
-            Open Mintea support <span aria-hidden="true">↗</span>
-          </LandingLink>
+          {resource !== 'bank' && (
+            <LandingLink href="/help" data-landing-guide="support" id="feature-support">
+              Open Mintea support <span aria-hidden="true">↗</span>
+            </LandingLink>
+          )}
         </div>
       </div>
     </section>

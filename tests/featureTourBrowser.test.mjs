@@ -477,6 +477,14 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.fill('How do I share a budget?');
   await guide.getByRole('link', { name: 'Family access guide' }).waitFor();
   assert.match(await guide.locator('dd:visible').innerText(), /New sharing is paused/);
+  await search.fill('Get in touch with my bank');
+  const bank = guide.getByRole('group', { name: 'Contact your bank directly' });
+  assert.equal(await bank.getByRole('link').count(), 0);
+  await search.press('Enter');
+  assert.ok(await bank.evaluate(node => node === document.activeElement));
+  assert.match(await bank.locator('#feature-message').innerText(), /official app.*card or statement/);
+  await bank.getByRole('button', { name: 'Show all features' }).click();
+  assert.equal(await search.inputValue(), '');
   await search.fill('contact support');
   assert.equal(await guide.getByRole('status').innerText(), 'Help and contact options');
   await search.fill('How do I get in touch?');

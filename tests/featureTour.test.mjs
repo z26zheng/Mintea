@@ -317,7 +317,11 @@ test('requests for account access stay separate from banking, payments and subsc
     ['I want to close my account', 'Account deletion'], ['Unlink my bank account', 'Bank connections'],
     ['Connect a credit card', 'Bank connections'], ['Bank integrations', 'Bank connections'],
     ['Can you cancel my gym subscription?', 'Subscription cancellation'],
+    ['Cancel my gym membership', 'Subscription cancellation'],
     ['I want to cancel my Mintea subscription', 'Household plan'],
+    ['Cancel my Mintea membership', 'Household plan'],
+    ['How does Mintea make money?', 'Household plan'],
+    ['Edit monthly income', 'Scenario comparison'], ['Buy a house', 'Purchase planner'],
     ['I’d like to lower my internet bill', 'Bill negotiation'],
     ['How do I move money between two bank accounts?', 'Transfer matching'],
     ['Wire transfers', 'Transfer matching'],
@@ -327,6 +331,24 @@ test('requests for account access stay separate from banking, payments and subsc
   for (const query of ['Is bank linking free?', 'Can I link my bank for free?']) {
     assert.deepEqual(results(query), ['Bank connections', 'Household plan'], query);
     assert.match(matchingFeatures(query)[0].tools[0][1], /New links and repairs are paused/);
+  }
+});
+
+test('bank services stay separate from Mintea support and edits to personal records', () => {
+  for (const query of ['Get in touch with my bank', 'Call my card issuer', 'Contact my bank', 'Open a new bank account',
+    'I want to close my bank account', 'How do I cancel my credit card?', 'Close my debit card']) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  for (const query of ['Contact Mintea', 'Get in touch', 'Help']) {
+    assert.equal(featureResource(query), 'support', query);
+  }
+  assert.deepEqual(results('Close my Mintea account'), ['Account deletion']);
+  assert.deepEqual(results('Add a credit card'), ['Manual accounts']);
+  assert.deepEqual(results('Remove my bank account'), ['Bank connections']);
+  for (const query of ['MX', 'Do you support Finicity?']) {
+    assert.deepEqual(results(query), ['Bank coverage']);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /New bank links are paused/);
   }
 });
 

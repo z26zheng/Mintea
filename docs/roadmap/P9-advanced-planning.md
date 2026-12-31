@@ -46,7 +46,9 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   Try “PDF” or “QIF” to find supported statement formats and manual
   entry instructions. “Share a budget” should explain the limits on new
   Family members. “Get in touch” should open support and “Touch ID”
-  should lead to the app lock instructions.
+  should lead to the app lock instructions. “Contact my bank” should
+  explain how to reach the bank directly, without opening a Mintea
+  support request.
   Compare “log in” with “log out” and removing a manual account with
   deleting a Mintea login. “Send money” should explain that Mintea
   cannot send a payment. “Record a transfer” should lead to manual entry.
