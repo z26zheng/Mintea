@@ -241,17 +241,18 @@ On December 27, Expo Production had six verified project settings.
 The project ID, publisher, support address, site origin, Supabase URL and
 public client key each appeared once after reloading. The public values
 passed the local target checks. Signing and distribution remain separate.
-No store package was uploaded during setup. Apple showed a processing
-notice after submission. Its dashboard later offered enrollment again.
-Developer Support acknowledged an inquiry about the original enrollment.
-Follow that case before resubmitting. Google
-received the organization certificate and saved the Trader declaration.
-Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
-On December 28 UTC the identity review message cleared after a reload.
-The release engineer subsequently confirmed that both the contact and
-public developer phones were verified and **Create app** was available.
-Continue with the [existing organization](STORE_SUBMISSION.md#verify-the-organization-record)
-and check for a listing before creating one.
+No store package was uploaded during setup.
+
+**Store status on December 30, 2026 UTC**
+
+- **iOS.** The publisher confirmed the [original enrollment receipt](STORE_SUBMISSION.md#apple-organization-enrollment).
+  Use the submitting Apple Account to check membership and the existing
+  support inquiry to resolve any discrepancy. A development signature
+  alone cannot qualify the app or widget for TestFlight.
+- **Android.** Google Play verified [website ownership](STORE_SUBMISSION.md#verify-the-organization-website)
+  and both phones. Continue in the [existing Mintea draft](STORE_SUBMISSION.md#google-play-organization-and-draft).
+  Recheck its screenshots, disclosures and private reviewer access against
+  the final build before submission.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and

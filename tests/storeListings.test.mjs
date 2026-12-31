@@ -52,9 +52,27 @@ test('store fields reject directions to use unavailable Free services, including
 
 test('public descriptions disclose the pause before prospective users install', () => {
   for (const [file, field] of [[apple, 'Description'], [play, 'Full description']]) {
-    assert.throws(() => change(file, field, text => text.replace('New account registration is paused.', '')),
+    assert.throws(() => change(file, field, text => text.replace(/New account registration is paused(?: in this release)?\./, '')),
       /must tell prospective users that new account registration is paused/);
   }
+});
+
+test('the opening Play paragraph explains the sample, existing sign-in and registration pause', () => {
+  const edit = transform => change(play, 'Full description', transform);
+  const error = /opening Google Play paragraph/;
+  assert.throws(() => edit(text => {
+    const [opening, ...features] = text.split('\n\n');
+    return [...features, opening].join('\n\n');
+  }), error);
+  assert.throws(() => edit(text => text.replace('fictional sample without signing in', 'sample')), error);
+  assert.throws(() => edit(text => text.replace(/Sign in with an existing Mintea account[^.]*\./,
+    'If you have an existing Mintea account, see the Help page.')), error);
+  assert.throws(() => edit(text => text.replace('Sign in with', 'Do not sign in with')), error);
+  assert.throws(() => edit(text => text.replace(' to use your saved records.', '? Not in this release.')), error);
+  assert.throws(() => edit(text => text.replace('saved records.', 'saved records. Access unavailable.')), error);
+  assert.throws(() => edit(text => text.replace(' New account registration', '\n \t\nNew account registration')), error);
+  assert.doesNotThrow(() => edit(text => text.replace('existing Mintea', 'existing\nMintea')
+    .replace('registration is', 'registration\nis')));
 });
 
 test('reviewers can find the actual Free plan, statement import and deletion paths', () => {
