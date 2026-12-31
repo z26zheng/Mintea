@@ -386,7 +386,7 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'session', group: 'Sign-in and access', title: 'How do I sign out or switch accounts?',
-    aliases: 'logout log off signout logoff switch user users change account profile session this device phone',
+    aliases: 'logout log off signout logoff switch user users change account profile session this device phone uninstall reinstall',
     exactAliases: ['sign out', 'log out', 'logout', 'log off', 'switch user', 'switch users',
       'switch account', 'switch accounts', 'switch to another account', 'switch to a different account', 'sign in as a different user', 'sign in with another account',
       'sign out all tabs', 'log out all tabs', 'logout all tabs', 'log off all tabs',
@@ -399,6 +399,7 @@ const help: readonly GuideTopic[] = [
       'Open Profile in the sidebar or More → Profile on a phone. Choose Sign out or Switch account next to your name. Check the email and confirm. You can also find both actions in Settings → Access.',
       'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
       'If Mintea takes a while to check account access, you can choose Switch account or Sign out on that screen. You can sign out offline. Sign in again when you have a connection.',
+      'Before you uninstall Mintea or give someone else your phone or tablet, sign out and wait for the sign-in screen. If you no longer have the device, use Sign out other devices from a device you trust.',
       'Signing out or switching accounts clears savings goals and scenarios kept only for this session. You keep synced goals. In the iOS or Android app, use Save on this device in Plan before signing out to keep local goals and scenarios for your next sign-in.',
       'On a shared computer, sign out before you leave. This signs you out in all tabs at the same Mintea web address. If you signed in at another Mintea web address, sign out there too. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password or use a sign-in provider shown on that screen. When you see Choose a Google account, use it to select the other account. Other devices stay signed in and your bank connections stay in place.',
@@ -538,6 +539,7 @@ const privacy: readonly GuideTopic[] = [
       'request logs', 'search privacy'],
     paragraphs: [
       'Mintea uses browser storage to remember your appearance preferences and keep you signed in. You can sign out under Settings → Access. Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there. The mobile apps keep your sign-in session in device secure storage.',
+      'An iPhone or iPad can keep saved sign-in information after you uninstall an app. Mintea also checks data stored in the app before restoring a saved sign-in on iOS. If that data is missing, you may need to sign in again. Sign out before removing the app.',
       'Hosting, sign-in and delivery services can process network, device and delivery information such as an IP address or whether a message bounced. These records help load the service, protect access and troubleshoot delivery. Mintea does not sell your financial records or use them for targeted advertising.',
       'When you edit a tag or category group, Supabase checks the previous label before saving your changes. When you search by amount, it uses your filters to find matching transactions.',
       'Service logs can include the URL used for a request. Earlier versions could put a tag name, group name or amount in that URL. Keep private URLs and screenshots of private information out of support messages.',

@@ -1,16 +1,23 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import ts from 'typescript';
 import { AuthClient, AuthRetryableFetchError } from '@supabase/supabase-js';
 import { forgetLocalSession, guardSessionWrites, localSessionId } from '../apps/mintea/lib/authSession.ts';
 import { chunkKey, MAX_SECURE_CHUNK_BYTES, splitIntoChunks, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
 
 const storageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
 const helpersUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
+// Simulate a separate JS runtime for tests that must be able to change
+// the native store while the current runtime holds its per-key queue.
+const otherRuntimeUrl = storageUrl + '?other-runtime';
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
-  return nextResolve(context.parentURL === storageUrl && specifier === '@mintea/core' ? helpersUrl : specifier, context);
+  return nextResolve([storageUrl, otherRuntimeUrl].includes(context.parentURL) && specifier === '@mintea/core' ? helpersUrl : specifier, context);
 } });
 const { createNativeExitWarning, createNativeSessionStorage } = await import(storageUrl);
+const otherRuntime = await import(otherRuntimeUrl);
 hook.deregister();
 
 const key = 'synthetic-auth-token';
@@ -26,7 +33,7 @@ function memory() {
   const store = { data, operations, before: async () => {}, after: async () => {} };
   store.activateSignIn = (key, pointer) => {
     operations.push(['activate', key]);
-    assert.match(pointer, /^session-v2:[ab]:[1-9]\d*$/);
+    assert.match(pointer, /^(?:session-v2:[ab]:[1-9]\d*|session-v3:[ab]:[1-9]\d*:[a-f0-9]{32})$/);
     data.set(key, pointer);
   };
   store.getItem = async (key) => {
@@ -54,8 +61,341 @@ function fixture() {
   const secure = memory();
   const legacy = memory();
   const open = () => createNativeSessionStorage(secure, legacy);
-  return { secure, legacy, open, storage: open() };
+  const outside = () => otherRuntime.createNativeSessionStorage(secure, legacy);
+  return { secure, legacy, open, outside, storage: open() };
 }
+
+function iosStore(secure, local) {
+  return createNativeSessionStorage(secure, local, randomUUID);
+}
+
+test('the session adapter pairs new iOS logins with this app installation and leaves Android and web unchanged', async () => {
+  const source = new URL('../apps/mintea/lib/sessionStorage.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const web = memory();
+  const secure = memory();
+  const keychain = {
+    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+    getItemAsync: secure.getItem, setItemAsync: secure.setItem, deleteItemAsync: secure.removeItem,
+    setItem(name, value, options) {
+      assert.equal(options.keychainAccessible, keychain.WHEN_UNLOCKED_THIS_DEVICE_ONLY);
+      secure.activateSignIn(name, value);
+    },
+  };
+  function load(OS, local) {
+    const modules = {
+      '@react-native-async-storage/async-storage': { __esModule: true, default: local },
+      '@supabase/supabase-js': { AuthRetryableFetchError },
+      'expo-crypto': { randomUUID }, 'expo-secure-store': keychain, 'react-native': { Platform: { OS } },
+      './authSession': { guardSessionWrites }, './nativeSessionStorage': { createNativeExitWarning, createNativeSessionStorage },
+      './webAuthStorage': { createWebAuthStorage: () => web },
+    };
+    const exports = {};
+    new Function('require', 'exports', 'process', outputText)(name => modules[name], exports,
+      { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.example.test' } });
+    return exports;
+  }
+  const local = memory();
+  const { authSessionKey: name, sessionStorage: ios } = load('ios', local);
+  assert.equal(await ios.updateIfCurrent(name, raw => raw === null, [[name, oldValue]], [], () => {}), true);
+  assert.match(secure.data.get(name), /^session-v3:/);
+  assert.equal(await load('ios', local).sdkSessionStorage.getItem(name), oldValue);
+  assert.equal(await load('ios', memory()).sdkSessionStorage.getItem(name), null);
+  const android = load('android', memory());
+  await android.sessionStorage.setItem(name, newValue);
+  assert.match(secure.data.get(name), /^session-v2:/);
+  assert.equal(await android.sdkSessionStorage.getItem(name), newValue);
+  assert.equal(load('web', memory()).sessionStorage, web);
+});
+
+test('iOS restores an ordinary upgrade but requires a new login after reinstall, even with Keychain intact', async () => {
+  const { secure, legacy, storage } = fixture();
+  await storage.setItem(key, oldValue);
+  const upgraded = iosStore(secure, legacy);
+  assert.equal(await upgraded.inspectStoredSession(key), oldValue);
+  assert.equal(await upgraded.getItem(key), oldValue);
+  assert.equal(await upgraded.setIfCurrent(key, newValue, (raw) => raw === oldValue), true);
+  assert.equal(await iosStore(secure, legacy).getItem(key), newValue);
+
+  const local = memory();
+  const reinstalled = iosStore(secure, local);
+  assert.equal(await reinstalled.getItem(key), null);
+  assert.equal(await reinstalled.inspectStoredSession(key), null);
+  assert.equal(await iosStore(secure, legacy).getItem(key), null);
+  assert.equal([...secure.data.values()].some(value => value.includes('metadata')), false);
+  assert.equal(await reinstalled.updateIfCurrent(key, raw => raw === null, [[key, oldValue]]), true);
+  assert.equal(await iosStore(secure, local).getItem(key), oldValue);
+  assert.equal([...local.data.values()].some(value => value.includes('metadata')), false);
+});
+
+test('an older iOS session cannot be adopted on the first launch of a new installation', async () => {
+  for (const method of ['getItem', 'inspectStoredSession', 'setIfCurrent', 'updateIfCurrent', 'removeIfCurrent']) {
+    const { secure, storage } = fixture();
+    await storage.setItem(key, oldValue);
+    const local = memory();
+    const fresh = iosStore(secure, local);
+    const seen = [];
+    const current = raw => { seen.push(raw); return raw === oldValue; };
+    if (method === 'getItem' || method === 'inspectStoredSession') {
+      assert.equal(await fresh[method](key), null);
+    } else {
+      if (method === 'setIfCurrent') assert.equal(await fresh.setIfCurrent(key, newValue, current), false);
+      if (method === 'updateIfCurrent') assert.equal(await fresh.updateIfCurrent(key, current, [[key, newValue]]), false);
+      if (method === 'removeIfCurrent') assert.equal(await fresh.removeIfCurrent(key, current, []), false);
+      assert.deepEqual(seen, [null]);
+    }
+    assert.equal(await iosStore(secure, local).getItem(key), null);
+    assert.equal(await iosStore(secure, local).inspectStoredSession(key), null);
+  }
+});
+
+test('iOS requires the old app marker before accepting a numeric Keychain record', async () => {
+  for (const marker of [null, 'invalid', '1']) {
+    const { secure, legacy } = fixture();
+    const chunks = splitIntoChunks(oldValue);
+    secure.data.set(key, String(chunks.length));
+    chunks.forEach((part, index) => secure.data.set(chunkKey(key, index), part));
+    if (marker) legacy.data.set(retiredKey, marker);
+    const ios = iosStore(secure, legacy);
+    if (marker === '1') {
+      assert.equal(await ios.getItem(key), oldValue);
+      await ios.setItem(key, newValue);
+      assert.match(secure.data.get(key), /^session-v3:/);
+      assert.equal(await iosStore(secure, legacy).getItem(key), newValue);
+    } else {
+      assert.equal(await ios.inspectStoredSession(key), null);
+      assert.equal(secure.operations.some(([op, name]) => op === 'get' && name.startsWith(key + '.chunk.')), false);
+      assert.equal(await iosStore(secure, legacy).getItem(key), null);
+    }
+    assert.equal(secure.data.has(chunkKey(key, 0)), false);
+  }
+});
+
+test('iOS reinstall cannot reopen an interrupted sign-out even if its warning is gone and cleanup fails', async () => {
+  const { secure, legacy } = fixture();
+  const original = session('first', randomUUID());
+  const ios = iosStore(secure, legacy);
+  await ios.setItem(key, JSON.stringify(original));
+  const warning = createNativeExitWarning(legacy, key);
+  await warning.mark(localSessionId(original));
+  secure.before = async (op, name) => {
+    if (op === 'set' && name === key) throw new Error('Locked');
+  };
+  await assert.rejects(forgetLocalSession(ios, key, original), /Locked/);
+  assert.match(secure.data.get(key), /^session-v3:/);
+  const fresh = memory();
+  const chunk = chunkKey(bankPrefix('a'), 0);
+  secure.before = async (op, name) => {
+    if (op === 'remove' && name === chunk) throw new Error('Cleanup interrupted');
+  };
+  assert.equal(await iosStore(secure, fresh).getItem(key), null);
+  assert.equal(secure.data.has(chunk), true);
+  assert.equal(secure.data.get(key), 'session-v2:removed');
+  secure.before = async () => {};
+  assert.equal(await iosStore(secure, fresh).getItem(key), null);
+  assert.equal(secure.data.has(chunk), false);
+  assert.equal(await iosStore(secure, legacy).getItem(key), null);
+});
+
+test('a missing or incorrect installation value cannot restore a paired session, even with a legacy retirement marker', async () => {
+  for (const replacement of [null, 'wrong', 'c'.repeat(32)]) {
+    const { secure, legacy } = fixture();
+    await iosStore(secure, legacy).setItem(key, oldValue);
+    const local = memory();
+    local.data.set(retiredKey, '1');
+    if (replacement) local.data.set(key + '.session-v3.generation', replacement);
+    assert.equal(await iosStore(secure, local).inspectStoredSession(key), null);
+    assert.equal(await iosStore(secure, legacy).getItem(key), null);
+  }
+});
+
+test('an inaccessible iOS installation record blocks access without retiring a valid sign-in', async () => {
+  for (const upgrade of [false, true]) {
+    const { secure, legacy, storage } = fixture();
+    await (upgrade ? storage : iosStore(secure, legacy)).setItem(key, newValue);
+    const before = new Map(secure.data);
+    legacy.before = async action => { if (action === 'get') throw new Error('Locked'); };
+    const locked = iosStore(secure, legacy);
+    assert.equal(await locked.getItem(key), null);
+    await assert.rejects(locked.inspectStoredSession(key), /Locked/);
+    await assert.rejects(locked.setIfCurrent(key, oldValue, () => true), /Locked/);
+    assert.deepEqual(secure.data, before);
+    legacy.before = async () => {};
+    assert.equal(await locked.inspectStoredSession(key), newValue);
+  }
+});
+
+test('an explicit iOS removal can retire the login when its installation record cannot be read', async () => {
+  const { secure, legacy } = fixture();
+  const storage = iosStore(secure, legacy);
+  await storage.setItem(key, oldValue);
+  legacy.before = async op => { if (op === 'get') throw new Error('Read failed'); };
+  await storage.removeItem(key);
+  legacy.before = async () => {};
+  assert.equal(await iosStore(secure, legacy).getItem(key), null);
+  assert.equal(legacy.data.has(key + '.session-v3.generation'), false);
+});
+
+test('a failed retirement on reinstall cannot recreate the evidence needed to adopt an older sign-in', async () => {
+  const { secure, storage } = fixture();
+  await storage.setItem(key, oldValue);
+  const local = memory();
+  secure.before = async (op, name) => {
+    if (op !== 'get' && name === key) throw new Error('Removal unavailable');
+  };
+  const fresh = iosStore(secure, local);
+  assert.equal(await fresh.getItem(key), null);
+  await assert.rejects(fresh.inspectStoredSession(key), /Removal unavailable/);
+  await assert.rejects(fresh.removeItem(key), /Removal unavailable/);
+  assert.equal(local.data.has(retiredKey), false);
+  secure.before = async () => {};
+  assert.equal(await iosStore(secure, local).getItem(key), null);
+});
+
+test('iOS can delete a pointer when a removal marker cannot be saved and the legacy login cannot return', async () => {
+  const { secure, legacy } = fixture();
+  const ios = iosStore(secure, legacy);
+  await ios.setItem(key, oldValue);
+  legacy.data.set(key, 'retired plaintext');
+  secure.before = async (op, name) => {
+    if (op === 'set' && name === key) throw new Error('No space');
+  };
+  await ios.removeItem(key);
+  assert.equal(secure.data.has(key), false);
+  assert.equal(legacy.data.has(key), false);
+  assert.equal(await iosStore(secure, legacy).getItem(key), null);
+});
+
+for (const pause of ['marker read', 'tombstone write', 'chunk cleanup']) {
+  test(`a delayed iOS ${pause} cannot retire a replacement login through another adapter`, { timeout: 5000 }, async () => {
+    const { secure, storage } = fixture();
+    await storage.setItem(key, oldValue);
+    const local = memory();
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const wait = async () => { started.resolve(); await resume.promise; };
+
+    // The adapters wrap the same native storage with distinct objects.
+    const stale = iosStore({
+      ...secure,
+      async setItem(name, value) {
+        if (pause === 'tombstone write' && name === key && value === 'session-v2:removed') await wait();
+        return secure.setItem(name, value);
+      },
+      async removeItem(name) {
+        if (pause === 'chunk cleanup' && name.startsWith(bankPrefix('a'))) await wait();
+        return secure.removeItem(name);
+      },
+    }, {
+      ...local,
+      async getItem(name) {
+        const saved = await local.getItem(name);
+        if (pause === 'marker read' && name === retiredKey) await wait();
+        return saved;
+      },
+    });
+    const newer = iosStore(secure, local);
+    const pending = stale.getItem(key);
+    await started.promise;
+    let completed = false;
+    const replacement = newer.setItem(key, newValue).then(() => { completed = true; });
+    let overtook;
+    try {
+      await newer.setItem('independent', 'other record');
+      assert.equal(await newer.getItem('independent'), 'other record');
+      await new Promise(resolve => setImmediate(resolve));
+      overtook = completed;
+    } finally {
+      resume.resolve();
+    }
+    assert.equal(await pending, null);
+    await replacement;
+    assert.equal(await iosStore(secure, local).getItem(key), newValue);
+    assert.equal(overtook, false);
+  });
+}
+
+test('a changed pointer from another runtime interrupts an iOS marker check', { timeout: 5000 }, async () => {
+  const { secure, storage } = fixture();
+  await storage.setItem(key, oldValue);
+  const local = memory();
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const stale = iosStore(secure, { ...local, async getItem(name) {
+    const saved = await local.getItem(name);
+    if (name === retiredKey) { started.resolve(); await resume.promise; }
+    return saved;
+  } });
+  const pending = stale.getItem(key);
+  await started.promise;
+  try {
+    await otherRuntime.createNativeSessionStorage(secure, local, randomUUID).setItem(key, newValue);
+  } finally {
+    resume.resolve();
+  }
+  assert.equal(await pending, null);
+  assert.equal(await iosStore(secure, local).getItem(key), newValue);
+});
+
+test('iOS publishes a replacement only after saving the local record and accepting the login', async () => {
+  const { secure, legacy, storage } = fixture();
+  await storage.setItem(key, oldValue);
+  const ios = iosStore(secure, legacy);
+  let commits = 0;
+  let current = true;
+  const login = () => ios.updateIfCurrent(key, raw => current && raw === oldValue, [[key, newValue]], [], () => commits++);
+  legacy.before = async op => { if (op === 'set') throw new Error('Full'); };
+  await assert.rejects(login(), /Full/);
+  assert.equal(await iosStore(secure, legacy).getItem(key), oldValue);
+  legacy.before = async () => {};
+  legacy.after = async (op, name) => {
+    if (op === 'set' && name.endsWith('.generation')) current = false;
+  };
+  assert.equal(await login(), false);
+  assert.equal(commits, 0);
+  assert.equal(await iosStore(secure, legacy).getItem(key), oldValue);
+  current = true;
+  legacy.after = async () => {};
+  assert.equal(await login(), true);
+  assert.equal(commits, 1);
+  assert.equal(await iosStore(secure, legacy).getItem(key), newValue);
+  assert.equal(await ios.removeIfCurrent(key, raw => raw === oldValue, []), false);
+  assert.equal(await ios.removeIfCurrent(key, raw => raw === newValue, []), true);
+  assert.equal(await iosStore(secure, legacy).getItem(key), null);
+  assert.equal(legacy.data.has(key + '.session-v3.generation'), false);
+});
+
+test('iOS reinstall ignores an earlier verifier and never asks the SDK to refresh the saved account', async () => {
+  const { secure, legacy } = fixture();
+  const storage = iosStore(secure, legacy);
+  const verifier = key + '-code-verifier';
+  const expired = JSON.stringify({ ...session('old', 'first'), refresh_token: 'old', expires_at: 1 });
+  await storage.setItem(key, expired);
+  await storage.setItem(verifier, 'old verifier');
+  const fresh = iosStore(secure, memory());
+  let attempts = 0;
+  const guarded = guardSessionWrites(fresh, key, () => new AuthRetryableFetchError('stale', 409),
+    async () => { attempts++; throw new Error('Unexpected network request'); });
+  const auth = new AuthClient({ url: 'https://fixture.invalid/auth/v1', storage: guarded, storageKey: key,
+    autoRefreshToken: false, detectSessionInUrl: false, fetch: guarded.fetch });
+  try {
+    const { data, error } = await auth.getSession();
+    assert.equal(error, null);
+    assert.equal(data.session, null);
+    assert.equal(attempts, 0);
+    assert.equal(await fresh.updateIfCurrent(key, raw => raw === null, [[key, oldValue]], [[verifier, 'old verifier']]), false);
+    assert.equal(await fresh.getItem(verifier), null);
+    await fresh.setItem(verifier, 'new verifier');
+    assert.equal(await fresh.updateIfCurrent(key, raw => raw === null,
+      [[key, newValue], [verifier, null]], [[verifier, 'new verifier']]), true);
+    assert.equal(await fresh.getItem(key), newValue);
+    assert.equal(await fresh.getItem(verifier), null);
+  } finally {
+    await auth.dispose();
+  }
+});
 
 function deferred() {
   let resolve;
@@ -483,7 +823,7 @@ test('a rejected pointer write that never landed cannot publish a credential', a
 
 test('a canceled credential publication never rolls back a newer writer', async () => {
   for (const lost of [false, true]) {
-    const { secure, storage, open } = fixture();
+    const { secure, storage, open, outside } = fixture();
     await storage.setItem(key, oldValue);
     const entered = deferred();
     const resume = deferred();
@@ -500,7 +840,7 @@ test('a canceled credential publication never rolls back a newer writer', async 
       [[key, newValue]], [], () => assert.fail('A displaced writer must not publish.'));
     await entered.promise;
     current = false;
-    await open().setItem(key, 'replacement');
+    await outside().setItem(key, 'replacement');
     resume.resolve();
     assert.equal(await result, false);
     assert.equal(await open().getItem(key), 'replacement');
@@ -678,7 +1018,7 @@ test('replacing a pending conditional removal preserves the session and every re
 
 test('canceling after a staged removal cannot overwrite a newer session', async () => {
   for (const independentWriter of [false, true]) {
-    const { secure, storage, open } = fixture();
+    const { secure, storage, open, outside } = fixture();
     await storage.setItem(key, oldValue);
     const verifier = `${key}-code-verifier`;
     await storage.setItem(verifier, 'old verifier');
@@ -695,7 +1035,7 @@ test('canceling after a staged removal cannot overwrite a newer session', async 
     const removing = storage.removeIfCurrent(key, (raw) => current && raw === oldValue, [verifier]);
     await entered.promise;
     current = false;
-    const newer = independentWriter ? open() : storage;
+    const newer = independentWriter ? outside() : storage;
     const write = newer.setItem(key, newValue);
     await newer.setItem(verifier, 'new verifier');
     if (independentWriter) await write;
@@ -1099,7 +1439,7 @@ test('a checked exit keeps its receipt and delays the exit callback until plaint
 
 test('a newer sign-in survives an exit waiting to verify legacy cleanup', { timeout: 5000 }, async () => {
   for (const retry of [false, true]) {
-    const { legacy, storage, open } = fixture();
+    const { legacy, storage, open, outside } = fixture();
     const original = session('reader', 'original');
     const next = JSON.stringify(session('reader', 'replacement'));
     await storage.setItem(key, JSON.stringify(original));
@@ -1124,7 +1464,7 @@ test('a newer sign-in survives an exit waiting to verify legacy cleanup', { time
     const remove = forgetLocalSession(storage, key, original, [], () => true,
       () => assert.fail('An earlier exit cannot complete over a replacement'));
     await entered.promise;
-    await open().setItem(key, next);
+    await outside().setItem(key, next);
     resume.resolve();
     assert.equal(await remove, null);
     assert.equal(await open().getItem(key), next);

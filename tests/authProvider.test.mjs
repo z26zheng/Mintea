@@ -18,15 +18,18 @@ import { authenticatorErrorMessage, isAuthenticatorCode, readMfaStatus } from '.
 import { chunkKey } from '../packages/core/src/domain/secureChunks.ts';
 
 const nativeStorageUrl = new URL('../apps/mintea/lib/nativeSessionStorage.ts', import.meta.url).href;
+const restartedStorageUrl = nativeStorageUrl + '?restarted';
 const chunksUrl = new URL('../packages/core/src/domain/secureChunks.ts', import.meta.url).href;
 const plaidStorageUrl = new URL('../apps/mintea/lib/plaidWebReturn.ts', import.meta.url).href;
 const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   if (context.parentURL === plaidStorageUrl && ['./plaidWebCallback', './webAuthStorage'].includes(specifier)) {
     return nextResolve(specifier + '.ts', context);
   }
-  return nextResolve(context.parentURL === nativeStorageUrl && specifier === '@mintea/core' ? chunksUrl : specifier, context);
+  return nextResolve([nativeStorageUrl, restartedStorageUrl].includes(context.parentURL) &&
+    specifier === '@mintea/core' ? chunksUrl : specifier, context);
 } });
 const { createNativeExitWarning, createNativeSessionStorage } = await import(nativeStorageUrl);
+const restartedRuntime = await import(restartedStorageUrl);
 const { createPlaidWebReturn } = await import(plaidStorageUrl);
 hook.deregister();
 
@@ -2528,8 +2531,9 @@ test('Back before native sign-in activation leaves no restorable account, even o
     const rejected = assert.rejects(signingIn, /sign-in changed/i);
     try {
       assert.equal(view.render().session, null, phase);
-      // No continuation (including compensating deletion) runs before this restart.
-      assert.equal(await createNativeSessionStorage(secure, legacy).getItem(key), null, phase);
+      // A restart keeps the same native data, without the old runtime's
+      // in-memory queue. No continuation or compensating deletion has run.
+      assert.equal(await restartedRuntime.createNativeSessionStorage(secure, legacy).getItem(key), null, phase);
     } finally {
       resume.resolve();
       await rejected;
@@ -5232,6 +5236,53 @@ test('another browser login during a delayed exit is never hidden by the previou
     await rejected;
   }
   assert.equal(view.render().session.user.id, 'new-login');
+});
+
+test('iOS keeps an upgraded login but never restores the previous reader on reinstall', async () => {
+  const key = 'sb-project-auth-token';
+  const memory = () => {
+    const values = new Map();
+    return {
+      getItem: async name => values.get(name) ?? null,
+      setItem: async (name, value) => { values.set(name, value); },
+      removeItem: async name => { values.delete(name); },
+      activateSignIn(name, value) { values.set(name, value); },
+    };
+  };
+  const secure = memory();
+  const prior = memory();
+  const first = knownSession('first', 1, randomUUID());
+  const next = knownSession('second', 1, randomUUID());
+  await createNativeSessionStorage(secure, prior).setItem(key, JSON.stringify(first));
+  const checks = [];
+  async function launch(local) {
+    const view = authProvider('/dashboard', null, null, {
+      platform: 'ios', nativeStorage: createNativeSessionStorage(secure, local, randomUUID),
+      nativeExitWarning: createNativeExitWarning(local, key),
+      readAssurance: async token => { checks.push(token); return noSecondFactor; },
+    });
+    assert.equal(view.render().queryViewer, null);
+    await tick();
+    view.render();
+    await tick();
+    return view;
+  }
+  const upgraded = await launch(prior);
+  assert.equal(upgraded.render().queryViewer, first.user.id);
+  checks.length = 0;
+  const fresh = memory();
+  const reinstalled = await launch(fresh);
+  assert.equal(reinstalled.render().session, null);
+  assert.equal(reinstalled.render().queryViewer, null);
+  assert.deepEqual(checks, []);
+  reinstalled.setPasswordSession(next);
+  await reinstalled.render().signIn(next.user.email, 'A fictional password');
+  assert.equal(reinstalled.render().mfaStatus, 'checking');
+  await tick();
+  assert.equal(reinstalled.render().queryViewer, next.user.id);
+  assert.equal((await launch(fresh)).render().queryViewer, next.user.id);
+  assert.equal((await launch(memory())).render().session, null);
+  assert.equal(checks.includes(first.access_token), false);
 });
 
 test('native sign-out reports an unwritten deletion and retries the durable session', async () => {

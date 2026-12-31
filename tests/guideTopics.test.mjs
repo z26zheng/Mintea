@@ -585,6 +585,8 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.match(guideTopic('privacy', 'providers').paragraphs.join(' '), /latest date, amount and currency.*separately from your edits/);
   assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
   assert.equal(guideTopic('help', 'authenticator').command, undefined);
+  assert.match(help('session'), /Before you uninstall Mintea.*sign out and wait for the sign-in screen.*Sign out other devices/);
+  assert.match(guideTopic('privacy', 'site-storage').paragraphs.join(' '), /iPhone or iPad.*after you uninstall.*before restoring.*sign in again/);
   assert.match(help('other-sessions'), /Settings → Access → Sign out other devices.*tabs sharing this login stay signed in.*cannot renew.*current access expires.*does not erase files/);
   assert.match(help('invitation'), /never joins a Family automatically.*Family → People.*Switch account.*sign-in email/);
   assert.match(help('invitation'), /invitations and joining are paused.*older link.*revoke a pending invitation/);
