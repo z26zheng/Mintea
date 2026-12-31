@@ -253,24 +253,28 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
-  await search.fill('contact support');
-  await guide.getByRole('heading', { name: 'How can we help?' }).waitFor();
-  assert.equal(await guide.locator('dt:visible').count(), 0);
-  await search.press('Enter');
-  assert.ok(await support.evaluate(node => node === document.activeElement));
-  // A saved fragment can put the focused link below the viewport after
-  // Back, even when the focus itself is restored correctly.
-  await guide.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
-  assert.equal(await inView(support), false);
-  await page.keyboard.press('Enter');
-  await page.waitForURL(canonicalMinteaOrigin + '/help');
-  await page.goBack();
-  await guide.locator('#feature-support:focus').waitFor();
-  await page.evaluate(() => new Promise(resolve =>
-    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
-  assert.ok(await support.evaluate(node => node === document.activeElement));
-  assert.ok(await inView(support));
-  assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
+  for (const [path, query] of [['/#feature-index', 'contact support'], ['/', 'support email address']]) {
+    if (path === '/') await page.goto(canonicalMinteaOrigin + path);
+    await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
+    await search.fill(query);
+    await guide.getByRole('heading', { name: 'How can we help?' }).waitFor();
+    assert.equal(await guide.locator('dt:visible').count(), 0);
+    await search.press('Enter');
+    assert.ok(await support.evaluate(node => node === document.activeElement));
+    // Back can restore a saved scroll position even when the reader
+    // scrolled down from the home page without following a fragment.
+    await guide.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    assert.equal(await inView(support), false);
+    await page.keyboard.press('Enter');
+    await page.waitForURL(canonicalMinteaOrigin + '/help');
+    await page.goBack();
+    await guide.locator('#feature-support:focus').waitFor();
+    await page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    assert.ok(await support.evaluate(node => node === document.activeElement));
+    assert.ok(await inView(support));
+    assert.equal(await search.inputValue(), query);
+    assert.equal(page.url(), canonicalMinteaOrigin + path);
+  }
   assert.deepEqual(issues, []);
 });
