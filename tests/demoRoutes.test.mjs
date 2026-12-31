@@ -3566,6 +3566,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
       if (name === 'href') return this.href;
       if (name === 'data-landing-pricing' && this.section === '#pricing') return '';
       if (name === 'data-landing-ritual' && this.section === '#ritual') return '';
+      if (name === 'data-landing-guide' && this.href === '/help?topic=other-sessions') return 'privacy';
       return name === 'data-landing-story' && this.storyLink ? '' : null;
     }
     getClientRects() { return [{}]; }
@@ -3586,7 +3587,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     ...require('react'), useState: initialSampleState, useRef: (current) => ({ current }), useCallback: (callback) => callback,
     useEffect: (effect) => effects.push(effect),
   }, 'expo-router': { useFocusEffect: (effect) => { focus = effect; } }, './MoneyStories.web': { Arrow: empty, MoneyStories } }, {
-    Element: Control, window, document,
+    Element: Control, window, document, getComputedStyle: () => ({ scrollMarginTop: '96px' }),
     requestAnimationFrame: (run) => { frames.set(++nextFrame, run); return nextFrame; },
     cancelAnimationFrame: (id) => frames.delete(id),
   });
@@ -3679,6 +3680,18 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     assert.equal(early.restored.scroll?.block, 'nearest');
     assert.equal(document.activeElement, early.restored);
 
+    const noHash = navigate({ remount, originHash: '', section: '', prefocused: document.body,
+      actionHref: '/help?topic=other-sessions' });
+    assert.equal(document.activeElement, noHash.restored);
+    noHash.restored.scroll = undefined;
+    noHash.restored.bounds = { top: 24, bottom: 68 };
+    flushFrame();
+    assert.equal(noHash.restored.scroll?.block, 'nearest');
+    noHash.restored.scroll = undefined;
+    noHash.restored.bounds = { top: 4742, bottom: 4786 };
+    flushFrame();
+    assert.equal(noHash.restored.scroll?.behavior, 'instant');
+
     if (!remount) {
       const retained = navigate({ remount, retainFocus: true });
       retained.restored.bounds = { top: 1087, bottom: 1177 };
@@ -3686,6 +3699,15 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
       assert.equal(retained.restored.scroll?.block, 'nearest');
       assert.equal(document.activeElement, retained.restored);
       retained.cleanup();
+
+      const retainedGuide = navigate({ remount, originHash: '', section: '', retainFocus: true,
+        actionHref: '/help?topic=other-sessions' });
+      retainedGuide.restored.scroll = undefined;
+      retainedGuide.restored.bounds = { top: 1087, bottom: 1131 };
+      flushFrame();
+      assert.equal(retainedGuide.restored.scroll?.block, 'nearest');
+      assert.equal(document.activeElement, retainedGuide.restored);
+      retainedGuide.cleanup();
     }
 
     for (const interrupt of [

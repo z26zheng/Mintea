@@ -19,9 +19,11 @@ is 0.1.0. **Mintea** is the public app name.
 Run `node scripts/check-store-listings.mjs` after editing the paste-ready
 English fields. It matches both names to the Mintea app configuration,
 checks each character or UTF-8 byte budget and validates Apple keywords.
-It also checks the Free review paths and flags common claims about
-unavailable services. Read the final copy alongside the build. A text
-check cannot establish which features the server allows.
+It checks that the Play description opens with the signed-out sample,
+existing-account sign-in instructions and the registration pause. It also
+checks the Free review paths and flags common claims about unavailable
+services. Read the final copy alongside the build. A text check cannot
+establish which features the server allows.
 
 ## Verify the held release
 
@@ -521,12 +523,16 @@ public developer phone. Keep the existing declaration and payment profile.
 On December 30, 2026 UTC, the default English (US) listing reloaded as
 **Draft** under the verified organization. Continue in that Mintea draft.
 It has the Free and Finance selections and phone and tablet screenshots.
-Compare the copy and screenshots with the final signed build before
-submission. Verify the public privacy and deletion URLs, sign-in details,
-target audience and Data safety answers. Confirm bank enrollment is closed
-on the web and in the app before sharing any reviewer credentials through
-the private App access fields. Keep the public support mailbox separate
-from private verification contacts.
+Compare the copy and screenshots with the final signed build. Verify the
+public privacy and deletion URLs, sign-in details, target audience and
+Data safety answers.
+
+Before sharing reviewer credentials or submitting the draft, use the
+[held release checklist](#verify-the-held-release) to confirm that new
+registration and new bank connections are both paused on each approved
+web host and in the exact signed Play build against the approved backend.
+Share reviewer credentials only through the private **App access** fields.
+Keep the public support mailbox separate from private verification contacts.
 
 The draft does not establish package ownership, signed upload, review
 approval or distribution.
