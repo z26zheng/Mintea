@@ -50,13 +50,26 @@ const unavailableActions = [
   ['new receipt intake or scanning', /\b(?:attach|upload|scan|photograph) (?:a |your |new |paper )*receipts?\b/i],
 ];
 
+// Keep the reviewed access notice together ahead of the feature copy.
+// Accept line wrapping, but require the complete instructions.
+const playAccessNotice = [
+  'Explore the built-in fictional sample without signing in.',
+  'Sign in with an existing Mintea account to use your saved records.',
+  'New account registration is paused in this release.',
+].join(' ');
+
 function checkFreeExperience(listing, fields) {
   const description = fields.get(listing.description);
   const review = fields.get(listing.review).replace(/\s+/g, ' ');
   assert(/\bMintea Free\b/.test(description) && /\b(?:manual(?:ly)?|by hand)\b/i.test(description) &&
     /\bimport\w*\b/i.test(description), `${listing.name} must explain manual entry and imports on Mintea Free.`);
-  assert(/\bnew account registration is paused\b/i.test(description),
+  assert(/\bnew account registration is paused\b/i.test(description.replace(/\s+/g, ' ')),
     `${listing.name} must tell prospective users that new account registration is paused.`);
+  if (listing.name === 'Google Play') {
+    const [opening] = description.split(/\n[^\S\n]*\n/, 1);
+    assert(opening.trim().replace(/\s+/g, ' ') === playAccessNotice,
+      'The opening Google Play paragraph must match the reviewed sample, sign-in and registration notice.');
+  }
   assert(/\bHousehold plan\b/.test(review) && /\bMintea Free\b/.test(review) &&
     /\bimport\w*\b/i.test(review) && /\bReview account deletion\b/.test(review),
   `${listing.name} must direct reviewers to Free, import and deletion controls.`);
