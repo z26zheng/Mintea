@@ -90,8 +90,11 @@ export function useAdoptDeviceTimezone(): void {
             throw error;
           }
           verify();
-          // A failed read must not mark the initializer fresh indefinitely.
-          if (profiles().some(query => query.isActive() && query.state.status !== 'success')) {
+          // Overview can supersede a read while the previous value still
+          // reports success. Leave the new request alone and allow a recheck
+          // until it replaces the invalidated calendar.
+          if (profiles().some(query => query.isActive() &&
+              (query.state.isInvalidated || query.state.status !== 'success'))) {
             throw new Error(unverified);
           }
         };
