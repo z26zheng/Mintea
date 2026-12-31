@@ -4,6 +4,41 @@ import test from 'node:test';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
+// WebKit can include the invisible option text in the page width even
+// when the select itself has exactly the same bounds as the icon.
+async function checkAppearance(page) {
+  const appearance = page.getByRole('combobox', { name: 'Mintea appearance' });
+  for (const [width, height, scale] of [[390, 844, 100], [320, 568, 200], [1280, 900, 100]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(size => document.documentElement.style.setProperty('font-size', size + '%', 'important'), scale);
+    const layout = await appearance.evaluate(field => {
+      field.scrollIntoView({ block: 'center', behavior: 'instant' });
+      field.focus();
+      const pane = field.closest('.mintea-landing');
+      const label = field.closest('label');
+      const box = label.getBoundingClientRect();
+      const hit = field.getBoundingClientRect();
+      return {
+        fits: hit.width >= 44 && hit.height >= 44 &&
+          ['left', 'top', 'right', 'bottom'].every(side => Math.abs(box[side] - hit[side]) < 1),
+        reachable: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === field,
+        ring: getComputedStyle(label).outlineStyle !== 'none',
+        overflow: pane.scrollWidth > pane.clientWidth + 1 || pane.scrollLeft !== 0,
+      };
+    });
+    assert.deepEqual(layout, { fits: true, reachable: true, ring: true, overflow: false }, [width, height, scale].join(' '));
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  await page.emulateMedia({ colorScheme: 'light' });
+  for (const choice of ['light', 'dark', 'system']) {
+    await appearance.selectOption(choice);
+    const scheme = choice === 'system' ? 'light' : choice;
+    await page.waitForFunction(expected =>
+      getComputedStyle(document.querySelector('.mintea-landing')).colorScheme === expected, scheme);
+    assert.equal(await appearance.inputValue(), choice);
+  }
+}
+
 // Use the same revision-stamped, fictional export as the returning-user checks.
 // A CSS minimum on a button alone can't catch clipping by a smaller parent.
 test('WebKit keeps all phone controls in the frame and hides spending after edits', {
@@ -34,6 +69,7 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await phone.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   assert.equal(await page.getByRole('button', { name: 'Pause morning animation' }).count(), 0);
+  await checkAppearance(page);
 
   await button('Today').focus();
   for (const [key, expected] of [

@@ -354,7 +354,9 @@
   place-items: center;
   height: 44px;
 }
-.mt-appearance select { cursor: pointer; position: absolute; inset: 0; width: 100%; opacity: 0; }
+/* WebKit counts the longest option in the page's scroll width. Contain
+   the transparent select, leaving the label's outline and alert outside. */
+.mt-appearance select { cursor: pointer; position: absolute; inset: 0; width: 100%; opacity: 0; contain: paint; }
 .mt-appearance:focus-within { outline: 3px solid var(--green); outline-offset: 3px; }
 .mt-appearance [role=alert] {
   position: absolute;
