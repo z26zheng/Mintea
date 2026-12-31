@@ -444,17 +444,20 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       // A quick Back in Chromium can leave the original link focused the
       // entire time. It still needs the visibility check below.
       const retained = restored === 'skip' && controls.opener && document.activeElement === controls.opener;
-      if (!fragment || (restored !== 'focused' && !retained)) return;
+      // Someone can also reach the directory just by scrolling from the
+      // home page. WebKit restores that entry's scroll even without a hash.
+      if ((!fragment && !link.guide) || (restored !== 'focused' && !retained)) return;
 
       // Back can restore the fragment's focus or just its scroll position
       // after the link was focused. Allow two paints for scroll restoration,
       // stopping immediately if the reader starts navigating.
       const entry = window.history.state?.id;
+      const hash = window.location.hash;
       let remaining = 2;
       const settle = () => {
-        if (window.history.state?.id !== entry || window.location.hash !== link.fragment ||
+        if (window.history.state?.id !== entry || window.location.hash !== hash ||
             document.visibilityState !== 'visible') return stop();
-        if (document.activeElement === fragment) {
+        if (fragment && document.activeElement === fragment) {
           stop();
           focusReturnedControl(controls, document);
           return;
@@ -463,7 +466,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         if (!opener || document.activeElement !== opener || !page.current) return stop();
         const bounds = opener.getBoundingClientRect();
         const pane = page.current.getBoundingClientRect();
-        if (bounds.top < pane.top || bounds.bottom > pane.bottom) {
+        const clearance = link.guide ? Number.parseFloat(getComputedStyle(opener).scrollMarginTop) || 0 : 0;
+        if (bounds.top < pane.top + clearance || bounds.bottom > pane.bottom) {
           opener.scrollIntoView({ block: scrollBlock, inline: 'nearest', behavior: 'instant' });
         }
         if (--remaining > 0) retry = requestAnimationFrame(settle);

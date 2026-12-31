@@ -111,6 +111,11 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.setViewportSize({ width: 390, height: 844 });
   await button(guide, 'Expand all').click();
   await lastCategory();
+  await button(guide, 'Back to feature search').click();
+  assert.ok(await search.evaluate(node => node === document.activeElement));
+  assert.ok(await inView(guide.getByRole('status')));
+  assert.ok(await inView(guide.locator('.mt-index-group h3').first()));
+  await lastCategory();
   await search.fill('app lock');
   assert.ok(await inView(search));
   assert.ok(await inView(guide.getByRole('status')));

@@ -85,8 +85,17 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
     filter('');
   };
   const backToSearch = () => {
-    input.current?.focus({ preventScroll: true });
-    input.current?.scrollIntoView({ block: 'center' });
+    const field = input.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    // A pinned field is already in view when the last result is visible.
+    // Scroll the list back to its start too, so the reader can browse again.
+    const toolbar = field.closest('.mt-index-toolbar');
+    if (toolbar && getComputedStyle(toolbar).position === 'sticky') {
+      results.current?.scrollIntoView({ block: 'start' });
+    } else {
+      field.scrollIntoView({ block: 'center' });
+    }
   };
   return (
     <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
