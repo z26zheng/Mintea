@@ -1,11 +1,11 @@
 import { LisbonSkyline } from '../sample/LisbonSkyline.web';
-import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Dispatch, type Ref, type SetStateAction } from 'react';
 import { budgetTotal, estimateSavingsGoal, formatFullDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   sampleBills, sampleBillSummary, sampleBudgetGroups, sampleContributions, sampleDate, sampleGoal, samplePurchase,
   sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
 } from '../../lib/sample';
-import { FeatureIcon, FeatureIndex, jumpToFeature, type FeatureIndexHandle } from './FeatureIndex.web';
+import { FeatureIcon, FeatureIndex, jumpToFeature, type FeatureIndexHandle, type FeatureIndexState } from './FeatureIndex.web';
 import { FeatureArt, useFeatureMotion } from './FeatureMotion.web';
 import { featureCount, featureGuide, type FeatureKey } from './featureGuide';
 import {
@@ -173,17 +173,26 @@ const examples = {
   activity: ActivityExample, report: CashFlowExample, investing: InvestingExample, credit: CreditExample, privacy: PrivacyExample,
 };
 
-export function MoneyStories({ initialSection, edits, onChange, returnHref, returnGroup, paused, pause }: ExampleProps & {
+export type FeatureTourState = { story: FeatureKey; directory: FeatureIndexState | undefined };
+export type MoneyStoriesHandle = { snapshot: () => FeatureTourState };
+
+export function MoneyStories({ ref, initialTour, initialSection, edits, onChange, returnHref, returnGroup, paused, pause }: ExampleProps & {
+  ref?: Ref<MoneyStoriesHandle>;
+  initialTour?: FeatureTourState | undefined;
   initialSection: SampleStory; returnHref?: string | undefined;
   returnGroup?: string | null | undefined;
   paused: boolean; pause: (value: boolean) => void;
 }) {
   const [story, choose] = useState(() =>
+    stories.find(item => item.key === initialTour?.story) ??
     stories.find(item => 'href' in item && item.href === returnHref) ??
     stories.find(item => item.key === returnGroup) ??
     stories.find(item => item.key === initialSection) ?? stories[0]);
   const stage = useFeatureMotion(paused);
   const directory = useRef<FeatureIndexHandle>(null);
+  useImperativeHandle(ref, () => ({
+    snapshot: () => ({ story: story.key, directory: directory.current?.snapshot() }),
+  }), [story]);
   const group = featureGuide.find(item => item.key === story.key)!;
   const swipe = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const index = stories.indexOf(story);
@@ -302,7 +311,7 @@ export function MoneyStories({ initialSection, edits, onChange, returnHref, retu
           </div>
         </div>
       </section>
-      <FeatureIndex ref={directory} onExplore={openStory} returnGroup={returnGroup} />
+      <FeatureIndex ref={directory} onExplore={openStory} returnGroup={returnGroup} initialIndex={initialTour?.directory} />
     </>
   );
 }

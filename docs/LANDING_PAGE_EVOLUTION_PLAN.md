@@ -74,9 +74,10 @@ preview discards its edits.
   other devices and managing a saved SimpleFIN connection have their
   own entries. This keeps them distinct from two-factor sign-in, local
   sign-out and ordinary bank updates.
-  Browser Back returns to the originating tool and keeps the fictional
-  choices and pause setting. Neither the search nor those choices are
-  sent to a guide. A direct link to `/#feature-index` opens the directory.
+  Browser Back returns to the originating tool with the same search,
+  open categories, selected example, fictional edits and pause setting.
+  The filter stays in memory for this visit. Guide links carry only the
+  public topic. A direct link to `/#feature-index` opens the directory.
   Filtering or folding a long list brings the first result back into view.
   In the single-column layout each closed category shows its tool count
   and a few examples. Tap the heading or its summary to see every tool
