@@ -3711,6 +3711,15 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
       assert.equal(retained.restored.scroll?.block, 'nearest');
       assert.equal(document.activeElement, retained.restored);
       retained.cleanup();
+
+      const retainedGuide = navigate({ remount, originHash: '', section: '', retainFocus: true,
+        actionHref: '/help?topic=other-sessions' });
+      retainedGuide.restored.scroll = undefined;
+      retainedGuide.restored.bounds = { top: 1087, bottom: 1131 };
+      flushFrame();
+      assert.equal(retainedGuide.restored.scroll?.block, 'nearest');
+      assert.equal(document.activeElement, retainedGuide.restored);
+      retainedGuide.cleanup();
     }
 
     for (const interrupt of [

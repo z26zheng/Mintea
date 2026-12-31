@@ -322,8 +322,10 @@ function requestedTool(query: string) {
   return Object.keys(featureTopics).find(name => featureTopics[name] === '/help?topic=' + service.topic);
 }
 
-const supportTerms = new Set(['contact', 'support', 'help', 'customer', 'service', 'center', 'centre', 'team',
-  'email', 'us', 'reach', 'mintea', 'need', 'technical', 'talk', 'someone', 'human', 'phone', 'number', 'address']);
+const supportTerms = new Set(words(
+  'contact support help customer service center centre team email us reach mintea ' +
+  'need technical talk someone human phone number address your',
+));
 
 // Keep general contact requests out of the descriptions of specific tasks.
 // “Do you support CSV?” still searches the directory for CSV.

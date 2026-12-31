@@ -412,6 +412,17 @@ test('contact requests lead to support without taking over questions about suppo
   assert.deepEqual(results('Do you support Plaid?'), ['Bank connections']);
 });
 
+test('support address searches use the same vocabulary as other contact requests', () => {
+  for (const query of ['support address', 'contact address', 'support email address',
+    'Mintea customer service address', 'What is your support email address?']) {
+    assert.equal(asksForSupport(query), true, query);
+    assert.deepEqual(results(query), [], query);
+  }
+  for (const query of ['change my email address', 'contact my bank', 'email address']) {
+    assert.equal(asksForSupport(query), false, query);
+  }
+});
+
 test('only named sample choices round-trip through all six demo destinations', () => {
   const sample = landingSample('/preview?section=bills&basket=1&paid=music&monthly=80000');
   for (const section of ['accounts', 'activity', 'budget', 'bills', 'goal', 'report']) {
