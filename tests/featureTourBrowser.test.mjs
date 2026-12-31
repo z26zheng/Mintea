@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import { featureCount } from '../apps/mintea/components/landing/featureGuide.ts';
+import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
+
+test('the tour keeps a single example active and lets readers find a tool, return and pause motion', {
+  skip: !directory || process.env.MINTEA_EMAIL_WEBKIT_QA !== '1',
+  timeout: 90_000,
+}, async t => {
+  verifyBrowserExport();
+  const { webkit } = createRequire(import.meta.url)(process.env.MINTEA_PRIVACY_PLAYWRIGHT_CORE || 'playwright-core');
+  const browser = await webkit.launch({
+    headless: true, executablePath: process.env.MINTEA_EMAIL_WEBKIT, proxy: { server: 'http://127.0.0.1:9' },
+  });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ reducedMotion: 'reduce', serviceWorkers: 'block' });
+  const issues = [];
+  await context.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === canonicalMinteaOrigin && request.method() === 'GET') return serveWebFile(route, url);
+    issues.push(request.method());
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  page.on('pageerror', error => issues.push(error.name));
+  await page.goto(canonicalMinteaOrigin + '/#features');
+  const tour = page.locator('#features');
+  const card = tour.locator('#feature-example');
+  const guide = page.locator('#feature-index');
+  const button = (root, name) => root.getByRole('button', { name, exact: true });
+  const choose = name => button(tour, name).click();
+  const selected = async name => {
+    assert.equal(await button(tour, name).getAttribute('aria-pressed'), 'true');
+    assert.equal(await tour.getByRole('heading').count(), 1);
+    assert.equal(await tour.getByRole('link').count(), 1);
+    assert.equal(await card.locator('.mt-example-page:visible').count(), 1);
+  };
+  await tour.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await selected('Budget');
+  await button(tour, 'Budget').press('ArrowLeft');
+  await selected('Privacy');
+  assert.doesNotMatch(await card.ariaSnapshot(), /\$|••/);
+  await choose('Reveal sample balances');
+  assert.match(await card.innerText(), /\$76,502\.68/);
+  await choose('Hide sample balances');
+  assert.doesNotMatch(await card.textContent(), /\$/);
+  await button(tour, 'Privacy').press('Home');
+  await selected('Budget');
+  await choose('Add to Groceries');
+  await choose('Next feature');
+  await selected('Bills');
+  await tour.getByRole('checkbox', { name: /Radio Wave/ }).press('Space');
+  await choose('Goals');
+  await choose('$800');
+  assert.match(await card.innerText(), /2 months/);
+
+  for (const [scene, option, result] of [
+    ['Accounts', 'Debts', /\$10,074\.53/],
+    ['Activity', 'Refunds', /\$26\.00/],
+    ['Reports', 'Spent', /\$2,763\.10/],
+    ['Investing', '1 year', /in 1 year/],
+    ['Credit', 'April', /713/],
+  ]) {
+    await choose(scene);
+    await selected(scene);
+    await choose(option);
+    assert.match(await card.innerText(), result);
+    if (scene === 'Reports') {
+      const { searchParams } = new URL(await tour.getByRole('link').getAttribute('href'), canonicalMinteaOrigin);
+      assert.deepEqual(['section', 'basket', 'paid', 'monthly'].map(key => searchParams.get(key)),
+        ['report', '1', 'music', '80000']);
+    }
+  }
+  await choose('Previous feature');
+  await selected('Investing');
+  await choose('All ' + featureCount + ' features');
+  assert.ok(await guide.evaluate(node => node === document.activeElement));
+  await button(guide, 'Expand all').click();
+  assert.equal(await guide.locator('dt:visible').count(), featureCount);
+  await button(guide, 'Collapse all').click();
+  assert.equal(await guide.locator('dt:visible').count(), 0);
+  const search = guide.getByRole('searchbox', { name: 'Search all features' });
+  await search.fill('CSV');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Statement imports', 'Data exports']);
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  await search.fill('does-not-exist');
+  await button(guide, 'Show all features').click();
+  assert.ok(await search.evaluate(node => node === document.activeElement));
+  await search.fill('credit score');
+  assert.match(await guide.innerText(), /does not pull/);
+  await guide.getByRole('button', { name: /See the credit/ }).click();
+  await selected('Credit');
+  assert.ok(await tour.evaluate(node => node === document.activeElement));
+  assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.locator('#features[data-playing]').waitFor();
+  assert.ok(await tour.evaluate(node => node.getAnimations({ subtree: true }).some(a =>
+    a.effect.getTiming().iterations === Infinity)));
+  await choose('Pause feature animation');
+  await choose('Budget');
+  assert.match(await card.innerText(), /\$781\.90/);
+  assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+  await choose('Resume feature animation');
+  await page.locator('#features[data-playing]').waitFor();
+  await page.locator('#top').evaluate(node => node.scrollIntoView({ behavior: 'instant' }));
+  await page.locator('#features[data-playing]').waitFor({ state: 'detached' });
+  assert.deepEqual(issues, []);
+});

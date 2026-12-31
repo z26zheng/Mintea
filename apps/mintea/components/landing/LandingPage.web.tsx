@@ -4,6 +4,7 @@ import { sampleGraph, samplePlotWidth } from './sampleGraph';
 import { formatFullDate, formatMoney, formatShortDate, resolveRange } from '@mintea/core';
 
 import '../../landing.css';
+import './features.css';
 import { MinteaMark } from '../BrandMark';
 import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
@@ -359,12 +360,13 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
 const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
 const returnFragments = { '#features': 'data-landing-story', '#pricing': 'data-landing-pricing' } as const;
 type ReturnFragment = keyof typeof returnFragments;
-type ReturnLink = { href: string; action: string | null; position: number; fragment: ReturnFragment | null };
+type ReturnLink = { href: string; action: string | null; position: number; fragment: ReturnFragment | null; story: boolean };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
 
 function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<ReturnLink, 'position'>): node is HTMLAnchorElement {
   return node !== undefined && node.getAttribute('href') === link.href &&
+    (node.getAttribute('data-landing-story') !== null) === link.story &&
     node.getAttribute('data-landing-account') === link.action &&
     (!link.fragment || node.getAttribute(returnFragments[link.fragment]) !== null);
 }
@@ -392,6 +394,9 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
   const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
   const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
+  const storyHref = initialReturn.current?.link.story ? initialReturn.current.link.href : undefined;
+  // Any demo link can carry sample edits. Only a tour link may select
+  // a non-demo chapter when it shares a URL with Help or the footer.
   const [sample] = useState(() => landingSample(initialReturn.current?.link.href));
   const [edits, onChange] = useState(sample.edits);
   useFocusEffect(useCallback(() => {
@@ -514,7 +519,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         const hash = origin?.hash;
         const fragment: ReturnFragment | null = (hash === '#features' || hash === '#pricing') &&
           node.getAttribute(returnFragments[hash]) !== null ? hash : null;
-        const destination = { href, action: node.getAttribute('data-landing-account'), fragment };
+        const destination = {
+          href, action: node.getAttribute('data-landing-account'), fragment,
+          story: node.getAttribute('data-landing-story') !== null,
+        };
         // The same resource can appear in About and the footer. Count only
         // matching links so sign-in controls appearing above them don't shift the opener.
         const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks))
@@ -631,7 +639,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           </section>
         )}
         {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
-        {resumeExit ? null : <><MoneyStories initialSection={sample.section} edits={edits} onChange={onChange} /><HowItWorks /></>}
+        {resumeExit ? null : <>
+          <MoneyStories initialSection={sample.section} edits={edits} onChange={onChange} returnHref={storyHref} />
+          <HowItWorks />
+        </>}
         {configured && !resumeExit ? <FreePlan signedIn={signedIn} pending={authPending} /> : null}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>

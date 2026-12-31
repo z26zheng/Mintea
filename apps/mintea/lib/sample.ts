@@ -130,7 +130,9 @@ export function changeSampleCategory(assignments: SampleEdits['assignments'], ro
   return updated;
 }
 
-export type SampleStory = 'budget' | 'bills' | 'goal';
+const storySections = ['budget', 'bills', 'goal', 'accounts', 'activity', 'report'] as const;
+export type SampleStory = (typeof storySections)[number];
+const isStory = (value: unknown): value is SampleStory => storySections.some(section => section === value);
 export const samplePurchase = sampleRows().find((row) => row.category === 'Uncategorized')!;
 
 export function toggleSampleBill(paid: readonly string[], id: string) {
@@ -161,7 +163,7 @@ export function sampleStoryLink(section: SampleStory, edits: SampleEdits): `/pre
 export function sampleStoryEdits({ section, monthly, basket, paid }: {
   section?: unknown; monthly?: unknown; basket?: unknown; paid?: unknown;
 }): SampleEdits {
-  if (section !== 'budget' && section !== 'bills' && section !== 'goal') return createSampleEdits();
+  if (!isStory(section)) return createSampleEdits();
   const edits = createSampleEdits(monthly);
   if (basket === '1') edits.assignments[samplePurchase.id] = 'Groceries';
   if (typeof paid === 'string' && paid.length <= 64) {
@@ -178,7 +180,7 @@ export function landingSample(href?: string) {
   const params = new URLSearchParams(path === '/preview' ? query : '');
   const section = params.get('section');
   return {
-    section: section === 'goal' || section === 'bills' ? section : 'budget',
+    section: isStory(section) ? section : 'budget',
     edits: sampleStoryEdits({ section, basket: params.get('basket'), paid: params.get('paid'), monthly: params.get('monthly') }),
   } as const;
 }
