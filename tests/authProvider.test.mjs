@@ -60,7 +60,7 @@ function authProvider(path, first, callback, {
   revokeSession = async () => ({ error: null }), beforeStorageWrite, beforePasswordSignIn, beforePasswordRequest, passwordResult,
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser, dismissBrowser,
-  initialPlaidReturn = null, webGoogleSignIn,
+  initialPlaidReturn = null, webGoogleSignIn, exchangeIsRecovery,
   familyScope = { familyInvitationsOpen: true }, // Historical invitation and callback behavior.
 } = {}) {
   const key = 'sb-project-auth-token';
@@ -303,7 +303,7 @@ function authProvider(path, first, callback, {
             storedCodeExchanges.push([code, verifier]);
           }
           if (deferExchange) await deferExchange;
-          const recovery = info.flow === 'recovery' || /\/recovery"?$/.test(verifier ?? '');
+          const recovery = exchangeIsRecovery ?? (info.flow === 'recovery' || /\/recovery"?$/.test(verifier ?? ''));
           return callback ? { data: { session: callback, redirectType: recovery ? 'recovery' : null }, error: null }
             : { data: { session: null }, error: { message: 'Expired' } };
         },
@@ -371,6 +371,9 @@ function authProvider(path, first, callback, {
     storageChanged(event = {}) { listeners.get('storage')?.({ key, newValue: items.get(key) ?? null, ...event }); },
     get exitCommits() { return exitCommits; },
     resumeBrowser() { listeners.get('pageshow')?.({ persisted: true }); },
+    unmount() {
+      for (const slot of slots) slot?.cleanup?.();
+    },
     render() {
       index = 0;
       effects = [];
@@ -2804,6 +2807,106 @@ test('a failed web exchange releases only its own reservation', async () => {
       assert.equal(sharedItems.has(`${view.key}-code-verifier`), false);
       assert.equal(view.render().session, null);
     }
+  }
+});
+
+test('an ordinary exchange cannot authorize an earlier reset solely from its path', async () => {
+  const view = authProvider('/reset-password?code=old', null, knownSession('earlier'), { exchangeIsRecovery: false });
+  view.items.set(`${view.key}-code-verifier`, 'legacy');
+  view.render();
+  await tick();
+  assert.deepEqual(view.storedCodeExchanges, [['old', 'legacy']]);
+  assert.equal(view.render().authReturn.outcome, 'failed');
+  assert.equal(view.render().session, null);
+  assert.equal(view.render().isRecoveringPassword, false);
+  assert.deepEqual([...view.items], []);
+});
+
+for (const exit of ['unmount', 'navigate']) {
+  test(`leaving a Google return by ${exit} prevents a delayed sign-in`, async () => {
+    for (const replacement of [null, 'another-attempt']) {
+      const sharedItems = new Map();
+      const launch = authProvider('/sign-in', null, null, { sharedItems });
+      launch.render();
+      await tick();
+      await launch.render().signInWithProvider('google');
+      const reply = Promise.withResolvers();
+      const view = authProvider(webOAuthReturn(launch), null, knownSession('late'), {
+        sharedItems, tabStored: launch.tabItems, deferExchange: reply.promise,
+      });
+      view.render();
+      await tick();
+      const slot = boundaries.webExchangeKey(view.key);
+      assert.equal(view.oauthExchanges.length, 1);
+      assert.ok(sharedItems.has(slot));
+      if (exit === 'unmount') view.unmount();
+      else view.visit('/help');
+      if (replacement) sharedItems.set(slot, replacement);
+      reply.resolve();
+      await tick();
+      assert.equal(sharedItems.has(view.key), false);
+      assert.equal(sharedItems.get(slot) ?? null, replacement);
+      if (exit === 'navigate') {
+        assert.equal(view.browser.location.pathname, '/help');
+        assert.equal(view.render().session, null);
+        assert.equal(view.render().authReturn, null);
+      }
+    }
+  });
+}
+
+test('leaving a Google return before startup finishes never starts an exchange', async () => {
+  for (const method of ['google', 'recovery']) {
+    const launch = authProvider('/sign-in', null);
+    launch.render();
+    await tick();
+    if (method === 'google') await launch.render().signInWithProvider('google');
+    const proof = `${launch.key}-code-verifier`;
+    launch.items.set(proof, 'earlier/recovery');
+    const start = Promise.withResolvers();
+    const path = method === 'google' ? webOAuthReturn(launch) : '/reset-password?code=old';
+    const view = authProvider(path, null, knownSession('late'), {
+      stored: launch.items, tabStored: launch.tabItems, initialize: () => start.promise,
+    });
+    view.render();
+    await tick();
+    view.visit('/help');
+    start.resolve({});
+    await tick();
+    assert.deepEqual(view.oauthExchanges, []);
+    assert.deepEqual(view.storedCodeExchanges, []);
+    assert.equal(view.items.get(proof), 'earlier/recovery');
+    assert.equal(view.items.has(boundaries.webExchangeKey(view.key)), false);
+    assert.equal(view.items.has(view.key), false);
+    assert.equal(view.render().session, null);
+    assert.equal(view.render().authReturn, null);
+    assert.equal(view.render().isLoading, false);
+  }
+});
+
+test('Back reloading the form releases its own chooser and preserves a newer one', async () => {
+  for (const replacement of [null, 'another-tab']) {
+    const sharedItems = new Map();
+    const launch = authProvider('/sign-in', null, null, { sharedItems });
+    launch.render();
+    await tick();
+    const proof = `${launch.key}-code-verifier`;
+    const slot = boundaries.webExchangeKey(launch.key);
+    sharedItems.set(proof, 'legacy');
+    await launch.render().signInWithProvider('google');
+    assert.ok(sharedItems.has(slot));
+    if (replacement) sharedItems.set(slot, replacement);
+    const reload = authProvider('/sign-in', null, null, { sharedItems, tabStored: launch.tabItems });
+    reload.render();
+    await tick();
+    assert.equal(reload.tabItems.has(`${launch.key}-web-oauth`), false);
+    assert.equal(sharedItems.get(slot) ?? null, replacement);
+    assert.equal(sharedItems.get(proof), 'legacy');
+    const earlier = authProvider('/?code=old', null, knownSession('reader'), { sharedItems });
+    earlier.render();
+    await tick();
+    assert.equal(earlier.storedCodeExchanges.length, replacement ? 0 : 1);
+    assert.equal(sharedItems.get(slot) ?? null, replacement);
   }
 });
 

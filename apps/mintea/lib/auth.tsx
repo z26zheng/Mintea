@@ -327,18 +327,22 @@ function restoreExitWarning(session: Session | null, scope: object): Verificatio
 
 type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null; reviewFamily?: true; switching?: true };
 
-function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
-  if (!id) return null;
+function storedWebOAuthAttempt(): WebOAuthAttempt | null {
   try {
     const attempt: Partial<WebOAuthAttempt> | null = JSON.parse(window.sessionStorage.getItem(WEB_OAUTH_KEY) ?? 'null');
-    if (attempt?.id === id && typeof attempt.verifier === 'string' && attempt.verifier &&
-        typeof attempt.expiresAt === 'number') {
-      return { id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite),
+    if (typeof attempt?.id === 'string' && attempt.id && typeof attempt.verifier === 'string' && attempt.verifier &&
+        typeof attempt.expiresAt === 'number' && Number.isFinite(attempt.expiresAt)) {
+      return { id: attempt.id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite),
         ...(attempt.reviewFamily === true ? { reviewFamily: true } : {}),
         ...(attempt.switching === true ? { switching: true } : {}) };
     }
   } catch { /* An unreadable attempt can't authorize a return. */ }
   return null;
+}
+
+function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
+  const saved = id ? storedWebOAuthAttempt() : null;
+  return saved?.id === id ? saved : null;
 }
 
 function clearWebOAuthAttempt(id?: string) {
@@ -1355,7 +1359,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     webReturn.current ??= takeInitialWebAuthReturn();
     authTask.clearInactiveWebSignIn();
     if (Platform.OS === 'web' && !webReturn.current) {
+      // Back can recreate the sign-in page without its in-memory launch ID.
+      // A different tab may already have taken the shared slot.
+      const abandoned = storedWebOAuthAttempt();
       clearWebOAuthAttempt();
+      if (abandoned) void releaseWebExchange([WEB_EXCHANGE_KEY, abandoned.id]);
       void writeAuthTaskIntent(null);
     }
     let active = true;
@@ -1758,6 +1766,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
       const callback = webReturn.current;
+      // The SDK may be restoring a session when the reader leaves the callback.
+      // Compare to the cleaned URL at entry, before waiting for initialization.
+      const location = callback ? window.location.href : null;
       normalBootstrap = !callback && !nativeReturn;
       if (normalBootstrap && !sessionEvent) {
         const saved = await readStoredSignIn();
@@ -1802,9 +1813,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (callback && !signedOut) {
         const { code } = callback;
         const isOAuth = callback.info.flow === 'oauth';
-        const location = window.location.href;
         const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
-        if (code && !webExchange.current) {
+        if (code && !webExchange.current && window.location.href === location) {
           const exchange = async () => {
             if (signedOut) return null;
             if (!isOAuth) {
@@ -1816,7 +1826,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
                 { requireRecovery: callback.info.flow === 'recovery', emailRecord: expected.emailRecord }) : null;
             }
             if (!authSessionKey || !oauth || bootSession) return null;
-            const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
+            const isCurrent = () => active && window.location.href === location &&
+              oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
               expectedCallback === callbackEpoch.current &&
               readWebOAuthAttempt(oauth.id)?.verifier === oauth.verifier;
             const reservation: AuthStorageEntry = [WEB_EXCHANGE_KEY, Crypto.randomUUID()];
@@ -1859,7 +1870,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
-        if (isOAuth || linked || window.location.href === location) {
+        if (linked || window.location.href === location) {
           await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined, isOAuth ? oauth : undefined);
         }
       }
