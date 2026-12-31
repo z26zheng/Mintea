@@ -59,6 +59,10 @@ preview discards its edits.
   privacy and account tools. For “contact support” or “Where is my data
   stored?”, Enter focuses the support or privacy policy link. A second
   Enter opens the page without sending the query.
+  “How do I get in touch?” opens the same support options. “Touch ID”
+  finds device app lock. A question about sharing a budget leads to
+  Family access and explains the pause on new sharing. A question
+  about making a budget leads to monthly limits.
   Open a guide for instructions or jump to the example for that category.
   Each example links to its related tools. When you choose **See the
   budgeting example**, the question updates before keyboard focus

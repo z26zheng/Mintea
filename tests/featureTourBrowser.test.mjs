@@ -474,7 +474,12 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   await page.setViewportSize({ width: 320, height: 568 });
   await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
+  await search.fill('How do I share a budget?');
+  await guide.getByRole('link', { name: 'Family access guide' }).waitFor();
+  assert.match(await guide.locator('dd:visible').innerText(), /New sharing is paused/);
   await search.fill('contact support');
+  assert.equal(await guide.getByRole('status').innerText(), 'Help and contact options');
+  await search.fill('How do I get in touch?');
   await guide.getByRole('heading', { name: 'How can we help?' }).waitFor();
   assert.equal(await guide.locator('dt:visible').count(), 0);
   await search.press('Enter');
@@ -488,6 +493,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.goBack();
   await guide.locator('#feature-support:focus').waitFor();
   await checkReturn(support, 'Mintea support');
+  assert.equal(await search.inputValue(), 'How do I get in touch?');
   assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   assert.deepEqual(issues, []);
 });

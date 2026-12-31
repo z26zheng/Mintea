@@ -49,6 +49,10 @@ test('CSV searches distinguish transactions, positions and downloadable statemen
   assert.deepEqual(results('export sales CSV'), ['Annual sales statement']);
   assert.deepEqual(results('export business CSV'), ['Business & rental']);
   assert.deepEqual(results('export transactions'), ['Data exports']);
+  for (const query of ['Can I import PDF statements?', 'Do you support QIF?']) {
+    assert.deepEqual(results(query), ['Statement imports'], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /PDF and QIF files won’t import.*record entries by hand/);
+  }
 });
 
 test('common actions lead to the right controls and distinguish planning from execution', () => {
@@ -293,6 +297,39 @@ test('everyday descriptions find common budgeting, tracking and settings tasks',
   ]) assert.deepEqual(results(query), [tool], query);
 });
 
+test('a question about sharing a budget explains the limits on new members', () => {
+  for (const text of ['How do I share a budget?', 'Can I share a budget with my partner?', 'Add my spouse',
+    'Invite someone to my household', 'Add a user', 'Make a shared account private', 'Who can see my accounts?']) {
+    assert.deepEqual(results(text), ['Family access'], text);
+    assert.match(matchingFeatures(text)[0].tools[0][1], /Existing Family members.*New sharing is paused/);
+  }
+  for (const text of ['Help me plan a budget', 'How can I make a budget?', 'Create a household budget']) {
+    assert.deepEqual(results(text), ['Monthly limits'], text);
+  }
+  assert.deepEqual(results('flexible spending'), ['Flexible spending']);
+  assert.deepEqual(results('share a report'), ['Share a report']);
+});
+
+test('requests for account access stay separate from banking, payments and subscription help', () => {
+  for (const [query, tool] of [
+    ['Change users', 'Session controls'], ['Change to a different profile', 'Session controls'], ['Change my email', 'Sign-in email'],
+    ['Change my email notifications', 'Alerts'], ['Phone notifications', 'Alerts'],
+    ['I want to close my account', 'Account deletion'], ['Unlink my bank account', 'Bank connections'],
+    ['Connect a credit card', 'Bank connections'], ['Bank integrations', 'Bank connections'],
+    ['Can you cancel my gym subscription?', 'Subscription cancellation'],
+    ['I want to cancel my Mintea subscription', 'Household plan'],
+    ['I’d like to lower my internet bill', 'Bill negotiation'],
+    ['How do I move money between two bank accounts?', 'Transfer matching'],
+    ['Wire transfers', 'Transfer matching'],
+  ]) assert.deepEqual(results(query), [tool], query);
+  assert.deepEqual(results('Cancel my account'), ['Household plan', 'Account deletion']);
+  assert.deepEqual(results('Import my data'), ['Statement imports', 'Position imports']);
+  for (const query of ['Is bank linking free?', 'Can I link my bank for free?']) {
+    assert.deepEqual(results(query), ['Bank connections', 'Household plan'], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /New links and repairs are paused/);
+  }
+});
+
 test('similar feature searches lead to the specific steps for that device or service', () => {
   for (const [topic, queries] of [
     ['/help?topic=session', ['Switch users', 'sign out', 'sign out of all tabs in this browser']],
@@ -310,13 +347,18 @@ test('similar feature searches lead to the specific steps for that device or ser
 });
 
 test('contact requests lead to support without taking over questions about supported features', () => {
-  for (const text of ['Contact support', 'support email', 'How can I contact you?', 'customer service', 'Help', 'Mintea support']) {
+  for (const text of ['Contact support', 'support email', 'How can I contact you?', 'customer service', 'Help', 'Mintea support',
+    'How do I get in touch?', 'Get in touch with Mintea support', 'Can I get in touch with your support team?',
+    'Can I speak to someone?', 'I want to talk to a real person']) {
     assert.equal(asksForSupport(text), true, text);
+    assert.equal(featureResource(text), 'support', text);
     assert.deepEqual(results(text), [], text);
   }
-  for (const text of ['Do you support CSV import?', 'Do you support Plaid?', 'bank support', 'contact my bank', 'email', '']) {
+  for (const text of ['Do you support CSV import?', 'Do you support Plaid?', 'bank support', 'contact my bank',
+    'Get in touch with my bank', 'Touch ID', 'email', '']) {
     assert.equal(asksForSupport(text), false, text);
   }
+  assert.deepEqual(results('Touch ID'), ['Device app lock']);
   assert.deepEqual(results('Do you support Plaid?'), ['Bank connections']);
 });
 

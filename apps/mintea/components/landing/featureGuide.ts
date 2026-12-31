@@ -19,7 +19,7 @@ export const featureGuide: readonly Group[] = [
       ['Reconciliation', 'In Accounts, open your manual cash or card account and choose Reconcile. Check posted entries against your statement.', 'reconcile'],
       ['Duplicate accounts', 'In Accounts, choose Review duplicates to compare possible matches between linked accounts or see past merges.', 'merge history'],
       ['Account recovery', 'In Accounts, review what Remove account affects before you confirm. Only eligible manual accounts can be restored privately within 30 days.', 'recently removed deleted hidden recover'],
-      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds'],
+      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds integrations'],
       ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed'],
       ['SimpleFIN Bridge', 'Review or forget a saved connection to this separate paid service. Past entries stay in Mintea. New connections and imports are paused.', 'simple fin manage access disconnect remove import receipt'],
     ],
@@ -30,7 +30,7 @@ export const featureGuide: readonly Group[] = [
       ['Save confirmation', 'Unsure whether an entry saved? Look for Check recording in Activity in the original app session or browser tab before trying again.', 'manual transaction saved twice interrupted retry'],
       ['Move a transaction', 'Open an eligible entry in Activity and choose Actions → Move to another account. Both accounts must be private, manual and in the same currency.', 'correct wrong account purchase'],
       ['Transaction recovery', 'In Activity, open Recently removed within ten minutes to restore your last eligible manual entry.', 'undo removal recover deleted transaction'],
-      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving.', 'apple card quickbooks rocketmoney migrate migration mint csv switching old app upload bank manual'],
+      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving. PDF and QIF files won’t import. Choose another format or record entries by hand.', 'apple card quickbooks rocketmoney migrate migration mint csv switching old app upload bank manual'],
       ['Import reminders', 'After importing a statement, save one check-in or six monthly dates to your calendar. You still import each file yourself.', 'schedule'],
       ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge purchases'],
       ['Unfamiliar charges', 'Check the merchant, date and amount against your statement. Contact your bank promptly about unauthorized charges. Mintea cannot open a dispute.', 'wrong unknown unrecognized suspicious fraudulent card transaction purchase'],
@@ -132,10 +132,10 @@ export const featureGuide: readonly Group[] = [
       ['App search', 'Find a page, a task or a transaction from Overview. On the web, open search with Command K or Ctrl K.', 'shortcuts keyboard global'],
       ['Reporting time zone', 'In Settings → Profile, set the time zone your household uses to decide when one reporting day ends and the next begins.', 'timezone calendar'],
       ['Mobile widgets', 'Add Mintea shortcuts to your home screen for quick access to new entries, Activity and Bills. No balances or purchases appear on the widget.', 'android ios iphone'],
-      ['Family access', 'Review who can see accounts, make a shared account private or leave a household. New sharing is paused.', 'invite joint partner spouse wife husband permissions'],
+      ['Family access', 'Existing Family members can share a budget. In Family → People, review who can see accounts. Make a shared account private or leave a household. New sharing is paused.', 'invite joint partner spouse wife husband permissions'],
       ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing price billing cost registration'],
-      ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up'],
+      ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up phone'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
       ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
@@ -228,51 +228,67 @@ const tools = featureGuide.flatMap(group => group.tools);
 const indexedTools = new Map(tools.map(tool => [tool, words(tool.join(' '))] as const));
 const namedTools = new Map(tools.map(([name]) => [name.toLowerCase(), name]));
 
+function requestPhrase(raw: string[]) {
+  // Keep “in” for “get in touch” and “all” and “this” for sign-out scope.
+  return raw.filter(word => !conversational.has(word)).join(' ')
+    .replace(/^(?:where (?:is )?|(?:(?:could|would) )?you |want |need |(?:id|would) like )/, '')
+    .replace(/^help /, '').replace(/ button$/, '');
+}
+
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(query: string) {
   const raw = tokens(query);
-  // Retain “all” and “this” when identifying which device to sign out.
-  const phrase = raw.filter(word => !conversational.has(word)).join(' ')
-    .replace(/^(?:where (?:is )?|(?:you )?help |want |need (?:help )?)/, '').replace(/ button$/, '');
+  const phrase = requestPhrase(raw);
   const session = sessionSearch(phrase);
   if (session === 'other-sessions') return 'Sign out other devices';
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
   // In a word search “log in” loses “in” and can match “log out”.
   // Recognize the whole request before dropping prepositions.
-  if (/^switch(?:ing)? (?:accounts?|users?|profiles?)$/.test(phrase) ||
-      /^(?:switch|sign ?in(?:to)?|log ?in(?:to)?) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
+  if (/^(?:switch(?:ing)? (?:accounts?|users?|profiles?)|change users?)$/.test(phrase) ||
+      /^(?:switch|change|sign ?in(?:to)?|log ?in(?:to)?) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
   const access = phrase.replace(/^(?:trouble|cant|cannot) /, '')
     .replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
   if (/^(?:sign|log|signing|logging) ?in(?:to)?$/.test(access)) return 'Sign-in & recovery';
   if (/^(?:change|update|reset|forgot) (?:mintea )?password$/.test(phrase)) return 'Sign-in & recovery';
+  if (/^(?:change|update) (?:sign in )?email(?: address)?$/.test(phrase)) return 'Sign-in email';
   if (['two factor', 'two step', '2 factor'].includes(phrase)) return 'Sign-in protection';
 
   // Removing a financial account and deleting a Mintea login have very
   // different effects. Show both explanations for an ambiguous request.
   if (phrase === 'remove account') return ['Account recovery', 'Account deletion'];
-  if (phrase === 'remove mintea account') return 'Account deletion';
+  if (phrase === 'remove mintea account' || /^(?:close|delete) (?:mintea )?account$/.test(phrase)) return 'Account deletion';
+  if (/^cancel (?:mintea )?account$/.test(phrase)) return ['Household plan', 'Account deletion'];
   if (/^(?:remove|delete) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
-  if (/^(?:remove|delete|disconnect) (?:bank|linked)(?: account)?$/.test(phrase)) return 'Bank connections';
+  if (/^(?:remove|delete|disconnect|unlink) (?:bank|linked)(?: account)?$/.test(phrase) ||
+      /^(?:disconnect|unlink) account$/.test(phrase) || /^(?:connect|link) (?:credit )?card$/.test(phrase)) return 'Bank connections';
   if (/^(?:remove|delete) credit card$/.test(phrase)) return ['Account recovery', 'Bank connections'];
   if (phrase === 'add account') return ['Manual accounts', 'Bank connections'];
+  if (/^(?:is bank (?:sync|linking) free|(?:link|connect) bank(?: account)? for free)$/.test(phrase)) {
+    return ['Bank connections', 'Household plan'];
+  }
   if (/^(?:check|track|view|see) net ?worth$/.test(phrase)) return 'Balance history';
   if (/^(?:(?:add|create|track|edit) (?:new )?bill|new bill|auto ?pay|automatic payments?)$/.test(phrase)) return 'Bill calendar';
   if (/^(?:new|add|make) payment$/.test(phrase)) return ['Manual entries', 'Bill calendar'];
-  if (/^(?:new|start|starting|set|set up|create) budget$/.test(phrase)) return 'Monthly limits';
+  if (/^(?:new|start|starting|set|set up|create|make|plan) (?:(?:monthly|household) )?budget$/.test(phrase)) return 'Monthly limits';
+  if (/^share (?:budget|finances|accounts?)(?: (?:partner|spouse|husband|wife|family))?$/.test(phrase) ||
+      /^(?:add|invite) (?:partner|spouse|husband|wife|someone|user)(?: (?:family|household|budget|account))?$/.test(phrase)) return 'Family access';
   if (phrase === 'remaining budget') return 'Daily spending room';
   if (/^(?:send|move|transfer|moving) (?:money|funds)$/.test(phrase)) {
     return ['Transfer matching', 'Contributions'];
   }
-  if (/^(?:send payment|(?:make|send) transfer|bank transfers?|(?:move|transfer)(?: money| funds)? between accounts)$/.test(phrase)) return 'Transfer matching';
+  if (/^(?:send payment|(?:make|send) transfer|(?:bank|wire) transfers?)$/.test(phrase) ||
+      /^(?:move|transfer)(?: money| funds)? between (?:two )?(?:bank )?accounts$/.test(phrase)) return 'Transfer matching';
   if (/^(?:add|record|log|new) (?:money|deposit|paycheck|transfer|transaction|entry)$/.test(phrase)) return 'Manual entries';
   if (/^(?:which|what) banks(?: are supported| you support| does mintea support)?$/.test(phrase)
-    || /^(?:does mintea|you) support bank$/.test(phrase)) return 'Bank coverage';
+    || /^(?:does mintea )?support bank$/.test(phrase)) return 'Bank coverage';
+  if (phrase === 'import data') return ['Statement imports', 'Position imports'];
   if (['signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
   if (/^(?:is (?:it|this) free|(?:monthly|annual) (?:price|fee|cost)|much (?:per )?(?:month|year))$/.test(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   if (/^(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
-  const service = serviceSearch(raw.join(' '));
+  const original = raw.join(' ');
+  const service = serviceSearch(original) ?? (phrase !== original ? serviceSearch(phrase) : undefined);
   if (!service) return;
   // An article can cover several tools. Distinguish recording a review
   // date from finding a score, and importing a file from later reminders.
@@ -287,6 +303,11 @@ const supportTerms = new Set(['contact', 'support', 'help', 'customer', 'service
 // Keep general contact requests out of the descriptions of specific tasks.
 // “Do you support CSV?” still searches the directory for CSV.
 export function asksForSupport(query: string) {
+  // Match a complete contact request before the keyword “touch” can
+  // select Touch ID. “Contact my bank” still belongs to the bank.
+  const phrase = requestPhrase(tokens(query));
+  if (/^get in touch(?: (?:your|mintea|support|someone|human|team))*$/.test(phrase) ||
+      /^(?:talk|speak) (?:someone|(?:real )?(?:person|human)|(?:mintea )?support)$/.test(phrase)) return true;
   const terms = words(query);
   return terms.some(term => term === 'help' || term === 'contact' || term === 'support' || term === 'service')
     && terms.every(term => filler.has(term) || supportTerms.has(term));
