@@ -44,7 +44,7 @@ test('the directory supports compound terms, file extensions and service availab
   assert.deepEqual(results('Change multiple categories'), ['Bulk edits']);
   assert.deepEqual(results('bulk edit'), ['Bulk edits']);
   assert.deepEqual(results('tag plan'), ['Tag plans']);
-  assert.deepEqual(results('How do I reset my password?'), ['Password recovery']);
+  assert.deepEqual(results('How do I reset my password?'), ['Sign-in & recovery']);
   assert.deepEqual(results('crédit score'), ['Score history']);
   assert.deepEqual(results('dark mode'), ['Home layout']);
   assert.ok(results('credit score').includes('Score history'));
@@ -150,6 +150,16 @@ test('account tasks are distinct from financial entries and from one another', (
   assert.deepEqual(results('migrate from Monarch'), ['Statement imports']);
   assert.deepEqual(results('export transactions'), ['Data exports']);
   assert.deepEqual(results('delete my data'), ['Account deletion']);
+});
+
+test('a lost phone, a local logout and getting back in lead to different guides', () => {
+  for (const [topic, queries] of [
+    ['other-sessions', ['remote logout', 'remote log out', 'log out lost phone', 'log off remotely', 'log out of my stolen phone']],
+    ['session', ['logout', 'log off', 'log out here', 'log out this phone', 'Where is the log out button?']],
+    ['sign-in', ['login', 'log in', 'sign in', 'Where is the log in button?', 'Password recovery']],
+  ]) {
+    for (const query of queries) assert.deepEqual(results(query).map(tool => featureTopics[tool]), ['/help?topic=' + topic], query);
+  }
 });
 
 test('similar feature searches lead to the specific steps for that device or service', () => {
