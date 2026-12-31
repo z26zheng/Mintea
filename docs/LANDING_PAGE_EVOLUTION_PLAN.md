@@ -64,9 +64,10 @@ preview discards its edits.
   device app lock, signing out other devices or managing a saved SimpleFIN
   connection. Each has its own entry, so readers can distinguish these tasks
   from two-factor sign-in, local sign-out and ordinary bank updates.
-  Browser Back returns to the originating tool and keeps the fictional
-  choices and pause setting. Neither the search nor those choices are
-  sent to a guide. A direct link to `/#feature-index` opens the directory.
+  Browser Back returns to the originating tool with the same search,
+  open categories, selected example, fictional edits and pause setting.
+  The filter stays in memory for this visit. Guide links carry only the
+  public topic. A direct link to `/#feature-index` opens the directory.
   Filtering or folding a long list brings the first result back into view.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
