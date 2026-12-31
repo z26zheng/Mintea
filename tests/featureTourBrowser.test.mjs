@@ -89,7 +89,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   const inView = locator => locator.evaluate(node => {
     const bounds = node.getBoundingClientRect();
     const pane = node.closest('.mintea-landing').getBoundingClientRect();
-    return bounds.top >= pane.top && bounds.bottom <= pane.bottom;
+    const middle = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    return bounds.top >= pane.top && bounds.bottom <= pane.bottom && node.contains(middle);
   });
   const lastCategory = async () => {
     await guide.getByRole('heading').last().evaluate(node => node.scrollIntoView({ block: 'start' }));
@@ -108,6 +109,32 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await inView(button(guide, 'Expand all')));
   assert.equal(await guide.locator('dt:visible').count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
+  await button(guide, 'Expand all').click();
+  await lastCategory();
+  await search.fill('app lock');
+  assert.ok(await inView(search));
+  assert.ok(await inView(guide.getByRole('status')));
+  assert.ok(await inView(guide.getByRole('link', { name: 'Device app lock guide' })));
+  // When only the first few lines are behind the field, a check against
+  // the top of the window alone misses the obscured results.
+  await guide.locator('#feature-groups').evaluate(list => {
+    const pane = list.closest('.mintea-landing');
+    pane.scrollBy({ top: list.getBoundingClientRect().top - pane.getBoundingClientRect().top - 20, behavior: 'instant' });
+  });
+  assert.equal(await inView(guide.getByRole('status')), false);
+  await search.fill('sign out everywhere');
+  assert.ok(await inView(guide.getByRole('status')));
+  assert.ok(await inView(guide.getByRole('link', { name: 'Sign out other devices guide' })));
+  await search.press('Escape');
+  for (const [width, height, scale] of [[667, 375, 100], [390, 844, 200]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(size => document.documentElement.style.setProperty('font-size', size + '%', 'important'), scale);
+    await guide.getByRole('heading').last().evaluate(node => node.scrollIntoView({ block: 'start' }));
+    assert.equal(await inView(search), false);
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(guide, 'Collapse all').click();
   await search.evaluate(node => node.scrollIntoView({ block: 'center' }));
   const before = (await search.boundingBox()).y;
   await search.fill('CSV');

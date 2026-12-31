@@ -67,8 +67,10 @@ preview discards its edits.
   Browser Back returns to the originating tool and keeps the fictional
   choices and pause setting. Neither the search nor those choices are
   sent to a guide. A direct link to `/#feature-index` opens the directory.
-  Filtering or folding a long list returns the first result to view while
-  leaving the sticky search or fold control available.
+  Filtering or folding a long list brings the first result back into view.
+  On phones with room for it, the search field stays visible as the categories
+  scroll. The result count, keyboard focus and guide links clear the field.
+  On short screens and at narrow text widths, the field scrolls with the list.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
