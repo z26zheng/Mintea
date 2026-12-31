@@ -92,6 +92,14 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     const middle = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
     return bounds.top >= pane.top && bounds.bottom <= pane.bottom && node.contains(middle);
   });
+  // Back can restore the fragment scroll in the two frames after focus.
+  // Check the final position and focus together, including on a quick Back.
+  const checkReturn = async (link, label) => {
+    await page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    assert.ok(await link.evaluate(node => node === document.activeElement), label);
+    assert.ok(await inView(link), label);
+  };
   const lastCategory = async () => {
     await guide.getByRole('heading').last().evaluate(node => node.scrollIntoView({ block: 'start' }));
     assert.equal(await inView(guide.locator('.mt-index-group h3').first()), false);
@@ -268,7 +276,14 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     await page.waitForURL(canonicalMinteaOrigin + path);
     await page.goBack();
     await page.waitForFunction(title => document.activeElement?.getAttribute('data-landing-tool') === title, label);
-    assert.ok(await inView(link), label);
+    await checkReturn(link, label);
+    assert.ok(await link.evaluate(node => {
+      const description = node.closest('dt').nextElementSibling;
+      const { top, bottom } = description.getBoundingClientRect();
+      const twoLines = 2 * parseFloat(getComputedStyle(description).lineHeight);
+      const pane = node.closest('.mintea-landing').getBoundingClientRect();
+      return Math.min(bottom, top + twoLines) <= pane.bottom;
+    }), label + ' description');
     assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   }
   await page.setViewportSize({ width: 320, height: 568 });
@@ -286,10 +301,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.waitForURL(canonicalMinteaOrigin + '/help');
   await page.goBack();
   await guide.locator('#feature-support:focus').waitFor();
-  await page.evaluate(() => new Promise(resolve =>
-    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
-  assert.ok(await support.evaluate(node => node === document.activeElement));
-  assert.ok(await inView(support));
+  await checkReturn(support, 'Mintea support');
   assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   assert.deepEqual(issues, []);
 });

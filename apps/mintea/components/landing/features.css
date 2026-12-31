@@ -424,6 +424,9 @@
   margin: -7px 0 0 -6px;
   padding: 6px;
   border-radius: 8px;
+  /* Leave room for the start of the description when tabbing or
+     returning from Help. Keep the link reachable on short screens. */
+  scroll-margin-bottom: min(4rem, 18vh);
 }
 .mt-index-group dt a:focus-visible { outline-offset: -3px; }
 .mt-index-group dt a svg { flex-shrink: 0; transition: transform .22s var(--settle); }

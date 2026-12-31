@@ -3547,7 +3547,7 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     ...require('react'), useState: initialSampleState, useRef: (current) => ({ current }), useCallback: (callback) => callback,
     useEffect: (effect) => effects.push(effect),
   }, 'expo-router': { useFocusEffect: (effect) => { focus = effect; } }, './MoneyStories.web': { Arrow: empty, MoneyStories } }, {
-    Element: Control, window, document, getComputedStyle: () => ({ scrollMarginTop: '96px' }),
+    Element: Control, window, document, getComputedStyle: () => ({ scrollMarginTop: '96px', scrollMarginBottom: '64px' }),
     requestAnimationFrame: (run) => { frames.set(++nextFrame, run); return nextFrame; },
     cancelAnimationFrame: (id) => frames.delete(id),
   });
@@ -3651,6 +3651,18 @@ test('Back to Welcome restores story, pricing and closing links over fragment fo
     noHash.restored.bounds = { top: 4742, bottom: 4786 };
     flushFrame();
     assert.equal(noHash.restored.scroll?.behavior, 'instant');
+
+    // A browser can leave the entire link in view with its description
+    // just below the window. Preserve context without moving a visible row.
+    const bottomEdge = navigate({ remount, originHash: '', section: '', prefocused: document.body,
+      actionHref: '/help?topic=other-sessions' });
+    bottomEdge.restored.scroll = undefined;
+    bottomEdge.restored.bounds = { top: 460, bottom: 504 };
+    flushFrame();
+    assert.equal(bottomEdge.restored.scroll, undefined);
+    bottomEdge.restored.bounds = { top: 523.5, bottom: 567.5 };
+    flushFrame();
+    assert.equal(bottomEdge.restored.scroll?.block, 'nearest');
 
     if (!remount) {
       const retained = navigate({ remount, retainFocus: true });

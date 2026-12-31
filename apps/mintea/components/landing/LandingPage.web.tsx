@@ -466,8 +466,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         if (!opener || document.activeElement !== opener || !page.current) return stop();
         const bounds = opener.getBoundingClientRect();
         const pane = page.current.getBoundingClientRect();
-        const clearance = link.guide ? Number.parseFloat(getComputedStyle(opener).scrollMarginTop) || 0 : 0;
-        if (bounds.top < pane.top + clearance || bounds.bottom > pane.bottom) {
+        const margin = link.guide ? getComputedStyle(opener) : null;
+        const top = margin ? Number.parseFloat(margin.scrollMarginTop) || 0 : 0;
+        const bottom = margin ? Number.parseFloat(margin.scrollMarginBottom) || 0 : 0;
+        if (bounds.top < pane.top + top || bounds.bottom > pane.bottom - bottom) {
           opener.scrollIntoView({ block: scrollBlock, inline: 'nearest', behavior: 'instant' });
         }
         if (--remaining > 0) retry = requestAnimationFrame(settle);
