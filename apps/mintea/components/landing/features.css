@@ -389,6 +389,23 @@
 .mt-index-group h3 svg { color: var(--green); width: 25px; height: 25px; flex-shrink: 0; }
 .mt-index-group h3 button:hover { color: var(--green); }
 .mt-index-group h3 button { scroll-margin-top: 26px; }
+/* The names and title are one target at every width. Leave the first
+   row the same height as the heading when the list opens. */
+.mintea-landing .mt-index-group h3 button[aria-expanded=false] {
+  display: grid;
+  grid-template-columns: 25px minmax(0,1fr) auto;
+  grid-template-rows: minmax(48px, auto) auto;
+  row-gap: 4px;
+}
+.mt-index-names, .mt-index-summary {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.62;
+  font-weight: 400;
+  letter-spacing: -.012em;
+  text-wrap: pretty;
+}
 .mt-index-summary { display: none; }
 .mt-index-plus {
   display: grid;
@@ -411,8 +428,7 @@
 }
 [aria-expanded=false] .mt-index-plus::after { transform: rotate(90deg); }
 .mt-index-group h3 button:hover .mt-index-plus { background: var(--hover); }
-.mintea-landing .mt-index-group p, .mt-index-group > div { margin: 4px 0 0 41px; font-size: 1rem; }
-.mt-index-group p { line-height: 1.62; }
+.mt-index-group > div { margin: 4px 0 0 41px; font-size: 1rem; }
 .mt-index-group { position: relative; }
 .mt-index-group dt a {
   display: flex;
@@ -629,7 +645,7 @@
       animation-range: entry 0% entry 80%, cover 0% cover 100%;
       animation-composition: replace, add;
     }
-    .mt-index-group:has([aria-expanded=false]):not(:focus-within) > p {
+    .mt-index-group:not(:focus-within) .mt-index-names {
       animation: mt-guide-arrive linear both;
       animation-timeline: view();
       animation-range: entry 0% entry 100%;
@@ -715,20 +731,15 @@
   .mt-index { grid-template-columns: minmax(0,1fr); gap: 18px; }
   .mt-index-intro { position: static; }
   .mt-index-intro p { max-width: 32em; margin: 12px 0 18px; }
-  /* A collapsed category is one tap target. Its full list remains
-     available from the heading, Expand all, and search. */
-  .mt-index-group > p { display: none; }
+  .mt-index-names { display: none; }
   .mt-index-group:has([aria-expanded=false]) { padding-block: 0; }
   .mintea-landing .mt-index-group h3 button[aria-expanded=false] {
-    display: grid;
-    grid-template-columns: 25px minmax(0,1fr) auto;
+    grid-template-rows: auto auto;
     row-gap: 1px;
     padding-block: 14px 16px;
   }
   .mt-index-summary {
     display: block;
-    grid-column: 2 / -1;
-    color: var(--muted);
     font-size: .9375rem;
     font-weight: 480;
     line-height: 1.45;
@@ -769,7 +780,7 @@
   .mt-token-near { width: 17%; left: -5%; bottom: -11%; }
   .mt-token-far { width: 13%; right: -4%; top: -12%; }
   .mt-tour-rows li { font-size: .94rem; }
-  .mintea-landing .mt-index-group p, .mt-index-group > div { margin: 6px 0 0; }
+  .mt-index-group > div { margin: 6px 0 0; }
   .mt-index-group h3, .mintea-landing .mt-index-group h3 button { gap: 10px; }
 }
 @container landing (max-width: 24rem) {

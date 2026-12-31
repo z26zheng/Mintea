@@ -4172,6 +4172,21 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
   assert.deepEqual(calls, [['push', '/preview'], ['dismissTo', '/']]);
 });
 
+test('the directory mounts just the returning category and keeps every category available', () => {
+  const { FeatureIndex } = featureModules['./FeatureIndex.web'];
+  const render = returnGroup => renderToStaticMarkup(createElement(FeatureIndex, { returnGroup, onExplore: unexpected }));
+  const closed = render();
+  assert.doesNotMatch(closed, /<dt>|data-landing-tool=/);
+  for (const { key, tools } of featureGuide.featureGuide) {
+    assert.ok(closed.includes(`aria-controls="tools-${key}"`));
+    assert.ok(closed.includes(`id="tools-${key}"`));
+    const opened = render(key);
+    assert.equal(opened.match(/<dt>/g)?.length, tools.length, key);
+    const links = tools.filter(([name]) => featureGuide.featureTopics[name]);
+    assert.equal((opened.match(/data-landing-tool=/g) ?? []).length, links.length, key);
+  }
+});
+
 test('landing tour links describe actions visitors can perform in the sample', () => {
   const { HowItWorks } = loadRoute('components/landing/HowItWorks.web.tsx', {
     './LandingLink.web': landingLink,

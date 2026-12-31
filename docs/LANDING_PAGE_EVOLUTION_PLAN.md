@@ -80,6 +80,9 @@ preview discards its edits.
   and a few examples. Tap the heading or its summary to see every tool
   in the category. **Expand all** shows all descriptions in one list.
   Wide layouts show all the tool names even when the category is closed.
+  Click the names or heading to expand the category. Each category is one
+  keyboard stop. Descriptions and guide links load only for open categories
+  and search results.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.

@@ -180,14 +180,17 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
                   aria-label={name} aria-describedby={open ? undefined : 'feature-summary-' + key}
                   onClick={() => setExpanded(current => open ? current.filter(item => item !== key) : [...current, key])}>
                   {title}<span className="mt-index-plus" aria-hidden="true" />
-                  {!open && <span className="mt-index-summary" id={'feature-summary-' + key}>
-                    {tools.length} tools · {highlights[key]}
-                  </span>}
+                  {!open && <>
+                    <span className="mt-index-summary" id={'feature-summary-' + key}>
+                      {tools.length} tools · {highlights[key]}
+                    </span>
+                    <span className="mt-index-names">{tools.map(([tool]) => tool).join('\u00a0· ')}</span>
+                  </>}
                 </button>
               )}</h3>
-              {!open && <p>{tools.map(([tool]) => tool).join('\u00a0· ')}</p>}
               <div id={'tools-' + key} hidden={!open}>
-                <dl>
+                {/* Keep an aria-controls target, but mount guide links only when shown. */}
+                {open && <dl>
                   {tools.map(([tool, description]) => {
                     const topic = featureTopics[tool];
                     return (
@@ -205,10 +208,10 @@ export function FeatureIndex({ ref, onExplore, returnGroup }: {
                       </div>
                     );
                   })}
-                </dl>
-                <button type="button" onClick={() => onExplore(key)}>
+                </dl>}
+                {open && <button type="button" onClick={() => onExplore(key)}>
                   See the {name.toLowerCase()} example <span aria-hidden="true">↗</span>
-                </button>
+                </button>}
               </div>
             </div>
           );

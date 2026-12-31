@@ -80,6 +80,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await selected('Investing');
   await choose('All ' + featureCount + ' features');
   assert.ok(await guide.evaluate(node => node === document.activeElement));
+  assert.equal(await guide.locator('dt').count(), 0);
+  assert.equal(await guide.locator('a[data-landing-tool]').count(), 0);
   await button(guide, 'Expand all').click();
   assert.equal(await guide.locator('dt:visible').count(), featureCount);
   assert.equal(await guide.locator('dt').getByRole('link').count(), Object.keys(featureTopics).length);
@@ -115,12 +117,26 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await button(guide, 'Collapse all').click();
   assert.ok(await inView(button(guide, 'Budgeting')));
   assert.ok(await inView(button(guide, 'Expand all')));
-  assert.equal(await guide.locator('dt:visible').count(), 0);
+  assert.equal(await guide.locator('dt').count(), 0);
   assert.equal(await guide.locator('.mt-index-summary:visible').count(), 0);
-  assert.equal(await guide.locator('.mt-index-group > p:visible').count(), featureGuide.length);
+  for (const { key, name, tools } of featureGuide) {
+    const header = button(guide, name);
+    const names = header.locator('.mt-index-names');
+    const target = guide.locator('#tools-' + key);
+    assert.equal(await header.getAttribute('aria-controls'), await target.getAttribute('id'));
+    assert.ok(await names.isVisible(), name);
+    assert.equal(await names.textContent(), tools.map(([title]) => title).join('\u00a0· '));
+    await names.click();
+    assert.equal(await header.getAttribute('aria-expanded'), 'true');
+    assert.equal(await guide.locator('dt').count(), tools.length);
+    assert.deepEqual(await target.locator('dt:visible').allTextContents(), tools.map(([title]) => title));
+    await header.press('Space');
+    assert.equal(await header.getAttribute('aria-expanded'), 'false');
+    assert.equal(await target.locator('a').count(), 0);
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await search.getAttribute('enterkeyhint'), 'search');
-  assert.equal(await guide.locator('.mt-index-group > p:visible').count(), 0);
+  assert.equal(await guide.locator('.mt-index-names:visible').count(), 0);
   for (const { name, tools } of featureGuide) {
     const header = button(guide, name);
     const summary = header.locator('.mt-index-summary');
