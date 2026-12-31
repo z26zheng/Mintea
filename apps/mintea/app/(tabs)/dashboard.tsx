@@ -122,6 +122,12 @@ export default function Dashboard() {
   const focused = useIsFocused();
   const accounts = useQuery({ ...accountsQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
   const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused) });
+  const refetchProfile = profile.refetch;
+  // Tab changes do not trigger window focus. A cached background read
+  // may predate a calendar edit. The first uncached read is shared.
+  useFocusEffect(useCallback(() => {
+    void refetchProfile();
+  }, [refetchProfile]));
   const unavailable = unavailableRead(accounts) || unavailableRead(profile);
   const state = overviewState({ pending: accounts.isPending, unavailable, count: accounts.data?.length });
   const changed = profile.data && accounts.data && !overviewAccountsMatch(queryViewer, profile.data, accounts.data);

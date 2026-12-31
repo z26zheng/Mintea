@@ -296,6 +296,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   for (const [query, label, path] of [
     ['app lock', 'Device app lock', '/privacy?topic=screen'],
     ['sign out everywhere', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['remote logout', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['log out here', 'Session controls', '/help?topic=session'],
+    ['log in', 'Sign-in & recovery', '/help?topic=sign-in'],
     ['manage SimpleFIN access', 'SimpleFIN Bridge', '/help?topic=simplefin'],
   ]) {
     await search.fill(query);

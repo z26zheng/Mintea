@@ -120,10 +120,10 @@ export const featureGuide: readonly Group[] = [
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
       ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id touch fingerprint pin security'],
-      ['Password recovery', 'Request a reset link and finish on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
+      ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users signout'],
-      ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost phone remote remotely signout'],
+      ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
       ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'close delete data erase rights'],
     ],
@@ -183,7 +183,7 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
   'Alerts': '/help?topic=alert-email',
   'Sign-in protection': '/help?topic=authenticator',
   'Device app lock': '/privacy?topic=screen',
-  'Password recovery': '/help?topic=sign-in',
+  'Sign-in & recovery': '/help?topic=sign-in',
   'Sign-in email': '/help?topic=sign-in-email',
   'Session controls': '/help?topic=session',
   'Sign out other devices': '/help?topic=other-sessions',
@@ -211,10 +211,13 @@ const indexedTools = new Map(featureGuide.flatMap(group =>
 function requestedTool(query: string) {
   const raw = tokens(query);
   // Retain “all” and “this” when identifying which device to sign out.
-  const phrase = raw.filter(word => !conversational.has(word)).join(' ');
+  const phrase = raw.filter(word => !conversational.has(word)).join(' ')
+    .replace(/^where (?:is )?/, '').replace(/ button$/, '');
   const session = sessionSearch(phrase);
   if (session === 'other-sessions') return 'Sign out other devices';
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
+  // A keyword search drops “in”, leaving “log” on both sign-out tools.
+  if (['sign in', 'signin', 'log in', 'login'].includes(phrase)) return 'Sign-in & recovery';
   if (['signup', 'sign up', 'register', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   const service = serviceSearch(raw.join(' '));
