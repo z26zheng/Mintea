@@ -341,15 +341,40 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.goBack();
   await scoreHelp.waitFor();
   await guide.locator('a[data-landing-guide="credit"]:focus').waitFor();
+  assert.equal(await search.inputValue(), 'score history');
+  await selected('Credit');
   await choose('Goals');
   assert.match(await card.innerText(), /2 months/);
   await choose('Budget');
   assert.match(await card.innerText(), /\$781\.90/);
-  // The same article covers reminders, duplicate entries and imports.
-  // Back must find the exact originating tool, even after filtering.
+  // A guide can be unrelated to both the example and the open categories.
+  // The filter must survive Back, then reveal just those categories on clear.
+  await search.press('Escape');
+  await button(guide, 'Bills & subscriptions').click();
+  const expandedGroups = () => guide.locator('h3 button[aria-expanded=true]').evaluateAll(nodes => nodes.map(node => node.id));
+  assert.deepEqual(await expandedGroups(), ['feature-group-budget', 'feature-group-bills']);
+  const query = '  Score History  ';
+  await search.fill(query);
+  await scoreHelp.click();
+  await page.waitForURL(canonicalMinteaOrigin + scoreHref);
+  assert.equal(page.url(), canonicalMinteaOrigin + '/help?topic=credit-score');
+  await page.goBack();
+  await guide.locator('a[data-landing-tool="Score history"]:focus').waitFor();
+  await selected('Budget');
+  assert.equal(await search.inputValue(), query);
+  assert.equal(await page.evaluate(value => JSON.stringify(history.state)?.includes(value), query), false);
+  await search.press('Escape');
+  assert.deepEqual(await expandedGroups(), ['feature-group-budget', 'feature-group-bills']);
+  await search.fill(query);
+  // A fresh visit starts clean even when the previous page was filtered.
   await page.goto(canonicalMinteaOrigin + '/#feature-index');
+  await page.reload();
   await guide.waitFor();
   await page.waitForFunction(() => document.activeElement?.id === 'feature-index');
+  assert.equal(await search.inputValue(), '');
+  assert.deepEqual(await expandedGroups(), []);
+  // The same article covers reminders, duplicate entries and imports.
+  // Back must find the exact originating tool, even after filtering.
   await search.fill('import reminders');
   const reminderHelp = guide.getByRole('link', { name: 'Import reminders guide' });
   await reminderHelp.click();
@@ -367,6 +392,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await page.goBack();
   await tour.locator('a[data-landing-story]:focus').waitFor();
   await selected('Investing');
+  assert.equal(await search.inputValue(), 'import reminders');
+  await search.press('Escape');
+  assert.deepEqual(await expandedGroups(), []);
   await button(tour, 'Resume feature animation').waitFor();
   assert.equal(await tour.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   await page.goto(canonicalMinteaOrigin + '/#feature-index');
