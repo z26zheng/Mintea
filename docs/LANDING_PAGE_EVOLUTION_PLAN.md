@@ -94,12 +94,14 @@ preview discards its edits.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
-  draw as their values appear. On large screens a pocket ledger opens
-  and turns a page as you scroll past the categories in browsers with
-  scroll timelines. The gold mark on the closed cover gives way to the
-  inside pocket and a ring chart, then to a list and a line chart. Scroll
-  back to close it. Pausing the tour or choosing reduced motion keeps
-  the cover closed and leaves the directory usable.
+  draw as their values appear. In browsers with scroll timelines, a
+  pocket ledger opens as you browse the categories. On large screens it
+  stays beside the list. On phones with room beside the heading, the
+  smaller book opens as the heading comes into view. The gold mark on
+  the cover gives way to the inside pocket and a ring chart, then to a
+  list and a line chart. Scroll back to close it. Filtering hides the
+  book without moving the search field. Short or narrow screens omit it.
+  Pausing the tour or choosing reduced motion keeps the cover closed.
   Decorative movement stops off screen and in hidden tabs.
 - **How it works** illustrates a checking balance, a receipt and the net
   cash flow. Each illustration links to the corresponding activity in the

@@ -480,8 +480,7 @@
 .mt-index-empty { padding-top: 26px; }
 .mt-index-empty p { margin-block: 16px; }
 
-/* A pocket ledger sits in the open space below the search field. On
-   narrow or short screens the categories follow the search immediately. */
+/* On wide screens the ledger sits below the search field. */
 .mt-journal {
   display: none;
   width: min(90%, 41vh, 374px);
@@ -846,6 +845,36 @@
     .mt-index :is(.mt-index-info button, #feature-groups button, #feature-groups a) {
       scroll-margin-top: var(--search-clearance);
     }
+  }
+}
+/* On phones the title and ledger share a row. Keep the column in place
+   when filtering removes the ledger, so the field stays under the finger.
+   The top of the cover and the bookmark sit in the surrounding whitespace. */
+@media (min-height: 600px) and (forced-colors: none) {
+  @container landing (min-width: 23rem) and (max-width: 53rem) {
+    .mt-index {
+      grid-template-columns: minmax(0, 1fr) min(23cqw, 6.5rem);
+      column-gap: min(3cqw, 1rem);
+    }
+    .mt-index-intro h2 { grid-area: 1 / 1; }
+    .mt-index-intro p, .mt-index-toolbar, .mt-index-info, #feature-groups { grid-column: 1 / -1; }
+    .mt-journal {
+      display: grid;
+      grid-area: 1 / 2;
+      align-self: center;
+      align-items: center;
+      width: 100%;
+      margin: -16% 0 -7%;
+      /* The heading leaves the screen before the full list has passed. */
+      view-timeline-name: --mt-pocket;
+    }
+    .mt-journal-body {
+      box-shadow: 1px 2px #122818, 2px 4px 3px #32240033, 4px 8px 10px #3525052b;
+    }
+    .mt-journal-body, .mt-journal-cover, .mt-journal-leaf { animation-timeline: --mt-pocket; }
+    .mt-journal-body { animation-range: cover 5% cover 44%; }
+    .mt-journal-cover { animation-range: cover 8% cover 48%; }
+    .mt-journal-leaf { animation-range: cover 50% cover 80%; }
   }
 }
 @media (max-height: 520px) {

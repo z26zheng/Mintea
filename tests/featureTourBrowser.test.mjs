@@ -9,13 +9,17 @@ async function checkJournal(page, guide) {
   await page.setViewportSize({ width: 1280, height: 890 });
   const journal = guide.locator('.mt-journal');
   await journal.waitFor();
-  const read = async (fraction, cover, leaf) => {
-    await guide.evaluate((node, fraction) => {
+  const read = async (fraction, cover, leaf, pocket = false) => {
+    await (pocket ? journal : guide).evaluate((node, { fraction, pocket }) => {
       const pane = node.closest('.mintea-landing');
       const bounds = node.getBoundingClientRect();
       const offset = bounds.top - pane.getBoundingClientRect().top;
-      pane.scrollBy({ top: offset + (bounds.height - pane.clientHeight) * fraction, behavior: 'instant' });
-    }, fraction);
+      // Desktop tracks the whole list. On phones the little book itself
+      // travels from the bottom of the viewport to the top.
+      const distance = pocket ? (bounds.height + pane.clientHeight) * fraction - pane.clientHeight
+        : (bounds.height - pane.clientHeight) * fraction;
+      pane.scrollBy({ top: offset + distance, behavior: 'instant' });
+    }, { fraction, pocket });
     await journal.locator('.mt-journal-' + cover).waitFor();
     await journal.locator('.mt-journal-' + leaf).waitFor();
     // On WebKit the inside pocket used to cover the monogram, and the
@@ -30,13 +34,32 @@ async function checkJournal(page, guide) {
     }
   };
   await read(.94, 'leather', 'paper');
-  if (await page.evaluate(() => CSS.supports('animation-timeline: view()'))) {
+  const scrollMotion = await page.evaluate(() => CSS.supports('animation-timeline: view()'));
+  if (scrollMotion) {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await read(.94, 'lining', 'verso');
     await read(.47, 'lining', 'paper');
     await read(0, 'leather', 'paper');
     await page.emulateMedia({ reducedMotion: 'reduce' });
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await read(.82, 'leather', 'paper', true);
+  if (scrollMotion) {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await read(.12, 'leather', 'paper', true);
+    await read(.49, 'lining', 'paper', true);
+    await read(.82, 'lining', 'verso', true);
+  }
+  await guide.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
+  assert.ok(await journal.evaluate(node => {
+    const section = node.closest('#feature-index');
+    const title = section.querySelector('h2').getBoundingClientRect();
+    const copy = section.querySelector('p').getBoundingClientRect();
+    const cover = node.querySelector('.mt-journal-cover').getBoundingClientRect();
+    return cover.left > title.right && cover.bottom < copy.top && cover.right < innerWidth;
+  }), 'the notebook clears both the title and the instructions');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await journal.locator('.mt-journal-leather').waitFor();
 }
 
 test('the tour keeps a single example active and lets readers find a tool, return and pause motion', {
@@ -192,7 +215,12 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     assert.equal(await target.locator('a').count(), 0);
   }
   await checkJournal(page, guide);
-  await page.setViewportSize({ width: 390, height: 844 });
+  const fieldY = (await search.boundingBox()).y;
+  await search.fill('budget');
+  assert.equal(await guide.locator('.mt-journal').count(), 0);
+  assert.ok(Math.abs((await search.boundingBox()).y - fieldY) < 1);
+  await search.press('Escape');
+  assert.ok(Math.abs((await search.boundingBox()).y - fieldY) < 1);
   assert.equal(await search.getAttribute('enterkeyhint'), 'search');
   assert.equal(await guide.locator('.mt-index-names:visible').count(), 0);
   for (const { name, tools } of featureGuide) {
@@ -256,6 +284,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   for (const [width, height, scale] of [[667, 375, 100], [390, 844, 200]]) {
     await page.setViewportSize({ width, height });
     await page.evaluate(size => document.documentElement.style.setProperty('font-size', size + '%', 'important'), scale);
+    assert.equal(await guide.locator('.mt-journal').isVisible(), false);
     await guide.getByRole('heading').last().evaluate(node => node.scrollIntoView({ block: 'start' }));
     assert.equal(await inView(search), false);
   }
