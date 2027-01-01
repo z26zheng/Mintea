@@ -2894,9 +2894,17 @@ test('Google checks the return again after the storage write completes and befor
   }
 });
 
+function withLaunchHistory(view, key = 'original-sign-in') {
+  view.browser.performance = { getEntriesByType: () => [{ type: 'navigate' }] };
+  view.browser.navigation = {
+    currentEntry: { key }, entries: () => [{ key }], removeEventListener() {},
+  };
+}
+
 test('leaving a Google return before startup finishes never starts an exchange', async () => {
   for (const method of ['google', 'recovery']) {
     const launch = authProvider('/sign-in', null);
+    withLaunchHistory(launch);
     launch.render();
     await tick();
     if (method === 'google') await launch.render().signInWithProvider('google');
@@ -2907,6 +2915,7 @@ test('leaving a Google return before startup finishes never starts an exchange',
     const view = authProvider(path, null, knownSession('late'), {
       stored: launch.items, tabStored: launch.tabItems, initialize: () => start.promise,
     });
+    withLaunchHistory(view);
     view.render();
     await tick();
     view.visit('/help');
@@ -3860,6 +3869,191 @@ test('same-document navigation before the first render retires a captured code',
   assert.equal(view.render().session, null);
   assert.deepEqual(view.storedCodeExchanges, []);
   assert.equal(view.items.has(view.key), false);
+});
+
+test('leaving a captured Google return before mounting releases only the matching chooser', async () => {
+  for (const change of ['leave', 'provider denial', 'new shared chooser', 'other tab', 'new local attempt',
+    'different callback', 'copied proof', 'lost opener', 'no history', 'old client', 'reload',
+    'back_forward', 'timing denied', 'timing absent']) {
+    const launch = authProvider('/sign-in', null);
+    if (change !== 'old client') withLaunchHistory(launch);
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google');
+    const slot = boundaries.webExchangeKey(launch.key);
+    const deadline = boundaries.webChooserDeadlineKey(launch.key);
+    const local = launch.key + '-web-oauth';
+    const email = launch.key + '-code-verifier';
+    const attempt = JSON.parse(launch.tabItems.get(local));
+    assert.equal(launch.items.get(slot), attempt.id);
+    launch.items.set(email, 'earlier/recovery');
+    const path = change === 'different callback'
+      ? '/auth/callback?flow=oauth&attempt=unrelated&code=ignored'
+      : change === 'provider denial' ? '/auth/callback?flow=oauth&attempt=' + attempt.id + '&error=access_denied'
+      : webOAuthReturn(launch);
+    const view = authProvider(path, null, knownSession('obsolete'), {
+      sharedItems: launch.items, tabStored: change === 'other tab' ? [] : launch.tabItems,
+    });
+    withLaunchHistory(view, change === 'lost opener' ? 'unrelated' : 'original-sign-in');
+    if (change === 'copied proof') view.browser.opener = launch.browser;
+    if (change === 'no history') delete view.browser.navigation;
+    if (change === 'timing absent') delete view.browser.performance;
+    else view.browser.performance = { getEntriesByType(kind) {
+      if (change === 'timing denied') throw new Error('Unavailable');
+      return kind === 'navigation' ? [{ type: ['reload', 'back_forward'].includes(change) ? change : 'navigate' }] : [];
+    } };
+    if (change === 'new shared chooser' || change === 'new local attempt') {
+      launch.items.set(slot, 'new-attempt');
+      launch.items.set(deadline, JSON.stringify({ id: 'new-attempt', expiresAt: attempt.expiresAt }));
+    }
+    if (change === 'new local attempt') view.tabItems.set(local, JSON.stringify({ ...attempt, id: 'new-attempt' }));
+    const localAttempt = view.tabItems.get(local);
+    const task = JSON.stringify({ attempt: change === 'new local attempt' ? 'new-attempt' : attempt.id,
+      flow: 'oauth', path: '/accounts', expiresAt: attempt.expiresAt });
+    if (localAttempt) view.tabItems.set('mintea.auth-task', task);
+    const previous = new Map(launch.items);
+    view.visit('/help');
+    view.render();
+    await tick();
+    assert.equal(view.browser.location.pathname, '/help', change);
+    assert.deepEqual(view.redirects, [], change);
+    assert.equal(view.render().session, null, change);
+    assert.equal(view.render().authReturn, null, change);
+    assert.equal(view.render().authTask.peek(), null, change);
+    assert.deepEqual(view.oauthExchanges, [], change);
+    assert.deepEqual(view.storedCodeExchanges, [], change);
+    const matched = !['different callback', 'other tab', 'new local attempt'].includes(change);
+    assert.equal(view.tabItems.get(local), matched ? undefined : localAttempt, change);
+    assert.equal(view.tabItems.get('mintea.auth-task'), !matched && localAttempt ? task : undefined, change);
+    const released = change === 'leave' || change === 'provider denial';
+    if (released) {
+      previous.delete(slot);
+      previous.delete(deadline);
+    }
+    assert.deepEqual(launch.items, previous, change);
+    const reset = authProvider('/reset-password?code=earlier', null, knownSession('intended'), { sharedItems: launch.items });
+    reset.render();
+    await tick();
+    assert.equal(reset.render().isRecoveringPassword, released, change);
+    assert.equal(reset.storedCodeExchanges.length, released ? 1 : 0, change);
+    if (!released) assert.deepEqual(launch.items, previous, change);
+    if (change === 'copied proof' || change === 'lost opener') {
+      const reader = knownSession('original');
+      const original = authProvider(path, null, reader, { sharedItems: launch.items, tabStored: launch.tabItems });
+      original.render();
+      await tick();
+      assert.deepEqual(original.render().session, reader);
+      assert.deepEqual(original.oauthExchanges, [['oauth-fixture', attempt.verifier]]);
+    }
+  }
+});
+
+test('history traversal removes response queries and mixed credential fragments without starting a login', async () => {
+  const reader = knownSession('active');
+  const view = authProvider('/', reader, knownSession('unexpected'));
+  view.render();
+  await tick();
+  const storage = new Map(view.items);
+  for (const [address, expected] of [
+    ['/?provider_refresh_token=fixture', '/'],
+    ['/?provider_token=fixture#features', '/#features'],
+    ['/?provider%5ftoken=a&provider_token=b&attempt=obsolete&from=guide#about', '/?from=guide#about'],
+    ['/?access_token=fixture#provider_refresh_token=fixture', '/'],
+    ['/auth/callback?flow=oauth&code=obsolete&attempt=wrong#refresh_token=fixture', '/auth/callback?flow=oauth'],
+    ['/reset-password?flow=recovery&refresh_token=old#code=ignored', '/reset-password?flow=recovery'],
+    ['/auth/email-change?provider_token=fixture&error=denied', '/auth/email-change?status=unavailable'],
+    ['/auth/email-change?status=unavailable', '/auth/email-change?status=unavailable'],
+    ['/?from=help%20page#pricing', '/?from=help%20page#pricing'],
+    ['/accounts?type=checking#features', '/accounts?type=checking#features'],
+  ]) {
+    view.visit(address);
+    view.navigateFragment(view.browser.location.hash, 'popstate');
+    await tick();
+    const { pathname, search, hash } = view.browser.location;
+    assert.equal(pathname + search + hash, expected, address);
+    assert.deepEqual(view.render().session, reader, address);
+    assert.deepEqual(view.items, storage, address);
+    assert.deepEqual(view.storedCodeExchanges, [], address);
+    assert.deepEqual(view.oauthExchanges, [], address);
+    assert.deepEqual(view.revocations, [], address);
+  }
+});
+
+test('a cleaned history query cannot revive a different Google or email return at the same path', async () => {
+  for (const method of ['google', 'home', 'reset']) {
+    for (const phase of ['captured', 'exchanging']) {
+      const launch = authProvider('/sign-in', null);
+      withLaunchHistory(launch);
+      launch.render();
+      await tick();
+      if (method === 'google') await launch.render().signInWithProvider('google');
+      else launch.items.set(launch.key + '-code-verifier', method === 'reset' ? 'prior/recovery' : 'prior');
+      const source = method === 'google' ? webOAuthReturn(launch)
+        : method === 'home' ? '/?code=prior' : '/reset-password?code=prior';
+      const pending = Promise.withResolvers();
+      const view = authProvider(source, null, knownSession('obsolete'), {
+        sharedItems: launch.items, tabStored: launch.tabItems, deferExchange: pending.promise,
+      });
+      withLaunchHistory(view);
+      const entry = view.browser.location.href;
+      const starts = () => view.oauthExchanges.length + view.storedCodeExchanges.length;
+      if (phase === 'exchanging') {
+        view.render();
+        await tick();
+        assert.equal(starts(), 1);
+      }
+      view.browser.location.searchParams.set('provider_token', 'unrelated');
+      view.navigateFragment('#provider_refresh_token=discard', 'popstate');
+      assert.equal(view.browser.location.href, entry, method);
+      if (phase === 'captured') view.render();
+      pending.resolve();
+      await tick();
+      assert.equal(starts(), phase === 'exchanging' ? 1 : 0, method);
+      assert.equal(view.render().session, null, method);
+      assert.equal(view.render().authReturn, null, method);
+      assert.equal(view.items.has(view.key), false, method);
+      assert.equal(view.items.has(boundaries.webExchangeKey(view.key)), false, method);
+    }
+  }
+  for (const navigationApi of [true, false]) {
+    for (const hash of ['', '#provider_token=other']) {
+      const listeners = new Map();
+      const location = new URL('https://example.test/?code=prior');
+      const browser = {
+        location,
+        history: { length: 4, replaceState(_state, _title, path) { location.href = location.origin + path; } },
+        addEventListener(name, listener) { listeners.set(name, listener); },
+      };
+      if (navigationApi) browser.navigation = {
+        addEventListener: browser.addEventListener,
+        removeEventListener(name) { listeners.delete(name); },
+      };
+      const startup = loadWebAuthStartup(browser);
+      location.hash = hash;
+      listeners.get('currententrychange')?.({ navigationType: 'traverse' });
+      listeners.get('popstate')({});
+      assert.equal(location.href, 'https://example.test/');
+      assert.equal(startup.takeInitialWebAuthReturn(), null);
+    }
+  }
+  // Legacy popstate can also fire when appending a hash. Only a known
+  // append can keep the pending exchange alive in that browser.
+  for (const replacesForwardEntry of [false, true]) {
+    const listeners = new Map();
+    const location = new URL('https://example.test/?code=issued');
+    const history = { length: 2, replaceState(_state, _title, path) { location.href = location.origin + path; } };
+    const startup = loadWebAuthStartup({
+      location, history, addEventListener(name, listener) { listeners.set(name, listener); },
+    });
+    for (const hash of ['#provider_token=test', '#provider_refresh_token=test']) {
+      if (!replacesForwardEntry) history.length++;
+      location.hash = hash;
+      listeners.get('popstate')({});
+      listeners.get('hashchange')({});
+      assert.equal(location.href, 'https://example.test/');
+    }
+    assert.equal(startup.takeInitialWebAuthReturn()?.code ?? null, replacesForwardEntry ? null : 'issued');
+  }
 });
 
 test('same-document credentials after startup do not interrupt or repeat the original exchange', async () => {
