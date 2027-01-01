@@ -275,6 +275,17 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await inView(signInHelp));
   await search.fill('log out');
   assert.equal(await guide.locator('dt:visible a').getAttribute('href'), '/help?topic=session');
+  await search.fill('How do I recover my account?');
+  assert.deepEqual(await guide.locator('dt:visible a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
+    ['/help?topic=restore', '/help?topic=sign-in']);
+  await search.fill('I forgot my login email');
+  assert.equal(await guide.getByRole('status').innerText(), 'Help and contact options');
+  assert.equal(await guide.getByRole('link', { name: 'Open Mintea support' }).getAttribute('href'), '/help');
+  await search.fill('Change my name');
+  assert.equal(await guide.locator('dt:visible a').getAttribute('href'), '/privacy?topic=privacy-request');
+  assert.match(await instructions.innerText(), /Settings → Profile/);
+  await search.fill('Rename my account');
+  assert.match(await instructions.innerText(), /edit Name and choose Save/);
   await search.fill('remove account');
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Account recovery', 'Account deletion']);
   await search.fill('send money');

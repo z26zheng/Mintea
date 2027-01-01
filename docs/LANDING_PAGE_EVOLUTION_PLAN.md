@@ -1,6 +1,6 @@
 # Mintea Landing Page Evolution Plan
 
-Updated December 31, 2026 · [Product review](PRODUCT_REVIEW.md)
+Updated January 1, 2027 · [Product review](PRODUCT_REVIEW.md)
 
 ## Current implementation
 
@@ -98,8 +98,16 @@ preview discards its edits.
   results without leaving the page.
   “Log in” finds sign-in help. “Log out” explains how to end a session.
   “Log in with my email” explains sign-in. “Change my login email”
-  explains how to confirm a new address. “Switch between users” finds
-  the controls in Profile. After a lost phone, the directory distinguishes
+  explains how to confirm a new address. If the reader cannot access
+  their inbox, the directory offers support without signing in.
+  “Recover my account” gives both options. A reader can restore an
+  eligible manual account or get help signing into Mintea.
+  “Change my name” points to Settings → Profile. “Rename my account”
+  explains how to edit the name of a manual account in Accounts.
+  “Switch between users” finds the controls in Profile. Signing out
+  of all tabs or windows at this address in one browser profile uses
+  the local controls. Signing out on another device has its own guide.
+  After a lost phone, the directory distinguishes
   getting back into Mintea from revoking access on the missing device.
   “Remove account” shows separate instructions for removing a manual
   account and deleting a Mintea login. Device app lock, signing out

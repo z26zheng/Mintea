@@ -12,13 +12,13 @@ type Group = { key: FeatureKey; name: string; tools: readonly Tool[] };
 export const featureGuide: readonly Group[] = [
   {
     key: 'accounts', name: 'Accounts & net worth', tools: [
-      ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login.', 'add manual balance mortgage banking'],
+      ['Manual accounts', 'Track checking, cash, savings, retirement accounts, credit cards and loans without a bank login. To rename a manual account, open it in Accounts, edit Name and choose Save.', 'add manual balance mortgage banking'],
       ['Balance history', 'On Overview, choose View accounts to see saved balances or What changed? to compare net worth on two dates. Review or correct eligible historical balances. Check your bank for current figures.', 'assets liabilities chart networth view change'],
       ['Multiple currencies', 'Review balances by currency or check exchange rates and dates before combining them.', 'foreign usd cad fx'],
       ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
       ['Reconciliation', 'In Accounts, open your manual cash or card account and choose Reconcile. Check posted entries against your statement.', 'reconcile'],
       ['Duplicate accounts', 'In Accounts, choose Review duplicates to compare possible matches between linked accounts or see past merges.', 'merge history'],
-      ['Account recovery', 'In Accounts, review what Remove account affects before you confirm. Only eligible manual accounts can be restored privately within 30 days.', 'recently removed deleted hidden recover'],
+      ['Account recovery', 'Review what Remove account affects before you confirm. To restore an eligible manual account privately within 30 days, open Recently removed in Accounts.', 'recently removed deleted hidden recover'],
       ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds integrations'],
       ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed mx finicity'],
       ['SimpleFIN Bridge', 'Review or forget a saved connection to this separate paid service. Past entries stay in Mintea. New connections and imports are paused.', 'simple fin manage access disconnect remove import receipt'],
@@ -133,14 +133,14 @@ export const featureGuide: readonly Group[] = [
       ['Reporting time zone', 'In Settings → Profile, set the time zone your household uses to decide when one reporting day ends and the next begins.', 'timezone calendar'],
       ['Mobile widgets', 'Add Mintea shortcuts to your home screen for quick access to new entries, Activity and Bills. No balances or purchases appear on the widget.', 'android ios iphone'],
       ['Family access', 'Existing Family members can share a budget. In Family → People, review who can see accounts. Make a shared account private or leave a household. New sharing is paused.', 'invite joint partner spouse wife husband permissions'],
-      ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
+      ['Profile & region', 'Change your display name in Settings → Profile. Family members still see your email. Review your signup region or withdraw your declaration in Settings → Access.', 'personal information correction location residence address'],
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed paid Connect plan are paused.', 'pricing price billing cost registration'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up phone'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
       ['Device app lock', 'On a supported phone or tablet, open Settings → Access → Device app lock. Use that device’s passcode or biometrics when you return to Mintea. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
-      ['Session controls', 'In Profile, choose Sign out or Switch account. On the web, this also signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout here'],
+      ['Session controls', 'In Profile, choose Sign out or Switch account. On a phone, look under More → Profile. On the web, this signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout here'],
       ['Sign out other devices', 'In Settings → Access, choose Sign out other devices to stop those sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
       ['Account deletion', 'Review what deleting your entire Mintea account removes and how to request deletion if you’ve lost access.', 'close delete deleting personal data erase rights'],
@@ -262,7 +262,7 @@ const appContext = new Set([
 const signInContext = new Set([...appContext, 'google', 'apple', 'existing', 'another', 'different', 'other', 'second', 'old', 'password', 'use']);
 const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/;
 const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
-const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any']);
+const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any', 'option']);
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
 const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:(?:browser|chrome|safari|firefox|edge) )?(?:tabs?|windows?)\b/g;
 const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|android|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet)s?\b/g;
@@ -277,7 +277,8 @@ function sessionTool(phrase: string) {
     // separate device qualifiers, as in “all windows on my old phone”.
     const target = phrase.replace(signOutAction, ' ')
       .replace(/\bwindows (?=computer|desktop|laptop|tablet|phone)/g, '')
-      .replace(browserView, 'tab');
+      .replace(browserView, 'tab')
+      .replace(/\b(?:account|user|current|browser) (?=sessions?\b)/g, '');
     const context = target.replace(remoteDevice, ' ').replace(/\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/g, ' ');
     // Even “everywhere” must not suggest ending a different service's sessions.
     if (!tokens(context).every(term => signOutContext.has(term))) return;
@@ -331,11 +332,18 @@ function requestedTool(query: string) {
   const phrase = requestPhrase(raw);
   const access = sessionTool(phrase) ?? signInTool(phrase, original);
   if (access) return access;
+  if (/^(?:im |am )?(?:logged|signed) in(?:to)? (?:as )?wrong (?:mintea )?(?:user|account)$/.test(phrase) ||
+      /^(?:log|sign) out (?:or|and) switch (?:users|accounts)$/.test(phrase)) return 'Session controls';
   if (/^(?:switch|change|use) (?:as )?(?:another|different|second) (?:mintea )?(?:account|user|profile)$/.test(phrase)) return 'Session controls';
   // Drop “what if” only for specific help requests. Keep it for scenarios
   // like “What if I spend more?” in the regular feature search.
-  const problem = phrase.replace(/^(?:what )?if /, '');
+  const problem = phrase.replace(/^(?:what (?:happens )?)?if /, '');
   const login = withoutDevice(problem).replace(/^(?:why )?(?:trouble|cant|cannot|unable) /, '');
+  // An account can mean a Mintea login or a financial record. A password
+  // reset cannot restore a removed account, and a restore cannot grant access.
+  if (/^(?:recover|restore) (?:old )?account$/.test(login)) return ['Account recovery', 'Sign-in & recovery'];
+  if (/^(?:recover|restore) (?:old )?mintea account$/.test(login)) return 'Sign-in & recovery';
+  if (/^(?:recover|restore) (?:removed |deleted )?manual account$/.test(login)) return 'Account recovery';
   // A locked-out reader needs the sign-in instructions. “Lost access”
   // also occurs in the description of the account deletion process.
   const accountAction = login.replace(/ (?:mintea|(?:mintea )?account)$/, '');
@@ -344,10 +352,11 @@ function requestedTool(query: string) {
   }
   if (/^(?:(?:im |am )?locked out|lost access)$/.test(accountAction) ||
       /^(?:mintea )?account (?:access|(?:is )?locked)$/.test(login)) return 'Sign-in & recovery';
-  if (/^(?:change|update|reset|forgot|forgotten|lost) (?:mintea )?password$/.test(problem)) return 'Sign-in & recovery';
+  if (/^(?:change|update|reset|forgot|forgotten|lost|dont remember|cant remember) (?:mintea )?password$/.test(problem)) return 'Sign-in & recovery';
   const device = problem.replace(/^(?:ive |have )/, '').replace(/\b(?:iphone|ipad|android(?: phone)?|laptop|tablet|computer)\b/g, 'device');
   if (/^(?:remove|disconnect|(?:remove|revoke) access(?: from| on| for)?) (?:old|lost|stolen|other) (?:phone|device)s?$/.test(device)) return 'Sign out other devices';
-  if (/^(?:(?:lost|lose|stolen) (?:phone|device)|(?:phone|device) (?:is |was )?(?:lost|stolen))$/.test(device)) {
+  if (/^(?:lost access|no longer have(?: access)?) (?:old )?(?:phone|device)$/.test(device) ||
+      /^(?:(?:lost|lose|stolen) (?:phone|device)|(?:phone|device) (?:is |was )?(?:lost|stolen))$/.test(device)) {
     return ['Sign-in protection', 'Sign out other devices'];
   }
   if (/^(?:lost|lose) authenticator(?: app)?$/.test(problem)) return 'Sign-in protection';
@@ -355,7 +364,12 @@ function requestedTool(query: string) {
       /^someone hacked (?:mintea )?account$/.test(problem)) {
     return ['Sign-in & recovery', 'Sign out other devices'];
   }
-  if (/^(?:change|update) (?:sign in )?email(?: address)?$/.test(phrase)) return 'Sign-in email';
+  if (phrase === 'email address' ||
+      /^(?:change|update|check|show|view|what is|whats) (?:(?:sign in|login|account|current) )?email(?: address)?$/.test(phrase)) return 'Sign-in email';
+  // A profile name and an account label are edited on different screens.
+  if (/^(?:change|update|edit|remove|clear|set) (?:(?:display|profile) )?name$/.test(phrase)) return 'Profile & region';
+  if (/^(?:rename (?:manual )?account|(?:change|edit|update) (?:manual )?account (?:name|label))$/.test(phrase)) return 'Manual accounts';
+  if (/^(?:change|edit|set|update) (?:(?:household|reporting) )?time ?zone$/.test(phrase)) return 'Reporting time zone';
   if (['two factor', 'two step', '2 factor'].includes(phrase)) return 'Sign-in protection';
   const unlock = phrase.replace(/^(?:use|enable|disable|turn on|turn off|set up) /, '');
   if (/^(?:(?:iphone|android|ios) )?(?:app lock|face ?id|touch ?id|biometrics|fingerprint)$/.test(unlock)) return 'Device app lock';
@@ -366,7 +380,8 @@ function requestedTool(query: string) {
   if (phrase === 'remove mintea account' || /^(?:close|delete) (?:mintea )?account$/.test(phrase)) return 'Account deletion';
   if (/^cancel (?:mintea )?account$/.test(phrase)) return ['Household plan', 'Account deletion'];
   if (/^(?:remove|delete) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
-  if (/^(?:remove|delete|disconnect|unlink) (?:bank|linked)(?: account)?$/.test(phrase) ||
+  if (/^(?:remove|delete|disconnect|unlink) (?:bank|linked)(?: account| connection| link)?$/.test(phrase) ||
+      /^(?:revoke|stop) bank access$/.test(phrase) ||
       /^(?:disconnect|unlink) account$/.test(phrase) || /^(?:connect|link) (?:credit )?card$/.test(phrase)) return 'Bank connections';
   if (/^(?:(?:why )?(?:cant|cannot|unable) )?(?:connect|link|reconnect|relink) bank(?: account)?(?: (?:in )?mintea)?$/.test(problem) ||
       /^login bank(?: account)? in mintea$/.test(login.replace(signInAction, 'login'))) {
@@ -385,9 +400,10 @@ function requestedTool(query: string) {
   if (/^(?:refresh|sync) (?:bank )?balances?$/.test(phrase)) return 'Bank connections';
   if (/^(?:(?:add|create|track|edit) (?:new )?bill|new bill|auto ?pay|automatic payments?)$/.test(phrase)) return 'Bill calendar';
   if (/^(?:new|add|make) payment$/.test(phrase)) return ['Manual entries', 'Bill calendar'];
-  if (/^(?:new|start|starting|set|set up|create|make|plan) (?:(?:monthly|household) )?budget$/.test(phrase)) return 'Monthly limits';
-  if (/^share (?:budget|finances|accounts?)(?: (?:partner|spouse|husband|wife|family))?$/.test(phrase) ||
+  if (/^(?:new|start|starting|set|set up|create|make|plan|edit|update|change) (?:(?:monthly|household) )?budget$/.test(phrase)) return 'Monthly limits';
+  if (/^(?:stop sharing|share) (?:budget|finances|(?:bank )?accounts?)(?: (?:partner|spouse|husband|wife|family))?$/.test(phrase) ||
       /^use (?:it|mintea) (?:partner|spouse|husband|wife|family)$/.test(phrase) ||
+      /^(?:add|invite|remove) (?:family|household) member$/.test(phrase) ||
       /^(?:add|invite) (?:partner|spouse|husband|wife|someone|user)(?: (?:family|household|budget|account))?$/.test(phrase)) return 'Family access';
   if (/^(?:tell )?when (?:(?:is|are) )?(?:next )?bills? (?:is |are )?due$/.test(phrase)) return 'Bill calendar';
   if (phrase === 'remaining budget') return 'Daily spending room';
@@ -438,6 +454,9 @@ export function asksForSupport(query: string) {
   // Match a complete contact request before the keyword “touch” can
   // select Touch ID. “Contact my bank” still belongs to the bank.
   const phrase = requestPhrase(tokens(query));
+  // Changing an address requires access to both inboxes. Readers who
+  // cannot reach theirs need the public support options.
+  if (/^(?:forgot|forgotten|lost access|cant access|cannot access|no longer have access) (?:mintea |sign in |login )?email(?: address)?$/.test(phrase)) return true;
   // Asking for our address is different from changing a sign-in address.
   if (/^(?:(?:what is|whats) )?(?:your|minteas) (?:support )?email(?: address)?$/.test(phrase) ||
       /^(?:email (?:you|mintea(?: support)?)|have support email(?: address)?)$/.test(phrase)) return true;
@@ -469,7 +488,7 @@ function bankAccessRequest(request: string) {
   if (/^(?:(?:cant|cannot|unable|trouble) )?login (?:(?:bank|credit union)(?: account)?|online banking|card issuer)$/.test(target) ||
       /^logout (?:bank|credit union|card issuer)\b/.test(action.replace(signOutAction, 'logout'))) return true;
   return /^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) bank(?: account)?$/.test(action) ||
-    /^bank(?: account)? (?:is |was )?(?:locked|hacked|compromised)$/.test(action) ||
+    /^(?:bank(?: account)?|(?:checking|savings) account|(?:credit |debit )?card) (?:is |was )?(?:locked|hacked|compromised)$/.test(action) ||
     /^(?:forgot|forgotten|lost|change|reset|update) bank(?: account)? password$/.test(action) ||
     /^bank login (?:stopped working|isnt working|failed)$/.test(action);
 }

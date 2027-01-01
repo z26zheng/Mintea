@@ -256,11 +256,45 @@ test('using an email to sign in is separate from changing it or contacting suppo
     'Use my email to log in', 'Login with an email and password']) {
     assert.deepEqual(results(query), ['Sign-in & recovery'], query);
   }
-  for (const query of ['Change my login email', 'Sign-in email', 'Update my email address']) {
+  for (const query of ['Change my login email', 'Sign-in email', 'Update my email address',
+    'What’s my email?', 'How can I check my login email?', 'Show my current email address']) {
     assert.deepEqual(results(query), ['Sign-in email'], query);
   }
   assert.equal(featureResource('Do you have a support email?'), 'support');
   assert.deepEqual(results('Change email notifications'), ['Alerts']);
+});
+
+test('recovering a login, restoring a record and asking for help without an inbox stay separate', () => {
+  assert.deepEqual(results('How do I recover my account?'), ['Account recovery', 'Sign-in & recovery']);
+  assert.deepEqual(results('Recover my Mintea account'), ['Sign-in & recovery']);
+  assert.deepEqual(results('I don’t remember my password'), ['Sign-in & recovery']);
+  assert.deepEqual(results('Restore my removed manual account'), ['Account recovery']);
+  assert.deepEqual(results('I no longer have my old phone'), ['Sign-in protection', 'Sign out other devices']);
+  assert.deepEqual(results('What happens if I lose my iPad?'), ['Sign-in protection', 'Sign out other devices']);
+  for (const text of ['I forgot my login email', 'I can’t access my email address', 'I lost access to my email']) {
+    assert.equal(featureResource(text), 'support', text);
+    assert.deepEqual(results(text), [], text);
+  }
+  assert.equal(featureResource('I lost access to my bank account'), 'bank');
+  assert.equal(featureResource('My checking account was hacked'), 'bank');
+  assert.equal(featureResource('My credit card is compromised'), 'bank');
+});
+
+test('everyday wording for settings points to the screen that actually changes that value', () => {
+  for (const [text, label] of [
+    ['How do I change my name?', 'Profile & region'], ['Remove my display name', 'Profile & region'],
+    ['Rename my account', 'Manual accounts'], ['Edit my manual account name', 'Manual accounts'],
+    ['Change my time zone', 'Reporting time zone'], ['Edit my monthly budget', 'Monthly limits'],
+    ['Remove my bank connection', 'Bank connections'], ['Can I revoke bank access?', 'Bank connections'],
+    ['Stop sharing my bank account', 'Family access'], ['Remove a family member', 'Family access'],
+    ['Where is the logout option?', 'Session controls'], ['I signed into the wrong account', 'Session controls'],
+    ['How do I sign out or switch accounts?', 'Session controls'],
+    ['Log out of all browser sessions', 'Sign out other devices'],
+    ['Sign out of all account sessions', 'Sign out other devices'],
+  ]) assert.deepEqual(results(text), [label], text);
+  assert.match(matchingFeatures('Change my name')[0].tools[0][1], /Settings → Profile.*Family members still see your email/);
+  assert.match(matchingFeatures('Rename my account')[0].tools[0][1], /edit Name and choose Save/);
+  assert.match(matchingFeatures('Where is the logout option?')[0].tools[0][1], /More → Profile/);
 });
 
 test('a request for the mobile app offers the browser demo without hiding specific phone tasks', () => {
