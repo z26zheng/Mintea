@@ -570,7 +570,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.fill('Remove my account from my old phone');
   const remoteSession = guide.getByRole('link', { name: 'Sign out other devices guide' });
   assert.equal(await remoteSession.getAttribute('href'), '/help?topic=other-sessions');
-  assert.equal(await guide.getByRole('link').count(), 1);
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Sign out other devices']);
+  assert.equal(await guide.locator('#feature-support').getAttribute('href'), '/help');
   for (const query of ['Reset my password on my phone', 'I forgot my password on my phone']) {
     await search.fill(query);
     const link = guide.getByRole('link', { name: 'Sign-in & recovery guide' });
