@@ -14,3 +14,7 @@ android {
     versionName project.version.toString()
   }
 }
+
+dependencies {
+  testImplementation 'junit:junit:4.13.2'
+}
