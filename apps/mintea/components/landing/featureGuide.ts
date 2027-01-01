@@ -223,9 +223,10 @@ const appContext = new Set([
 const signInContext = new Set([...appContext, 'google', 'apple', 'existing', 'another', 'different', 'other', 'second', 'old', 'password', 'use']);
 const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/;
 const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
-const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'tabs']);
+const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any']);
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
-const remoteDevice = /\b(?:another|different|other|old|all|every) (?:android |work )?(?:device|session|phone|iphone|ipad|browser|computer|laptop|tablet)s?\b/;
+const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:(?:browser|chrome|safari|firefox|edge) )?(?:tabs?|windows?)\b/g;
+const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|android|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet)s?\b/g;
 const switchAction = /\bswitch(?:ing)? (?:(?:another|different|other|second) )?(?:mintea )?(?:accounts?|users?|profiles?)\b/;
 
 function sessionTool(phrase: string) {
@@ -233,14 +234,15 @@ function sessionTool(phrase: string) {
   if (scope === 'other-sessions') return 'Sign out other devices';
   if (scope === 'session') return 'Session controls';
   if (signOutAction.test(phrase)) {
-    // Signing out of Mintea cannot end sessions with a financial provider.
-    if (/\b(?:banks?|banking|credit unions?|brokerages?|card issuers?|plaid|simple ?fin)\b/.test(phrase)) return;
-    // Tabs here share one login. Keep a separate device qualifier,
-    // as in “all browser tabs on my old phone”.
+    // Tabs and windows share a login in the same browser profile. Keep
+    // separate device qualifiers, as in “all windows on my old phone”.
     const target = phrase.replace(signOutAction, ' ')
-      .replace(/\b(?:(?:all|every|other|another|different) )?(?:open )?(?:browser )?tabs?\b/g, 'tab');
-    if (remoteDevice.test(target) || /\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/.test(target)) return 'Sign out other devices';
-    if (tokens(target).every(term => signOutContext.has(term))) return 'Session controls';
+      .replace(/\bwindows (?=computer|desktop|laptop|tablet|phone)/g, '')
+      .replace(browserView, 'tab');
+    const context = target.replace(remoteDevice, ' ').replace(/\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/g, ' ');
+    // Even “everywhere” must not suggest ending a different service's sessions.
+    if (!tokens(context).every(term => signOutContext.has(term))) return;
+    return context === target ? 'Session controls' : 'Sign out other devices';
   }
   if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
 }
