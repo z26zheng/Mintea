@@ -1862,6 +1862,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
               (raw) => raw === null && isCurrent(), [reservation, clearChooserDeadline], [[WEB_EXCHANGE_KEY, oauth.id]]));
             if (!available) return null;
             return finishCodeExchange(reservation, async () => {
+              // IndexedDB may finish the reservation after the reader leaves.
+              if (!isCurrent()) return null;
               const result = await exchangePrivateCode(oauth.verifier, code);
               const linked = result?.data.session;
               if (!result || result.error || !linked) return null;
