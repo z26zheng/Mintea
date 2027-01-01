@@ -771,6 +771,34 @@
   .mt-hero .mt-story-link, .mt-story-grid .mt-story-link { overflow-wrap: anywhere; }
   .mt-index-group h3 svg { display: none; }
 }
+/* Only the field stays in reach on a tall, single-column page. Let it
+   scroll away with the heading on short screens or when text fills the row. */
+@media (min-height: 600px) {
+  @container landing (min-width: 18rem) and (max-width: 53rem) {
+    .mt-index {
+      --search-clearance: max(96px, calc(64px + 1.4rem));
+      row-gap: 0;
+    }
+    .mt-index-intro { display: contents; }
+    .mt-index-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--page);
+      padding-block: 12px 8px;
+      margin-top: -12px;
+    }
+    /* Show the count when a new search returns to the top. Individual
+       tools only need to clear the field, including on Shift-Tab and Back. */
+    #feature-groups {
+      margin-top: 10px;
+      scroll-margin-top: calc(var(--search-clearance) + 52px);
+    }
+    .mt-index :is(.mt-index-info button, #feature-groups button, #feature-groups a) {
+      scroll-margin-top: var(--search-clearance);
+    }
+  }
+}
 @media (max-height: 520px) {
   .mt-index-intro { position: static; }
 }

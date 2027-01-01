@@ -18,8 +18,9 @@ export const featureGuide: readonly Group[] = [
       ['Reconciliation', 'Check a statement against posted activity in a manual cash or card account.', 'reconcile'],
       ['Duplicate accounts', 'Compare accounts that may be copies of each other and check the history of past merges.', 'merge'],
       ['Account recovery', 'Restore an eligible manual account privately within 30 days of removing it.', 'recently removed deleted hidden recover'],
-      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links, repairs and SimpleFIN imports are paused.', 'add connect plaid sync syncing linking institutions feeds'],
-      ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot'],
+      ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds'],
+      ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed'],
+      ['SimpleFIN Bridge', 'Review or forget a saved connection to this separate paid service. Past entries stay in Mintea. New connections and imports are paused.', 'simple fin manage access disconnect remove import receipt'],
     ],
   },
   {
@@ -117,10 +118,12 @@ export const featureGuide: readonly Group[] = [
       ['Profile & region', 'Edit your display name, review your signup region or withdraw your declaration after a move.', 'personal information correction location residence address'],
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed Connect plan are paused.', 'pricing price billing cost registration'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop'],
-      ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Separately, use app lock to protect Mintea on a supported device.', 'protect account security mfa 2fa authentication 2 step verification biometric face id passcode'],
-      ['Password recovery', 'Request a reset link and finish on the same device or browser. Two-factor sign-in still applies if enabled.', 'forgot password login'],
+      ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
+      ['Device app lock', 'Require a passcode or biometrics when you return to Mintea on a supported phone or tablet. This setting only applies to that device.', 'face id touch fingerprint pin security'],
+      ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
-      ['Session controls', 'Switch accounts, sign out here or stop other devices from renewing their sessions.', 'log out logout switch users everywhere lost phone remote signout'],
+      ['Session controls', 'In Profile, choose Sign out or Switch account. On the web, this also signs you out of other tabs at the same Mintea address.', 'log out logout switch users signout here'],
+      ['Sign out other devices', 'In Settings → Access, choose Sign out other devices to stop those sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
       ['Account deletion', 'Review what gets removed and how to request deletion if you’ve lost access.', 'close delete data erase rights'],
     ],
@@ -139,6 +142,7 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
   'Account recovery': '/help?topic=restore',
   'Bank connections': '/help?topic=bank',
   'Bank coverage': '/help?topic=unsupported-bank',
+  'SimpleFIN Bridge': '/help?topic=simplefin',
   'Statement imports': '/help?topic=import',
   'Import reminders': '/help?topic=import',
   'Duplicate transactions': '/help?topic=import',
@@ -178,9 +182,11 @@ export const featureTopics: Readonly<Partial<Record<string, `/${'help' | 'privac
   'Household plan': '/help?topic=pricing',
   'Alerts': '/help?topic=alert-email',
   'Sign-in protection': '/help?topic=authenticator',
-  'Password recovery': '/help?topic=sign-in',
+  'Device app lock': '/privacy?topic=screen',
+  'Sign-in & recovery': '/help?topic=sign-in',
   'Sign-in email': '/help?topic=sign-in-email',
   'Session controls': '/help?topic=session',
+  'Sign out other devices': '/help?topic=other-sessions',
   'Data exports': '/privacy?topic=export',
   'Account deletion': '/privacy?topic=delete',
 };
@@ -189,8 +195,14 @@ function tokens(value: string): string[] {
   return value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[’']/g, '').match(/[a-z0-9]+/g) ?? [];
 }
 
+// Keep the action intact when the keyword search drops prepositions.
+// Even an unfamiliar qualifier must not turn “log in” into “log out”.
+const signInAction = /\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in(?:to)?\b/;
+
 function words(value: string) {
-  return tokens(value).map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
+  const phrase = tokens(value).join(' ').replace(signInAction, 'login');
+  if (!phrase) return [];
+  return phrase.split(' ').map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
 }
 
 const conversational = new Set(['a', 'an', 'the', 'my', 'to', 'can', 'how', 'do', 'i', 'me', 'please', 'of', 'with']);
@@ -200,13 +212,84 @@ const filler = new Set([...conversational, 'does', 'and', 'get', 'where',
 const indexedTools = new Map(featureGuide.flatMap(group =>
   group.tools.map(tool => [tool, words(tool.join(' '))] as const)));
 
+function requestPhrase(raw: string[]) {
+  // Retain “all” and “this” when identifying which device to sign out.
+  return raw.filter(word => !conversational.has(word)).join(' ')
+    .replace(/^where (?:is )?/, '').replace(/ button$/, '');
+}
+
+// Device and product names can appear on either side of the action.
+// A phone alone doesn't mean the reader wants to end another login.
+const appContext = new Set([
+  ...filler, 'mintea', 'account', 'app', 'application', 'website', 'web', 'browser', 'site',
+  'phone', 'mobile', 'iphone', 'ipad', 'android', 'ios', 'device', 'tablet', 'computer', 'desktop', 'laptop',
+  'work', 'personal', 'shared', 'new', 'same', 'current', 'again', 'screen', 'page', 'here', 'using', 'via',
+  'help', 'want', 'need', 'trouble', 'cant', 'cannot', 'unable', 'why', 'if',
+]);
+const signInContext = new Set([...appContext, 'existing', 'another', 'different', 'other', 'second', 'old', 'password', 'use']);
+const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/;
+const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
+const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any']);
+const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
+const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:(?:browser|chrome|safari|firefox|edge) )?(?:tabs?|windows?)\b/g;
+const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|android|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet)s?\b/g;
+const switchAction = /\bswitch(?:ing)? (?:(?:another|different|other|second) )?(?:mintea )?(?:accounts?|users?|profiles?)\b/;
+
+function sessionTool(phrase: string) {
+  const scope = sessionSearch(phrase);
+  if (scope === 'other-sessions') return 'Sign out other devices';
+  if (scope === 'session') return 'Session controls';
+  if (signOutAction.test(phrase)) {
+    // Tabs and windows share a login in the same browser profile. Keep
+    // separate device qualifiers, as in “all windows on my old phone”.
+    const target = phrase.replace(signOutAction, ' ')
+      .replace(/\bwindows (?=computer|desktop|laptop|tablet|phone)/g, '')
+      .replace(browserView, 'tab');
+    const context = target.replace(remoteDevice, ' ').replace(/\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/g, ' ');
+    // Even “everywhere” must not suggest ending a different service's sessions.
+    if (!tokens(context).every(term => signOutContext.has(term))) return;
+    return context === target ? 'Session controls' : 'Sign out other devices';
+  }
+  if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
+}
+
+// An explicit change of identity should open the account picker instructions.
+// Only consume a provider in the method, never in “sign in to Google”.
+const signInMethod = /\b(?:with|using|use|via|through|by|as) (?:(?:my|your|an?|the) )?(?:(another|other|different|second) )?(?:(?:existing|new|current|work|personal) )?(?:google(?: account| authenticator)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g;
+
+function signInTool(original: string) {
+  if (!signInAction.test(original)) return;
+  // Read the method before dropping “with” and “to”. In “sign in to
+  // Google with email”, Google is the destination and must stay in the
+  // context. “Google sign-in” and “sign in with Google” name a method.
+  const target = original
+    .replace(signInMethod, (method, alternate: string | undefined) => {
+      if (method.endsWith(' authenticator')) return 'authenticator';
+      return alternate ? 'another account' : ' ';
+    })
+    .replace(/\b(?:e ?mail(?: address)? and (?:my )?password|password and (?:my )?e ?mail(?: address)?)\b/g, 'password')
+    .replace(/\b(?:google|apple|e ?mail(?: address)?) (?=(?:log|sign) ?in\b)/g, '');
+  const phrase = requestPhrase(tokens(target));
+  // Check the remaining words before choosing a Mintea sign-in guide.
+  // A bank or another service can also ask for a different account or 2FA.
+  const context = phrase.replace(signInAction, ' ').replace(otherIdentity, ' ').replace(secondFactor, ' ');
+  if (!tokens(context).every(term => signInContext.has(term))) return;
+  if (otherIdentity.test(phrase)) return 'Session controls';
+  if (secondFactor.test(phrase)) return 'Sign-in protection';
+  return 'Sign-in & recovery';
+}
+
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(query: string) {
   const raw = tokens(query);
-  // Retain “all” and “this” when identifying which device to sign out.
-  const phrase = raw.filter(word => !conversational.has(word)).join(' ');
-  if (sessionSearch(phrase)) return 'Session controls';
+  const original = raw.join(' ');
+  // “Sign in to my email” asks about an inbox. Stop here so keyword
+  // matching cannot drop “to” and suggest the address-change guide.
+  if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
+  const phrase = requestPhrase(raw);
+  const access = sessionTool(phrase) ?? signInTool(original);
+  if (access) return access;
   if (['signup', 'sign up', 'register', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   const service = serviceSearch(raw.join(' '));
@@ -215,7 +298,6 @@ function requestedTool(query: string) {
   // date from finding a score, and importing a file from later reminders.
   if (service.topic === 'credit-score') return raw.includes('review') ? 'Report check-ins' : 'Score history';
   if (service.topic === 'import') return 'Statement imports';
-  if (service.topic === 'simplefin') return 'Bank connections';
   return Object.keys(featureTopics).find(name => featureTopics[name] === '/help?topic=' + service.topic);
 }
 
@@ -236,6 +318,7 @@ export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
   if (asksForSupport(query)) return [];
   const requested = requestedTool(query);
+  if (requested === null) return [];
   if (requested) {
     const group = featureGuide.find(group => group.tools.some(([name]) => name === requested));
     if (group) return [{ ...group, tools: group.tools.filter(([name]) => name === requested) }];

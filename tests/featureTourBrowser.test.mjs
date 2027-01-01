@@ -89,8 +89,17 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   const inView = locator => locator.evaluate(node => {
     const bounds = node.getBoundingClientRect();
     const pane = node.closest('.mintea-landing').getBoundingClientRect();
-    return bounds.top >= pane.top && bounds.bottom <= pane.bottom;
+    const middle = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    return bounds.top >= pane.top && bounds.bottom <= pane.bottom && node.contains(middle);
   });
+  // Back can restore the fragment scroll in the two frames after focus.
+  // Check the final position and focus together, including on a quick Back.
+  const checkReturn = async (link, label) => {
+    await page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+    assert.ok(await link.evaluate(node => node === document.activeElement), label);
+    assert.ok(await inView(link), label);
+  };
   const lastCategory = async () => {
     await guide.getByRole('heading').last().evaluate(node => node.scrollIntoView({ block: 'start' }));
     assert.equal(await inView(guide.locator('.mt-index-group h3').first()), false);
@@ -108,6 +117,37 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await inView(button(guide, 'Expand all')));
   assert.equal(await guide.locator('dt:visible').count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
+  await button(guide, 'Expand all').click();
+  await lastCategory();
+  await button(guide, 'Back to feature search').click();
+  assert.ok(await search.evaluate(node => node === document.activeElement));
+  assert.ok(await inView(guide.getByRole('status')));
+  assert.ok(await inView(guide.locator('.mt-index-group h3').first()));
+  await lastCategory();
+  await search.fill('app lock');
+  assert.ok(await inView(search));
+  assert.ok(await inView(guide.getByRole('status')));
+  assert.ok(await inView(guide.getByRole('link', { name: 'Device app lock guide' })));
+  // When only the first few lines are behind the field, a check against
+  // the top of the window alone misses the obscured results.
+  await guide.locator('#feature-groups').evaluate(list => {
+    const pane = list.closest('.mintea-landing');
+    pane.scrollBy({ top: list.getBoundingClientRect().top - pane.getBoundingClientRect().top - 20, behavior: 'instant' });
+  });
+  assert.equal(await inView(guide.getByRole('status')), false);
+  await search.fill('sign out everywhere');
+  assert.ok(await inView(guide.getByRole('status')));
+  assert.ok(await inView(guide.getByRole('link', { name: 'Sign out other devices guide' })));
+  await search.press('Escape');
+  for (const [width, height, scale] of [[667, 375, 100], [390, 844, 200]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(size => document.documentElement.style.setProperty('font-size', size + '%', 'important'), scale);
+    await guide.getByRole('heading').last().evaluate(node => node.scrollIntoView({ block: 'start' }));
+    assert.equal(await inView(search), false);
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button(guide, 'Collapse all').click();
   await search.evaluate(node => node.scrollIntoView({ block: 'center' }));
   const before = (await search.boundingBox()).y;
   await search.fill('CSV');
@@ -252,6 +292,50 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.fill('two-factor authentication');
   assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const request of [
+    'How do I log in to another account at my bank?', 'Sign in to my bank with a different account',
+    'Sign out of Gmail on all devices', 'Log out of Chase on my old phone',
+    'Sign in to Google with a different account', 'Sign in to my Google account with two-factor authentication',
+    'Log into Apple with another account', 'Log into my email',
+  ]) {
+    await search.fill(request);
+    assert.equal(await guide.getByRole('link', { name: /Session controls|Sign out other devices|Sign-in/ }).count(), 0, request);
+  }
+  for (const [query, label, path] of [
+    ['app lock', 'Device app lock', '/privacy?topic=screen'],
+    ['sign out everywhere', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['remote logout', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['log out here', 'Session controls', '/help?topic=session'],
+    ['log in', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['How do I log in on my phone?', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['How do I log in to my account?', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Mintea log in', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Log in as a different user', 'Session controls', '/help?topic=session'],
+    ['Sign in with Google', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Sign in with a different Google account', 'Session controls', '/help?topic=session'],
+    ['Use another Apple ID to sign in', 'Session controls', '/help?topic=session'],
+    ['Sign in with an email and password', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Sign-in email', 'Sign-in email', '/help?topic=sign-in-email'],
+    ['Log out of all browser tabs here', 'Session controls', '/help?topic=session'],
+    ['Log out of all browser tabs on this device', 'Session controls', '/help?topic=session'],
+    ['Log out of all browser windows here', 'Session controls', '/help?topic=session'],
+    ['Sign out of every browser window on my old phone', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['Log out of all browser tabs on my old phone', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['Log out on my phone', 'Session controls', '/help?topic=session'],
+    ['Log out on my old phone', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['Switch users on my phone', 'Session controls', '/help?topic=session'],
+    ['manage SimpleFIN access', 'SimpleFIN Bridge', '/help?topic=simplefin'],
+  ]) {
+    await search.fill(query);
+    const link = guide.getByRole('link', { name: label + ' guide', exact: true });
+    await link.click();
+    await page.waitForURL(canonicalMinteaOrigin + path);
+    await page.goBack();
+    await page.waitForFunction(title => document.activeElement?.getAttribute('data-landing-tool') === title, label);
+    await checkReturn(link, label);
+    assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
+  }
   await page.setViewportSize({ width: 320, height: 568 });
   for (const [path, query] of [['/#feature-index', 'contact support'], ['/', 'support email address']]) {
     if (path === '/') await page.goto(canonicalMinteaOrigin + path);
@@ -269,10 +353,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     await page.waitForURL(canonicalMinteaOrigin + '/help');
     await page.goBack();
     await guide.locator('#feature-support:focus').waitFor();
-    await page.evaluate(() => new Promise(resolve =>
-      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
-    assert.ok(await support.evaluate(node => node === document.activeElement));
-    assert.ok(await inView(support));
+    await checkReturn(support, 'Mintea support');
     assert.equal(await search.inputValue(), query);
     assert.equal(page.url(), canonicalMinteaOrigin + path);
   }

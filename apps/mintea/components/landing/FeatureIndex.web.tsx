@@ -63,15 +63,16 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
       jumpToFeature('feature-group-' + requested.current);
       requested.current = null;
     }
-    // In the two-column layout the search box stays put while the list
-    // scrolls. Shrinking a long list can put the FAQ under the reader's
-    // cursor. Restore the first match without moving focus or scrolling on
-    // every key in the stacked phone layout.
+    // Filtering a long list can leave the first match above the viewport
+    // or behind the search field. Use the same clearance as keyboard jumps.
+    // Leave the page still while the beginning of the list is already visible.
     if (!alignResults.current) return;
     alignResults.current = false;
     const list = results.current;
     const pane = list?.closest('.mintea-landing');
-    if (list && pane && list.getBoundingClientRect().top < pane.getBoundingClientRect().top) {
+    if (!list || !pane) return;
+    const clearance = Number.parseFloat(getComputedStyle(list).scrollMarginTop) || 0;
+    if (list.getBoundingClientRect().top + 1 < pane.getBoundingClientRect().top + clearance) {
       list.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
   }, [search, expanded]);
@@ -89,37 +90,48 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
     filter('');
   };
   const backToSearch = () => {
-    input.current?.focus({ preventScroll: true });
-    input.current?.scrollIntoView({ block: 'center' });
+    const field = input.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    // A pinned field is already in view when the last result is visible.
+    // Scroll the list back to its start too, so the reader can browse again.
+    const toolbar = field.closest('.mt-index-toolbar');
+    if (toolbar && getComputedStyle(toolbar).position === 'sticky') {
+      results.current?.scrollIntoView({ block: 'start' });
+    } else {
+      field.scrollIntoView({ block: 'center' });
+    }
   };
   return (
     <section id="feature-index" className="mt-shell mt-index" aria-labelledby="feature-index-title" tabIndex={-1}>
       <div className="mt-index-intro">
         <h2 id="feature-index-title">All <em>{featureCount} features.</em></h2>
         <p>Search for a task or open a category. The arrow beside a tool opens its guide.</p>
-        <div className="mt-index-search">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-            <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
-          </svg>
-          <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
-            aria-label="Search all features" placeholder="Find a feature" value={search} aria-controls="feature-groups"
-            onChange={event => filter(event.currentTarget.value)}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === 'Escape' && search) {
-                event.preventDefault();
-                clear();
-              }
-              if (event.key === 'Enter' && filtered) {
-                event.preventDefault();
-                jumpToFeature(support ? 'feature-support' : 'feature-groups');
-              }
-            }} />
-          {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="m6 6 12 12M6 18 18 6" />
+        <div className="mt-index-toolbar">
+          <div className="mt-index-search">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
             </svg>
-          </button>}
+            <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
+              aria-label="Search all features" placeholder="Find a feature" value={search} aria-controls="feature-groups"
+              onChange={event => filter(event.currentTarget.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape' && search) {
+                  event.preventDefault();
+                  clear();
+                }
+                if (event.key === 'Enter' && filtered) {
+                  event.preventDefault();
+                  jumpToFeature(support ? 'feature-support' : 'feature-groups');
+                }
+              }} />
+            {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="m6 6 12 12M6 18 18 6" />
+              </svg>
+            </button>}
+          </div>
         </div>
         <div className="mt-index-info">
           <span role="status" aria-atomic="true">{support ? 'Help and contact options' : filtered

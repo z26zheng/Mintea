@@ -49,7 +49,7 @@ preview discards its edits.
     deposits, manual score entries and a masked household. They link to
     the relevant public instructions. A score example never requests a
     credit file. Hiding balances removes the numbers from the spoken view.
-- **All features** lists [80 tools](../apps/mintea/components/landing/featureGuide.ts).
+- **All features** lists [83 tools](../apps/mintea/components/landing/featureGuide.ts).
   Search by name, file type or familiar terms such as “Rocket Money”,
   “debt payoff” and “switch users”. A result explains any service limits.
   Features and Help recognize the same questions about free access,
@@ -60,14 +60,27 @@ preview discards its edits.
   support link. A second Enter opens Help without sending the query.
   Open a guide for instructions or jump to the example for that category.
   Each example links to its related tools.
-  The 51 guide links cover 40 public topics, with
-  separate entry points when one article explains several tools.
+  The 54 guide links cover 42 public topics. Readers can go straight to
+  device app lock, signing out other devices or managing a saved SimpleFIN
+  connection. Each has its own entry, so readers can distinguish these tasks
+  from two-factor sign-in, local sign-out and ordinary bank updates.
   Browser Back returns to the originating tool with the same search,
   open categories, selected example, fictional edits and pause setting.
   The filter stays in memory for this visit. Guide links carry only the
   public topic. A direct link to `/#feature-index` opens the directory.
-  Filtering or folding a long list returns the first result to view while
-  leaving the sticky search or fold control available.
+  Filtering or folding a long list brings the first result back into view.
+  Check “log in”, “log out here” and “remote logout” on the same phone.
+  Each should lead to a different guide. “Log out lost phone” should
+  explain when the other device loses access.
+  Mentioning Mintea, an account or a phone in a login question should
+  still lead to sign-in help. Asking to log in as a different user
+  should explain how to switch accounts.
+  Compare “Log out on my phone” with “Log out on my old phone”. The
+  first should show the Profile controls. The second should point to
+  Settings → Access and explain when the other session expires.
+  On phones with room for it, the search field stays visible as the categories
+  scroll. The result count, keyboard focus and guide links clear the field.
+  On short screens and at narrow text widths, the field scrolls with the list.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts
