@@ -28,7 +28,7 @@ import {
 } from './nativeAuth';
 import { homeShortcutInbox } from './homeShortcuts';
 import { clearWebSignInRecovery, noteWebSignOut } from './webSignInRecovery';
-import { takeInitialWebAuthReturn } from './webAuthStartup';
+import { onOriginalCodePage, retireCodePage, takeInitialWebAuthReturn, webAuthReturnAddress } from './webAuthStartup';
 import { clearPlaidWebAttempt } from './plaidWebReturn';
 import { takeInitialPlaidWebReturn } from './plaidWebStartup';
 import { sessionAccess, transitionAssurance, transitionCredential, type Assurance, type CredentialState } from './assuranceState';
@@ -329,7 +329,14 @@ function restoreExitWarning(session: Session | null, scope: object): Verificatio
   return null;
 }
 
-type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null; reviewFamily?: true; switching?: true };
+type WebOAuthAttempt = {
+  id: string; verifier: string; expiresAt: number; invite: string | null;
+  launchEntry?: string; reviewFamily?: true; switching?: true;
+};
+
+function webLaunchEntry() {
+  try { return window.navigation?.currentEntry?.key || undefined; } catch { return undefined; }
+}
 
 function storedWebOAuthAttempt(): WebOAuthAttempt | null {
   try {
@@ -337,6 +344,7 @@ function storedWebOAuthAttempt(): WebOAuthAttempt | null {
     if (typeof attempt?.id === 'string' && attempt.id && typeof attempt.verifier === 'string' && attempt.verifier &&
         typeof attempt.expiresAt === 'number' && Number.isFinite(attempt.expiresAt)) {
       return { id: attempt.id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite),
+        ...(typeof attempt.launchEntry === 'string' && attempt.launchEntry ? { launchEntry: attempt.launchEntry } : {}),
         ...(attempt.reviewFamily === true ? { reviewFamily: true } : {}),
         ...(attempt.switching === true ? { switching: true } : {}) };
     }
@@ -356,6 +364,26 @@ function clearWebOAuthAttempt(id?: string) {
   } catch { /* Storage may be unavailable. */ }
 }
 
+// A new tab can inherit the verifier, even if it later loses its opener.
+// Require the browser's actual launch entry before releasing a live chooser.
+// Some browsers hide it across origins. Leave expiry in charge in that case.
+function ownsDepartedChooser(attempt: WebOAuthAttempt) {
+  try {
+    const navigation = window.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    return Boolean(attempt.launchEntry && !window.opener && navigation?.type === 'navigate' &&
+      window.navigation?.entries().some(entry => entry.key === attempt.launchEntry));
+  } catch {
+    return false;
+  }
+}
+
+function abandonWebChooser(attempt: WebOAuthAttempt) {
+  clearWebOAuthAttempt(attempt.id);
+  if (ownsDepartedChooser(attempt)) void releaseWebExchange([WEB_EXCHANGE_KEY, attempt.id]);
+  else if (attempt.expiresAt <= Date.now()) void webExchangeVacantAfterExpiry(attempt.id).catch(() => false);
+  void takeAuthTaskIntent({ flow: 'oauth', attempt: attempt.id });
+}
+
 function writeAuthTaskIntent(intent: AuthTaskIntent | null, isCurrent = () => true) {
   taskStorage = taskStorage.then(() => {
     if (isCurrent()) return writeTaskStorage(intent && JSON.stringify(intent));
@@ -363,7 +391,7 @@ function writeAuthTaskIntent(intent: AuthTaskIntent | null, isCurrent = () => tr
   return taskStorage;
 }
 
-function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
+function takeAuthTaskIntent(info: Pick<ReturnType<typeof readAuthReturn>, 'flow' | 'attempt'>) {
   const operation = taskStorage.then(async () => {
     const path = readAuthTaskIntent(await readTaskStorage(), info, Date.now(), Platform.OS === 'web');
     // A stale OAuth return must leave the current attempt's task available.
@@ -1007,6 +1035,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   const nativeOAuthLaunch = useRef<{ id: string; accepted: boolean; callback?: Promise<void> } | null>(null);
   const receiveSession = useRef<((event: AuthChangeEvent, session: Session | null) => void) | null>(null);
   const webReturn = useRef<ReturnType<typeof takeInitialWebAuthReturn>>(null);
+  const departedWebAttempt = useRef<string | null>(null);
   const launchedWebOAuth = useRef<string | null>(null);
   const webExchange = useRef<Promise<Awaited<ReturnType<MinteaClient['auth']['exchangeCodeForSession']>> | null> | null>(null);
   const [authTask] = useState(() => createAuthTask(Date.now,
@@ -1379,9 +1408,15 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
   useEffect(() => {
     initialWebLocation = null;
-    webReturn.current ??= takeInitialWebAuthReturn();
+    webReturn.current ??= takeInitialWebAuthReturn(id => { departedWebAttempt.current = id; });
     authTask.clearInactiveWebSignIn();
-    if (Platform.OS === 'web' && !webReturn.current) {
+    const departed = departedWebAttempt.current;
+    if (departed) {
+      // Back ran before mount. The callback ID alone cannot cancel another
+      // tab's chooser. Require this tab's proof and compare the shared nonce.
+      const attempt = readWebOAuthAttempt(departed);
+      if (attempt) abandonWebChooser(attempt);
+    } else if (Platform.OS === 'web' && !webReturn.current) {
       // A new tab can inherit sessionStorage and even the opener's history.
       // Discard the local proof, but only the original live page can cancel
       // an unexpired chooser for all tabs.
@@ -1795,7 +1830,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const callback = webReturn.current;
       // The SDK may be restoring a session when the reader leaves the callback.
       // Compare to the cleaned URL at entry, before waiting for initialization.
-      const location = callback ? window.location.href : null;
+      const location = callback ? webAuthReturnAddress() : null;
+      const onReturnPage = () => callback?.code || callback?.info.flow === 'oauth'
+        ? onOriginalCodePage() : webAuthReturnAddress() === location;
       normalBootstrap = !callback && !nativeReturn;
       if (normalBootstrap && !sessionEvent) {
         const saved = await readStoredSignIn();
@@ -1841,19 +1878,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const { code } = callback;
         const isOAuth = callback.info.flow === 'oauth';
         const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
-        if (code && !webExchange.current && window.location.href === location) {
+        if (code && !webExchange.current && onReturnPage()) {
           const exchange = async () => {
             if (signedOut) return null;
             if (!isOAuth) {
               const { scope } = boundary.snapshot();
               const isCurrent = () => active && !signedOut && expectedCallback === callbackEpoch.current &&
-                scope === boundary.snapshot().scope && window.location.href === location;
+                scope === boundary.snapshot().scope && onReturnPage();
               const expected = await sessionForReturn(client, callback.info, isCurrent);
               return expected !== false && isCurrent() ? exchangeStoredCode(code, expected.session, isCurrent,
                 { requireRecovery: callback.info.flow === 'recovery', emailRecord: expected.emailRecord }) : null;
             }
             if (!authSessionKey || !oauth || bootSession) return null;
-            const isCurrent = () => active && window.location.href === location &&
+            const isCurrent = () => active && onReturnPage() &&
               oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
               expectedCallback === callbackEpoch.current &&
               readWebOAuthAttempt(oauth.id)?.verifier === oauth.verifier;
@@ -1889,7 +1926,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!active) return;
         webReturn.current = null;
         webExchange.current = null;
-        if (oauth) {
+        if (oauth && !exchanged && !onReturnPage()) {
+          abandonWebChooser(oauth);
+        } else if (oauth) {
           clearWebOAuthAttempt(oauth.id);
           // A provider denial or expired attempt never claimed a new nonce.
           if (!exchanged) void releaseWebExchange([WEB_EXCHANGE_KEY, oauth.id]);
@@ -1899,7 +1938,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
-        if (linked || window.location.href === location) {
+        if (linked || onReturnPage()) {
           await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined, isOAuth ? oauth : undefined);
         }
       }
@@ -2007,6 +2046,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }, RESTORE_WAIT_MS);
     void startup.finally(() => {
       clearTimeout(startupTimer);
+      if (active && Platform.OS === 'web') retireCodePage();
       if (active && Platform.OS !== 'web') setNativeStartupRestore(null);
     });
 
@@ -2544,7 +2584,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             const started = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [deadline], [reservation], () => {
               try {
                 window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
-                  id, verifier, expiresAt, invite: normalizeInviteToken(providerInvite),
+                  id, verifier, expiresAt, invite: normalizeInviteToken(providerInvite), launchEntry: webLaunchEntry(),
                   ...(reviewFamily ? { reviewFamily: true } : {}),
                   ...(switching ? { switching: true } : {}),
                 } satisfies WebOAuthAttempt));
