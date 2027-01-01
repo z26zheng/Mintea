@@ -437,7 +437,13 @@ function asksForMobileApp(request: string) {
 // their bank when they explicitly ask to sign in there or recover access.
 function bankAccessRequest(request: string) {
   const action = withoutDevice(request).replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
-  return /^(?:locked out|lost access|login|(?:cant|cannot|unable|trouble) (?:access|login|get (?:back )?into)) bank(?: account)?$/.test(action) ||
+  // Keep the institution as the subject of a login with a different
+  // account or an authenticator. A bank login “in Mintea” is a link request.
+  const target = action.replace(otherIdentity, ' ').replace(secondFactor, ' ')
+    .replace(/\b(?:at|using|via)\b/g, ' ').trim().replace(/\s+/g, ' ');
+  if (/^(?:(?:cant|cannot|unable|trouble) )?login (?:(?:bank|credit union)(?: account)?|online banking|card issuer)$/.test(target) ||
+      /^logout (?:bank|credit union|card issuer)\b/.test(action.replace(signOutAction, 'logout'))) return true;
+  return /^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) bank(?: account)?$/.test(action) ||
     /^bank(?: account)? (?:is |was )?(?:locked|hacked|compromised)$/.test(action) ||
     /^(?:forgot|forgotten|lost|change|reset|update) bank(?: account)? password$/.test(action) ||
     /^bank login (?:stopped working|isnt working|failed)$/.test(action);

@@ -269,6 +269,10 @@ test('sign-in help stays separate from household access and account removal', ()
   for (const query of ['Someone hacked my bank account', 'My credit card is missing', 'I can’t access my bank account',
     'I can’t sign into my bank account', 'I cannot log into my bank', 'How do I sign in to my bank account?',
     'I’m locked out of my bank account', 'I forgot my bank password', 'How do I reset my bank password?',
+    'How do I log in to another account at my bank?', 'Sign in to my bank with a different account',
+    'Sign in with another account at my bank on my iPhone', 'Log in to my credit union as another user',
+    'How do I sign in to my bank with two-factor authentication?', 'Log into my bank account using an authenticator',
+    'Log out of my bank on all devices', 'Sign out of my credit union on my lost phone',
     'My bank account is locked', 'My bank login stopped working', 'What if I can’t get into my bank?']) {
     assert.equal(featureResource(query), 'bank', query);
     assert.deepEqual(results(query), [], query);
