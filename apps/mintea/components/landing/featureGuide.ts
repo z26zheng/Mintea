@@ -259,7 +259,9 @@ const appContext = new Set([
   'work', 'personal', 'shared', 'new', 'same', 'current', 'again', 'screen', 'page', 'here', 'using', 'via',
   'help', 'want', 'need', 'trouble', 'cant', 'cannot', 'unable', 'why', 'if',
 ]);
-const signInContext = new Set([...appContext, 'existing', 'another', 'different', 'other', 'second', 'old', 'password', 'use']);
+const signInContext = new Set([
+  ...appContext, 'existing', 'own', 'usual', 'forgot', 'another', 'different', 'other', 'second', 'old', 'password', 'use',
+]);
 const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/;
 const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any', 'option']);
@@ -268,6 +270,15 @@ const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:w
 const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|android|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet)s?\b/g;
 const switchAction = /\b(?:switch(?:ing)? (?:between )?(?:(?:another|different|other|second) )?(?:mintea )?(?:accounts?|users?|profiles?)|change (?:accounts?|users?))\b/;
 
+// Keep browser and computer names only as locations. “In Chrome”
+// describes where to use Mintea. “Sign in to Chrome” is a separate login.
+function accessLocation(phrase: string) {
+  return phrase
+    .replace(/\b(?:windows|ios|macos) (?=(?:computer|desktop|laptop|tablet|phone|device|pc)s?\b)/g, '')
+    .replace(/\b((?:on|from|using) (?:[a-z]+ ){0,2})(?:pc|mac|macbook)(s?)\b(?! (?:account|profile|login))/g, '$1computer$2')
+    .replace(/\b(in|on|using|via) (?:google )?(?:chrome|safari|firefox|edge)\b(?! (?:account|profile|login))/g, '$1 browser');
+}
+
 function sessionTool(phrase: string) {
   const scope = sessionSearch(phrase);
   if (scope === 'other-sessions') return 'Sign out other devices';
@@ -275,8 +286,7 @@ function sessionTool(phrase: string) {
   if (signOutAction.test(phrase)) {
     // Tabs and windows share a login in the same browser profile. Keep
     // separate device qualifiers, as in “all windows on my old phone”.
-    const target = phrase.replace(signOutAction, ' ')
-      .replace(/\bwindows (?=computer|desktop|laptop|tablet|phone)/g, '')
+    const target = accessLocation(phrase).replace(signOutAction, ' ')
       .replace(browserView, 'tab')
       .replace(/\b(?:account|user|current|browser) (?=sessions?\b)/g, '');
     const context = target.replace(remoteDevice, ' ').replace(/\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/g, ' ');
@@ -284,12 +294,14 @@ function sessionTool(phrase: string) {
     if (!tokens(context).every(term => signOutContext.has(term))) return;
     return context === target ? 'Session controls' : 'Sign out other devices';
   }
-  if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
+  if (switchAction.test(phrase) && tokens(accessLocation(phrase.replace(switchAction, ' '))).every(term => appContext.has(term))) {
+    return 'Session controls';
+  }
 }
 
 // An explicit change of identity should open the account picker instructions.
 // Only consume a provider in the method, never in “sign in to Google”.
-const signInMethod = /\b(?:with|using|use|via|through|by|as) (?:(?:my|your|an?|the) )?(?:(another|other|different|second) )?(?:(?:existing|new|current|work|personal) )?(?:google(?: account| authenticator)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g;
+const signInMethod = /\b(?:with|using|use|via|through|by|as) (?:(?:my|your|an?|the) )?(?:(another|other|different|second) )?(?:(?:existing|new|current|same|own|usual|work|personal) )?(?:google(?: account| authenticator)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g;
 
 function signInTool(original: string) {
   // These are the labels in Mintea's account picker and recovery screens.
@@ -313,7 +325,8 @@ function signInTool(original: string) {
   const phrase = requestPhrase(tokens(target));
   // Check the remaining words before choosing a Mintea sign-in guide.
   // A bank or another service can also ask for a different account or 2FA.
-  const context = phrase.replace(signInAction, ' ').replace(otherIdentity, ' ').replace(secondFactor, ' ');
+  const context = accessLocation(phrase.replace(signInAction, ' '))
+    .replace(otherIdentity, ' ').replace(secondFactor, ' ');
   if (!tokens(context).every(term => signInContext.has(term))) return;
   if (otherIdentity.test(phrase)) return 'Session controls';
   if (secondFactor.test(phrase)) return 'Sign-in protection';

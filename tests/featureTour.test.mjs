@@ -657,6 +657,26 @@ test('switching sign-in identities leads to the account picker instructions', ()
   }
 });
 
+test('the browser or computer in a question keeps the chosen login and logout scope', () => {
+  for (const query of [
+    'Sign in using the same Google account', 'Sign in with the same Apple ID', 'Log in using my usual email',
+    'Sign in to Mintea with my own email', 'I forgot how to sign in on my Windows computer',
+    'Sign in to Mintea in Chrome', 'Log in on a Mac with the same Google account',
+  ]) assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  for (const query of [
+    'Sign in with another Apple ID on a Windows laptop', 'Switch accounts on my Mac',
+    'Sign out in Safari', 'Log out of all windows on this Windows PC',
+  ]) assert.deepEqual(results(query), ['Session controls'], query);
+  for (const query of [
+    'Sign out on my other PC', 'Log me out on all my other PCs', 'Log out of all iOS devices',
+    'Sign out of all browser tabs on my other Mac', 'Log out on my lost MacBook',
+  ]) assert.deepEqual(results(query), ['Sign out other devices'], query);
+  for (const query of [
+    'Sign in to Chrome', 'Sign out of Safari', 'Sign in using my Mac account', 'Log into Google Chrome',
+    'Sign in to my bank with my own email in Chrome', 'Sign out of my Apple ID on my old Mac',
+  ]) assert.deepEqual(results(query), [], query);
+});
+
 test('email sign-in, the sign-in email setting and the mailbox have separate meanings', () => {
   for (const query of ['Sign in with email', 'Sign in with an email and password', 'Sign in to Mintea with email',
     'Email login', 'Use my email to sign in', 'Log me in via email', 'Log in with my email address on my phone',

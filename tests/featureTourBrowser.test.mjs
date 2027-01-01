@@ -467,10 +467,20 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'How do I log in to another account at my bank?', 'Sign in to my bank with a different account',
     'Sign out of Gmail on all devices', 'Log out of Chase on my old phone',
     'Sign in to Google with a different account', 'Sign in to my Google account with two-factor authentication',
-    'Log into Apple with another account', 'Log into my email',
+    'Log into Apple with another account', 'Log into my email', 'Sign in to Chrome',
+    'Sign out of my Apple ID on my old Mac',
   ]) {
     await search.fill(request);
     assert.equal(await guide.getByRole('link', { name: /Session controls|Sign out other devices|Sign-in/ }).count(), 0, request);
+  }
+  for (const [query, label, topic] of [
+    ['Sign in with the same Apple ID', 'Sign-in & recovery', 'sign-in'],
+    ['Sign in with another Apple ID on a Windows laptop', 'Session controls', 'session'],
+    ['Sign out on my other PC', 'Sign out other devices', 'other-sessions'],
+  ]) {
+    await search.fill(query);
+    const result = guide.getByRole('link', { name: label + ' guide', exact: true });
+    assert.equal(await result.getAttribute('href'), '/help?topic=' + topic, query);
   }
   for (const [query, label, path] of [
     ['app lock', 'Device app lock', '/privacy?topic=screen'],
