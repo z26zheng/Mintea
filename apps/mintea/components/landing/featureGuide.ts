@@ -215,7 +215,7 @@ function tokens(value: string): string[] {
 
 // Keep the action intact when the keyword search drops prepositions.
 // Even an unfamiliar qualifier must not turn “log in” into “log out”.
-const signInAction = /\b(?:log(?:ging)?|sign(?:ing)?)(?: back)? ?in(?:to)?\b/;
+const signInAction = /\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in(?:to)?\b/;
 
 function words(value: string) {
   // Match the phrase “what if” as a unit. The separate words also occur
@@ -259,7 +259,7 @@ const appContext = new Set([
   'work', 'personal', 'shared', 'new', 'same', 'current', 'again', 'screen', 'page', 'here', 'using', 'via',
   'help', 'want', 'need', 'trouble', 'cant', 'cannot', 'unable', 'why', 'if',
 ]);
-const signInContext = new Set([...appContext, 'google', 'apple', 'existing', 'another', 'different', 'other', 'second', 'old', 'password', 'use']);
+const signInContext = new Set([...appContext, 'existing', 'another', 'different', 'other', 'second', 'old', 'password', 'use']);
 const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/;
 const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any', 'option']);
@@ -287,14 +287,19 @@ function sessionTool(phrase: string) {
   if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
 }
 
-function signInTool(phrase: string, original: string) {
-  if (!signInAction.test(phrase)) return;
-  // Keep “sign in with my email” separate from changing a sign-in email.
-  const byEmail = /\b(?:use|using|with|via) (?:my |an? |your )?email\b/.test(original);
-  const request = byEmail ? phrase.replace(/\b(?:use )?email(?: address)?\b/, ' ') : phrase;
+function signInTool(original: string) {
+  if (!signInAction.test(original)) return;
+  // Read the method before dropping “with” and “to”. In “sign in to
+  // Google with email”, Google is the destination and must stay in the
+  // context. “Google sign-in” and “sign in with Google” name a method.
+  const target = original
+    .replace(/\b(?:e ?mail(?: address)? and (?:my )?password|password and (?:my )?e ?mail(?: address)?)\b/g, 'password')
+    .replace(/\b(?:with|using|use|via|through|by) (?:(?:my|your|an?|the) )?(?:(?:existing|new|current|another|other|different|work|personal) )?(?:google(?: account)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g, ' ')
+    .replace(/\b(?:google|apple|e ?mail(?: address)?) (?=(?:log|sign) ?in\b)/g, '');
+  const phrase = requestPhrase(tokens(target));
   // Check the remaining words before choosing a Mintea sign-in guide.
   // A bank or another service can also ask for a different account or 2FA.
-  const context = request.replace(signInAction, ' ').replace(otherIdentity, ' ').replace(secondFactor, ' ');
+  const context = phrase.replace(signInAction, ' ').replace(otherIdentity, ' ').replace(secondFactor, ' ');
   if (!tokens(context).every(term => signInContext.has(term))) return;
   if (otherIdentity.test(phrase)) return 'Session controls';
   if (secondFactor.test(phrase)) return 'Sign-in protection';
@@ -329,8 +334,11 @@ function migrationTool(original: string) {
 function requestedTool(query: string) {
   const raw = tokens(query);
   const original = raw.join(' ');
+  // “Sign in to my email” asks about an inbox. Stop here so keyword
+  // matching cannot drop “to” and suggest the address-change guide.
+  if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
   const phrase = requestPhrase(raw);
-  const access = sessionTool(phrase) ?? signInTool(phrase, original);
+  const access = sessionTool(phrase) ?? signInTool(original);
   if (access) return access;
   if (/^(?:im |am )?(?:logged|signed) in(?:to)? (?:as )?wrong (?:mintea )?(?:user|account)$/.test(phrase) ||
       /^(?:log|sign) out (?:or|and) switch (?:users|accounts)$/.test(phrase)) return 'Session controls';
@@ -522,6 +530,7 @@ export function matchingFeatures(query: string) {
   // across descriptions, e.g. “Card statements” versus statement imports.
   // Keep punctuation here so “Credit & protection” still opens the category.
   const requested = namedTools.get(query.trim().toLowerCase()) ?? requestedTool(query);
+  if (requested === null) return [];
   if (requested) {
     const names = Array.isArray(requested) ? requested : [requested];
     return featureGuide.map(group => ({
