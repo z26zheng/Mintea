@@ -287,6 +287,10 @@ function sessionTool(phrase: string) {
   if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
 }
 
+// An explicit change of identity should open the account picker instructions.
+// Only consume a provider in the method, never in “sign in to Google”.
+const signInMethod = /\b(?:with|using|use|via|through|by|as) (?:(?:my|your|an?|the) )?(?:(another|other|different|second) )?(?:(?:existing|new|current|work|personal) )?(?:google(?: account| authenticator)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g;
+
 function signInTool(original: string) {
   // These are the labels in Mintea's account picker and recovery screens.
   if (original === 'choose a google account') return 'Session controls';
@@ -300,8 +304,11 @@ function signInTool(original: string) {
     .replace(/^(?:im|i am) having trouble /, '')
     .replace(/ (?:(?:is )?(?:unavailable|not available|not working)|isnt (?:available|working)|doesnt work)$/, '')
     .replace(/\b(?:google|apple|email) or (?=(?:google|apple|email)\b)/g, '')
+    .replace(signInMethod, (method, alternate: string | undefined) => {
+      if (method.endsWith(' authenticator')) return 'authenticator';
+      return alternate ? 'another account' : ' ';
+    })
     .replace(/\b(?:e ?mail(?: address)? and (?:my )?password|password and (?:my )?e ?mail(?: address)?)\b/g, 'password')
-    .replace(/\b(?:with|using|use|via|through|by) (?:(?:my|your|an?|the) )?(?:(?:existing|new|current|another|other|different|work|personal) )?(?:google(?: account)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g, ' ')
     .replace(/\b(?:google|apple|e ?mail(?: address)?) (?=(?:log|sign) ?in\b)/g, '');
   const phrase = requestPhrase(tokens(target));
   // Check the remaining words before choosing a Mintea sign-in guide.

@@ -640,6 +640,23 @@ test('signing into a provider account is different from using that provider for 
   assert.deepEqual(results('Sign in with Google Authenticator'), ['Sign-in protection']);
 });
 
+test('switching sign-in identities leads to the account picker instructions', () => {
+  for (const query of ['Sign in with a different Google account', 'Log in using my other Apple account',
+    'Use another Apple ID to sign in', 'Sign in to Mintea with a second Google account',
+    'How do I log in with another email address?', 'Sign in with a different email and password']) {
+    assert.deepEqual(results(query), ['Session controls'], query);
+  }
+  for (const query of ['Log in with my existing Google account', 'Use my current Apple ID to sign in',
+    'Sign in with my email and password on another phone']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  assert.deepEqual(results('Sign in with a different Google Authenticator'), ['Sign-in protection']);
+  for (const query of ['Sign in to a different Google account', 'Sign in to my bank with another Apple ID',
+    'Sign in to Apple with a different Google account', 'Sign in to Google with my other email']) {
+    assert.deepEqual(results(query), [], query);
+  }
+});
+
 test('email sign-in, the sign-in email setting and the mailbox have separate meanings', () => {
   for (const query of ['Sign in with email', 'Sign in with an email and password', 'Sign in to Mintea with email',
     'Email login', 'Use my email to sign in', 'Log me in via email', 'Log in with my email address on my phone',
