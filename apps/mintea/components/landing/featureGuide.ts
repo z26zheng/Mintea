@@ -265,6 +265,8 @@ const signInContext = new Set([
 const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/;
 const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any', 'option']);
+// Match the platform even with a device name between it and “account”.
+const systemAccount = /\b(?:windows|macos|mac|macbook|pc|android|ios|iphone|ipad|browser)(?: (?:device|phone|tablet|mobile|laptop|computer|desktop|user|work|personal|local))* (?:accounts?|profiles?)\b/;
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
 const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:browser )?(?:tabs?|windows?)\b/g;
 const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|current|android|desktop|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet|android|mobile)s?\b/g;
@@ -439,9 +441,8 @@ function requestedTool(input: FeatureRequest) {
   // bank can be the destination of a login. Keep “in Safari” as a location.
   const permission = /\b(?:revoke|remove) access (?:to|for) (?:(?:my|the) )?(.+)$/.exec(original)?.[1];
   if (permission && browserNames.has(permission.split(locationSeparator, 1)[0] ?? '')) return null;
-  // A Windows account is separate from a Mintea login on a Windows PC.
-  if (/\b(?:windows|macos|mac|macbook|pc|android|ios|iphone|ipad|browser) (?:accounts?|profiles?)\b/.test(original) &&
-      (signInAction.test(original) || signOutAction.test(original))) return null;
+  // Distinguish “Windows laptop account” from “account on my Windows laptop”.
+  if (systemAccount.test(original) && (signInAction.test(original) || signOutAction.test(original))) return null;
   // “On the web” can be part of a prompt. Try the full wording before
   // matching a label with a trailing phone or browser location removed.
   const access = sessionTool(input) ?? signInTool(original)

@@ -745,6 +745,22 @@ test('a named platform keeps sign-out local unless the reader identifies another
   }
 });
 
+test('a system profile stays separate from a Mintea login on that same device', () => {
+  for (const device of ['Windows laptop', 'Windows desktop', 'macOS computer', 'Android phone', 'Android tablet', 'iOS device']) {
+    for (const [action, guide] of [['Log in to', 'Sign-in & recovery'], ['Sign out of', 'Session controls']]) {
+      for (const kind of ['account', 'profile']) {
+        const target = action + ' my ' + device + ' ' + kind;
+        assert.deepEqual(results(target), [], target);
+        assert.deepEqual(results(target + ' in Chrome'), [], target);
+      }
+      const local = action + ' my Mintea account on my ' + device;
+      assert.deepEqual(results(local), [guide], local);
+    }
+    const remote = 'Log out of my Mintea account on my old ' + device;
+    assert.deepEqual(results(remote), ['Sign out other devices'], remote);
+  }
+});
+
 test('explicit computer and browser targets keep their scope without matching a browser account', () => {
   for (const name of ['PC', 'Mac', 'MacBook', 'Windows PC', 'Chrome browser', 'Google Chrome browser',
     'Safari browser', 'Microsoft Edge browser', 'Firefox browser']) {

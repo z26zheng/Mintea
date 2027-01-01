@@ -470,6 +470,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Log into Apple with another account', 'Log into my email', 'Sign in to Chrome',
     'Sign out of my Apple ID on my old Mac',
     'Revoke access to Safari on my old phone', 'Remove my account from my bank in Chrome',
+    'Log out of my Windows laptop account', 'Sign in to my Android phone account',
+    'Sign out of my iOS device profile in Chrome',
   ]) {
     await search.fill(request);
     assert.equal(await guide.getByRole('link', { name: /Session controls|Sign out other devices|Sign-in/ }).count(), 0, request);
@@ -578,6 +580,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Previously used Google in Safari', 'Sign-in & recovery', 'sign-in'],
     ['Used Google on the web on my iPhone?', 'Sign-in & recovery', 'sign-in'],
     ['Log out on macOS', 'Session controls', 'session'],
+    ['Log out of my Mintea account on my Windows laptop', 'Session controls', 'session'],
+    ['Sign in to my Mintea account on my Android phone', 'Sign-in & recovery', 'sign-in'],
     ['Sign out of this PC', 'Session controls', 'session'],
     ['Sign out of my current Mac', 'Session controls', 'session'],
     ['Log out of my other Chrome browser', 'Sign out other devices', 'other-sessions'],

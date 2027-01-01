@@ -159,10 +159,13 @@ preview discards its edits.
   guide even when the reader mentions browser tabs. Check “Remove
   access on my phone” and “Log out of a device I no longer have” too.
   Neither should suggest deleting the account. Signing out of a
-  Windows or Android account is outside Mintea. Compare “Sign out of
-  this PC” with “Sign out of all Chrome browsers”. The first affects
-  the current session. The second points to the other sessions. A
-  request to sign out of Chrome itself should show neither instruction.
+  Windows or Android account is outside Mintea. “Log out of my Windows
+  laptop account” should show no Mintea sign-out instructions. “Log out
+  of my Mintea account on my Windows laptop” should show the local
+  controls. Compare “Sign out of this PC” with “Sign out of all Chrome
+  browsers”. The first affects the current session. The second points
+  to the other sessions. A request to sign out of Chrome itself should
+  show neither instruction.
   Try “Remove my account from my old phone in Chrome” and “Remove my
   account from Chrome on this Mac”. The first should explain how to
   sign out other devices. The second should show local session controls.
