@@ -384,6 +384,57 @@ test('a phone in the question preserves the account, bank or session being manag
   }
 });
 
+test('password help and bank linking keep the requested task when a device is named', () => {
+  for (const place of ['on my phone', 'on my iPhone', 'on my new Android phone', 'in the iOS app',
+    'from my tablet', 'on a work laptop', 'in Safari', 'on a Windows PC', 'on a mobile device', 'in the app']) {
+    for (const question of ['Reset my password', 'I forgot my password', 'I can’t remember my password',
+      'I’ve forgotten my Mintea password', 'Why can’t I change my password']) {
+      const query = question + ' ' + place + '?';
+      assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+    }
+    for (const question of ['I can’t connect my bank', 'Why can’t I link my bank', 'Reconnect my bank account',
+      'Link my checking account', 'Connect my credit union', 'Disconnect my savings account',
+      'I’m having trouble linking my bank', 'I’m unable to reconnect my bank']) {
+      const query = question + ' ' + place + '?';
+      assert.deepEqual(results(query), ['Bank connections'], query);
+      assert.match(matchingFeatures(query)[0].tools[0][1], /New links and repairs are paused/);
+    }
+    assert.equal(featureResource('Reset my bank password ' + place), 'bank');
+    assert.equal(featureResource('I can’t remember my bank password ' + place), 'bank');
+    assert.equal(featureResource('I can’t reset my credit union password ' + place), 'bank');
+    assert.deepEqual(results('Reset my Google password ' + place), []);
+  }
+});
+
+test('removing a login from just one device does not suggest deleting a Mintea account', () => {
+  for (const action of ['Remove my account', 'Disconnect my Mintea account', 'Revoke access', 'Unlink my account']) {
+    assert.deepEqual(results(action + ' from this phone'), ['Session controls']);
+    assert.deepEqual(results(action + ' from my old phone'), ['Sign out other devices']);
+    assert.deepEqual(results(action + ' from my stolen laptop'), ['Sign out other devices']);
+  }
+  assert.deepEqual(results('Delete my Mintea account from this device'), ['Session controls']);
+  assert.deepEqual(results('Delete my Mintea account on my phone'), ['Account deletion']);
+  assert.deepEqual(results('Remove my bank account from this phone'), ['Bank connections']);
+  assert.deepEqual(results('Remove my manual account from my old laptop'), ['Account recovery']);
+});
+
+test('a location leaves tool names and punctuation intact without hiding a device that is the target', () => {
+  for (const name of results('')) assert.deepEqual(results(name + ' on my phone'), [name], name);
+  assert.deepEqual(results('Credit & protection on my phone'), results('Credit & protection'));
+  assert.deepEqual(results('I’m switching from my old app on an iPad'), ['Statement imports']);
+  assert.deepEqual(results('Add a checking account on my phone'), ['Manual accounts']);
+  assert.deepEqual(results('Log out on my phone'), ['Session controls']);
+  assert.deepEqual(results('Log out on my old phone'), ['Sign out other devices']);
+  assert.deepEqual(results('Revoke access from my old phone'), ['Sign out other devices']);
+  assert.deepEqual(results('Reset my phone password'), []);
+  assert.deepEqual(results('Reset my password on my phone, please!'), ['Sign-in & recovery']);
+  assert.deepEqual(results('Reset my password in the app'), ['Sign-in & recovery']);
+  assert.equal(featureResource('Can I use Mintea on my phone?'), 'mobile');
+  assert.equal(featureResource('Can I use Mintea on my Android phone?'), 'mobile');
+  assert.equal(featureResource('Download Mintea on my iPhone'), 'mobile');
+  assert.equal(featureResource('I lost access to my email on my phone'), 'support');
+});
+
 test('a purchase the reader denies is different from asking what Mintea charges', () => {
   for (const query of ['I don’t recognize this charge', 'I don’t recognize this charge on my card',
     'A transaction I don’t recognise', 'I didn’t authorize this payment', 'An unauthorized purchase']) {

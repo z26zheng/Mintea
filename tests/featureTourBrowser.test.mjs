@@ -567,11 +567,26 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.press('Enter');
   assert.ok(await bank.evaluate(node => node === document.activeElement));
   assert.match(await bank.locator('#feature-message').innerText(), /official app.*card or statement/);
-  await search.fill('I cannot connect my bank');
-  assert.equal(await guide.getByRole('link', { name: 'Bank connections guide' }).getAttribute('href'), '/help?topic=bank');
+  await search.fill('Remove my account from my old phone');
+  const remoteSession = guide.getByRole('link', { name: 'Sign out other devices guide' });
+  assert.equal(await remoteSession.getAttribute('href'), '/help?topic=other-sessions');
+  assert.equal(await guide.getByRole('link').count(), 1);
+  for (const query of ['Reset my password on my phone', 'I forgot my password on my phone']) {
+    await search.fill(query);
+    const link = guide.getByRole('link', { name: 'Sign-in & recovery guide' });
+    assert.equal(await link.getAttribute('href'), '/help?topic=sign-in');
+    assert.match(await guide.locator('dd:visible').innerText(), /newest link.*device/);
+  }
+  for (const query of ['I cannot connect my bank', 'I can’t connect my bank on my iPhone', 'Why can’t I link my bank on my phone?']) {
+    await search.fill(query);
+    const link = guide.getByRole('link', { name: 'Bank connections guide' });
+    assert.equal(await link.getAttribute('href'), '/help?topic=bank');
+    assert.match(await guide.locator('dd:visible').innerText(), /New links and repairs are paused/);
+  }
   for (const request of [
     'I can’t sign into my bank account', 'Sign in to my bank with a different account',
     'Log into my bank account using an authenticator', 'Sign out of my credit union on my lost phone',
+    'Reset my bank password on my phone', 'I can’t reset my credit union password on my iPhone',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);

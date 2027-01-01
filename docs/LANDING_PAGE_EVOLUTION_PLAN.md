@@ -99,6 +99,12 @@ preview discards its edits.
   finds nothing, choose an example to replace the query and focus its
   results without leaving the page.
   “Log in” finds sign-in help. “Log out” explains how to end a session.
+  Compare “Reset my password on my phone” with “Reset my bank password
+  on my phone”. The first opens Mintea recovery instructions. The second
+  directs the reader to their bank. “Why can’t I link my bank on my
+  iPhone?” explains the pause on new connections and repairs.
+  “Remove my account from my old phone” should show how to sign out
+  other devices without suggesting permanent account deletion.
   “Log in with my email” explains sign-in. “Change my login email”
   explains how to confirm a new address. If the reader cannot access
   their inbox, the directory offers support without signing in.
