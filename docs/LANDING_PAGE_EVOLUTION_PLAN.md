@@ -106,6 +106,9 @@ preview discards its edits.
   Check “log in”, “log out here” and “remote logout” on the same phone.
   Each should lead to a different guide. “Log out lost phone” should
   explain when the other device loses access.
+  Mentioning Mintea, an account or a phone in a login question should
+  still lead to sign-in help. Asking to log in as a different user
+  should explain how to switch accounts.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.

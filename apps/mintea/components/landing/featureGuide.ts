@@ -213,11 +213,16 @@ function tokens(value: string): string[] {
   return value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[’']/g, '').match(/[a-z0-9]+/g) ?? [];
 }
 
+// Keep the action intact when the keyword search drops prepositions.
+// Even an unfamiliar qualifier must not turn “log in” into “log out”.
+const signInAction = /\b(?:log(?:ging)?|sign(?:ing)?)(?: back)? ?in(?:to)?\b/;
+
 function words(value: string) {
   // Match the phrase “what if” as a unit. The separate words also occur
   // in unrelated descriptions such as “what gets removed … if you’ve lost access”.
-  return tokens(value.replace(/\bwhat[\s-]+if\b/gi, 'whatif'))
-    .map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
+  const phrase = tokens(value.replace(/\bwhat[\s-]+if\b/gi, 'whatif')).join(' ').replace(signInAction, 'login');
+  if (!phrase) return [];
+  return phrase.split(' ').map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
 }
 
 const conversational = new Set(['a', 'an', 'the', 'my', 'to', 'can', 'how', 'do', 'i', 'me', 'please', 'of', 'with']);
@@ -246,6 +251,23 @@ const planQuestions = new Set([
   'much does mintea charge', 'is there monthly fee', 'is there annual fee',
 ]);
 
+// Device and product names can appear on either side of the action.
+// Keep bank logins and sign-in email in the more specific tool search.
+const signInContext = new Set([
+  ...filler, 'mintea', 'account', 'app', 'application', 'website', 'web', 'browser', 'site',
+  'phone', 'mobile', 'iphone', 'ipad', 'android', 'ios', 'device', 'tablet', 'computer', 'desktop', 'laptop',
+  'google', 'apple', 'using', 'via', 'new', 'same', 'existing', 'another', 'different', 'other', 'second',
+  'work', 'personal', 'again', 'screen', 'page', 'password',
+  'help', 'want', 'need', 'trouble', 'cant', 'cannot', 'unable', 'why', 'if',
+]);
+
+function signInTool(phrase: string) {
+  if (!signInAction.test(phrase)) return;
+  if (/\b(?:another|different|other|second) (?:mintea )?(?:account|user|profile)\b/.test(phrase)) return 'Session controls';
+  if (/\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)\b/.test(phrase)) return 'Sign-in protection';
+  if (tokens(phrase.replace(signInAction, ' ')).every(term => signInContext.has(term))) return 'Sign-in & recovery';
+}
+
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(query: string) {
@@ -255,16 +277,14 @@ function requestedTool(query: string) {
   const session = sessionSearch(phrase);
   if (session === 'other-sessions') return 'Sign out other devices';
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
-  // In a word search “log in” loses “in” and can match “log out”.
-  // Recognize the whole request before dropping prepositions.
+  const signingIn = signInTool(phrase);
+  if (signingIn) return signingIn;
   if (/^(?:switch(?:ing)? (?:accounts?|users?|profiles?)|change (?:accounts?|users?))$/.test(phrase) ||
-      /^(?:switch|change|sign ?in(?:to)?|log ?in(?:to)?) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
+      /^(?:switch|change) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
   // Drop “what if” only for specific help requests. Keep it for scenarios
   // like “What if I spend more?” in the regular feature search.
   const problem = phrase.replace(/^(?:what )?if /, '');
   const login = problem.replace(/^(?:trouble|cant|cannot|unable) /, '');
-  const access = login.replace(/^(?:apple|google|mintea|account) | (?:apple|google|mintea|(?:mintea )?account)$/g, '');
-  if (/^(?:sign|log|signing|logging) ?in(?:to)?$/.test(access)) return 'Sign-in & recovery';
   // A locked-out reader needs the sign-in instructions. “Lost access”
   // also occurs in the description of the account deletion process.
   const accountAction = login.replace(/ (?:mintea|(?:mintea )?account)$/, '');
