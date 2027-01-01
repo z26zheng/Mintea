@@ -1,5 +1,5 @@
 import { transactionCategoryLabel } from '../../components/transactionPresentation';
-import { useReportingDate } from '../../lib/useReportingDate';
+import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
 import { CombinedBalanceLink } from '../../components/overview/TrendControls';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
@@ -119,8 +119,15 @@ export default function Dashboard() {
     </View>
   ) : null;
   const addAction = useRef<View>(null);
+  const focused = useIsFocused();
   const accounts = useQuery({ ...accountsQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
-  const profile = useQuery({ ...profileQuery(client), refetchOnWindowFocus: 'always', refetchOnReconnect: 'always' });
+  const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(focused) });
+  const refetchProfile = profile.refetch;
+  // Tab changes do not trigger window focus. A cached background read
+  // may predate a calendar edit. The first uncached read is shared.
+  useFocusEffect(useCallback(() => {
+    void refetchProfile();
+  }, [refetchProfile]));
   const unavailable = unavailableRead(accounts) || unavailableRead(profile);
   const state = overviewState({ pending: accounts.isPending, unavailable, count: accounts.data?.length });
   const changed = profile.data && accounts.data && !overviewAccountsMatch(queryViewer, profile.data, accounts.data);

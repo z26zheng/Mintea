@@ -111,11 +111,23 @@ export async function setReportingTimezone(
   return data === true;
 }
 
+/** Only inspect the calendar of the household verified for this session. */
+export async function readInitialReportingZone(client: MinteaClient, householdId: string, signal: RequestSignal) {
+  const saved = unwrap(await client.from('households').select('timezone,initial_timezone_pending')
+    .eq('id', householdId).abortSignal(signal).single());
+  if (typeof saved.initial_timezone_pending !== 'boolean' || !saved.timezone) {
+    throw new Error('Reporting calendar unavailable.');
+  }
+  return saved;
+}
+
 /** Only the database can distinguish an OAuth fallback from an intentional UTC setting. */
 export async function adoptDeviceTimezoneForNewHousehold(
   client: MinteaClient,
   deviceTimeZone: string,
+  signal?: RequestSignal,
 ): Promise<boolean> {
   if (!deviceTimeZone) return false;
-  return unwrap(await client.rpc('initialize_reporting_timezone', { p_timezone: deviceTimeZone }));
+  const request = client.rpc('initialize_reporting_timezone', { p_timezone: deviceTimeZone });
+  return unwrap(await (signal ? request.abortSignal(signal) : request));
 }

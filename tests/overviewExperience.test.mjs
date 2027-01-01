@@ -2083,7 +2083,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     queryKeys: { earliestFinancialActivity: [], financialChart: () => ['chart'] },
     summarizeNetWorth: () => ({}), hydrateTransactions: (rows) => rows,
   };
-  const read = ({ queryKey: [name], enabled }) => { calls.set(name, enabled); return reads[name] ?? successful(undefined); };
+  let profileRefresh;
+  const read = ({ queryKey: [name], enabled, refetchInterval }) => {
+    if (name === 'profile') profileRefresh = refetchInterval;
+    calls.set(name, enabled);
+    return reads[name] ?? successful(undefined);
+  };
   const router = { navigate: (href) => routes.push(href), setParams: ({ task }) => { dashboardTask = task; } };
   const navigation = {
     isFocused: () => dashboardFocused,
@@ -2163,7 +2168,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       './accountDisambiguation': accountDisambiguation, './auth': { useAuth: () => ({ queryViewer: 'reader' }) },
       './bankConnectionLabels': {},
     }),
-    '../../lib/useReportingDate': { useReportingDate: () => reportingDate },
+    '../../lib/useReportingDate': {
+      ...loadOverview('../../lib/useReportingDate.ts', shared),
+      useReportingDate: () => reportingDate,
+    },
     '../../lib/recurringBills': { useRecurringBills: (_review, _comparison, verifyHistory, focused) => {
       verifyBillHistory = verifyHistory;
       checkingBillsForOverview = focused;
@@ -2307,6 +2315,40 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     measureContent({ nativeEvent: { layout: { width: 358 } } });
     render();
   });
+  await context.test('returning to Overview replaces a background read that predates a calendar edit', async () => {
+    const previous = reads.profile;
+    const cache = new QueryClient();
+    const key = ['profile'];
+    const old = Promise.withResolvers();
+    const updated = { ...previous.data, timezone: 'America/Los_Angeles' };
+    cache.setQueryData(key, previous.data);
+    let requests = 0;
+    const observer = new QueryObserver(cache, {
+      queryKey: key, retry: false, staleTime: 300_000,
+      queryFn: () => ++requests === 1 ? old.promise : updated,
+    });
+    const stop = observer.subscribe(() => {});
+    try {
+      reads.profile = { ...previous, refetch: observer.refetch };
+      dashboardFocused = false;
+      const pending = observer.refetch();
+      render();
+      assert.equal(requests, 1);
+      dashboardFocused = true;
+      render();
+      assert.equal(requests, 2);
+      old.resolve(previous.data);
+      await pending;
+      assert.deepEqual(cache.getQueryData(key), updated);
+      assert.equal(bankSyncCalls, 0);
+    } finally {
+      old.resolve(previous.data);
+      stop();
+      cache.clear();
+      reads.profile = previous;
+      dashboardFocused = true;
+    }
+  });
   const unlinkedPlan = { state: 'tracked', user_id: 'reader', household_id: 'home', currency: 'USD' };
   recurringBills.data.tracked = [{ plan: { ...unlinkedPlan, account_id: 'removed-account' } }];
   assert.doesNotMatch(render(), /Weekly review/);
@@ -2334,10 +2376,12 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     dashboardFocused = false;
     assert.doesNotMatch(render(), /Weekly review/);
     assert.equal(checkingBillsForOverview, false);
+    assert.equal(profileRefresh, undefined);
     dashboardFocused = true;
     online = false;
     assert.doesNotMatch(render(), /Weekly review/);
     assert.equal(checkingBillsForOverview, false);
+    assert.equal(profileRefresh, 300_000);
     online = true;
     assert.match(render(), /Weekly review/);
     actions.get('Tools')();
