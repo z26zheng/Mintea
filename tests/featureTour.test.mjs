@@ -406,6 +406,16 @@ test('password help and bank linking keep the requested task when a device is na
   }
 });
 
+test('Mint and Mintea remain distinct when the query names a device', () => {
+  for (const suffix of ['', ' on my phone', ' on my stolen phone', ' on my old laptop']) {
+    for (const task of ['Log out of my Mint account', 'Delete my Mint account', 'Reset my Mint password']) {
+      assert.deepEqual(results(task + suffix), [], task + suffix);
+    }
+    assert.deepEqual(results('Transfer from Mint' + suffix), ['Statement imports']);
+    assert.deepEqual(results('Delete my Mintea account' + suffix), ['Account deletion']);
+  }
+});
+
 test('removing a login from just one device does not suggest deleting a Mintea account', () => {
   for (const action of ['Remove my account', 'Disconnect my Mintea account', 'Revoke access', 'Unlink my account']) {
     assert.deepEqual(results(action + ' from this phone'), ['Session controls']);

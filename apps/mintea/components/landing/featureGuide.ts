@@ -653,7 +653,9 @@ export function matchingFeatures(query: string) {
         const text = indexedTools.get(tool)!;
         if (mode === 'exact') return terms.every(term => text.includes(term));
         const fields = mode === 'group' ? [...text, ...title] : text;
-        return terms.every(term => fields.some(word => word.startsWith(term)));
+        // Mint is a separate product with its own import keyword. A prefix
+        // match here would send “delete my Mint account” to Mintea deletion.
+        return terms.every(term => term === 'mint' ? fields.includes(term) : fields.some(word => word.startsWith(term)));
       }),
     };
   }).filter(group => group.tools.length);
