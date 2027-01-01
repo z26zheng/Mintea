@@ -57,6 +57,8 @@ preview discards its edits.
   shows the free plan. “Credit card usage” shows card utilization.
   In Features, “Do you charge for Mintea?” explains the household plan.
   “What is this charge?” opens guidance on unfamiliar transactions.
+  “I don’t recognize this charge on my card” opens the same guidance.
+  “I have been charged twice” also suggests checking for duplicates.
   A lost card points to the issuer. A lost phone brings up both
   authenticator recovery and how to end other Mintea sessions.
   Compare “I can’t sign into my bank account” with “I can’t connect
@@ -89,6 +91,10 @@ preview discards its edits.
   A full tool name returns just that entry. Searching for “CSV” shows
   two ways to import data and three ways to export it.
   “Log in” finds sign-in help. “Log out” explains how to end a session.
+  “Log in with my email” explains sign-in. “Change my login email”
+  explains how to confirm a new address. “Switch between users” finds
+  the controls in Profile. After a lost phone, the directory distinguishes
+  getting back into Mintea from revoking access on the missing device.
   “Remove account” shows separate instructions for removing a manual
   account and deleting a Mintea login. Device app lock, signing out
   other devices and managing a saved SimpleFIN connection have their

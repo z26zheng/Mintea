@@ -248,7 +248,7 @@ const planQuestions = new Set([
   'what features are free', 'which features are free', 'what is included in mintea free',
   'free trial', 'is there free trial', 'offer free trial', 'does mintea offer free trial',
   'charge for mintea', 'charge fee', 'does mintea charge fee', 'what you charge', 'much you charge',
-  'much does mintea charge', 'is there monthly fee', 'is there annual fee',
+  'much does mintea charge', 'what does mintea charge', 'is there monthly fee', 'is there annual fee',
 ]);
 
 // Device and product names can appear on either side of the action.
@@ -263,7 +263,7 @@ const signInContext = new Set([...appContext, 'google', 'apple', 'existing', 'an
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'tabs']);
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
 const remoteDevice = /\b(?:another|different|other|old|all|every) (?:android |work )?(?:device|session|phone|iphone|ipad|browser|computer|laptop|tablet)s?\b/;
-const switchAction = /\bswitch(?:ing)? (?:(?:another|different|other|second) )?(?:mintea )?(?:accounts?|users?|profiles?)\b/;
+const switchAction = /\b(?:switch(?:ing)? (?:between )?(?:(?:another|different|other|second) )?(?:mintea )?(?:accounts?|users?|profiles?)|change (?:accounts?|users?))\b/;
 
 function sessionTool(phrase: string) {
   const scope = sessionSearch(phrase);
@@ -276,12 +276,21 @@ function sessionTool(phrase: string) {
   if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
 }
 
-function signInTool(phrase: string) {
+function signInTool(phrase: string, original: string) {
   if (!signInAction.test(phrase)) return;
   if (/\b(?:as someone else|(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/.test(phrase)) return 'Session controls';
   if (/\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)\b/.test(phrase)) return 'Sign-in protection';
-  // Leave bank logins and sign-in email to the more specific tool search.
-  if (tokens(phrase.replace(signInAction, ' ')).every(term => signInContext.has(term))) return 'Sign-in & recovery';
+  // The filler pass would otherwise reduce “sign in with my email” to
+  // “sign-in email”, the name of the separate change-of-address guide.
+  const byEmail = /\b(?:use|using|with|via) (?:my |an? |your )?email\b/.test(original);
+  const context = byEmail ? phrase.replace(/\b(?:use )?email(?: address)?\b/, ' ') : phrase;
+  if (tokens(context.replace(signInAction, ' ')).every(term => signInContext.has(term))) return 'Sign-in & recovery';
+}
+
+// A device can qualify a request for help with either Mintea or a bank.
+// Keep it for sign-out above, where it can change which session to end.
+function withoutDevice(request: string) {
+  return request.replace(/ (?:on|from|using|via) (?:this |new |old |current )?(?:android |mobile |web )?(?:phone|iphone|ipad|tablet|android|computer|laptop|device|ios|browser|desktop|mobile|web)$/, '');
 }
 
 // Use the same complete questions as Help and workspace search. Keep the
@@ -290,14 +299,13 @@ function requestedTool(query: string) {
   const raw = tokens(query);
   const original = raw.join(' ');
   const phrase = requestPhrase(raw);
-  const access = sessionTool(phrase) ?? signInTool(phrase);
+  const access = sessionTool(phrase) ?? signInTool(phrase, original);
   if (access) return access;
-  if (/^change (?:accounts?|users?)$/.test(phrase) ||
-      /^(?:switch|change|use) (?:as )?(?:another|different|second) (?:mintea )?(?:account|user|profile)$/.test(phrase)) return 'Session controls';
+  if (/^(?:switch|change|use) (?:as )?(?:another|different|second) (?:mintea )?(?:account|user|profile)$/.test(phrase)) return 'Session controls';
   // Drop “what if” only for specific help requests. Keep it for scenarios
   // like “What if I spend more?” in the regular feature search.
   const problem = phrase.replace(/^(?:what )?if /, '');
-  const login = problem.replace(/^(?:trouble|cant|cannot|unable) /, '');
+  const login = withoutDevice(problem).replace(/^(?:why )?(?:trouble|cant|cannot|unable) /, '');
   // A locked-out reader needs the sign-in instructions. “Lost access”
   // also occurs in the description of the account deletion process.
   const accountAction = login.replace(/ (?:mintea|(?:mintea )?account)$/, '');
@@ -307,7 +315,9 @@ function requestedTool(query: string) {
   if (/^(?:(?:im |am )?locked out|lost access)$/.test(accountAction) ||
       /^(?:mintea )?account (?:access|(?:is )?locked)$/.test(login)) return 'Sign-in & recovery';
   if (/^(?:change|update|reset|forgot|forgotten|lost) (?:mintea )?password$/.test(problem)) return 'Sign-in & recovery';
-  if (/^(?:(?:lost|lose) (?:phone|device)|(?:phone|device) (?:is |was )?(?:lost|stolen))$/.test(problem)) {
+  const device = problem.replace(/^(?:ive |have )/, '').replace(/\b(?:iphone|ipad|android(?: phone)?|laptop|tablet|computer)\b/g, 'device');
+  if (/^(?:remove|disconnect|revoke access(?: from)?) (?:old|lost|stolen|other) (?:phone|device)s?$/.test(device)) return 'Sign out other devices';
+  if (/^(?:(?:lost|lose|stolen) (?:phone|device)|(?:phone|device) (?:is |was )?(?:lost|stolen))$/.test(device)) {
     return ['Sign-in protection', 'Sign out other devices'];
   }
   if (/^(?:lost|lose) authenticator(?: app)?$/.test(problem)) return 'Sign-in protection';
@@ -360,11 +370,15 @@ function requestedTool(query: string) {
     || /^bank (?:isnt|is not|not) (?:supported|listed|found|showing up)$/.test(problem)
     || /^(?:cant|cannot) find bank$/.test(problem)) return 'Bank coverage';
   if (/^simple ?fin(?: bridge)? (?:fees?|cost|price)$/.test(phrase)) return 'SimpleFIN Bridge';
+  // Keep the denial with the purchase. A bare “charge” can also be a
+  // question about pricing or a recurring bill.
+  const payment = phrase.replace(/\b(?:dont|didnt|(?:did )?not) (?:recogni[sz]e|authori[sz]e|make)\b/, '').trim();
+  if (payment !== phrase && /^(?:this |that )?(?:card )?(?:charge|transaction|payment|purchase)(?: on (?:debit |credit )?card)?$/.test(payment)) return 'Unfamiliar charges';
   if (phrase === 'why did mintea charge') return ['Unfamiliar charges', 'Household plan'];
-  if (/^(?:what is this charge|whats this charge|why was charged|charge (?:didnt|did not) make)$/.test(phrase)) return 'Unfamiliar charges';
-  if (/^(?:why )?(?:card )?(?:was |ive been )?charged twice$/.test(phrase)) return ['Duplicate transactions', 'Unfamiliar charges'];
+  if (/^(?:what is this charge|whats this charge|why was charged)$/.test(phrase)) return 'Unfamiliar charges';
+  if (/^(?:why )?(?:card )?(?:was |(?:ive|have) been )?charged twice$/.test(phrase)) return ['Duplicate transactions', 'Unfamiliar charges'];
   if (phrase === 'import data') return ['Statement imports', 'Position imports'];
-  if (planQuestions.has(phrase) || original === 'do you charge') return 'Household plan';
+  if (planQuestions.has(phrase) || planQuestions.has(login) || original === 'do you charge') return 'Household plan';
   if (/^(?:is (?:it|this) free|(?:monthly|annual) (?:price|fee|cost)|much (?:per )?(?:month|year))$/.test(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   if (/^(?:find (?:transaction|purchase|refund)s?|search (?:transactions|activity))$/.test(phrase)) return 'Activity search';
@@ -390,7 +404,7 @@ export function asksForSupport(query: string) {
   const phrase = requestPhrase(tokens(query));
   // Asking for our address is different from changing a sign-in address.
   if (/^(?:(?:what is|whats) )?(?:your|minteas) (?:support )?email(?: address)?$/.test(phrase) ||
-      /^email (?:you|mintea(?: support)?)$/.test(phrase)) return true;
+      /^(?:email (?:you|mintea(?: support)?)|have support email(?: address)?)$/.test(phrase)) return true;
   if (/^get in touch(?: (?:your|mintea|support|someone|human|team))*$/.test(phrase) ||
       /^(?:talk|speak) (?:someone|(?:real )?(?:person|human)|(?:mintea )?support)$/.test(phrase)) return true;
   const terms = words(query);
@@ -411,7 +425,7 @@ function asksForMobileApp(request: string) {
 // “Bank login” alone also describes the manual option. Refer the reader to
 // their bank when they explicitly ask to sign in there or recover access.
 function bankAccessRequest(request: string) {
-  const action = request.replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
+  const action = withoutDevice(request).replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
   return /^(?:locked out|lost access|login|(?:cant|cannot|unable|trouble) (?:access|login|get (?:back )?into)) bank(?: account)?$/.test(action) ||
     /^bank(?: account)? (?:is |was )?(?:locked|hacked|compromised)$/.test(action) ||
     /^(?:forgot|forgotten|lost|change|reset|update) bank(?: account)? password$/.test(action) ||

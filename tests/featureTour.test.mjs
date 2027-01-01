@@ -230,6 +230,18 @@ test('signing in, switching users and signing out open different instructions', 
   assert.deepEqual(results('two factor'), ['Sign-in protection']);
 });
 
+test('using an email to sign in is separate from changing it or contacting support', () => {
+  for (const query of ['How do I log in with my email?', 'Can I sign in using my email address on my phone?',
+    'Use my email to log in', 'Login with an email and password']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  for (const query of ['Change my login email', 'Sign-in email', 'Update my email address']) {
+    assert.deepEqual(results(query), ['Sign-in email'], query);
+  }
+  assert.equal(featureResource('Do you have a support email?'), 'support');
+  assert.deepEqual(results('Change email notifications'), ['Alerts']);
+});
+
 test('a request for the mobile app offers the browser demo without hiding specific phone tasks', () => {
   for (const query of ['iPhone app', 'Android', 'Is there an iPad app?', 'Does Mintea have an app?',
     'Mobile app', 'App Store', 'Is Mintea on Google Play?', 'Android app download', 'Where can I download Mintea?',
@@ -269,6 +281,41 @@ test('sign-in help stays separate from household access and account removal', ()
     assert.match(matchingFeatures(query)[0].tools[0][1], /New links and repairs are paused/);
   }
   assert.equal(featureResource('Is it safe to use Mintea?'), 'policy');
+});
+
+test('a phone in the question preserves the account, bank or session being managed', () => {
+  for (const query of ['Switch between users', 'How do I switch between accounts on my phone?', 'Change users on my phone']) {
+    assert.deepEqual(results(query), ['Session controls'], query);
+  }
+  for (const query of ['Why can’t I access my account?', 'I can’t access my Mintea account from my phone']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  for (const query of ['I cannot log in to my bank on my phone', 'I can’t access my bank account on my iPhone',
+    'What if I forgot my bank password on Android?']) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  assert.deepEqual(results('Why can’t I link my bank?'), ['Bank connections']);
+  for (const query of ['My iPhone was stolen', 'I’ve lost my iPhone']) {
+    assert.deepEqual(results(query), ['Sign-in protection', 'Sign out other devices'], query);
+  }
+  for (const query of ['How do I remove my lost device?', 'Revoke access to other devices']) {
+    assert.deepEqual(results(query), ['Sign out other devices'], query);
+  }
+  for (const query of ['Why can’t I sign up?', 'Can’t create a Mintea account on my iPhone']) {
+    assert.deepEqual(results(query), ['Household plan'], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /New accounts .* paused/);
+  }
+});
+
+test('a purchase the reader denies is different from asking what Mintea charges', () => {
+  for (const query of ['I don’t recognize this charge', 'I don’t recognize this charge on my card',
+    'A transaction I don’t recognise', 'I didn’t authorize this payment', 'An unauthorized purchase']) {
+    assert.deepEqual(results(query), ['Unfamiliar charges'], query);
+    assert.equal(featureTopics[results(query)[0]], '/help?topic=wrong-charge');
+  }
+  assert.deepEqual(results('I have been charged twice'), ['Duplicate transactions', 'Unfamiliar charges']);
+  assert.deepEqual(results('What does Mintea charge?'), ['Household plan']);
 });
 
 test('viewing a saved balance, refreshing a bank and checking exchange rates are different tasks', () => {
