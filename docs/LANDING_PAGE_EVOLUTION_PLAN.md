@@ -132,7 +132,9 @@ preview discards its edits.
   and the option to sign out other devices. “I lost my bank card in
   Chrome” directs the reader to their bank. Compare “Log out of Mintea
   in this browser profile” with “Sign out of my Chrome profile”.
-  Only the first asks about a Mintea session.
+  Only the first asks about a Mintea session. Repeat the recovery and
+  bank questions in a Chrome tab or a private browsing window. The
+  answers should stay the same.
   “Remove account” shows separate instructions for removing a manual
   account and deleting a Mintea login. Device app lock, signing out
   other devices and managing a saved SimpleFIN connection have their

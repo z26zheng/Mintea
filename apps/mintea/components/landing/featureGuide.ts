@@ -337,7 +337,10 @@ function sessionTool({ scoped, phrase }: FeatureRequest) {
     const context = target.replace(remoteDevice, ' ').replace(/\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/g, ' ');
     // Even “everywhere” must not suggest ending a different service's sessions.
     if (!tokens(context).every(term => signOutContext.has(term))) return;
-    return task !== phrase || elsewhere.test(location) || context !== target ? 'Sign out other devices' : 'Session controls';
+    // Another tab shares this login. A different phone in the same
+    // question still needs remote sign-out.
+    const remote = location.split(locationSeparator).some(part => elsewhere.test(part) && !/ (?:tab|window)$/.test(part));
+    return task !== phrase || remote || context !== target ? 'Sign out other devices' : 'Session controls';
   }
   if (switchAction.test(phrase) && tokens(accessLocation(phrase.replace(switchAction, ' '))).every(term => appContext.has(term))) {
     return 'Session controls';
@@ -388,14 +391,18 @@ const taskLocations = new Set([
   'web', 'website', 'browser', 'web browser', 'web app',
 ]);
 
+// Interpret “a Chrome browser” the same way as “my Chrome browser”
+// whether it names a location or a separate permission.
+const locationPrefix = /^(?:(?:my|an?|the) )?(?:(?:this|new|old|current|different|another|other|work|personal|lost|stolen) )?/;
+
 function isTaskLocation(value: string, browserContext = false) {
-  const name = value.replace(/^(?:(?:my|an?|the) )?(?:(?:this|new|old|current|different|another|other|work|personal|lost|stolen) )?/, '');
+  const name = value.replace(locationPrefix, '');
   if (browserContext) {
     // “In my Chrome profile” is a location. “Of my Chrome profile”
     // names a login outside Mintea and never enters this branch.
-    const profile = name.replace(/ profile$/, '');
-    if (profile !== name && (profile === 'browser' || profile === 'web browser' || namedBrowser.test(profile))) return true;
-    if (/^(?:private|incognito) (?:browser|window|tab)$/.test(name)) return true;
+    const browser = name.replace(/ (?:profile|tab|window)$/, '');
+    if (browser !== name && (browser === 'browser' || browser === 'web browser' || namedBrowser.test(browser))) return true;
+    if (/^(?:(?:private|incognito) (?:browsing )?)?(?:browser|window|tab)$/.test(name)) return true;
   }
   return taskLocations.has(name.replace(platformPrefix, '')) || namedBrowser.test(name);
 }
@@ -462,8 +469,9 @@ function requestedTool(input: FeatureRequest) {
   if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
   // A browser can be the destination of a permission change, just as a
   // bank can be the destination of a login. Keep “in Safari” as a location.
-  const permission = /\b(?:revoke|remove) access (?:to|for) (?:(?:my|the) )?(.+)$/.exec(original)?.[1];
-  if (permission && namedBrowser.test(permission.split(locationSeparator, 1)[0] ?? '')) return null;
+  const permission = /\b(?:revoke|remove) access (?:to|for) (.+)$/.exec(original)?.[1];
+  const recipient = permission?.split(locationSeparator, 1)[0]?.replace(locationPrefix, '');
+  if (recipient && namedBrowser.test(recipient)) return null;
   // Distinguish “Windows laptop account” from “account on my Windows laptop”.
   if (systemAccount.test(task) && (signInAction.test(task) || signOutAction.test(task))) return null;
   // “On the web” can be part of a prompt. Try the full wording before

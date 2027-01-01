@@ -470,6 +470,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Log into Apple with another account', 'Log into my email', 'Sign in to Chrome',
     'Sign out of my Apple ID on my old Mac',
     'Revoke access to Safari on my old phone', 'Remove my account from my bank in Chrome',
+    'Revoke access to a Chrome browser on my phone', 'Remove access for my old Firefox browser',
     'Log out of my Windows laptop account', 'Sign in to my Android phone account',
     'Sign out of my iOS device profile in Chrome', 'Sign out of my Chrome profile in this browser',
     'Log out of my Apple ID on my phone in Safari', 'Sign in to Google in Microsoft Edge on my laptop',
@@ -588,6 +589,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Log out on macOS', 'Session controls', 'session'],
     ['Log out of Mintea in this browser profile', 'Session controls', 'session'],
     ['Log out in my other Chrome profile', 'Sign out other devices', 'other-sessions'],
+    ['Log out in another Chrome tab', 'Session controls', 'session'],
+    ['Log out in another Chrome tab on my old phone', 'Sign out other devices', 'other-sessions'],
     ['Remove my account from a lost phone in this browser profile', 'Sign out other devices', 'other-sessions'],
     ['Reset my password in Safari on my iPhone', 'Sign-in & recovery', 'sign-in'],
     ['Log out in Apple Safari on my old Mac', 'Sign out other devices', 'other-sessions'],
@@ -633,7 +636,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Log into my bank account using an authenticator', 'Sign out of my credit union on my lost phone',
     'Reset my bank password on my phone', 'I can’t reset my credit union password on my iPhone',
     'Reset my bank password in Safari on my iPhone', 'Sign in to my bank on a Windows PC using Microsoft Edge',
-    'I lost my bank card in Chrome',
+    'I lost my bank card in Chrome', 'Reset my bank password in this browser tab',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);

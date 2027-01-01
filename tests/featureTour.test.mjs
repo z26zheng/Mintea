@@ -755,6 +755,20 @@ test('a browser location preserves lost-device recovery without claiming the bro
   }
 });
 
+test('browser tabs share a session and leave recovery and bank notices intact', () => {
+  for (const view of ['a Chrome tab', 'another Safari window', 'a private browsing window', 'this browser tab']) {
+    assert.deepEqual(results('I lost my phone in ' + view), ['Sign-in protection', 'Sign out other devices'], view);
+    assert.equal(featureResource('Reset my bank password in ' + view), 'bank', view);
+    assert.deepEqual(results('Sign out in ' + view), ['Session controls'], view);
+    assert.deepEqual(results('Sign out in ' + view + ' on my old phone'), ['Sign out other devices'], view);
+  }
+  for (const target of ['a Chrome browser', 'my old Firefox browser', 'this Microsoft Edge browser']) {
+    assert.deepEqual(results('Revoke access to ' + target + ' on my phone'), [], target);
+    assert.deepEqual(results('Remove access for ' + target), [], target);
+  }
+  assert.deepEqual(results('Remove access on my old Firefox browser'), ['Sign out other devices']);
+});
+
 test('a named platform keeps sign-out local unless the reader identifies another device', () => {
   for (const task of ['Sign out', 'Log out of Mintea', 'Sign out of all browser tabs', 'Log out of every window']) {
     for (const name of ['Android', 'mobile', 'iPhone', 'Windows PC', 'MacBook', 'Chrome browser']) {
