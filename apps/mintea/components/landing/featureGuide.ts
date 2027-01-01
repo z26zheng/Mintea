@@ -288,11 +288,18 @@ function sessionTool(phrase: string) {
 }
 
 function signInTool(original: string) {
-  if (!signInAction.test(original)) return;
+  // These are the labels in Mintea's account picker and recovery screens.
+  if (original === 'choose a google account') return 'Session controls';
+  if (original === 'previously used google' || original === 'used google on the web') return 'Sign-in & recovery';
+  const action = original.replace(/\bcontinue with google\b/, 'sign in with google');
+  if (!signInAction.test(action)) return;
   // Read the method before dropping “with” and “to”. In “sign in to
   // Google with email”, Google is the destination and must stay in the
   // context. “Google sign-in” and “sign in with Google” name a method.
-  const target = original
+  const target = action
+    .replace(/^(?:im|i am) having trouble /, '')
+    .replace(/ (?:(?:is )?(?:unavailable|not available|not working)|isnt (?:available|working)|doesnt work)$/, '')
+    .replace(/\b(?:google|apple|email) or (?=(?:google|apple|email)\b)/g, '')
     .replace(/\b(?:e ?mail(?: address)? and (?:my )?password|password and (?:my )?e ?mail(?: address)?)\b/g, 'password')
     .replace(/\b(?:with|using|use|via|through|by) (?:(?:my|your|an?|the) )?(?:(?:existing|new|current|another|other|different|work|personal) )?(?:google(?: account)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g, ' ')
     .replace(/\b(?:google|apple|e ?mail(?: address)?) (?=(?:log|sign) ?in\b)/g, '');
@@ -515,10 +522,11 @@ export function featureResource(query: string) {
       /^(?:lost|stolen|someone stole) (?:(?:credit|debit) )?card$/.test(request) ||
       /^(?:(?:credit|debit) )?card (?:was |is )?(?:lost|stolen|missing)$/.test(request) ||
       /^(?:open(?: new)?|close|cancel) (?:bank account|(?:credit|debit) card)$/.test(request)) return 'bank';
-  const subject = raw.filter(word => !filler.has(word) && word !== 'mintea').join(' ');
+  const subject = raw.filter(word => !filler.has(word) && word !== 'mintea').join(' ')
+    .replace(/\b(?:personal|financial|bank) (?=information\b|data\b|accounts?\b)/, '');
   if (/^(?:(?:app |your )?privacy policy|data privacy|privacy notice|(?:safe|secure)(?: use)?)$/.test(subject) ||
       /^accounts? (?:safe|secure)$/.test(subject) ||
-      /^(?:(?:protect|store|use) (?:personal )?(?:information|data)|(?:personal )?(?:information|data) (?:safe|secure|stored|protected|handled))$/.test(subject)) {
+      /^(?:(?:protect|store|use) (?:information|data)|(?:information|data) (?:safe|secure|stored|protected|handled))$/.test(subject)) {
     return 'policy';
   }
 }

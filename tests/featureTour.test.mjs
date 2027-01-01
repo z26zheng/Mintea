@@ -264,6 +264,23 @@ test('using an email to sign in is separate from changing it or contacting suppo
   assert.deepEqual(results('Change email notifications'), ['Alerts']);
 });
 
+test('account prompts on web and mobile find the matching instructions', () => {
+  for (const query of ['Continue with Google', 'Previously used Google?', 'Used Google on the web?',
+    'Google sign-in is unavailable', 'Sign in with Apple isn’t working', 'I’m having trouble signing in with email',
+    'Can I sign in with Apple or Google?', 'Does Mintea support Google or Apple sign-in?',
+    'How do I sign in with my email or Google?']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  assert.deepEqual(results('Choose a Google account'), ['Session controls']);
+  for (const query of ['Continue with Google at my bank', 'Sign in to Google or Apple',
+    'Sign in to my Google account isn’t working', 'Sign in to Google or Apple with another account',
+    'My Apple ID is unavailable', 'Google password', 'Continue with Google Play']) {
+    assert.deepEqual(results(query), [], query);
+  }
+  assert.deepEqual(results('Apple Card import'), ['Statement imports']);
+  assert.equal(featureResource('Google Play'), 'mobile');
+});
+
 test('recovering a login, restoring a record and asking for help without an inbox stay separate', () => {
   assert.deepEqual(results('How do I recover my account?'), ['Account recovery', 'Sign-in & recovery']);
   assert.deepEqual(results('Recover my Mintea account'), ['Sign-in & recovery']);
@@ -460,7 +477,8 @@ test('help with lost access distinguishes devices, bank accounts and Mintea acco
 test('privacy questions lead to the policy and leave specific account controls searchable', () => {
   for (const text of ['Privacy policy', 'Is Mintea safe?', 'Where is my data stored?', 'Is my data secure?',
     'How does Mintea protect my data?', 'How do you use my personal information?', 'Data privacy',
-    'Are my accounts safe?', 'How is my personal data handled?']) {
+    'Are my accounts safe?', 'How is my personal data handled?', 'Is my financial information safe?',
+    'How is my financial data handled?', 'Are my bank accounts safe?', 'How does Mintea store my bank data?']) {
     assert.equal(featureResource(text), 'policy', text);
     assert.deepEqual(results(text), [], text);
   }

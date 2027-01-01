@@ -100,6 +100,12 @@ preview discards its edits.
   “Log in with my email” explains sign-in. “Change my login email”
   explains how to confirm a new address. If the reader cannot access
   their inbox, the directory offers support without signing in.
+  Try the exact prompts “Continue with Google”, “Previously used Google?”
+  and “Used Google on the web?” to find recovery instructions. “Choose
+  a Google account” explains switching users. A question about signing
+  into Google itself should leave Mintea session controls out of the
+  results. “How is my financial data handled?” opens the privacy policy
+  link so readers can check what Mintea stores.
   “Recover my account” gives both options. A reader can restore an
   eligible manual account or get help signing into Mintea.
   “Change my name” points to Settings → Profile. “Rename my account”
