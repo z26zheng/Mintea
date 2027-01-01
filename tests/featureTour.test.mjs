@@ -559,6 +559,35 @@ test('bank services stay separate from Mintea support and edits to personal reco
   }
 });
 
+test('opening and closing a deposit account need the bank, while edits to records stay in Mintea', () => {
+  for (const query of [
+    'Open a checking account', 'Open a savings account', 'Close my savings account',
+    'How do I close my checking account?', 'Open a new joint checking account',
+    'Can Mintea open a savings account?', 'Open a high-yield savings account', 'Open a checking account in Mintea',
+    'I want to close my checking account at the bank', 'Opening a savings account online',
+    'Close my old savings account with my credit union', 'Open checking and savings accounts',
+    'Open a checking or savings account', 'Open an account at my bank', 'Cancel my checking account',
+    'Create a savings account', 'Open an online checking account', 'Apply for a credit card',
+  ]) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  for (const type of ['checking', 'savings']) {
+    assert.deepEqual(results(`Add a ${type} account`), ['Manual accounts']);
+    assert.deepEqual(results(`Open a manual ${type} account`), ['Manual accounts']);
+    assert.deepEqual(results(`Close my manual ${type} account`), ['Account recovery']);
+    assert.deepEqual(results(`Remove my ${type} account`), ['Account recovery', 'Bank connections']);
+    for (const action of ['Link', 'Connect', 'Disconnect', 'Unlink']) {
+      assert.deepEqual(results(`${action} my ${type} account`), ['Bank connections']);
+    }
+  }
+  assert.deepEqual(results('Open a credit card statement'), ['Card statements']);
+  for (const query of ['Open an account', 'Open a Mintea account', 'Create a new Mintea account', 'Open an account with Mintea']) {
+    assert.deepEqual(results(query), ['Household plan'], query);
+  }
+  assert.deepEqual(results('Close my Mintea account'), ['Account deletion']);
+});
+
 test('a lost phone, a local logout and getting back in lead to different guides', () => {
   for (const [topic, queries] of [
     ['other-sessions', ['remote logout', 'remote log out', 'log out lost phone', 'log off remotely', 'log out of my stolen phone',

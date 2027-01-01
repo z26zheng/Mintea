@@ -77,8 +77,10 @@ preview discards its edits.
   Enter opens the page without sending the query.
   “How do I get in touch?” opens the same support options. “Touch ID”
   finds device app lock. “Contact my bank” points to the bank’s own
-  app or official phone number. Opening or closing a real account
-  requires the bank. A question about sharing a budget leads to
+  app or official phone number. Opening or closing a checking or savings
+  account requires the bank. Compare “Open a checking account” with
+  “Add a checking account” for manual tracking and “Link a checking
+  account” for connection status. A question about sharing a budget leads to
   Family access and explains the pause on new sharing. A question
   about making a budget leads to monthly limits.
   Open a guide for instructions or jump to the example for that category.

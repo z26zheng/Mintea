@@ -572,9 +572,12 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   for (const request of [
     'I can’t sign into my bank account', 'Sign in to my bank with a different account',
     'Log into my bank account using an authenticator', 'Sign out of my credit union on my lost phone',
+    'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);
-    assert.match(await bank.locator('#feature-message').innerText(), /Never send passwords or verification codes/);
+    const message = await bank.locator('#feature-message').innerText();
+    assert.match(message, /can’t open or close bank accounts/);
+    assert.match(message, /Never send passwords or verification codes/);
     assert.equal(await guide.getByRole('link').count(), 0, request);
     assert.equal(await suggestions.count(), 0, request);
   }

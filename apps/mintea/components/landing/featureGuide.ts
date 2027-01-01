@@ -243,7 +243,7 @@ function requestPhrase(raw: string[]) {
 // “Do you charge for Mintea?” asks about the plan. “What is this charge?”
 // asks about a transaction. Don't turn a single word like “fee” into pricing.
 const planQuestions = new Set([
-  'signup', 'sign up', 'register', 'open account', 'create account', 'create mintea account', 'does mintea make money',
+  'signup', 'sign up', 'register', 'does mintea make money',
   'much is it', 'much is this', 'does it cost money', 'does mintea cost money', 'is mintea free app',
   'what features are free', 'which features are free', 'what is included in mintea free',
   'free trial', 'is there free trial', 'offer free trial', 'does mintea offer free trial',
@@ -414,7 +414,7 @@ function requestedTool(query: string) {
   if (phrase === 'remove account') return ['Account recovery', 'Account deletion'];
   if (phrase === 'remove mintea account' || /^(?:close|delete) (?:mintea )?account$/.test(phrase)) return 'Account deletion';
   if (/^cancel (?:mintea )?account$/.test(phrase)) return ['Household plan', 'Account deletion'];
-  if (/^(?:remove|delete) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
+  if (/^(?:remove|delete|close) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
   if (/^(?:remove|delete|disconnect|unlink) (?:bank|linked)(?: account| connection| link)?$/.test(phrase) ||
       /^(?:revoke|stop) bank access$/.test(phrase) ||
       /^(?:disconnect|unlink) account$/.test(phrase) || /^(?:connect|link) (?:credit )?card$/.test(phrase)) return 'Bank connections';
@@ -422,8 +422,12 @@ function requestedTool(query: string) {
       /^login bank(?: account)? in mintea$/.test(login.replace(signInAction, 'login'))) {
     return 'Bank connections';
   }
-  if (/^(?:remove|delete) credit card$/.test(phrase)) return ['Account recovery', 'Bank connections'];
-  if (/^(?:(?:switch(?:ing)?|change) (?:(?:another|different) )?banks?|(?:connect|link) (?:checking|savings) account)$/.test(phrase)) return 'Bank connections';
+  if (/^(?:remove|delete) (?:credit card|(?:checking|savings) account)$/.test(phrase)) {
+    return ['Account recovery', 'Bank connections'];
+  }
+  if (/^(?:switch(?:ing)?|change) (?:(?:another|different) )?banks?$/.test(phrase) ||
+      /^(?:connect|link|disconnect|unlink) (?:checking|savings) account$/.test(phrase)) return 'Bank connections';
+  if (/^(?:open|create) (?:new )?(?:(?:mintea )?account|account (?:in )?mintea)$/.test(login)) return 'Household plan';
   if (phrase === 'add account') return ['Manual accounts', 'Bank connections'];
   if (/^(?:is bank (?:sync|linking) free|(?:link|connect) bank(?: account)? for free)$/.test(phrase)) {
     return ['Bank connections', 'Household plan'];
@@ -528,6 +532,24 @@ function bankAccessRequest(request: string) {
     /^bank login (?:stopped working|isnt working|failed)$/.test(action);
 }
 
+// Opening or closing a deposit account is the bank's job. Require both
+// the action and the product so "add a checking account", "open a manual
+// savings account" and "close my Mintea account" keep their own guides.
+function bankProductRequest(request: string) {
+  const product = withoutDevice(request).match(
+    /^(?:mintea )?(?:open(?:ing)?|creat(?:e|ing)|clos(?:e|ing)|cancel(?:l?ing)?|apply for) (.+)$/,
+  )?.[1];
+  if (!product) return false;
+  // requestPhrase drops “me” from “for me” and “with my” before “bank”.
+  const subject = product.replace(/^(?:new |existing |old )?(?:joint |personal |business |online )?/, '')
+    .replace(/ (?:for|online|(?:in |through )?mintea)$/, '');
+  const item = subject.replace(/ (?:at |from )?(?:bank|credit union)$/, '');
+  return (item !== subject && /^accounts?$/.test(item)) ||
+    /^(?:bank|credit union|money market|high yield savings|(?:checking|savings)(?: bank)?) accounts?$/.test(item) ||
+    /^(?:checking|savings) (?:and|or) (?:checking|savings) accounts?$/.test(item) ||
+    /^(?:credit|debit) cards?$/.test(item);
+}
+
 // Never pass the question to a destination, even when it contains personal details.
 export function featureResource(query: string) {
   if (asksForSupport(query)) return 'support';
@@ -541,7 +563,7 @@ export function featureResource(query: string) {
       /^someone hacked bank account$/.test(request) ||
       /^(?:lost|stolen|someone stole) (?:(?:credit|debit) )?card$/.test(request) ||
       /^(?:(?:credit|debit) )?card (?:was |is )?(?:lost|stolen|missing)$/.test(request) ||
-      /^(?:open(?: new)?|close|cancel) (?:bank account|(?:credit|debit) card)$/.test(request)) return 'bank';
+      bankProductRequest(request)) return 'bank';
   const subject = raw.filter(word => !filler.has(word) && word !== 'mintea').join(' ')
     .replace(/\b(?:personal|financial|bank) (?=information\b|data\b|accounts?\b)/, '');
   if (/^(?:(?:app |your )?privacy policy|data privacy|privacy notice|(?:safe|secure)(?: use)?)$/.test(subject) ||
