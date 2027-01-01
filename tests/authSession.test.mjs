@@ -5,7 +5,7 @@ import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 import {
   createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, guardSessionWrites, recoverySessionId,
-  storedPasswordRecovery, withPasswordRecovery,
+  storedPasswordRecovery, webChooserDeadlineKey, webExchangeKey, withPasswordRecovery,
 } from '../apps/mintea/lib/authSession.ts';
 
 const session = (userId, token) => ({ user: { id: userId }, access_token: token });
@@ -142,10 +142,16 @@ for (const timing of ['before response', 'after final read', 'after removal', 'n
       ...session(id, id + '-token'), refresh_token: id + '-refresh', expires_at: 1,
     });
     const values = new Map([[key, saved('first')], [verifier, 'first verifier']]);
+    const publishChooser = id => {
+      values.set(webExchangeKey(key), id);
+      values.set(webChooserDeadlineKey(key), JSON.stringify({ id, expiresAt: Date.now() + 60_000 }));
+    };
+    publishChooser('first');
     const replace = () => {
       // Even an already-expired replacement belongs to its own refresh attempt.
       values.set(key, saved('second'));
       values.set(verifier, 'second verifier');
+      publishChooser('second');
     };
     let response = false;
     let writes = 0;
@@ -181,7 +187,10 @@ for (const timing of ['before response', 'after final read', 'after removal', 'n
       assert.equal(calls, 1);
       if (timing === 'unchanged') assert.equal(values.size, 0);
       else {
-        assert.equal(values.get(key), saved(timing === 'new verifier only' ? 'first' : 'second'));
+        const expected = timing === 'new verifier only' ? 'first' : 'second';
+        assert.equal(values.get(key), saved(expected));
+        assert.equal(values.get(webExchangeKey(key)), expected);
+        assert.equal(JSON.parse(values.get(webChooserDeadlineKey(key))).id, expected);
         assert.equal(values.get(verifier), 'second verifier');
       }
       assert.equal(writes, 1, 'credential and related cleanup share one storage transaction');

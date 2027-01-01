@@ -19,7 +19,7 @@ import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfa
 import { emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import {
   browserExitWarning, createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, requestAuthCommandLock,
-  sessionRequiresPasswordRecovery, storedAccessToken, storedPasswordRecovery, webExchangeKey, withPasswordRecovery, type AuthStorageEntry,
+  sessionRequiresPasswordRecovery, storedAccessToken, storedPasswordRecovery, webChooserDeadlineKey, webExchangeKey, withPasswordRecovery, type AuthStorageEntry,
 } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
@@ -166,6 +166,10 @@ const WEB_SWITCH_KEY = `${WEB_EXIT_KEY}-switch`;
 // distinguish an untouched browser from a completed sign-in/sign-out cycle.
 const WEB_EXCHANGE_KEY = webExchangeKey(authSessionKey);
 const WEB_OAUTH_TTL_MS = 10 * 60_000;
+// Keep the existing shared nonce readable by older clients. Only Google
+// launches have a deadline. The verifier never leaves this tab's storage.
+const WEB_OAUTH_DEADLINE = webChooserDeadlineKey(authSessionKey);
+const clearChooserDeadline: AuthStorageEntry = [WEB_OAUTH_DEADLINE, null];
 const RECOVERY_KEY = 'mintea.auth-recovery';
 // Reuse the original storage key so pending signed-in resets survive an upgrade.
 // Only the opaque attempt ID travels with an email. The verifier stays local.
@@ -327,18 +331,22 @@ function restoreExitWarning(session: Session | null, scope: object): Verificatio
 
 type WebOAuthAttempt = { id: string; verifier: string; expiresAt: number; invite: string | null; reviewFamily?: true; switching?: true };
 
-function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
-  if (!id) return null;
+function storedWebOAuthAttempt(): WebOAuthAttempt | null {
   try {
     const attempt: Partial<WebOAuthAttempt> | null = JSON.parse(window.sessionStorage.getItem(WEB_OAUTH_KEY) ?? 'null');
-    if (attempt?.id === id && typeof attempt.verifier === 'string' && attempt.verifier &&
-        typeof attempt.expiresAt === 'number') {
-      return { id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite),
+    if (typeof attempt?.id === 'string' && attempt.id && typeof attempt.verifier === 'string' && attempt.verifier &&
+        typeof attempt.expiresAt === 'number' && Number.isFinite(attempt.expiresAt)) {
+      return { id: attempt.id, verifier: attempt.verifier, expiresAt: attempt.expiresAt, invite: normalizeInviteToken(attempt.invite),
         ...(attempt.reviewFamily === true ? { reviewFamily: true } : {}),
         ...(attempt.switching === true ? { switching: true } : {}) };
     }
   } catch { /* An unreadable attempt can't authorize a return. */ }
   return null;
+}
+
+function readWebOAuthAttempt(id: string | null): WebOAuthAttempt | null {
+  const saved = id ? storedWebOAuthAttempt() : null;
+  return saved?.id === id ? saved : null;
 }
 
 function clearWebOAuthAttempt(id?: string) {
@@ -398,12 +406,47 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
   return { redirectTo, attempt, inviteRecord, emailRecord, taskIntent };
 }
 
+// A callback can fail after taking the shared slot. Only its exact owner
+// may relinquish it, even when another tab is also signed out.
+function releaseWebExchange(reservation: AuthStorageEntry) {
+  return sessionStorage.updateIfCurrent(authSessionKey, () => true,
+    [[WEB_EXCHANGE_KEY, null], clearChooserDeadline], [reservation]).catch(() => false);
+}
+
+// A cold Back can discard the only tab-local verifier. An older email link
+// may proceed after that chooser expires, never during a newer exchange.
+async function webExchangeVacantAfterExpiry(expectedId?: string): Promise<boolean> {
+  const id = await sessionStorage.getItem(WEB_EXCHANGE_KEY);
+  if (id === null) return true;
+  if (expectedId !== undefined && id !== expectedId) return false;
+  const raw = await sessionStorage.getItem(WEB_OAUTH_DEADLINE);
+  if (!raw) return false;
+  try {
+    const deadline = JSON.parse(raw);
+    if (deadline?.id !== id || !Number.isSafeInteger(deadline.expiresAt) ||
+        deadline.expiresAt <= 0 || deadline.expiresAt > Date.now()) return false;
+  } catch { return false; }
+  return sessionStorage.updateIfCurrent(authSessionKey, (session) => session === null,
+    [[WEB_EXCHANGE_KEY, null], clearChooserDeadline], [[WEB_EXCHANGE_KEY, id], [WEB_OAUTH_DEADLINE, raw]]);
+}
+
+async function finishCodeExchange<T>(reservation: AuthStorageEntry | undefined, exchange: () => Promise<T | null>) {
+  let committed = false;
+  try {
+    const result = await exchange();
+    committed = result !== null;
+    return result;
+  } finally {
+    if (reservation && !committed) void releaseWebExchange(reservation);
+  }
+}
+
 async function requestWebPasswordSignIn(credentials: { email: string; password: string }, isCurrent: () => boolean,
   publish: (next: Session) => void, signal?: AbortSignal) {
   const changed = () => new AuthActionError('Your sign-in changed. Try again.');
   const reservation: AuthStorageEntry = [WEB_EXCHANGE_KEY, Crypto.randomUUID()];
   const vacant = (raw: string | null) => raw === null && isCurrent();
-  if (!authSessionKey || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation])) throw changed();
+  if (!authSessionKey || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation, clearChooserDeadline])) throw changed();
 
   let committed = false;
   const transport = new AbortController();
@@ -423,10 +466,7 @@ async function requestWebPasswordSignIn(credentials: { email: string; password: 
     return result;
   } finally {
     transport.abort();
-    // Failed and abandoned attempts can remove only their own reservation.
-    if (!committed) {
-      await sessionStorage.updateIfCurrent(authSessionKey, () => true, [[WEB_EXCHANGE_KEY, null]], [reservation]).catch(() => {});
-    }
+    if (!committed) await releaseWebExchange(reservation);
   }
 }
 
@@ -616,7 +656,8 @@ async function requestConfirmation(email: string, password: string | null, ticke
     const publishExpected = web ? [...expected.filter(([key]) => key !== returnKey), ...reservation] : expected;
     // Reserve the blank browser before generating a verifier. It can become
     // blank again after another tab signs in and signs out during that work.
-    if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant, reservation, expected)) throw changed();
+    if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant,
+      web ? [...reservation, clearChooserDeadline] : reservation, expected)) throw changed();
     reserved = web;
     const publish = async (verifier: string) => {
       if (!await sessionStorage.updateIfCurrent(authSessionKey, vacant,
@@ -1090,6 +1131,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     } = {}) => {
     // Reserve and commit under the auth queue. The isolated network exchange
     // has no live storage access and must leave the queue available for sign-in.
+    // Old links have no record tying them to a particular sign-in. A later
+    // session, even for the same reader, must not be replaced by that link.
+    const unbound = Platform.OS === 'web' && emailRecord === null;
+    if (unbound && (expected || !await webExchangeVacantAfterExpiry())) return null;
     const matches = (raw: string | null) => isCurrent() && matchesStoredSession(raw, expected);
     const expectations: AuthStorageEntry[] = emailRecord === undefined ? [] : [[EMAIL_LINK_KEY, emailRecord]];
     if (Platform.OS !== 'web') expectations.push([NATIVE_OAUTH_KEY, null]);
@@ -1103,41 +1148,48 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // can follow a successful exchange, so never restore it for another try.
       const retireProof: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null]];
       if (emailRecord !== undefined) retireProof.push([EMAIL_LINK_SENT_KEY, null], [EMAIL_RETRY_KEY, null]);
-      if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [...retireProof, ...reservation],
-        [[NATIVE_VERIFIER_KEY, verifier], ...expectations])) return null;
+      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, verifier], ...expectations];
+      // Another tab may have started a sign-in since the read above. Require a
+      // vacant slot only when reserving, then require our own nonce at commit.
+      if (unbound) checks.push([WEB_EXCHANGE_KEY, null]);
+      if (Platform.OS === 'web') retireProof.push(clearChooserDeadline);
+      if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [...retireProof, ...reservation], checks)) return null;
       return { verifier };
     });
-    if (!reserved || !isCurrent()) return null;
-    const result = await exchangePrivateCode(reserved.verifier, code, signal);
-    if (!result || !isCurrent()) return null;
-    const next = result.error ? null : result.data.session;
-    const recovery = !result.error && 'redirectType' in result.data && result.data.redirectType === 'recovery';
-    const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
-    if (!accepted) return null;
-    return runAuthCommand(async () => {
-      const updates: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, null]] : [];
-      const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...expectations, ...reservation];
-      if (recovery) {
-        const sessionId = localSessionId(accepted);
-        if (!sessionId) return null;
-        const previous = await sessionStorage.getItem(RECOVERY_KEY);
-        // A second callback must not replace the guard on a recovery already
-        // in progress. Otherwise a failed credential write could unlock it.
-        if (expected && (sessionRequiresPasswordRecovery(expected) ||
-            readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now()))) return null;
-        checks.push([RECOVERY_KEY, previous]);
-        // A tab can open (or a native process can restart) as soon as the
-        // credential is visible. Publish its session-bound guard first.
-        updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
-      }
-      if (emailRecord !== undefined) updates.push([EMAIL_LINK_KEY, null], [EMAIL_LINK_SENT_KEY, null], [EMAIL_RETRY_KEY, null]);
-      updates.push([authSessionKey, withPasswordRecovery(JSON.stringify(accepted), recovery)]);
-      const committed = await sessionStorage.updateIfCurrent(authSessionKey,
-        (raw) => matches(raw) && !(recovery && storedPasswordRecovery(raw)), updates, checks, () => {
-        onNativeOAuthCommit?.();
-        receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted);
+    if (!reserved) return null;
+    return finishCodeExchange(reservation[0], async () => {
+      if (!isCurrent()) return null;
+      const result = await exchangePrivateCode(reserved.verifier, code, signal);
+      if (!result || !isCurrent()) return null;
+      const next = result.error ? null : result.data.session;
+      const recovery = !result.error && 'redirectType' in result.data && result.data.redirectType === 'recovery';
+      const accepted = next && (!requireRecovery || recovery) && (!expected || expected.user.id === next.user.id) ? next : null;
+      if (!accepted) return null;
+      return runAuthCommand(async () => {
+        const updates: AuthStorageEntry[] = Platform.OS === 'web' ? [[WEB_EXCHANGE_KEY, null]] : [];
+        const checks: AuthStorageEntry[] = [[NATIVE_VERIFIER_KEY, null], ...expectations, ...reservation];
+        if (recovery) {
+          const sessionId = localSessionId(accepted);
+          if (!sessionId) return null;
+          const previous = await sessionStorage.getItem(RECOVERY_KEY);
+          // A second callback must not replace the guard on a recovery already
+          // in progress. Otherwise a failed credential write could unlock it.
+          if (expected && (sessionRequiresPasswordRecovery(expected) ||
+              readRecoveryRecord(previous, expected.user.id, localSessionId(expected), Date.now()))) return null;
+          checks.push([RECOVERY_KEY, previous]);
+          // A tab can open (or a native process can restart) as soon as the
+          // credential is visible. Publish its session-bound guard first.
+          updates.push([RECOVERY_KEY, recoveryRecord(accepted.user.id, sessionId, null, null)]);
+        }
+        if (emailRecord !== undefined) updates.push([EMAIL_LINK_KEY, null], [EMAIL_LINK_SENT_KEY, null], [EMAIL_RETRY_KEY, null]);
+        updates.push([authSessionKey, withPasswordRecovery(JSON.stringify(accepted), recovery)]);
+        const committed = await sessionStorage.updateIfCurrent(authSessionKey,
+          (raw) => matches(raw) && !(recovery && storedPasswordRecovery(raw)), updates, checks, () => {
+          onNativeOAuthCommit?.();
+          receiveSession.current?.(recovery ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', accepted);
+        });
+        return committed ? result : null;
       });
-      return committed ? result : null;
     });
   }, [runAuthCommand]);
 
@@ -1330,7 +1382,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     webReturn.current ??= takeInitialWebAuthReturn();
     authTask.clearInactiveWebSignIn();
     if (Platform.OS === 'web' && !webReturn.current) {
+      // A new tab can inherit sessionStorage and even the opener's history.
+      // Discard the local proof, but only the original live page can cancel
+      // an unexpired chooser for all tabs.
+      const abandoned = storedWebOAuthAttempt();
       clearWebOAuthAttempt();
+      if (abandoned && abandoned.expiresAt <= Date.now()) {
+        void webExchangeVacantAfterExpiry(abandoned.id).catch(() => false);
+      }
       void writeAuthTaskIntent(null);
     }
     let active = true;
@@ -1516,7 +1575,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       nativeReturns.cancel();
       nativeLinkSession.current++;
       androidAuthReturn.current?.cancel();
-      const related = [EMAIL_LINK_KEY, EMAIL_LINK_SENT_KEY, EMAIL_RETRY_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
+      const related = [EMAIL_LINK_KEY, EMAIL_LINK_SENT_KEY, EMAIL_RETRY_KEY,
+        ...(Platform.OS === 'web' ? [WEB_EXCHANGE_KEY, WEB_OAUTH_DEADLINE] : [NATIVE_OAUTH_KEY])];
       let removed = false;
       const remove = async () => {
         removed = await sessionStorage.removeIfCurrent(authSessionKey,
@@ -1733,6 +1793,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
       }
       const callback = webReturn.current;
+      // The SDK may be restoring a session when the reader leaves the callback.
+      // Compare to the cleaned URL at entry, before waiting for initialization.
+      const location = callback ? window.location.href : null;
       normalBootstrap = !callback && !nativeReturn;
       if (normalBootstrap && !sessionEvent) {
         const saved = await readStoredSignIn();
@@ -1777,9 +1840,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (callback && !signedOut) {
         const { code } = callback;
         const isOAuth = callback.info.flow === 'oauth';
-        const location = window.location.href;
         const oauth = isOAuth ? readWebOAuthAttempt(callback.info.attempt) : null;
-        if (code && !webExchange.current) {
+        if (code && !webExchange.current && window.location.href === location) {
           const exchange = async () => {
             if (signedOut) return null;
             if (!isOAuth) {
@@ -1791,27 +1853,32 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
                 { requireRecovery: callback.info.flow === 'recovery', emailRecord: expected.emailRecord }) : null;
             }
             if (!authSessionKey || !oauth || bootSession) return null;
-            const isCurrent = () => oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
+            const isCurrent = () => active && window.location.href === location &&
+              oauth.expiresAt > Date.now() && !signedOut && !boundary.snapshot().session &&
               expectedCallback === callbackEpoch.current &&
               readWebOAuthAttempt(oauth.id)?.verifier === oauth.verifier;
             const reservation: AuthStorageEntry = [WEB_EXCHANGE_KEY, Crypto.randomUUID()];
             const available = await runAuthCommand(() => sessionStorage.updateIfCurrent(authSessionKey,
-              (raw) => raw === null && isCurrent(), [reservation], [[WEB_EXCHANGE_KEY, oauth.id]]));
+              (raw) => raw === null && isCurrent(), [reservation, clearChooserDeadline], [[WEB_EXCHANGE_KEY, oauth.id]]));
             if (!available) return null;
-            const result = await exchangePrivateCode(oauth.verifier, code);
-            const linked = result?.data.session;
-            if (!result || result.error || !linked) return null;
-            return runAuthCommand(async () => {
-              // A tab can sign in while the exchange is in flight. Check again
-              // under the same write lock used for ordinary SDK session writes.
-              if (!await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && isCurrent(),
-                [[WEB_EXCHANGE_KEY, null], [authSessionKey, JSON.stringify(linked)]], [reservation])) return null;
-              const stored = storedAccessToken(await sessionStorage.getItem(authSessionKey));
-              const current = boundary.snapshot().session;
-              if (stored !== linked.access_token || expectedCallback !== callbackEpoch.current ||
-                  (current && current.access_token !== linked.access_token)) return null;
-              receiveSession.current?.('SIGNED_IN', linked);
-              return result;
+            return finishCodeExchange(reservation, async () => {
+              // IndexedDB may finish the reservation after the reader leaves.
+              if (!isCurrent()) return null;
+              const result = await exchangePrivateCode(oauth.verifier, code);
+              const linked = result?.data.session;
+              if (!result || result.error || !linked) return null;
+              return runAuthCommand(async () => {
+                // A tab can sign in while the exchange is in flight. Check again
+                // under the same write lock used for ordinary SDK session writes.
+                if (!await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && isCurrent(),
+                  [[WEB_EXCHANGE_KEY, null], [authSessionKey, JSON.stringify(linked)]], [reservation])) return null;
+                const stored = storedAccessToken(await sessionStorage.getItem(authSessionKey));
+                const current = boundary.snapshot().session;
+                if (stored !== linked.access_token || expectedCallback !== callbackEpoch.current ||
+                    (current && current.access_token !== linked.access_token)) return null;
+                receiveSession.current?.('SIGNED_IN', linked);
+                return result;
+              });
             });
           };
           // A failed verifier or recovery-marker write invalidates the link.
@@ -1822,13 +1889,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!active) return;
         webReturn.current = null;
         webExchange.current = null;
-        if (oauth) clearWebOAuthAttempt(oauth.id);
+        if (oauth) {
+          clearWebOAuthAttempt(oauth.id);
+          // A provider denial or expired attempt never claimed a new nonce.
+          if (!exchanged) void releaseWebExchange([WEB_EXCHANGE_KEY, oauth.id]);
+        }
         const linked = exchanged?.data.session ?? null;
         const current = boundary.snapshot();
         const recovering = current.recovering && current.session?.access_token === linked?.access_token;
         const flow = recovering ? 'recovery' : callback.info.flow;
         const next = exchanged?.error || (flow === 'recovery' && !recovering) ? null : linked;
-        if (isOAuth || linked || window.location.href === location) {
+        if (linked || window.location.href === location) {
           await finishLink({ ...callback.info, flow }, next, taskEpoch, expectedCallback, undefined, isOAuth ? oauth : undefined);
         }
       }
@@ -1994,7 +2065,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (nativeExitWarning) await nativeExitWarning.ready;
       // The email's Family continuation must end with its verifier. A later
       // visit to the expired link can still read that continuation on failure.
-      const related = [EMAIL_LINK_KEY, EMAIL_LINK_SENT_KEY, EMAIL_RETRY_KEY, INTENT_KEY, Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY];
+      const related = [EMAIL_LINK_KEY, EMAIL_LINK_SENT_KEY, EMAIL_RETRY_KEY, INTENT_KEY,
+        ...(Platform.OS === 'web' ? [WEB_EXCHANGE_KEY, WEB_OAUTH_DEADLINE] : [NATIVE_OAUTH_KEY])];
       const onCommit = () => {
         shared?.clear();
         if (initial.session) boundary.retire(initial.session);
@@ -2360,7 +2432,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     clearLinkError: () => setLinkError(null),
     cancelWebSignIn: preferencesId => {
       if (Platform.OS !== 'web') return null;
-      if (launchedWebOAuth.current) clearWebOAuthAttempt(launchedWebOAuth.current);
+      if (launchedWebOAuth.current) {
+        clearWebOAuthAttempt(launchedWebOAuth.current);
+        void releaseWebExchange([WEB_EXCHANGE_KEY, launchedWebOAuth.current]);
+      }
       launchedWebOAuth.current = null;
       void writeAuthTaskIntent(null);
       return authTask.closeWebSignIn(window.location, preferencesId);
@@ -2439,7 +2514,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             if (switching) authTask.discardPublicTask();
             // Reserve this exact attempt before releasing the queue. A newer
             // sign-in or chooser can retire it even if the browser is still signed out.
-            reserved = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation]);
+            reserved = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation, clearChooserDeadline]);
             if (!isCurrent()) return null;
             if (!reserved) throw changed();
             const providerInvite = reviewFamily ? null : invite;
@@ -2464,10 +2539,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             // before publishing this tab’s verifier and navigating.
             await taskStorage;
             if (!isCurrent()) return false;
-            const started = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [], [reservation], () => {
+            const expiresAt = Date.now() + WEB_OAUTH_TTL_MS;
+            const deadline: AuthStorageEntry = [WEB_OAUTH_DEADLINE, JSON.stringify({ id, expiresAt })];
+            const started = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [deadline], [reservation], () => {
               try {
                 window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
-                  id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
+                  id, verifier, expiresAt, invite: normalizeInviteToken(providerInvite),
                   ...(reviewFamily ? { reviewFamily: true } : {}),
                   ...(switching ? { switching: true } : {}),
                 } satisfies WebOAuthAttempt));
@@ -2491,9 +2568,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           signal?.removeEventListener('abort', cancelPreparation);
           controller.abort();
           if (!navigating) {
-            if (reserved) {
-              void sessionStorage.updateIfCurrent(authSessionKey, () => true, [[WEB_EXCHANGE_KEY, null]], [reservation]).catch(() => {});
-            }
+            if (reserved) void releaseWebExchange(reservation);
             if (launchedWebOAuth.current === id) {
               cancelTask?.();
               launchedWebOAuth.current = null;
@@ -2707,7 +2782,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         const { error: sdkError } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
           (verifier) => runAuthCommand(async () => {
             pendingReceipt = emailSendReceipt(sent, false);
-            const updates = [[returnKey, null], [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_SENT_KEY, pendingReceipt], [EMAIL_LINK_KEY, emailRecord],
+            const updates = [[returnKey, null], ...(Platform.OS === 'web' ? [clearChooserDeadline] : []),
+              [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_SENT_KEY, pendingReceipt], [EMAIL_LINK_KEY, emailRecord],
               [INTENT_KEY, inviteRecord], [EMAIL_RETRY_KEY, retry], [NATIVE_VERIFIER_KEY, verifier]] as const;
             if (!isCurrent() || !await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, expected)) throw changed();
             published = verifier;
