@@ -469,6 +469,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Sign in to Google with a different account', 'Sign in to my Google account with two-factor authentication',
     'Log into Apple with another account', 'Log into my email', 'Sign in to Chrome',
     'Sign out of my Apple ID on my old Mac',
+    'Revoke access to Safari on my old phone', 'Remove my account from my bank in Chrome',
   ]) {
     await search.fill(request);
     assert.equal(await guide.getByRole('link', { name: /Session controls|Sign out other devices|Sign-in/ }).count(), 0, request);
@@ -582,6 +583,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Log out of my other Chrome browser', 'Sign out other devices', 'other-sessions'],
     ['Sign out of all Chrome browsers', 'Sign out other devices', 'other-sessions'],
     ['Remove access on my phone', 'Session controls', 'session'],
+    ['Remove my account from this phone in Chrome', 'Session controls', 'session'],
+    ['Remove my account from Chrome on this Mac', 'Session controls', 'session'],
+    ['Remove my account from my old phone in Chrome', 'Sign out other devices', 'other-sessions'],
+    ['Remove my account from Chrome on my old laptop', 'Sign out other devices', 'other-sessions'],
     ['Log out of a device I no longer have', 'Sign out other devices', 'other-sessions'],
     ['Sign out of Mintea from my old mobile', 'Sign out other devices', 'other-sessions'],
     ['Sign out of all browser tabs on my old Android', 'Sign out other devices', 'other-sessions'],

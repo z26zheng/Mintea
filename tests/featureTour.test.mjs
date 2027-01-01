@@ -447,6 +447,27 @@ test('removing a login from just one device does not suggest deleting a Mintea a
   assert.deepEqual(results('Remove my manual account from my old laptop'), ['Account recovery']);
 });
 
+test('removing a login keeps the target device when a browser is also named', () => {
+  for (const browser of ['Chrome', 'Google Chrome', 'Safari', 'Apple Safari', 'Firefox', 'Mozilla Firefox', 'Edge', 'Microsoft Edge']) {
+    for (const action of ['Remove my account from', 'Delete my Mintea account from', 'Revoke access from']) {
+      for (const [device, guide] of [['this phone', 'Session controls'], ['my current Mac', 'Session controls'],
+        ['my old laptop', 'Sign out other devices'], ['a phone I no longer have', 'Sign out other devices']]) {
+        for (const location of [device + ' in ' + browser, browser + ' on ' + device]) {
+          const query = action + ' ' + location;
+          assert.deepEqual(results(query), [guide], query);
+        }
+      }
+    }
+    assert.deepEqual(results('Delete my account in ' + browser), ['Account deletion']);
+    assert.deepEqual(results('Remove my account from my bank in ' + browser), []);
+    assert.deepEqual(results('Revoke access to ' + browser + ' on my old phone'), []);
+    assert.deepEqual(results('Remove access for ' + browser + ' on a phone I no longer have'), []);
+  }
+  assert.deepEqual(results('Remove my account from my old phone in the app'), ['Sign out other devices']);
+  assert.deepEqual(results('Remove my account from my old phone in my bank app'), []);
+  assert.deepEqual(results('Remove my account from all Chrome tabs on this phone'), ['Session controls']);
+});
+
 test('a location leaves tool names and punctuation intact without hiding a device that is the target', () => {
   for (const name of results('')) assert.deepEqual(results(name + ' on my phone'), [name], name);
   assert.deepEqual(results('Credit & protection on my phone'), results('Credit & protection'));

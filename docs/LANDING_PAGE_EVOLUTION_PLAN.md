@@ -163,6 +163,10 @@ preview discards its edits.
   this PC” with “Sign out of all Chrome browsers”. The first affects
   the current session. The second points to the other sessions. A
   request to sign out of Chrome itself should show neither instruction.
+  Try “Remove my account from my old phone in Chrome” and “Remove my
+  account from Chrome on this Mac”. The first should explain how to
+  sign out other devices. The second should show local session controls.
+  Only “Delete my account in Chrome” should lead to permanent deletion.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.
