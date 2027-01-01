@@ -281,6 +281,25 @@ test('account prompts on web and mobile find the matching instructions', () => {
   assert.equal(featureResource('Google Play'), 'mobile');
 });
 
+test('a phone or browser location preserves the sign-in prompt and its destination', () => {
+  for (const location of ['on my phone', 'in Safari', 'in the iOS app', 'on a Windows PC']) {
+    for (const prompt of ['Choose a Google account', 'How do I choose a Google account', 'Choose another Google account']) {
+      const query = prompt + ' ' + location;
+      assert.deepEqual(results(query), ['Session controls'], query);
+    }
+    for (const prompt of ['Previously used Google', 'I previously used Google', 'Used Google on the web',
+      'Google sign-in is unavailable', 'Sign in with Apple isn’t working']) {
+      const query = prompt + ' ' + location + '?';
+      assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+    }
+    for (const prompt of ['Sign in to Google', 'Sign in to my Apple ID', 'Continue with Google Play',
+      'Choose a Google account at my bank', 'Previously used Google Pay', 'Sign out of Google']) {
+      const query = prompt + ' ' + location;
+      assert.deepEqual(results(query), [], query);
+    }
+  }
+});
+
 test('recovering a login, restoring a record and asking for help without an inbox stay separate', () => {
   assert.deepEqual(results('How do I recover my account?'), ['Account recovery', 'Sign-in & recovery']);
   assert.deepEqual(results('Recover my Mintea account'), ['Sign-in & recovery']);

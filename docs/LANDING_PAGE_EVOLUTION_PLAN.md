@@ -110,7 +110,9 @@ preview discards its edits.
   their inbox, the directory offers support without signing in.
   Try the exact prompts “Continue with Google”, “Previously used Google?”
   and “Used Google on the web?” to find recovery instructions. “Choose
-  a Google account” explains switching users. “Sign in with the same
+  a Google account” explains switching users. Adding a location should
+  keep the same guide. Try “Previously used Google in Safari” and
+  “Choose a Google account on my phone”. “Sign in with the same
   Apple ID” finds sign-in help. A question about signing into Google
   or Chrome itself should leave Mintea session controls out of the
   results. Compare “Sign out in Safari” with “Sign out on my other PC”

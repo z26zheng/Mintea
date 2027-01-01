@@ -311,8 +311,8 @@ const signInMethod = /\b(?:with|using|use|via|through|by|as) (?:(?:my|your|an?|t
 
 function signInTool(original: string) {
   // These are the labels in Mintea's account picker and recovery screens.
-  if (original === 'choose a google account') return 'Session controls';
-  if (original === 'previously used google' || original === 'used google on the web') return 'Sign-in & recovery';
+  if (/^(?:how (?:do|can) i |can i )?choose (?:a|my|another|a different) google account$/.test(original)) return 'Session controls';
+  if (/^(?:i )?(?:previously used google|used google on the web)$/.test(original)) return 'Sign-in & recovery';
   const action = original.replace(/\bcontinue with google\b/, 'sign in with google');
   if (!signInAction.test(action)) return;
   // Read the method before dropping “with” and “to”. In “sign in to
@@ -398,7 +398,10 @@ function requestedTool(input: FeatureRequest) {
   // “Sign in to my email” asks about an inbox. Stop here so keyword
   // matching cannot drop “to” and suggest the address-change guide.
   if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
-  const access = sessionTool(input) ?? signInTool(original);
+  // “On the web” can be part of a prompt. Try the full wording before
+  // matching a label with a trailing phone or browser location removed.
+  const access = sessionTool(input) ?? signInTool(original)
+    ?? (task !== original ? signInTool(task) : undefined);
   if (access) return access;
   if (/^(?:im |am )?(?:logged|signed) in(?:to)? (?:as )?wrong (?:mintea )?(?:user|account)$/.test(phrase) ||
       /^(?:log|sign) out (?:or|and) switch (?:users|accounts)$/.test(phrase)) return 'Session controls';

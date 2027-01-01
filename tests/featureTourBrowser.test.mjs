@@ -572,6 +572,16 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.equal(await remoteSession.getAttribute('href'), '/help?topic=other-sessions');
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Sign out other devices']);
   assert.equal(await guide.locator('#feature-support').getAttribute('href'), '/help');
+  for (const [query, label, topic] of [
+    ['Choose a Google account on my phone', 'Session controls', 'session'],
+    ['Previously used Google in Safari', 'Sign-in & recovery', 'sign-in'],
+    ['Used Google on the web on my iPhone?', 'Sign-in & recovery', 'sign-in'],
+  ]) {
+    await search.fill(query);
+    assert.deepEqual(await guide.locator('dt:visible').allTextContents(), [label], query);
+    assert.equal(await guide.locator('a[data-landing-tool]').getAttribute('href'), '/help?topic=' + topic, query);
+    assert.equal(await support.getAttribute('href'), '/help', query);
+  }
   for (const query of ['Reset my password on my phone', 'I forgot my password on my phone']) {
     await search.fill(query);
     const link = guide.getByRole('link', { name: 'Sign-in & recovery guide' });
