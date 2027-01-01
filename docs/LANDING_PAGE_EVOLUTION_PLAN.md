@@ -128,8 +128,11 @@ preview discards its edits.
   “Switch between users” finds the controls in Profile. Signing out
   of all tabs or windows at this address in one browser profile uses
   the local controls. Signing out on another device has its own guide.
-  After a lost phone, the directory distinguishes
-  getting back into Mintea from revoking access on the missing device.
+  “My phone was stolen in Chrome” should show both sign-in protection
+  and the option to sign out other devices. “I lost my bank card in
+  Chrome” directs the reader to their bank. Compare “Log out of Mintea
+  in this browser profile” with “Sign out of my Chrome profile”.
+  Only the first asks about a Mintea session.
   “Remove account” shows separate instructions for removing a manual
   account and deleting a Mintea login. Device app lock, signing out
   other devices and managing a saved SimpleFIN connection have their

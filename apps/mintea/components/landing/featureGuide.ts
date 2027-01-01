@@ -302,10 +302,10 @@ function sessionTarget(value: string) {
 
 // A request can qualify a browser with its device or vice versa. All
 // parts must name a Mintea location so “my bank on this PC” stays out.
-function removalLocation(value: string) {
+function removalLocation(value: string, browserContext: boolean) {
   const target = sessionTarget(value).replace(browserView, 'browser');
   const device = target.replace(missingDevice, '$1');
-  if (isTaskLocation(device) || (device.endsWith(' browser') && isTaskLocation(device.replace(/ browser$/, '')))) {
+  if (isTaskLocation(device, browserContext) || (device.endsWith(' browser') && isTaskLocation(device.replace(/ browser$/, '')))) {
     return device !== target || elsewhere.test(device) ? 'other' : 'here';
   }
   if (target && !target.replace(remoteDevice, '').trim()) return 'other';
@@ -322,7 +322,9 @@ function sessionTool({ scoped, phrase }: FeatureRequest) {
   const devices = scoped.replace(removeAccess, '');
   if (devices !== scoped) {
     const locations = devices.replace(/ (?:on|in) (?:mintea )?app$/, '')
-      .split(locationSeparator).map(removalLocation);
+      // Only the first part names the account or device being removed.
+      // In “from my old phone in this browser profile”, keep the old phone.
+      .split(locationSeparator).map((part, index) => removalLocation(part, index > 0));
     if (locations.every(Boolean)) return locations.includes('other') ? 'Sign out other devices' : 'Session controls';
   }
   if (signOutAction.test(scoped)) {
@@ -386,8 +388,15 @@ const taskLocations = new Set([
   'web', 'website', 'browser', 'web browser', 'web app',
 ]);
 
-function isTaskLocation(value: string) {
+function isTaskLocation(value: string, browserContext = false) {
   const name = value.replace(/^(?:(?:my|an?|the) )?(?:(?:this|new|old|current|different|another|other|work|personal|lost|stolen) )?/, '');
+  if (browserContext) {
+    // “In my Chrome profile” is a location. “Of my Chrome profile”
+    // names a login outside Mintea and never enters this branch.
+    const profile = name.replace(/ profile$/, '');
+    if (profile !== name && (profile === 'browser' || profile === 'web browser' || namedBrowser.test(profile))) return true;
+    if (/^(?:private|incognito) (?:browser|window|tab)$/.test(name)) return true;
+  }
   return taskLocations.has(name.replace(platformPrefix, '')) || namedBrowser.test(name);
 }
 
@@ -400,8 +409,8 @@ function withoutDevice(query: string) {
     const [, task, via, place] = /^(.+) (on|from|using|via|in) (.+)$/.exec(title) ?? [];
     if (!task || !place) break;
     // “From my old app” is an import source. “In the app” is a location.
-    const app = (via === 'in' || via === 'on') && place === 'the app';
-    if (!app && !isTaskLocation(place)) break;
+    const within = via === 'in' || via === 'on';
+    if (!(within && place === 'the app') && !isTaskLocation(place, within)) break;
     // Keep the wording of a sign-in prompt or a platform availability
     // question even when the reader adds another location at the end.
     if (googlePrompt.test(title) || asksForMobileApp(requestPhrase(tokens(title)))) break;
@@ -410,7 +419,7 @@ function withoutDevice(query: string) {
   return title === question ? query : title;
 }
 
-// Keep the full question for sessions, lost phones and mobile availability.
+// Keep the full question for session scope and mobile availability.
 // Match everything else against the task, including its punctuation for
 // exact titles like “Credit & protection” and “Credit protection”.
 function featureRequest(query: string) {
@@ -447,7 +456,7 @@ function migrationTool(original: string) {
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(input: FeatureRequest) {
-  const { original, scoped, task, phrase } = input;
+  const { original, task, phrase } = input;
   // “Sign in to my email” asks about an inbox. Stop here so keyword
   // matching cannot drop “to” and suggest the address-change guide.
   if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
@@ -456,7 +465,7 @@ function requestedTool(input: FeatureRequest) {
   const permission = /\b(?:revoke|remove) access (?:to|for) (?:(?:my|the) )?(.+)$/.exec(original)?.[1];
   if (permission && namedBrowser.test(permission.split(locationSeparator, 1)[0] ?? '')) return null;
   // Distinguish “Windows laptop account” from “account on my Windows laptop”.
-  if (systemAccount.test(original) && (signInAction.test(original) || signOutAction.test(original))) return null;
+  if (systemAccount.test(task) && (signInAction.test(task) || signOutAction.test(task))) return null;
   // “On the web” can be part of a prompt. Try the full wording before
   // matching a label with a trailing phone or browser location removed.
   const access = sessionTool(input) ?? signInTool(original)
@@ -486,8 +495,10 @@ function requestedTool(input: FeatureRequest) {
       /^(?:(?:ive |have )?(?:forgot|forgotten|lost)|(?:dont|cant|cannot) remember) (?:mintea )?(?:account )?password$/.test(problem)) {
     return 'Sign-in & recovery';
   }
-  const device = scoped.replace(scenario, '').replace(/^(?:ive |have )/, '')
-    .replace(/\b(?:iphone|ipad|android(?: phone)?|laptop|tablet|computer)\b/g, 'device');
+  // If the reader lost a phone and asks from another browser, keep
+  // both recovery steps for the missing phone.
+  const device = problem.replace(/^(?:ive |have )/, '').replace(platformPrefix, '')
+    .replace(/\b(?:iphone|ipad|android|mobile(?: phone| device)?|laptop|tablet|computer|desktop|macbook|mac|pc)\b/g, 'device');
   if (/^(?:remove|disconnect|(?:remove|revoke) access(?: from| on| for)?) (?:old|lost|stolen|other) (?:phone|device)s?$/.test(device)) return 'Sign out other devices';
   if (/^(?:lost access|no longer have(?: access)?) (?:old )?(?:phone|device)$/.test(device) ||
       /^(?:(?:lost|lose|stolen) (?:phone|device)|(?:phone|device) (?:is |was )?(?:lost|stolen))$/.test(device)) {
@@ -668,8 +679,8 @@ function resourceFor(input: FeatureRequest) {
   if (bankAccessRequest(request) ||
       /^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
       /^someone hacked bank account$/.test(request) ||
-      /^(?:lost|stolen|someone stole) (?:(?:credit|debit) )?card$/.test(request) ||
-      /^(?:(?:credit|debit) )?card (?:was |is )?(?:lost|stolen|missing)$/.test(request) ||
+      /^(?:lost|stolen|someone stole) (?:(?:bank|credit|debit) )?card$/.test(request) ||
+      /^(?:(?:bank|credit|debit) )?card (?:was |is )?(?:lost|stolen|missing)$/.test(request) ||
       bankProductRequest(request)) return 'bank';
   const subject = input.task.split(' ').filter(word => !filler.has(word) && word !== 'mintea').join(' ')
     .replace(/\b(?:personal|financial|bank) (?=information\b|data\b|accounts?\b)/, '');

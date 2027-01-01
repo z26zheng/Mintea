@@ -583,7 +583,8 @@ test('help with lost access distinguishes devices, bank accounts and Mintea acco
   assert.deepEqual(results('What if I lost my authenticator?'), ['Sign-in protection']);
   assert.deepEqual(results('What if I lost my phone?'), ['Sign-in protection', 'Sign out other devices']);
   assert.deepEqual(results('My Mintea account was compromised'), ['Sign-in & recovery', 'Sign out other devices']);
-  for (const text of ['My bank account was hacked', 'My card was stolen', 'What if I lost my debit card?']) {
+  for (const text of ['My bank account was hacked', 'My card was stolen', 'What if I lost my debit card?',
+    'I lost my bank card in Chrome', 'My bank card was stolen in Safari']) {
     assert.equal(featureResource(text), 'bank', text);
     assert.deepEqual(results(text), [], text);
   }
@@ -732,6 +733,25 @@ test('a lost phone, a local logout and getting back in lead to different guides'
   assert.deepEqual(results('2-step login on my phone'), ['Sign-in protection']);
   for (const query of ['log in on an unfamiliar phone', 'log in on a library computer']) {
     assert.ok(!results(query).some(name => ['Session controls', 'Sign out other devices'].includes(name)), query);
+  }
+});
+
+test('a browser location preserves lost-device recovery without claiming the browser login', () => {
+  for (const query of ['My phone was stolen in Chrome', 'I lost my iPhone in Safari on my iPad',
+    'What if I lost my Android phone in Firefox?', 'I lost my mobile phone in a private window']) {
+    assert.deepEqual(results(query), ['Sign-in protection', 'Sign out other devices'], query);
+  }
+  for (const query of ['Log out of Mintea in this browser profile', 'Sign out in my Chrome profile',
+    'Log out in an incognito window']) {
+    assert.deepEqual(results(query), ['Session controls'], query);
+  }
+  for (const query of ['Log out of Mintea in my other Chrome profile',
+    'Remove my account from a lost phone in this browser profile', 'Remove my account from my old phone in a private tab']) {
+    assert.deepEqual(results(query), ['Sign out other devices'], query);
+  }
+  for (const query of ['Sign out of my Chrome profile in this browser', 'Log out of this browser profile',
+    'Sign out of my Windows laptop account in Chrome', 'Sign in to Google in this browser profile']) {
+    assert.deepEqual(results(query), [], query);
   }
 });
 

@@ -471,7 +471,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Sign out of my Apple ID on my old Mac',
     'Revoke access to Safari on my old phone', 'Remove my account from my bank in Chrome',
     'Log out of my Windows laptop account', 'Sign in to my Android phone account',
-    'Sign out of my iOS device profile in Chrome',
+    'Sign out of my iOS device profile in Chrome', 'Sign out of my Chrome profile in this browser',
     'Log out of my Apple ID on my phone in Safari', 'Sign in to Google in Microsoft Edge on my laptop',
   ]) {
     await search.fill(request);
@@ -571,6 +571,11 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.press('Enter');
   assert.ok(await bank.evaluate(node => node === document.activeElement));
   assert.match(await bank.locator('#feature-message').innerText(), /official app.*card or statement/);
+  await search.fill('My phone was stolen in Chrome');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Sign-in protection', 'Sign out other devices']);
+  assert.deepEqual(await guide.locator('a[data-landing-tool]').evaluateAll(links => links.map(link => link.getAttribute('href'))),
+    ['/help?topic=authenticator', '/help?topic=other-sessions']);
+  assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   await search.fill('Remove my account from my old phone');
   const remoteSession = guide.getByRole('link', { name: 'Sign out other devices guide' });
   assert.equal(await remoteSession.getAttribute('href'), '/help?topic=other-sessions');
@@ -581,6 +586,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Previously used Google in Safari', 'Sign-in & recovery', 'sign-in'],
     ['Used Google on the web on my iPhone?', 'Sign-in & recovery', 'sign-in'],
     ['Log out on macOS', 'Session controls', 'session'],
+    ['Log out of Mintea in this browser profile', 'Session controls', 'session'],
+    ['Log out in my other Chrome profile', 'Sign out other devices', 'other-sessions'],
+    ['Remove my account from a lost phone in this browser profile', 'Sign out other devices', 'other-sessions'],
     ['Reset my password in Safari on my iPhone', 'Sign-in & recovery', 'sign-in'],
     ['Log out in Apple Safari on my old Mac', 'Sign out other devices', 'other-sessions'],
     ['Sign in using Google Chrome with my email', 'Sign-in & recovery', 'sign-in'],
@@ -625,6 +633,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Log into my bank account using an authenticator', 'Sign out of my credit union on my lost phone',
     'Reset my bank password on my phone', 'I can’t reset my credit union password on my iPhone',
     'Reset my bank password in Safari on my iPhone', 'Sign in to my bank on a Windows PC using Microsoft Edge',
+    'I lost my bank card in Chrome',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);
