@@ -11,7 +11,7 @@ import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
 
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
-  isAccessRecovery, keepPersonalPlans, verifiedTransactionMoveRecovery,
+  isAccessRecovery, keepPersonalPlans, readAccountAccess, verifiedOutcomeAccount, verifiedTransactionMoveRecovery,
 } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
@@ -73,6 +73,60 @@ function loadRoute(path, modules, globals = {}) {
   new Function('require', 'exports', '__DEV__', ...Object.keys(globals), outputText)(resolve, exports, false, ...Object.values(globals));
   return exports;
 }
+
+test('only a changed web workspace moves keyboard input to the access notice', () => {
+  let focused = true;
+  const state = { status: 'checking', changedWhileChecking: false, revision: 0, managed: true, monitor: {} };
+  const auth = { sessionScope: {}, isSigningOut: false, retainingSession: false };
+  const platform = { OS: 'web' };
+  const { AccountAccessScene } = loadRoute('lib/accountAccessBoundary.tsx', {
+    './authFlow': authFlow,
+    react: { ...require('react'), useContext: () => state, useMemo: (make) => make(), useCallback: (fn) => fn },
+    'expo-router': { useIsFocused: () => focused, useFocusEffect: empty },
+    'react-native': { Platform: platform, View: pass },
+    '@tanstack/react-query': {}, '../components/ui': { Loading: pass }, './auth': { useAuth: () => auth },
+    '../components/PublicResources': recoveryResources, './useInlineFocus': {}, './tabRefresh': {}, './routeModal': {},
+    './accountAccess': { createAccountFormReceipt, isAccessRecovery },
+  });
+  const notice = () => AccountAccessScene({ children: null, keepTabs: true }).props.children[1]?.props;
+  assert.equal(notice().ref, undefined);
+  state.changedWhileChecking = true;
+  const cover = notice();
+  assert.equal(cover.tabIndex, -1);
+  assert.equal(cover.ref, notice().ref);
+  const calls = [];
+  const doc = { body: {}, visibilityState: 'visible' };
+  const node = { isConnected: true, ownerDocument: doc, getClientRects: () => [{}], focus: args => calls.push(args) };
+  doc.activeElement = doc.body;
+  cover.ref(node);
+  doc.activeElement = { getClientRects: () => [] };
+  cover.ref(node);
+  assert.deepEqual(calls, [{ preventScroll: true }, { preventScroll: true }]);
+  doc.activeElement = { getClientRects: () => [{}] };
+  cover.ref(node);
+  doc.activeElement = doc.body;
+  doc.visibilityState = 'hidden';
+  cover.ref(node);
+  doc.visibilityState = 'visible';
+  cover.ref({ ...node, isConnected: false });
+  cover.ref({ ...node, getClientRects: () => [] });
+  cover.ref(null);
+  assert.equal(calls.length, 2);
+
+  focused = false;
+  assert.equal(notice(), undefined);
+  focused = true;
+  auth.retainingSession = true;
+  assert.equal(notice().ref, undefined);
+  auth.retainingSession = false;
+  auth.isSigningOut = true;
+  assert.equal(notice().ref, undefined);
+  auth.isSigningOut = false;
+  for (const os of ['android', 'ios']) {
+    platform.OS = os;
+    assert.equal(notice().ref, undefined);
+  }
+});
 
 test('the account scene retains the originating transfer while Device app lock disconnects effects', () => {
   const setup = createTransferAccountSetup();
@@ -2052,7 +2106,8 @@ test('the fictional preview remains available without an account check and priva
   }
 });
 
-function moveAccessBoundary() {
+function moveAccessBoundary(useEffect = empty, read) {
+  let context;
   const auth = { client: {}, queryViewer: 'reader', mfaStatus: 'ready', sessionScope: {}, retainingSession: false };
   let household = 'family';
   let cursor;
@@ -2063,7 +2118,7 @@ function moveAccessBoundary() {
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
     './authFlow': authFlow,
     react: {
-      ...require('react'),
+      ...require('react'), useContext: () => context, useCallback: cb => cb,
       useMemo(create, deps) {
         const slot = cursor++;
         const prior = hooks[slot];
@@ -2082,27 +2137,30 @@ function moveAccessBoundary() {
         return hooks[slot] ??= { current };
       },
       useLayoutEffect: (apply) => { effects.push(apply); },
-      useEffect: empty,
+      useEffect,
       useSyncExternalStore: (_, read) => read(),
     },
     'react-native': { Platform: { OS: 'ios' } },
-    'expo-router': {}, '@tanstack/react-query': { QueryClientProvider: pass },
+    'expo-router': { useIsFocused: () => false, useFocusEffect: empty }, '@tanstack/react-query': { QueryClientProvider: pass },
     '../components/ui': {}, '../components/PublicResources': {}, './useInlineFocus': {}, './routeModal': {}, './tabRefresh': {},
     './auth': { useAuth: () => auth },
     './accountAccess': {
       createAccountAccessMonitor, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
-      keepPersonalPlans, verifiedTransactionMoveRecovery,
-      readAccountAccess: async (_, viewer) => JSON.stringify([household, [[viewer, 'owner']], []]),
+      createAccountFormReceipt, isAccessRecovery, keepPersonalPlans, verifiedTransactionMoveRecovery,
+      readAccountAccess: read ?? (async (_, viewer) => JSON.stringify([household, [[viewer, 'owner']], []])),
     },
   });
   function render() {
-    let context;
     do {
       cursor = 0;
       renderAgain = false;
       effects = [];
       context = gate.AccountAccessQueries({ makeQueryClient, children: null }).props.value;
     } while (renderAgain);
+    if (read) {
+      const setup = () => gate.AccountAccessScene({ children: null }).props.children[0].props.value;
+      context = { ...context, receipt: setup(), transferScene: setup() };
+    }
     effects.forEach((apply) => apply());
     return context;
   }
@@ -2110,6 +2168,274 @@ function moveAccessBoundary() {
     request: { id: 'purchase' }, status: 'sending', retrying: false };
   return { auth, render, pending, switchHousehold: () => { household = household === 'family' ? 'other' : 'family'; } };
 }
+
+function mountedAccountSetup() {
+  const member = { user_id: 'reader', household_id: 'family', role: 'owner' };
+  const source = { id: 'checking', owner_user_id: 'reader', household_id: 'family', visibility: 'private', plaid_item_id: null };
+  const added = { ...source, id: 'savings' };
+  const replies = { household_members: [member], accounts: [source] };
+  const client = {
+    from(table) {
+      return {
+        select() { return this; }, order() { return this; }, range() { return this; }, is() { return this; },
+        async abortSignal() {
+          const result = replies[table];
+          return Array.isArray(result) ? { data: result, error: null, status: 200 } : result;
+        },
+      };
+    },
+  };
+  const boundary = moveAccessBoundary(empty, (_, ...args) => readAccountAccess(client, ...args));
+  return { ...boundary, replies, source, added };
+}
+
+for (const [condition, restore] of [
+  ['an ordinary addition', true], ['an offline retry', true], ['a retry without a change', true],
+  ['a financial denial', false], ['a denial while unfocused', false], ['a denial followed by the same account list', false],
+]) {
+  test('account setup drafts after ' + condition, async t => {
+    const { render, auth: { sessionScope }, replies, source, added } = mountedAccountSetup();
+    const { monitor } = render();
+    t.after(() => monitor.pause());
+    await monitor.activate();
+    const original = render();
+    const { receipt, transferScene, revision, transferSetup } = original;
+    assert.notEqual(receipt, transferScene);
+    const scope = monitor.verifiedScope();
+    const file = { source: { name: 'example.csv' }, sessionScope };
+    const transfer = { accountId: source.id, amount: '12.37', notes: 'draft' };
+    receipt.rememberStatement('reader', 'family', revision, scope, file);
+    const token = transferSetup.begin(transferScene, 'reader', 'family', revision, scope, transfer, sessionScope, 'USD');
+    receipt.rememberSimplefinPosting('reader', 'family', sessionScope, 'import', 'pending');
+    if (condition === 'an offline retry' || !restore) {
+      replies.accounts = restore ? { status: 0, error: new Error('Offline'), data: null }
+        : { status: 403, error: { code: '42501', message: 'Sign in again or verify your authenticator to access Mintea.' }, data: null };
+      await monitor.verify();
+      assert.equal(monitor.getSnapshot().status, 'unavailable');
+      // The route may next render only after access has already returned.
+      if (condition !== 'a denial while unfocused') render();
+      replies.accounts = [source];
+    }
+    if (condition === 'a retry without a change' || condition === 'a denial followed by the same account list') {
+      await monitor.verify();
+      assert.equal(monitor.getSnapshot().status, 'ready');
+      if (restore) assert.equal(render().receipt, receipt);
+    }
+    // A delayed save may confirm the added account after the access refusal.
+    transferSetup.confirm(token, 'reader', 'family', added.id);
+    replies.accounts = [source, added];
+    await monitor.verify();
+    const current = render();
+    assert.equal(current.status, 'ready');
+    assert.equal(current.receipt.pendingSimplefinPosting('reader', 'family', sessionScope, 'import'), 'pending');
+    const fingerprint = monitor.verifiedScope();
+    const statement = current.receipt.statementAfterSetup('reader', 'family', current.revision, fingerprint);
+    const payment = current.transferSetup.take(current.transferScene, 'reader', current.revision, fingerprint, sessionScope);
+    assert.deepEqual({ statement, payment }, restore
+      ? { statement: file, payment: transfer } : { statement: undefined, payment: undefined });
+    assert.equal(current.receipt === receipt, restore);
+    assert.equal(current.transferScene === transferScene, restore);
+    assert.equal(current.transferSetup === transferSetup, restore);
+    assert.equal(current.statementDestination === original.statementDestination, restore);
+    assert.equal(current.transferSetup.take(current.transferScene, 'reader', current.revision, fingerprint, sessionScope), undefined);
+  });
+}
+
+test('only the current scene can reconcile a SimpleFIN posting after an access refusal and MFA', async t => {
+  const { render, auth, replies, source } = mountedAccountSetup();
+  const { sessionScope } = auth;
+  const { monitor } = render();
+  t.after(() => monitor.pause());
+  await monitor.activate();
+  const original = render().receipt;
+  const saved = receipt => receipt.pendingSimplefinPosting('reader', 'family', sessionScope, 'import');
+  original.rememberSimplefinPosting('reader', 'family', sessionScope, 'import', 'first');
+  assert.equal(saved(original), 'first');
+
+  replies.accounts = { data: null, status: 403, error: { code: '42501', message: 'Verify your authenticator to access Mintea.' } };
+  await monitor.verify();
+  assert.equal(monitor.getSnapshot().status, 'unavailable');
+  monitor.pause();
+  Object.assign(auth, { queryViewer: null, mfaStatus: 'required' });
+  const verifying = render();
+  assert.equal(saved(verifying.receipt), null);
+  assert.notEqual(verifying.monitor, monitor);
+
+  replies.accounts = [source];
+  Object.assign(auth, { queryViewer: 'reader', mfaStatus: 'ready' });
+  const recheck = render();
+  assert.equal(saved(recheck.receipt), null);
+  t.after(() => recheck.monitor.pause());
+  await recheck.monitor.activate();
+  const current = render().receipt;
+  assert.notEqual(current, original);
+  assert.equal(saved(current), 'first');
+  // An old completion cannot discard or overwrite the current request.
+  original.clearSimplefinPosting('first');
+  assert.equal(saved(current), 'first');
+  current.rememberSimplefinPosting('reader', 'family', sessionScope, 'import', 'second');
+  original.rememberSimplefinPosting('reader', 'family', sessionScope, 'import', 'late');
+  assert.equal(saved(current), 'second');
+  assert.equal(saved(original), null);
+  assert.equal(current.pendingSimplefinPosting('reader', 'family', {}, 'import'), null);
+  assert.equal(current.pendingSimplefinPosting('reader', 'other', sessionScope, 'import'), null);
+  assert.equal(current.pendingSimplefinPosting('reader', 'family', sessionScope, 'elsewhere'), null);
+  assert.equal(current.pendingSimplefinPosting('other', 'family', sessionScope, 'import'), null);
+  current.retireSimplefinPostingOutsideScope('reader', undefined, sessionScope, 'import', JSON.stringify(['other', [], []]));
+  assert.equal(saved(current), null);
+
+  current.rememberSimplefinPosting('reader', 'family', sessionScope, 'import', 'third');
+  recheck.monitor.pause();
+  auth.sessionScope = {};
+  const replacement = render();
+  t.after(() => replacement.monitor.pause());
+  await replacement.monitor.activate();
+  assert.equal(saved(render().receipt), null);
+  assert.equal(render().receipt.pendingSimplefinPosting('reader', 'family', auth.sessionScope, 'import'), null);
+});
+
+test('a confirmed save stays on its own route after denial without accepting a late completion', async t => {
+  const { render, auth, replies, source } = mountedAccountSetup();
+  const { monitor } = render();
+  t.after(() => monitor.pause());
+  await monitor.activate();
+  const { receipt, transferScene } = render();
+  const saved = { viewer: 'reader', householdId: 'family', revision: 0, accountId: source.id, sessionScope: auth.sessionScope };
+  const merged = { kind: 'merge', viewer: 'reader', householdId: 'family', revision: 0, accountId: source.id,
+    moved: 2, archived: 1, verifiedBalances: 1, bank: 'pending' };
+  receipt.complete('new', saved);
+  transferScene.report(merged);
+  assert.equal(receipt.getSnapshot(), 'new');
+  replies.accounts = { data: null, status: 403, error: { code: '42501', message: 'Verify your authenticator to access Mintea.' } };
+  await monitor.verify();
+  assert.equal(monitor.getSnapshot().status, 'unavailable');
+  transferScene.complete('new-property');
+  transferScene.report(null);
+  replies.accounts = [source];
+  await monitor.verify();
+  const current = render();
+  assert.equal(current.receipt.getSnapshot(), 'new');
+  assert.equal(current.receipt.getRecording(), saved);
+  assert.equal(current.transferScene.getSnapshot(), null);
+  assert.equal(current.transferScene.getOutcome(), merged);
+  assert.equal(current.receipt.take('new'), true);
+  assert.equal(current.receipt.take('new'), false);
+  assert.equal(current.transferScene.take('new-property'), false);
+});
+
+test('a hidden import cannot resume after a verified household change and return', async t => {
+  const { render, auth, replies, source } = mountedAccountSetup();
+  const { monitor } = render();
+  t.after(() => monitor.pause());
+  await monitor.activate();
+  const { receipt } = render();
+  const read = scene => scene.pendingSimplefinPosting('reader', 'family', auth.sessionScope, 'import');
+  receipt.rememberSimplefinPosting('reader', 'family', auth.sessionScope, 'import', 'pending');
+  assert.equal(read(receipt), 'pending');
+  // Import stays hidden throughout. No mounted Import effect retires this handle.
+  for (const household_id of ['other', 'family']) {
+    replies.household_members = [{ user_id: 'reader', household_id, role: 'owner' }];
+    replies.accounts = [{ ...source, household_id }];
+    await monitor.verify();
+    assert.equal(monitor.lastVerifiedHousehold(), household_id);
+  }
+  assert.equal(read(render().receipt), null);
+});
+
+test('a save confirmed during a routine check still needs its current owner after MFA', async t => {
+  const { render, auth, replies, source, added } = mountedAccountSetup();
+  const { monitor } = render();
+  t.after(() => monitor.pause());
+  await monitor.activate();
+  replies.accounts = [source, added];
+  await monitor.verify();
+  replies.accounts = [source];
+  await monitor.verify();
+  const { receipt, revision } = render();
+  assert.equal(revision, 2);
+  const saved = { viewer: 'reader', householdId: 'family', revision, accountId: source.id, sessionScope: auth.sessionScope };
+  const pending = Promise.withResolvers();
+  replies.accounts = pending.promise;
+  const refreshing = monitor.verify({ block: true });
+  receipt.complete('new', saved);
+  assert.equal(receipt.getSnapshot(), null);
+  pending.resolve({ status: 200, data: [source], error: null });
+  await refreshing;
+  assert.equal(receipt.getSnapshot(), 'new');
+  monitor.pause();
+  Object.assign(auth, { queryViewer: null, mfaStatus: 'required' });
+  assert.equal(render().receipt.getSnapshot(), null);
+  Object.assign(auth, { queryViewer: 'reader', mfaStatus: 'ready' });
+  replies.accounts = [source];
+  const next = render().monitor;
+  t.after(() => next.pause());
+  assert.notEqual(next, monitor);
+  await next.activate();
+  const verified = render();
+  assert.equal(verified.receipt.getRecording(), saved);
+  assert.equal(verified.revision, revision);
+  const account = { ...source, deleted_at: null, merged_into_account_id: null };
+  const resume = row => verifiedOutcomeAccount(verified.receipt.getRecording(), [row], 'reader', verified.revision);
+  assert.equal(resume(account), account);
+  assert.equal(resume({ ...account, owner_user_id: 'other' }), undefined);
+  assert.equal(resume({ ...account, merged_into_account_id: 'another' }), undefined);
+});
+
+function watchAccessCache() {
+  const effects = [];
+  const { render, switchHousehold } = moveAccessBoundary((apply, deps) => {
+    // Mount the real cache effects in declaration order, without app timers or navigation.
+    if (deps?.some((value) => value instanceof QueryClient)) effects.push(apply);
+  });
+  const { monitor, cache } = render();
+  const requests = [];
+  const verify = monitor.verify;
+  monitor.verify = (...args) => {
+    const request = verify(...args);
+    requests.push(request);
+    return request;
+  };
+  const cleanup = effects.map((apply) => apply());
+  cache.setQueryData(['profile', 'reader'], { household: 'family' });
+  cache.setQueryData(['accounts', 'reader'], []);
+  return { monitor, cache, requests, switchHousehold, unmount: () => cleanup.forEach((dispose) => dispose?.()) };
+}
+
+test('clearing the retired profile does not start another access check', async () => {
+  const { monitor, cache, requests, switchHousehold, unmount } = watchAccessCache();
+  await monitor.activate();
+  switchHousehold();
+  await monitor.verify();
+  assert.notEqual(monitor.getSnapshot().cache, cache);
+  unmount();
+  assert.equal(cache.getQueryData(['profile', 'reader']), undefined);
+  assert.equal(requests.length, 1);
+});
+
+test('late account invalidation from an obsolete cache cannot recheck its replacement', async () => {
+  const { monitor, cache, requests, switchHousehold, unmount } = watchAccessCache();
+  await monitor.activate();
+  switchHousehold();
+  await monitor.verify();
+  assert.notEqual(monitor.getSnapshot().cache, cache);
+  await cache.invalidateQueries({ queryKey: ['accounts'] });
+  assert.equal(requests.length, 1);
+  unmount();
+});
+
+test('the current cache still rechecks account invalidation and profile removal', async () => {
+  const { monitor, cache, requests, unmount } = watchAccessCache();
+  await monitor.activate();
+  await cache.invalidateQueries({ queryKey: ['accounts'] });
+  assert.equal(requests.length, 1);
+  await requests[0];
+  cache.removeQueries({ queryKey: ['profile'] });
+  assert.equal(requests.length, 2);
+  await requests[1];
+  assert.equal(monitor.getSnapshot().status, 'ready');
+  assert.equal(monitor.getSnapshot().cache, cache);
+  unmount();
+});
 
 test('temporary MFA failure hides a pending move until the same session and household verify', async () => {
   const { auth, render, pending } = moveAccessBoundary();
