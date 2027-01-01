@@ -140,8 +140,8 @@ export const featureGuide: readonly Group[] = [
       ['Device app lock', 'On a supported phone or tablet, open Settings → Access → Device app lock. Use that device’s passcode or biometrics when you return to Mintea. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
-      ['Session controls', 'Switch accounts or sign out here. Signing out on the web also signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout'],
-      ['Sign out other devices', 'Stop other sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
+      ['Session controls', 'In Profile, choose Sign out or Switch account. On the web, this also signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout here'],
+      ['Sign out other devices', 'In Settings → Access, choose Sign out other devices to stop those sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
       ['Account deletion', 'Review what deleting your entire Mintea account removes and how to request deletion if you’ve lost access.', 'close delete deleting personal data erase rights'],
     ],
@@ -252,19 +252,35 @@ const planQuestions = new Set([
 ]);
 
 // Device and product names can appear on either side of the action.
-// Keep bank logins and sign-in email in the more specific tool search.
-const signInContext = new Set([
+// A phone alone doesn't mean the reader wants to end another login.
+const appContext = new Set([
   ...filler, 'mintea', 'account', 'app', 'application', 'website', 'web', 'browser', 'site',
   'phone', 'mobile', 'iphone', 'ipad', 'android', 'ios', 'device', 'tablet', 'computer', 'desktop', 'laptop',
-  'google', 'apple', 'using', 'via', 'new', 'same', 'existing', 'another', 'different', 'other', 'second',
-  'work', 'personal', 'again', 'screen', 'page', 'password',
+  'work', 'personal', 'shared', 'new', 'same', 'current', 'again', 'screen', 'page', 'here', 'using', 'via',
   'help', 'want', 'need', 'trouble', 'cant', 'cannot', 'unable', 'why', 'if',
 ]);
+const signInContext = new Set([...appContext, 'google', 'apple', 'existing', 'another', 'different', 'other', 'second', 'password']);
+const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'tabs']);
+const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
+const remoteDevice = /\b(?:another|different|other|old|all|every) (?:android |work )?(?:device|session|phone|iphone|ipad|browser|computer|laptop|tablet)s?\b/;
+const switchAction = /\bswitch(?:ing)? (?:(?:another|different|other|second) )?(?:mintea )?(?:accounts?|users?|profiles?)\b/;
+
+function sessionTool(phrase: string) {
+  const scope = sessionSearch(phrase);
+  if (scope === 'other-sessions') return 'Sign out other devices';
+  if (scope === 'session') return 'Session controls';
+  if (signOutAction.test(phrase)) {
+    if (remoteDevice.test(phrase) || /\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/.test(phrase)) return 'Sign out other devices';
+    if (tokens(phrase.replace(signOutAction, ' ')).every(term => signOutContext.has(term))) return 'Session controls';
+  }
+  if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
+}
 
 function signInTool(phrase: string) {
   if (!signInAction.test(phrase)) return;
-  if (/\b(?:another|different|other|second) (?:mintea )?(?:account|user|profile)\b/.test(phrase)) return 'Session controls';
+  if (/\b(?:as someone else|(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/.test(phrase)) return 'Session controls';
   if (/\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)\b/.test(phrase)) return 'Sign-in protection';
+  // Leave bank logins and sign-in email to the more specific tool search.
   if (tokens(phrase.replace(signInAction, ' ')).every(term => signInContext.has(term))) return 'Sign-in & recovery';
 }
 
@@ -274,12 +290,9 @@ function requestedTool(query: string) {
   const raw = tokens(query);
   const original = raw.join(' ');
   const phrase = requestPhrase(raw);
-  const session = sessionSearch(phrase);
-  if (session === 'other-sessions') return 'Sign out other devices';
-  if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
-  const signingIn = signInTool(phrase);
-  if (signingIn) return signingIn;
-  if (/^(?:switch(?:ing)? (?:accounts?|users?|profiles?)|change (?:accounts?|users?))$/.test(phrase) ||
+  const access = sessionTool(phrase) ?? signInTool(phrase);
+  if (access) return access;
+  if (/^change (?:accounts?|users?)$/.test(phrase) ||
       /^(?:switch|change) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
   // Drop “what if” only for specific help requests. Keep it for scenarios
   // like “What if I spend more?” in the regular feature search.

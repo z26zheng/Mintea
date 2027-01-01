@@ -421,9 +421,13 @@ test('bank services stay separate from Mintea support and edits to personal reco
 
 test('a lost phone, a local logout and getting back in lead to different guides', () => {
   for (const [topic, queries] of [
-    ['other-sessions', ['remote logout', 'remote log out', 'log out lost phone', 'log off remotely', 'log out of my stolen phone']],
+    ['other-sessions', ['remote logout', 'remote log out', 'log out lost phone', 'log off remotely', 'log out of my stolen phone',
+      'Log out of all my other devices', 'Log out on my old iPhone', 'Sign me out of my lost laptop', 'Sign out on another phone']],
     ['session', ['logout', 'log off', 'log out here', 'log out this phone', 'Where is the log out button?',
-      'Sign in with another account', 'Log in as a different user', 'Sign into my second Mintea account on this phone']],
+      'Sign in with another account', 'Log in as a different user', 'Sign into my second Mintea account on this phone',
+      'Where do I log out on my phone?', 'Log out on my iPhone', 'Log out of the Mintea app', 'Sign out of my account',
+      'How do I log out on my computer?', 'Signing out while offline', 'Log off on a shared tablet',
+      'Switch users on my phone', 'Switch to another account on Android', 'Log in as someone else']],
     ['sign-in', ['login', 'log in', 'sign in', 'Where is the log in button?', 'Password recovery',
       'How do I log in on my phone?', 'How do I log in to my account?', 'Mintea log in',
       'I can’t sign into my Mintea account from a new device', 'How do I log back in on Android?',
@@ -432,6 +436,8 @@ test('a lost phone, a local logout and getting back in lead to different guides'
   ]) {
     for (const query of queries) assert.deepEqual(results(query).map(tool => featureTopics[tool]), ['/help?topic=' + topic], query);
   }
+  assert.match(matchingFeatures('Log out on my phone')[0].tools[0][1], /In Profile, choose Sign out or Switch account/);
+  assert.match(matchingFeatures('Log out on my old phone')[0].tools[0][1], /Settings → Access/);
   assert.deepEqual(results('bank login'), ['Manual accounts']);
   assert.deepEqual(results('sign-in email'), ['Sign-in email']);
   assert.deepEqual(results('two-factor sign-in'), ['Sign-in protection']);
