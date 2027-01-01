@@ -141,7 +141,7 @@ export const featureGuide: readonly Group[] = [
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'In Profile, choose Sign out or Switch account. On a phone, look under More → Profile. On the web, this signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout here'],
-      ['Sign out other devices', 'In Settings → Access, choose Sign out other devices to stop those sessions from renewing. They may still work until their current access expires. You can then sign out here too.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
+      ['Sign out other devices', 'In Settings → Access, choose Sign out other devices. All other Mintea sessions stop renewing but may still work until their current access expires. You stay signed in here unless you also sign out.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
       ['Account deletion', 'Review what deleting your entire Mintea account removes and how to request deletion if you’ve lost access.', 'close delete deleting personal data erase rights'],
     ],
@@ -266,8 +266,8 @@ const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|s
 const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any', 'option']);
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
-const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:(?:browser|chrome|safari|firefox|edge) )?(?:tabs?|windows?)\b/g;
-const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|android|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet|android|mobile|pc|mac|macbook)s?\b/g;
+const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:browser )?(?:tabs?|windows?)\b/g;
+const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|current|android|desktop|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet|android|mobile)s?\b/g;
 const removeAccess = /^(?:(?:remove|disconnect|unlink|delete) (?:mintea )?account from|(?:remove|revoke) access(?: from| on| in| for)?) /;
 const elsewhere = /\b(?:another|different|other|old|lost|stolen)\b/;
 // requestPhrase has already dropped “I” and “to” from “a phone I no longer have access to”.
@@ -283,6 +283,15 @@ function accessLocation(phrase: string) {
     .replace(/\b(in|on|using|via) (?:google )?(?:chrome|safari|firefox|edge)\b(?! (?:account|profile|login))/g, '$1 browser');
 }
 
+// “Sign out of this PC” names a device even without “on”. A browser
+// name needs a noun here. “Sign out of Chrome” is a different service.
+function sessionTarget(value: string) {
+  return accessLocation(value
+    .replace(/\b(?:all|every) other /g, 'other ')
+    .replace(/\b(?:pc|mac|macbook)(s?)\b(?! (?:account|profile|login))/g, 'computer$1')
+    .replace(/\b(?:(?:google )?chrome|(?:apple )?safari|(?:mozilla )?firefox|(?:microsoft )?edge) (?=(?:browser|tab|window|session)s?\b)/g, ''));
+}
+
 function sessionTool({ scoped, phrase }: FeatureRequest) {
   const scope = sessionSearch(scoped);
   if (scope === 'other-sessions') return 'Sign out other devices';
@@ -293,17 +302,17 @@ function sessionTool({ scoped, phrase }: FeatureRequest) {
   // Removing a login from a device should never suggest permanent deletion.
   const devices = scoped.replace(removeAccess, '');
   if (devices !== scoped) {
-    const device = devices.replace(missingDevice, '$1');
-    if (isTaskLocation(device)) return device !== devices || elsewhere.test(device) ? 'Sign out other devices' : 'Session controls';
+    const target = sessionTarget(devices);
+    const device = target.replace(missingDevice, '$1');
+    if (isTaskLocation(device)) return device !== target || elsewhere.test(device) ? 'Sign out other devices' : 'Session controls';
     // Plurals like “all other devices” must describe the whole target.
-    const target = accessLocation(devices).replace(/^all other /, 'other ');
     if (!target.replace(remoteDevice, '').trim()) return 'Sign out other devices';
   }
   if (signOutAction.test(scoped)) {
     // Tabs and windows in one browser profile share a login. Check the
     // task separately so the Windows platform never counts as open windows.
     const task = phrase.replace(missingDevice, '$1');
-    const target = accessLocation(task).replace(signOutAction, ' ')
+    const target = sessionTarget(task).replace(signOutAction, ' ')
       .replace(browserView, 'tab')
       .replace(/\b(?:account|user|current|browser) (?=sessions?\b)/g, '');
     const context = target.replace(remoteDevice, ' ').replace(/\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/g, ' ');
@@ -415,6 +424,9 @@ function requestedTool(input: FeatureRequest) {
   // “Sign in to my email” asks about an inbox. Stop here so keyword
   // matching cannot drop “to” and suggest the address-change guide.
   if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
+  // A browser can be the destination of a permission change, just as a
+  // bank can be the destination of a login. Keep “in Safari” as a location.
+  if (/\b(?:revoke|remove) access (?:to|for) (?:(?:my|the) )?(?:(?:google )?chrome|safari|firefox|edge)$/.test(original)) return null;
   // A Windows account is separate from a Mintea login on a Windows PC.
   if (/\b(?:windows|macos|mac|macbook|pc|android|ios|iphone|ipad|browser) (?:accounts?|profiles?)\b/.test(original) &&
       (signInAction.test(original) || signOutAction.test(original))) return null;

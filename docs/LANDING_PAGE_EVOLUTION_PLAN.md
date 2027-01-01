@@ -159,7 +159,10 @@ preview discards its edits.
   guide even when the reader mentions browser tabs. Check “Remove
   access on my phone” and “Log out of a device I no longer have” too.
   Neither should suggest deleting the account. Signing out of a
-  Windows or Android account is outside Mintea.
+  Windows or Android account is outside Mintea. Compare “Sign out of
+  this PC” with “Sign out of all Chrome browsers”. The first affects
+  the current session. The second points to the other sessions. A
+  request to sign out of Chrome itself should show neither instruction.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.

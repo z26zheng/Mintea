@@ -724,6 +724,29 @@ test('a named platform keeps sign-out local unless the reader identifies another
   }
 });
 
+test('explicit computer and browser targets keep their scope without matching a browser account', () => {
+  for (const name of ['PC', 'Mac', 'MacBook', 'Windows PC', 'Chrome browser', 'Google Chrome browser',
+    'Safari browser', 'Microsoft Edge browser', 'Firefox browser']) {
+    for (const prefix of ['Sign out of this ', 'Sign out of my current ', 'Log out of my ']) {
+      assert.deepEqual(results(prefix + name), ['Session controls'], prefix + name);
+    }
+    for (const query of ['Log out of my other ' + name, 'Sign out of all ' + name + 's',
+      'Sign me out of every other ' + name, 'Remove my account from my lost ' + name]) {
+      assert.deepEqual(results(query), ['Sign out other devices'], query);
+    }
+  }
+  const instructions = matchingFeatures('Sign out of all Chrome browsers')[0].tools[0][1];
+  assert.match(instructions, /All other Mintea sessions.*until their current access expires.*stay signed in here/);
+  for (const browser of ['Chrome', 'Google Chrome', 'Edge', 'Safari', 'Firefox']) {
+    assert.deepEqual(results('Sign out of all ' + browser + ' windows on this PC'), ['Session controls']);
+    assert.deepEqual(results('Log out of all ' + browser + ' tabs on my old Mac'), ['Sign out other devices']);
+    for (const query of ['Log out of ' + browser, 'Sign out of my ' + browser + ' account',
+      'Log out of ' + browser + ' on my old Mac', 'Revoke access to ' + browser]) {
+      assert.deepEqual(results(query), [], query);
+    }
+  }
+});
+
 test('browser tabs and windows share one login unless the request names another device', () => {
   for (const query of [
     'Log out of all browser tabs here', 'Log out of all browser tabs on this device',

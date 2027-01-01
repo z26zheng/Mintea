@@ -577,6 +577,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Previously used Google in Safari', 'Sign-in & recovery', 'sign-in'],
     ['Used Google on the web on my iPhone?', 'Sign-in & recovery', 'sign-in'],
     ['Log out on macOS', 'Session controls', 'session'],
+    ['Sign out of this PC', 'Session controls', 'session'],
+    ['Sign out of my current Mac', 'Session controls', 'session'],
+    ['Log out of my other Chrome browser', 'Sign out other devices', 'other-sessions'],
+    ['Sign out of all Chrome browsers', 'Sign out other devices', 'other-sessions'],
     ['Remove access on my phone', 'Session controls', 'session'],
     ['Log out of a device I no longer have', 'Sign out other devices', 'other-sessions'],
     ['Sign out of Mintea from my old mobile', 'Sign out other devices', 'other-sessions'],
@@ -586,7 +590,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     assert.deepEqual(await guide.locator('dt:visible').allTextContents(), [label], query);
     assert.equal(await guide.locator('a[data-landing-tool]').getAttribute('href'), '/help?topic=' + topic, query);
     assert.equal(await support.getAttribute('href'), '/help', query);
-    if (topic === 'other-sessions') assert.match(await instructions.innerText(), /until their current access expires/);
+    if (topic === 'other-sessions') {
+      assert.match(await instructions.innerText(), /All other Mintea sessions.*until their current access expires.*stay signed in here/);
+    }
   }
   for (const query of ['Reset my password on my phone', 'I forgot my password on my phone']) {
     await search.fill(query);
