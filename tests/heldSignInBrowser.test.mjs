@@ -58,6 +58,21 @@ for (const engine of ['chromium', 'webkit']) {
           assert.equal(await page.goto(origin + '/#features'), null);
           assert.equal(await page.evaluate(() => location.hash), '#features');
         }
+        // Model history entries left behind by an older client. Traversal
+        // must replace each entry, even if it has no fragment at all.
+        await page.evaluate(() => {
+          history.pushState(history.state, '', '/?provider_refresh_token=fixture');
+          history.pushState(history.state, '', '/?provider_token=fixture#features');
+          history.pushState(history.state, '', '/#pricing');
+          history.back();
+        });
+        await page.waitForURL(origin + '/#features');
+        await page.evaluate(() => history.back());
+        await page.waitForURL(origin + '/');
+        await page.evaluate(() => history.forward());
+        await page.waitForURL(origin + '/#features');
+        await page.evaluate(() => history.forward());
+        await page.waitForURL(origin + '/#pricing');
         await page.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' });
         await heading('Sign in to Mintea');
         assert.equal(await button('Continue with Google').count(), 0);

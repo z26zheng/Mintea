@@ -70,7 +70,10 @@ const startedAtFreshWelcome = typeof window !== 'undefined' && Boolean(window.lo
 // Clear the address before that snapshot and keep only the exchange inputs.
 let initialWebReturn = typeof window !== 'undefined' && window.location && window.history
   ? captureWebAuthReturn(window) : null;
-let initialCodeAddress = initialWebReturn?.code ? window.location.href : null;
+// Compare the same address representation even if the browser refused to
+// replace a credential fragment. A rejected, mixed return still has no code.
+let initialCodeAddress = initialWebReturn?.code || initialWebReturn?.info.flow === 'oauth' ? webAuthReturnAddress() : null;
+let lastHistoryLength = initialCodeAddress ? window.history.length : 0;
 
 function lateFragmentPath(location: Location) {
   if (!location.hash) return null;
@@ -89,13 +92,47 @@ export function webAuthReturnAddress() {
   return path === null ? location.href : location.origin + path;
 }
 
+// Observe a departure before cleaning the new entry. Removing a query
+// credential can restore the old address, but cannot restore its code.
+export function onOriginalCodePage() {
+  if (initialCodeAddress !== null && webAuthReturnAddress() !== initialCodeAddress) retireCodePage();
+  return initialCodeAddress !== null;
+}
+
+export function retireCodePage() {
+  initialCodeAddress = null;
+  window.navigation?.removeEventListener('currententrychange', observeEntry);
+}
+
+function observeEntry(event: NavigationCurrentEntryChangeEvent) {
+  // Back and Forward can change entries without changing the visible URL.
+  if (event.navigationType === 'traverse') retireCodePage();
+  else onOriginalCodePage();
+}
+
+function lateResponsePath(location: Location) {
+  const { pathname, search, hash } = location;
+  if (pathname.replace(/\/$/, '') === SIGN_IN_EMAIL_CHANGE_PATH) {
+    const clean = emailChangeReturnPath(location.href);
+    return clean === pathname + search + hash ? null : clean;
+  }
+  if (search) {
+    const query = readAuthReturn(location.origin + pathname + search);
+    if (query.hasTokens || query.hasCode || query.hasError) return cleanAuthReturn(location.href);
+  }
+  // Preserve the exact spelling of a non-response query on a hash change.
+  return lateFragmentPath(location);
+}
+
 // Same-document navigation doesn't run startup again. Read the current
 // address because the event may describe an earlier history entry. Never
-// exchange a code or change the pending sign-in from this listener.
+// exchange a code or claim a sign-in from this listener.
 if (typeof window !== 'undefined' && window.location && window.history) {
-  const clearLateFragment = () => {
+  if (initialCodeAddress) window.navigation?.addEventListener('currententrychange', observeEntry);
+  const clearLateResponse = () => {
     const { location, history } = window;
-    const path = lateFragmentPath(location);
+    onOriginalCodePage();
+    const path = lateResponsePath(location);
     if (path === null) return;
     if (!replaceAddress(history, path.startsWith('//') ? location.origin + path : path)) {
       // Never send arbitrary query fields back to the server on fallback.
@@ -103,8 +140,20 @@ if (typeof window !== 'undefined' && window.location && window.history) {
       try { location.replace(location.origin + safe); } catch { /* Navigation may also be blocked. */ }
     }
   };
-  window.addEventListener?.('popstate', clearLateFragment, true);
-  window.addEventListener?.('hashchange', clearLateFragment, true);
+  window.addEventListener?.('popstate', () => {
+    if (initialCodeAddress && !window.navigation) {
+      // Older browsers may also send popstate when appending a fragment.
+      // Only ignore a new credential hash on the same return. When forward
+      // history was replaced and traversal is ambiguous, leave the code unused.
+      if (window.history.length === lastHistoryLength + 1 && lateFragmentPath(window.location) !== null) {
+        lastHistoryLength = window.history.length;
+      } else {
+        retireCodePage();
+      }
+    }
+    clearLateResponse();
+  }, true);
+  window.addEventListener?.('hashchange', clearLateResponse, true);
 }
 
 // The router sees a clean Home address even when it was originally a
@@ -116,11 +165,13 @@ export function canShowWelcomeWhileOpening() {
   return startedAtFreshWelcome && !initialWebReturn && isFreshWelcome(window, true);
 }
 
-export function takeInitialWebAuthReturn() {
+export function takeInitialWebAuthReturn(leftGoogleReturn?: (attempt: string) => void) {
   const callback = initialWebReturn;
   initialWebReturn = null;
-  // Back can leave the return page before the provider's first effect.
-  const address = initialCodeAddress;
-  initialCodeAddress = null;
-  return address === null || webAuthReturnAddress() === address ? callback : null;
+  if ((callback?.code || callback?.info.flow === 'oauth') && !onOriginalCodePage()) {
+    // Only the attempt ID is needed to clean up a matching chooser.
+    if (callback.info.flow === 'oauth' && callback.info.attempt) leftGoogleReturn?.(callback.info.attempt);
+    return null;
+  }
+  return callback;
 }
