@@ -19,7 +19,8 @@ import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfa
 import { emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import {
   browserExitWarning, createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, localSessionId, matchesStoredSession, recoverySessionId, requestAuthCommandLock,
-  sessionRequiresPasswordRecovery, storedAccessToken, storedPasswordRecovery, webChooserDeadlineKey, webExchangeKey, withPasswordRecovery, type AuthStorageEntry,
+  matchesSessionSnapshot, restoredSignIn, sessionRequiresPasswordRecovery, storedAccessToken, storedPasswordRecovery, webChooserDeadlineKey,
+  webExchangeKey, withoutProviderTokens, withPasswordRecovery, type AuthStorageEntry,
 } from './authSession';
 import { revokeNativePushForSignOut } from './pushEnrollment';
 import {
@@ -219,13 +220,7 @@ async function readStoredSignIn(): Promise<RestoreIssue | null> {
   try {
     const raw = 'inspectStoredSession' in sessionStorage ? await sessionStorage.inspectStoredSession(authSessionKey)
       : await sessionStorage.getItem(authSessionKey);
-    if (raw === null) return null;
-    let session: Session | null = null;
-    try {
-      const value = JSON.parse(raw) as Session | null;
-      if (typeof value?.user?.id === 'string' && storedAccessToken(raw)) session = value;
-    } catch { /* An unreadable saved value may still be forgotten by exact match. */ }
-    return { raw, session };
+    return raw === null ? null : restoredSignIn(raw);
   } catch {
     return 'unavailable';
   }
@@ -490,7 +485,7 @@ async function requestWebPasswordSignIn(credentials: { email: string; password: 
       (auth) => auth.signInWithPassword(credentials), undefined, transport.signal), signal);
     if (!isCurrent()) throw changed();
     if (!result) throw new AuthActionError('Sign-in timed out. Check your connection and try again.');
-    const next = result.data.session;
+    const next = result.data.session && withoutProviderTokens(result.data.session);
     if (!result.error && next) {
       committed = await sessionStorage.updateIfCurrent(authSessionKey, vacant,
         [[WEB_EXCHANGE_KEY, null], [authSessionKey, JSON.stringify(next)]], [reservation], () => publish(next));
@@ -511,7 +506,7 @@ async function requestNativePasswordSignIn(credentials: { email: string; passwor
     (auth) => auth.signInWithPassword(credentials), undefined, signal), signal);
   if (!isCurrent()) throw changed();
   if (!result) throw new AuthActionError('Sign-in timed out. Check your connection and try again.');
-  const next = result.data.session;
+  const next = result.data.session && withoutProviderTokens(result.data.session);
   if (result.error || !next) return result;
 
   // Native storage checks the form again after staging the private token.
@@ -754,7 +749,7 @@ async function requestConfirmation(email: string, password: string | null, ticke
         throw !rejected && verifiedBeforeSend ? unconfirmed(failure.checkRegistration) : failure;
       }
       if (data.session) {
-        const next = data.session;
+        const next = withoutProviderTokens(data.session);
         if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, vacant,
           [[authSessionKey, JSON.stringify(next)], [NATIVE_VERIFIER_KEY, null],
             ...emailAttemptMetadataKeys.map((key): AuthStorageEntry => [key, null]), ...retireReturn],
@@ -825,8 +820,10 @@ async function waitForPrivateAuth<T>(request: () => Promise<T>, signal?: AbortSi
   }
 }
 
-function exchangePrivateCode(verifier: string | null, code: string, signal?: AbortSignal) {
-  return waitForPrivateAuth(() => withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)), signal);
+async function exchangePrivateCode(verifier: string | null, code: string, signal?: AbortSignal) {
+  const result = await waitForPrivateAuth(() => withWebOAuthClient(verifier, (auth) => auth.exchangeCodeForSession(code)), signal);
+  if (!result || result.error || !result.data.session) return result;
+  return { ...result, data: { ...result.data, session: withoutProviderTokens(result.data.session) } };
 }
 
 async function checkPrivateRecovery<T>(run: (auth: Pick<MinteaClient['auth'], 'refreshSession' | 'mfa'>) => Promise<T>) {
@@ -935,7 +932,7 @@ function recoveryFromStorage(session: Session, credential: string | null, metada
     // Adopt a valid legacy guard without changing its invitation or path.
     void writeRecovery(() => sessionStorage.updateIfCurrent(authSessionKey,
       (raw) => matchesStoredSession(raw, session),
-      (raw) => storedPasswordRecovery(raw) ? [] : [[authSessionKey, withPasswordRecovery(raw!, true)]],
+      (raw) => storedPasswordRecovery(raw) ? [] : [[authSessionKey, withPasswordRecovery(restoredSignIn(raw!).raw, true)]],
       [[RECOVERY_KEY, metadata]])).catch(() => {});
   }
   return recovery;
@@ -996,7 +993,7 @@ function rememberRecovery(client: MinteaClient, session: Session, invite: string
       const marked = storedPasswordRecovery(stored);
       const updates: AuthStorageEntry[] = [];
       if (invite || destination || (!legacy && !marked)) updates.push([RECOVERY_KEY, recoveryRecord(session.user.id, sessionId, invite, destination)]);
-      if (!marked) updates.push([authSessionKey, withPasswordRecovery(stored!, true)]);
+      if (!marked) updates.push([authSessionKey, withPasswordRecovery(restoredSignIn(stored!).raw, true)]);
       return updates;
     }, [[RECOVERY_KEY, metadata]]);
   }).catch(() => {});
@@ -1463,6 +1460,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // A refresh can finish saving just before sign-out wins the storage lock
       // and still deliver its notification after the local session is retired.
       if (next && boundary.wasRetired(next)) return;
+      // A still-open older tab may broadcast a complete provider reply.
+      if (next) next = withoutProviderTokens(next);
       const previous = boundary.snapshot();
       // Suspending an unreadable tab removes its access immediately, but the
       // same saved login may become readable again. It has not been revoked.
@@ -1745,18 +1744,19 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const recovering = pendingRecovery(stored.session, stored.recovery, current);
           const removedByOlderTab = event && 'key' in event && event.key === RECOVERY_KEY && stored.recovery === null &&
             readRecoveryRecord(event.oldValue, userId, id, Date.now());
-          const finishedInOtherTab = event && 'key' in event && event.key === authSessionKey && event.oldValue &&
-            storedPasswordRecovery(event.oldValue) && withPasswordRecovery(event.oldValue, false) === stored.session;
-          if (finishedInOtherTab && recovering && id) {
+          const finishedCredential = event && 'key' in event && event.key === authSessionKey && event.oldValue &&
+            storedPasswordRecovery(event.oldValue) &&
+            matchesSessionSnapshot(stored.session, withPasswordRecovery(event.oldValue, false)) ? stored.session : null;
+          if (finishedCredential && recovering && id) {
             // A client that stores only the credential flag can finish the
             // same login without touching our continuation record.
-            void sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === stored.session,
+            void sessionStorage.updateIfCurrent(authSessionKey, (raw) => matchesSessionSnapshot(raw, finishedCredential),
               [[RECOVERY_KEY, JSON.stringify({ completed: { userId, sessionId: id } })]], [[RECOVERY_KEY, stored.recovery]])
               .then((saved) => { if (saved && active) reconcileBrowserSession(); }).catch(() => {});
           } else if (recovering && !prior.recovering) {
             onSession('PASSWORD_RECOVERY', current);
           } else if (prior.recovering && !marked && !recovering &&
-              (completedRecoveryRecord(stored.recovery, userId, id) || removedByOlderTab || finishedInOtherTab)) {
+              (completedRecoveryRecord(stored.recovery, userId, id) || removedByOlderTab || finishedCredential)) {
             boundary.completeRecovery(prior.scope);
             setRecoveryScope((scope) => scope === prior.scope ? null : scope);
             setAuthReturn((currentReturn) => currentReturn?.flow === 'recovery' && currentReturn.userId === userId
@@ -1883,8 +1883,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
         return;
       }
-      if (sessionEvent === undefined) boundary.record('INITIAL_SESSION', data.session);
-      const bootSession = sessionEvent === undefined ? data.session : sessionEvent;
+      const bootSession = sessionEvent === undefined
+        ? data.session && withoutProviderTokens(data.session) : sessionEvent;
+      if (sessionEvent === undefined) boundary.record('INITIAL_SESSION', bootSession);
       // A cold native return has already restored its approved destination.
       // A pre-existing login still discards unclaimed sign-in tasks.
       if (bootSession && !nativeReturn) authTask.discardPublicTask();
@@ -2240,7 +2241,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!isCurrent()) throw changed();
         const raw = await sessionStorage.getItem(authSessionKey);
         if (!raw || !isCurrent() || !matchesStoredSession(raw, session) || storedAccessToken(raw) !== session.access_token) throw changed();
-        const matches = (value: string | null) => isCurrent() && value === raw;
+        const matches = (value: string | null) => isCurrent() && matchesSessionSnapshot(value, raw);
         const result = await withSignInMfaClient(session, operation, controller.signal,
           async () => matches(await sessionStorage.getItem(authSessionKey)), (auth) => run(auth, session));
         if (!matches(await sessionStorage.getItem(authSessionKey))) throw changed();
@@ -2276,7 +2277,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           data.expires_in <= 0 || data.user?.id !== original.user.id || data.access_token === original.access_token) {
         throw new AuthActionError('Could not confirm this sign-in. Try again.');
       }
-      return { ...data, expires_at: Math.round(Date.now() / 1000) + data.expires_in };
+      return withoutProviderTokens({ ...data, expires_at: Math.round(Date.now() / 1000) + data.expires_in });
     });
     if (localSessionId(result) !== sessionId) throw new AuthActionError('Your sign-in changed. Check your sign-in again.');
     const published = await sessionStorage.updateIfCurrent(authSessionKey, matches,
@@ -2375,10 +2376,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       return isCurrent() && storedAccessToken(raw) === session.access_token ? raw : null;
     };
     // Another check may confirm a new address without rotating the token.
-    // Both requests and publication must still match the original record.
+    // Only removal of unused provider fields may differ from the original record.
     const raw = await readCurrentStorage();
     if (!raw) throw changed();
-    const matchesSnapshot = async () => await readCurrentStorage() === raw;
+    const matchesSnapshot = async () => matchesSessionSnapshot(await readCurrentStorage(), raw);
 
     let throttled = false;
     const status = await withSignInEmailClient(session, matchesSnapshot, async (auth) => {
@@ -2411,10 +2412,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     // Update only server-confirmed identity metadata on the exact credential
     // being displayed. The pending address stays out of shared storage.
     if (!status.email || !status.email_confirmed_at || !await matchesSnapshot()) throw changed();
-    const stored = JSON.parse(raw) as Session;
+    const stored = withoutProviderTokens(JSON.parse(raw) as Session);
     if (stored.user.email !== status.email) {
       const next = { ...stored, user: { ...stored.user, email: status.email, email_confirmed_at: status.email_confirmed_at } };
-      if (!await sessionStorage.setIfCurrent(authSessionKey, JSON.stringify(next), (candidate) => candidate === raw && isCurrent()) ||
+      if (!await sessionStorage.setIfCurrent(authSessionKey, JSON.stringify(next), (candidate) => isCurrent() && matchesSessionSnapshot(candidate, raw)) ||
           !isCurrent()) throw changed();
       receiveSession.current?.('USER_UPDATED', next);
     }
@@ -2911,7 +2912,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           : { recovery: await readFlowStorage(RECOVERY_KEY), session: await sessionStorage.getItem(authSessionKey) };
         const raw = snapshot?.session;
         if (!isCurrent() || !raw || !matchesStoredSession(raw, session)) throw changed();
-        const recovery: Session = JSON.parse(raw);
+        const recovery = withoutProviderTokens(JSON.parse(raw) as Session);
         if (!pendingRecovery(raw, snapshot?.recovery ?? null, recovery)) throw changed();
         return { raw, recovery };
       }
@@ -2926,12 +2927,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             const refreshed = result?.data.session;
             if (!isCurrent() || (refreshed && !sameLogin(refreshed))) throw changed();
             if (refreshed) {
-              const credential = withPasswordRecovery(JSON.stringify(refreshed), true);
+              const credential = withPasswordRecovery(JSON.stringify(withoutProviderTokens(refreshed)), true);
               await writeRecovery(async () => {
                 // The invitation and destination belong to this recovery, not the bearer.
                 const marker = await sessionStorage.getItem(RECOVERY_KEY);
                 await sessionStorage.updateIfCurrent(authSessionKey,
-                  (stored) => isCurrent() && stored === reviewed.raw && Boolean(pendingRecovery(stored, marker, reviewed.recovery)),
+                  (stored) => isCurrent() && matchesSessionSnapshot(stored, reviewed.raw) && Boolean(pendingRecovery(stored, marker, reviewed.recovery)),
                   [[authSessionKey, credential]], [[RECOVERY_KEY, marker]]);
               });
             }
@@ -2965,7 +2966,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
               (current) => isCurrent() && matchesStoredSession(current, recovery) && Boolean(pendingRecovery(current, pending, recovery)),
               (current) => {
                 const updates: AuthStorageEntry[] = [[RECOVERY_KEY, JSON.stringify({ completed: { userId, sessionId } })]];
-                if (storedPasswordRecovery(current)) updates.push([authSessionKey, withPasswordRecovery(current!, false)]);
+                if (storedPasswordRecovery(current)) updates.push([authSessionKey, withPasswordRecovery(restoredSignIn(current!).raw, false)]);
                 return updates;
               }, [[RECOVERY_KEY, pending]]);
           }).catch(() => {

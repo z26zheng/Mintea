@@ -1823,6 +1823,102 @@ test('the recovery credential keeps cold startup private without its side record
   }
 });
 
+// An older client can remove only the credential flag, leaving this tab
+// to record that the recovery finished. The write can wait for storage.
+async function finishLegacyRecovery(change) {
+  const login = knownSession('reader');
+  const key = 'mintea.auth-recovery';
+  let beforeWrite;
+  const view = authProvider('/reset-password', login, null, {
+    beforeStorageWrite() { beforeWrite?.(); },
+  });
+  view.render();
+  await tick();
+  view.receive('PASSWORD_RECOVERY', login);
+  view.render();
+  await tick();
+  assert.equal(view.render().isRecoveringPassword, true);
+  const marker = view.items.get(key);
+  assert.ok(flow.readRecoveryRecord(marker, 'reader', 'reader-session', Date.now()));
+  const older = { ...login, provider_token: 'unused', provider_refresh_token: 'also-unused' };
+  const unmarked = JSON.stringify(older);
+  const marked = boundaries.withPasswordRecovery(unmarked, true);
+  view.items.set(view.key, unmarked);
+  let entered = false;
+  beforeWrite = () => {
+    entered = true;
+    beforeWrite = undefined;
+    change(view, login, key, marker);
+  };
+  view.storageChanged({ oldValue: marked });
+  await tick();
+  view.render();
+  await tick();
+  assert.equal(entered, true);
+  assert.deepEqual(view.passwordUpdates, []);
+  return { view, login, key };
+}
+
+for (const cleaned of [false, true]) {
+  test('legacy reset completion with a continuation survives ' +
+    (cleaned ? 'provider cleanup while waiting for storage' : 'an unchanged credential'), async () => {
+    const { view, login, key } = await finishLegacyRecovery((tab, saved) => {
+      if (cleaned) tab.store(saved);
+    });
+    assert.deepEqual(JSON.parse(view.items.get(key)), {
+      completed: { userId: 'reader', sessionId: 'reader-session' },
+    });
+    assert.equal(view.render().isRecoveringPassword, false);
+    assert.equal(await view.render().client.accessToken(), login.access_token);
+    if (cleaned) assert.equal(view.items.get(view.key), JSON.stringify(login));
+    view.unmount();
+  });
+}
+
+test('legacy reset completion with a continuation cannot replace a newer decision', async () => {
+  for (const change of ['marker', 'reset', 'rotation', 'address', 'other', 'sign-out', 'provider']) {
+    let expected;
+    const { view, key } = await finishLegacyRecovery((tab, saved, name, marker) => {
+      tab.store(saved);
+      if (change === 'marker') tab.items.set(name, JSON.stringify({ ...JSON.parse(marker), expiresAt: Date.now() + 45_000 }));
+      if (change === 'reset') tab.store({ ...saved, mintea_password_recovery: true });
+      if (change === 'rotation') tab.store(knownSession('reader', 2));
+      if (change === 'address') tab.store({ ...saved, user: { ...saved.user, email: 'other@example.test' } });
+      if (change === 'other') tab.store(knownSession('other'));
+      if (change === 'sign-out') tab.store(null);
+      if (change === 'provider') tab.store({ ...saved, provider_token: 'replacement' });
+      expected = [tab.items.get(name), tab.items.get(tab.key)];
+    });
+    assert.deepEqual([view.items.get(key), view.items.get(view.key)], expected, change);
+    assert.equal(view.render().isRecoveringPassword, true, change);
+    assert.equal(view.render().queryViewer, null, change);
+    view.unmount();
+  }
+});
+
+test('provider credential cleanup can accompany a sibling reset but cannot complete it alone', async () => {
+  for (const completed of [false, true]) {
+    const original = knownSession('reader');
+    const view = authProvider('/dashboard', original);
+    view.render();
+    await tick();
+    const older = { ...original, provider_token: 'provider-only', provider_refresh_token: 'provider-refresh-only' };
+    const guarded = JSON.stringify({ ...older, mintea_password_recovery: true });
+    const saved = view.items.get(view.key);
+    view.items.set(view.key, guarded);
+    view.storageChanged({ oldValue: saved });
+    assert.equal(view.render().isRecoveringPassword, true);
+    view.items.set(view.key, completed ? saved : boundaries.withPasswordRecovery(saved, true));
+    view.storageChanged({ oldValue: guarded });
+    view.render();
+    await tick();
+    assert.equal(view.render().isRecoveringPassword, !completed);
+    assert.deepEqual(view.render().session, original);
+    if (completed) assert.equal(await view.render().client.accessToken(), original.access_token);
+    else assert.equal(view.render().queryViewer, null);
+  }
+});
+
 test('a sibling tab sees a credential-only reset start and complete without an SDK event', async () => {
   const original = knownSession('reader');
   const view = authProvider('/dashboard', original);
@@ -3604,6 +3700,55 @@ test('a sign-out queued before a new login cannot clear the replacement session 
   await assert.rejects(signOut, /session changed/);
   assert.equal(view.render().session.user.id, 'next');
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'new-verifier');
+});
+
+test('earlier provider login cannot reintroduce extra credentials on startup or a broadcast', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const login = knownSession('first');
+    const earlier = { ...login, provider_token: 'old-access', provider_refresh_token: 'old-refresh' };
+    const view = authProvider('/settings', earlier, null, { platform });
+    view.render();
+    await tick();
+    assert.deepEqual(view.render().session, login);
+    const rotated = knownSession('first', 1, boundaries.localSessionId(login));
+    view.receive('TOKEN_REFRESHED', { ...rotated, provider_token: 'separate' });
+    await tick();
+    assert.deepEqual(view.render().session, rotated);
+  }
+});
+
+test('earlier provider login remains forgettable offline without exposing it or removing another login', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const interrupted of [true, false]) {
+      const init = Promise.withResolvers();
+      const earlier = {
+        ...knownSession('first'), expires_at: 1, provider_token: 'old-access', provider_refresh_token: 'old-refresh',
+      };
+      const view = authProvider('/settings', earlier, null, {
+        platform, startOffline: true, initialize: interrupted ? () => init.promise : async () => { throw Error('Offline'); },
+        getSessionResult: async () => { throw Error('Offline'); },
+      });
+      view.render();
+      await tick();
+      const state = view.render();
+      assert.equal(state.session, null);
+      assert.equal(state.queryViewer, null);
+      assert.equal(state.signInRestore?.canForget, true);
+      if (interrupted) {
+        const replacement = knownSession('replacement');
+        view.store(replacement);
+        await assert.rejects(state.signInRestore.forget(), /could not forget/i);
+        assert.deepEqual(JSON.parse(view.items.get(view.key)), replacement);
+        init.resolve({});
+        await tick();
+      } else {
+        await state.signInRestore.forget();
+        assert.equal(view.items.has(view.key), false);
+        assert.equal(view.render().signInRestore, null);
+      }
+      assert.deepEqual(view.revocations, []);
+    }
+  }
 });
 
 test('offline relaunch can forget a saved sign-in before SDK initialization completes', async () => {
@@ -7730,6 +7875,202 @@ test('Google sign-in can reopen Subscriptions after Mintea restarts without carr
     assert.equal(signedIn.finishAuthTask('reader').path, null);
   }
 });
+
+// An older tab or a failed storage upgrade can leave provider fields in
+// place until another tab first reads this login. Only their exact removal
+// may coexist with a protected action.
+function cleanupOnAnotherTab(view) {
+  const saved = JSON.parse(view.items.get(view.key));
+  view.store({ ...saved, provider_token: 'extra-access', provider_refresh_token: 'extra-renewal' });
+  return () => view.store(saved);
+}
+
+test('provider cleanup during reset renewal preserves the pending password operation', async () => {
+  const refreshed = recoveryCredential(2, 3600);
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { view, marker } = await expiredRecovery({
+    recoveryHttp: (_url, options) => {
+      if (options.method === 'GET') return Response.json({ id: 'reader', factors: [{ status: 'verified' }] });
+      started.resolve();
+      return response.promise;
+    },
+    beforePasswordRequest: () => {
+      assert.equal(view.items.get('mintea.auth-recovery'), marker);
+      assert.equal(boundaries.storedPasswordRecovery(view.items.get(view.key)), true);
+    },
+  });
+  const cleanup = cleanupOnAnotherTab(view);
+  const draft = view.render();
+  const saving = draft.updatePassword('Fixture-only new password');
+  await started.promise;
+  cleanup();
+  response.resolve(Response.json(refreshed));
+  await saving;
+  assert.deepEqual(view.passwordBearers, ['Bearer ' + refreshed.access_token]);
+  assert.equal(view.render().sessionScope, draft.sessionScope);
+  assert.equal(view.render().isRecoveringPassword, false);
+  assert.doesNotMatch(view.items.get(view.key), /provider_(refresh_)?token/);
+});
+
+for (const when of ['checking', 'publishing']) {
+  test('provider cleanup while ' + when + ' an email status preserves the confirmed email', async () => {
+    const first = knownSession('first');
+    Object.assign(first.user, { email_confirmed_at: '2026-12-22T00:00:00Z', app_metadata: { providers: ['email'] } });
+    const confirmed = { ...first.user, email: 'confirmed@example.test', email_confirmed_at: '2026-12-23T00:00:00Z' };
+    let beforeWrite;
+    const view = authProvider('/settings', first, null, {
+      beforeStorageWrite() { beforeWrite?.(); },
+      emailChange: { client: async (_session, current, run) => run({
+        getUser: async () => {
+          if (when === 'checking') cleanup();
+          else beforeWrite = () => { beforeWrite = undefined; cleanup(); };
+          assert.equal(await current(), true);
+          return { data: { user: confirmed } };
+        },
+      }) },
+    });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    const cleanup = cleanupOnAnotherTab(view);
+    const result = await view.render().checkSignInEmail();
+    assert.deepEqual(result, { email: confirmed.email, pendingEmail: null });
+    assert.equal(JSON.parse(view.items.get(view.key)).user.email, confirmed.email);
+    assert.equal(view.render().session.user.email, confirmed.email);
+    assert.doesNotMatch(view.items.get(view.key), /provider_(refresh_)?token/);
+  });
+}
+
+test('provider cleanup during an authenticator list read preserves the active login', async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { view, state } = await readyAuthenticatorSettings({
+    mfaClient: async (_session, _op, _signal, current) => {
+      started.resolve(current);
+      return response.promise;
+    },
+  });
+  const cleanup = cleanupOnAnotherTab(view);
+  const listing = state.authenticatorSettings.list();
+  const current = await started.promise;
+  cleanup();
+  const stillCurrent = await current();
+  response.resolve([]);
+  assert.deepEqual(await listing, []);
+  assert.equal(stillCurrent, true);
+  assert.equal(view.render().sessionScope, state.sessionScope);
+});
+
+test('provider cleanup during renewal cannot undo a completed password recovery', async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { view } = await expiredRecovery({
+    recoveryHttp: () => { started.resolve(); return response.promise; },
+  });
+  const cleanup = cleanupOnAnotherTab(view);
+  const saving = assert.rejects(view.render().updatePassword('Fixture-only new password'), /session changed/i);
+  await started.promise;
+  cleanup();
+  const finished = boundaries.withPasswordRecovery(view.items.get(view.key), false);
+  view.items.set(view.key, finished);
+  view.items.delete('mintea.auth-recovery');
+  response.resolve(Response.json(recoveryCredential(2, 3600)));
+  await saving;
+  assert.equal(view.items.get(view.key), finished);
+  assert.equal(view.items.has('mintea.auth-recovery'), false);
+  assert.deepEqual(view.passwordUpdates, []);
+});
+
+test('provider cleanup during an authenticator check cannot cover up another change', async () => {
+  for (const change of ['sign-out', 'login', 'guard', 'address', 'provider']) {
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const { view, first, state } = await readyAuthenticatorSettings({
+      mfaClient: async (_session, _op, _signal, current) => {
+        started.resolve(current);
+        return response.promise;
+      },
+    });
+    const cleanup = cleanupOnAnotherTab(view);
+    const denied = assert.rejects(state.authenticatorSettings.list(), /sign-in changed/);
+    const current = await started.promise;
+    cleanup();
+    if (change === 'sign-out') view.store(null);
+    if (change === 'login') view.store(knownSession('reader', 2, 'different-login'));
+    if (change === 'guard') view.store({ ...first, mintea_password_recovery: true });
+    if (change === 'address') view.store({ ...first, user: { ...first.user, email: 'new@example.test' } });
+    if (change === 'provider') view.store({ ...first, provider_token: 'unrelated' });
+    const saved = view.items.get(view.key);
+    assert.equal(await current(), false, change);
+    response.resolve([]);
+    await denied;
+    assert.equal(view.items.get(view.key), saved);
+  }
+});
+
+// A provider's credentials grant different access from the Mintea session.
+// Pass the installed SDK's response through both app callback paths.
+async function providerExchangeFixture() {
+  const storageKey = randomUUID();
+  const response = {
+    ...knownSession('provider-reader'), refresh_token: 'mintea-refresh', expires_in: 3600, token_type: 'bearer',
+    provider_token: 'provider-only', provider_refresh_token: 'provider-refresh-only',
+  };
+  const client = new AuthClient({
+    url: 'https://example.test/auth/v1', storageKey, flowType: 'pkce',
+    persistSession: true, autoRefreshToken: false, skipAutoInitialize: true,
+    storage: {
+      getItem: (name) => name === `${storageKey}-code-verifier` ? JSON.stringify('fixture') : null,
+      removeItem() {}, setItem() {},
+    },
+    fetch: async (url, init) => {
+      assert.equal(new URL(url).searchParams.get('grant_type'), 'pkce');
+      assert.equal(init.method, 'POST');
+      return Response.json(response);
+    },
+  });
+  try {
+    const { data, error } = await client.exchangeCodeForSession('fixture');
+    assert.equal(error, null);
+    const { provider_token, provider_refresh_token, ...expected } = data.session;
+    assert.equal(provider_token, response.provider_token);
+    assert.equal(provider_refresh_token, response.provider_refresh_token);
+    return { returned: Object.freeze(data.session), expected };
+  } finally { await client.dispose(); }
+}
+
+for (const platform of ['web', 'android', 'ios']) {
+  test(`provider sign-in on ${platform} keeps only the Mintea credentials`, async () => {
+    const { returned, expected } = await providerExchangeFixture();
+    let view;
+    let stored;
+    if (platform === 'web') {
+      const launch = authProvider('/sign-in', null);
+      launch.render();
+      await tick();
+      await launch.render().signInWithProvider('google');
+      view = authProvider(webOAuthReturn(launch), null, returned, { stored: launch.items, tabStored: launch.tabItems });
+      stored = () => view.items.get(view.key);
+    } else {
+      const { key, nativeStorage } = nativeStartupStorage();
+      const attempt = randomUUID();
+      const initialUrl = `${native.NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${attempt}&code=fixture`;
+      await nativeStorage.setItem(key + '-code-verifier', 'fixture-verifier');
+      await nativeStorage.setItem(key + '-native-oauth', JSON.stringify({
+        id: attempt, provider: 'google', expiresAt: Date.now() + 60_000, destination: '/bills',
+      }));
+      view = authProvider('/', null, returned, { ...(platform === 'android' ? android : ios), initialUrl, nativeStorage });
+      stored = () => nativeStorage.getItem(key);
+    }
+    view.render();
+    await tick();
+    assert.deepEqual(JSON.parse(await stored()), expected);
+    assert.deepEqual(view.render().session, expected);
+    assert.equal(returned.provider_token, 'provider-only');
+  });
+}
 
 test('a cold native provider return restores only a fresh matching continuation', async () => {
   const attempt = randomUUID();

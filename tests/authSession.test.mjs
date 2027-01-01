@@ -5,7 +5,7 @@ import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 
 import {
   createAuthCommandQueue, createAuthSessionBoundary, forgetLocalSession, guardSessionWrites, recoverySessionId,
-  storedPasswordRecovery, webChooserDeadlineKey, webExchangeKey, withPasswordRecovery,
+  restoredSignIn, storedPasswordRecovery, webChooserDeadlineKey, webExchangeKey, withPasswordRecovery,
 } from '../apps/mintea/lib/authSession.ts';
 
 const session = (userId, token) => ({ user: { id: userId }, access_token: token });
@@ -57,6 +57,132 @@ test('recovery records can be tied to a session across refresh without retaining
   assert.equal(read(token('reader', 'new-sign-in', 3)), 'new-sign-in');
   assert.equal(read(token('other-reader', 'reset-session', 1)), null);
   assert.equal(read('invalid'), null);
+});
+
+function providerSessionStore(change) {
+  const key = 'fixture-session';
+  const expected = {
+    ...session('reader', 'mintea-access'), refresh_token: 'mintea-refresh', mintea_password_recovery: true,
+  };
+  const old = { ...expected, provider_token: 'separate-access', provider_refresh_token: 'separate-refresh' };
+  const verifier = key + '-code-verifier';
+  const memory = new Map([[key, JSON.stringify(old)], [verifier, 'unrelated']]);
+  let writes = 0;
+  const store = createWebAuthStorage(() => ({
+    getItem: (name) => memory.get(name) ?? null,
+    setItem: (name, value) => { writes++; memory.set(name, value); },
+    removeItem: (name) => { memory.delete(name); },
+  }), async (run) => {
+    change?.(memory, key);
+    return run();
+  });
+  const sdk = guardSessionWrites(store, key, () => Error('stale'), async () => assert.fail('Unexpected request'));
+  return { key, expected, old, verifier, memory, sdk, store, writes: () => writes };
+}
+
+test('earlier provider login inspection omits extra credentials and preserves exact malformed records', () => {
+  const { expected, old } = providerSessionStore();
+  assert.deepEqual(restoredSignIn(JSON.stringify(old)), { raw: JSON.stringify(expected), session: expected });
+  const unchanged = JSON.stringify(expected, null, 2);
+  assert.equal(restoredSignIn(unchanged).raw, unchanged);
+  for (const raw of ['{', 'null', 'false', '{"no":"login"}', '{"access_token":""}']) {
+    assert.deepEqual(restoredSignIn(raw), { raw, session: null });
+  }
+});
+
+test('an earlier provider login loses only its extra credentials on the first SDK read', async () => {
+  const { key, expected, verifier, memory, sdk, writes } = providerSessionStore();
+  assert.deepEqual(JSON.parse(await sdk.getItem(key)), expected);
+  assert.deepEqual(JSON.parse(memory.get(key)), expected);
+  assert.deepEqual(JSON.parse(await sdk.getItem(key)), expected);
+  assert.equal(await sdk.getItem(verifier), 'unrelated');
+  assert.equal(writes(), 1);
+});
+
+test('provider credential cleanup cannot restore a logout, replace a login or roll back a same-login change', async () => {
+  for (const replacement of [null, session('new', 'new-access'), session('reader', 'mintea-access')]) {
+    const { key, sdk, memory, writes } = providerSessionStore((values, name) => {
+      if (replacement) values.set(name, JSON.stringify(replacement));
+      else values.delete(name);
+    });
+    const visible = await sdk.getItem(key);
+    assert.deepEqual(visible === null ? null : JSON.parse(visible), replacement);
+    assert.deepEqual(JSON.parse(memory.get(key) ?? 'null'), replacement);
+    assert.equal(writes(), 0);
+  }
+});
+
+test('an unavailable provider cleanup write preserves access and retries on the next read', async () => {
+  let unavailable = true;
+  const { key, expected, old, memory, sdk } = providerSessionStore(() => {
+    if (unavailable) throw new Error('temporarily unavailable');
+  });
+  assert.deepEqual(JSON.parse(await sdk.getItem(key)), expected);
+  assert.deepEqual(JSON.parse(memory.get(key)), old);
+  unavailable = false;
+  assert.deepEqual(JSON.parse(await sdk.getItem(key)), expected);
+  assert.deepEqual(JSON.parse(memory.get(key)), expected);
+});
+
+for (const operation of ['rotation', 'failed refresh', 'revoked user']) {
+  test(`provider credential cleanup during ${operation} preserves the exact login check`, async () => {
+    for (const update of ['cleanup only', 'signed out', 'new login', 'new recovery state', 'new verifier']) {
+      const { key, verifier, memory, expected, sdk: otherTab, store } = providerSessionStore();
+      const next = {
+        ...session('reader', 'next-access'), refresh_token: 'next-refresh', provider_token: 'temporary',
+      };
+      const refreshing = guardSessionWrites(store, key, () => Error('stale'), async () => {
+        // This request captured the unmodified credential. A new tab opens
+        // before the provider responds and removes the extra fields.
+        await otherTab.getItem(key);
+        assert.deepEqual(JSON.parse(memory.get(key)), expected);
+        if (update === 'signed out') memory.delete(key);
+        if (update === 'new login') memory.set(key, JSON.stringify(session('other', 'second-login')));
+        if (update === 'new recovery state') memory.set(key, withPasswordRecovery(memory.get(key), false));
+        if (update === 'new verifier') memory.set(verifier, 'next-verifier');
+        if (operation === 'rotation') return Response.json(next);
+        return Response.json({ error_code: 'session_not_found' }, { status: 401 });
+      });
+      if (operation === 'revoked user') {
+        await refreshing.fetch('https://example.test/auth/v1/user', {
+          method: 'GET', headers: { Authorization: 'Bearer ' + expected.access_token },
+        });
+      } else {
+        await refreshing.fetch('https://example.test/auth/v1/token?grant_type=refresh_token', {
+          method: 'POST', body: JSON.stringify({ refresh_token: expected.refresh_token }),
+        });
+      }
+      const before = new Map(memory);
+      if (operation === 'rotation') {
+        const save = () => refreshing.setItem(key, JSON.stringify(next));
+        if (update === 'cleanup only' || update === 'new verifier') {
+          await save();
+          assert.deepEqual(JSON.parse(memory.get(key)), {
+            ...expected, access_token: next.access_token, refresh_token: next.refresh_token,
+          });
+          assert.equal(memory.get(verifier), before.get(verifier));
+        } else {
+          await assert.rejects(save, /stale/);
+          assert.deepEqual(memory, before);
+        }
+      } else {
+        await refreshing.removeItem(key);
+        if (update === 'cleanup only') assert.equal(memory.size, 0);
+        else assert.deepEqual(memory, before);
+      }
+    }
+  });
+}
+
+test('SDK writes exclude either optional provider credential only from a Mintea session', async () => {
+  const { key, expected, memory, sdk, verifier } = providerSessionStore();
+  for (const field of ['provider_token', 'provider_refresh_token']) {
+    const raw = JSON.stringify({ ...expected, [field]: 'separate' });
+    await sdk.setItem(key, raw);
+    assert.deepEqual(JSON.parse(memory.get(key)), expected);
+    await sdk.setItem(verifier, raw);
+    assert.equal(await sdk.getItem(verifier), raw);
+  }
 });
 
 test('SDK refreshes and same-login updates preserve the current credential recovery guard', async () => {
