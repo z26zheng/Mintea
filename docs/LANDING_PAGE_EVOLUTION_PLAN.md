@@ -81,6 +81,9 @@ preview discards its edits.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.
+  When testing Back from Help, check the explanation under the focused link
+  as well as its title. Both should be in view on a tall phone. If the reader
+  starts scrolling or selects another tool, leave their new position alone.
 - The introduction draws in the headline and sets the phone on the desk.
   The tour fans out a stack of cards behind an interactive example, with
   an engraved ribbon and two gold coins carrying the Mintea mark. Charts

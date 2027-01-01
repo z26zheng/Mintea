@@ -32,10 +32,18 @@ correction previously projected $5 a day. The corrected estimate uses $3.
   $4,000 on October 31, 2026. Choose $800 to finish two months sooner,
   or $200 to finish four months later. The example keeps the $2,400
   starting balance and assumes deposits at month end beginning in July.
-- **Homepage motion.** The closing illustration loads a 3D scene as it
-  approaches the viewport. Small screens, reduced motion and Save Data
-  use the still image. If the browser loses its graphics context, the
-  still image returns while the scene rebuilds on a new canvas.
+- **Find a feature.** The web tour pairs nine examples with a directory of
+  [83 tools](../../apps/mintea/components/landing/featureGuide.ts). Search
+  for “app lock” or “sign out everywhere” to see which control affects one
+  device and which affects other sessions. Open the guide and use Back.
+  The same tool should have focus, with the start of its explanation in
+  view. Search text stays out of the address and the guide request.
+- **Homepage motion.** On phones and desktops, the closing photograph
+  stays in place while steam rises and light moves across the glass.
+  Tap the tea or use the keyboard to make a ripple. Pause the animation,
+  open the demo and go back. The tea should still be paused. Reduced motion
+  and data saving show a still. If both image sizes fail, the demo link
+  remains available. See the [layout checks and loading costs](../LANDING_PAGE_EVOLUTION_PLAN.md#verification-and-next-steps).
 - **Retrace a sample decision.** On web, leaving a sample limit editor
   for a purchase review discards the unfinished amount. Back returns to
   the budget control. When a purchase is opened from cash flow through

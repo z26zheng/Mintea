@@ -334,6 +334,13 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     await page.goBack();
     await page.waitForFunction(title => document.activeElement?.getAttribute('data-landing-tool') === title, label);
     await checkReturn(link, label);
+    assert.ok(await link.evaluate(node => {
+      const description = node.closest('dt').nextElementSibling;
+      const { top, bottom } = description.getBoundingClientRect();
+      const twoLines = 2 * parseFloat(getComputedStyle(description).lineHeight);
+      const pane = node.closest('.mintea-landing').getBoundingClientRect();
+      return Math.min(bottom, top + twoLines) <= pane.bottom;
+    }), label + ' description');
     assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
   }
   await page.setViewportSize({ width: 320, height: 568 });
