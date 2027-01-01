@@ -64,21 +64,30 @@ export function useAdoptDeviceTimezone(): void {
         // Capture ownership before the first await. A focus read may start
         // while the status, save or a lost-reply check is still in flight.
         const original = profileReads();
-        const refreshCalendar = async (confirmed: boolean) => {
+        const refreshCalendar = async ({
+          confirmed = false, expectedZone, waitForFocus = true,
+        }: { confirmed?: boolean; expectedZone?: string; waitForFocus?: boolean } = {}) => {
           // Invalidation may reuse a pending first read from before the change.
           // Retire it, but don't touch a replacement login's queries.
           verify();
           if (!confirmed && !profiles().length) return;
           await queryClient.cancelQueries({
             fetchStatus: 'fetching',
-            predicate: query => !!query.promise && original.get(query) === query.promise,
+            // A screen can start its first load after the calendar check.
+            // It has no previous result to preserve and may predate the save.
+            predicate: query => currentProfile(query.queryKey) && !!query.promise && (
+              original.get(query) === query.promise ||
+              (!original.has(query) && query.state.status === 'pending' && !query.state.errorUpdateCount)
+            ),
           });
           verify();
           // Focus can start another request while we wait for cancellation.
           // Only restart idle profiles and apply our deadline to those reads.
           const current = profiles();
           const idle = new Set(current.filter(query => query.state.fetchStatus === 'idle'));
-          const deferred = current.some(query => query.isActive() && !idle.has(query));
+          // Once an initial read has timed out, leave independent reads
+          // running without spending another deadline waiting for them.
+          const returning = waitForFocus ? current.filter(query => query.isActive() && !idle.has(query)) : [];
           // Other views may refresh after a confirmed save. A slow Activity
           // read must not block the next calendar check.
           void queryClient.invalidateQueries({
@@ -87,7 +96,26 @@ export function useAdoptDeviceTimezone(): void {
           }).catch(() => {});
           const pending = new Map([...profileReads()].filter(([query]) => idle.has(query)));
           try {
-            await withQueryDeadline(signal, () => Promise.allSettled(pending.values()), unverified);
+            await withQueryDeadline(signal, async deadline => {
+              // A newer focus read belongs to its screen. Let it finish. If
+              // it took its snapshot before the save, read once more without
+              // replaying the write or replacing any later request.
+              const checks = returning.map(async query => {
+                await query.promise;
+                if (deadline.aborted) return;
+                verify();
+                const profile = query.state.data as ProfileRow | undefined;
+                if (query.state.fetchStatus !== 'idle' || query.state.status !== 'success' ||
+                    profile?.id !== userId || profile.household_id !== householdId ||
+                    profile.timezone === expectedZone) return;
+                const refresh = queryClient.refetchQueries({
+                  type: 'active', predicate: candidate => candidate === query,
+                }, { cancelRefetch: false });
+                pending.set(query, query.promise);
+                await refresh;
+              });
+              await Promise.allSettled([...pending.values(), ...checks]);
+            }, unverified);
           } catch (error) {
             verify();
             // Retire only the requests we started. A newer Settings refresh
@@ -102,7 +130,7 @@ export function useAdoptDeviceTimezone(): void {
           // Overview can supersede a read while the previous value still
           // reports success. Leave the new request alone and allow a recheck
           // until it replaces the invalidated calendar.
-          if (deferred || profiles().some(query => query.isActive() &&
+          if (profiles().some(query => query.isActive() &&
               (query.state.fetchStatus !== 'idle' || query.state.isInvalidated || query.state.status !== 'success'))) {
             throw new Error(unverified);
           }
@@ -128,7 +156,7 @@ export function useAdoptDeviceTimezone(): void {
             const profile = query.state.data as ProfileRow | undefined;
             return profile?.id === userId && profile.household_id === householdId &&
               profile.timezone !== initial.timezone;
-          })) await refreshCalendar(false);
+          })) await refreshCalendar({ expectedZone: initial.timezone, waitForFocus: finished });
           else if (profiles().some(query => query.isActive() && query.state.fetchStatus !== 'idle')) {
             throw new Error(unverified);
           }
@@ -146,7 +174,7 @@ export function useAdoptDeviceTimezone(): void {
           if (changed !== null) {
             // Even false can mean another device finalized a different zone.
             attempts.delete(householdId);
-            await refreshCalendar(changed);
+            await refreshCalendar({ confirmed: changed, expectedZone: changed ? zone : undefined });
             return changed;
           }
         }
@@ -166,11 +194,11 @@ export function useAdoptDeviceTimezone(): void {
           if (saved === null) break;
           if (saved?.initial_timezone_pending === false) {
             attempts.delete(householdId);
-            await refreshCalendar(false);
+            await refreshCalendar({ expectedZone: saved.timezone });
             return false;
           }
         }
-        if (next < recheckDelays.length) await refreshCalendar(false);
+        if (next < recheckDelays.length) await refreshCalendar();
         throw new Error(unverified);
       },
       staleTime: Infinity,

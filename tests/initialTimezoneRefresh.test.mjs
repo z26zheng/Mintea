@@ -564,14 +564,15 @@ for (const outcome of [
     await settle();
     reply.resolve();
     await settle();
-    if (outcome === 'second key stalled' || outcome === 'delayed status') {
+    const timedOut = outcome === 'second key stalled' || outcome === 'delayed status';
+    if (timedOut) {
       t.mock.timers.tick(15_000);
       await settle();
       if (outcome === 'second key stalled') assert.deepEqual(cache.getQueryData(personal), saved);
     }
     assert.equal(signals.length, 2, 'do not restart an independent focus read');
     assert.equal(signals[1].aborted, false);
-    assert.equal(cache.getQueryState(check).status, 'error');
+    assert.equal(cache.getQueryState(check).status, timedOut ? 'error' : 'pending');
     assert.equal(cache.getQueryState(key).fetchStatus, 'fetching');
     // Even a late first response cannot make this navigation lose its request.
     first.resolve(old);
@@ -579,13 +580,89 @@ for (const outcome of [
     else focus.resolve(saved);
     await returning;
     await settle();
+    const retry = timedOut || outcome === 'error';
+    assert.equal(cache.getQueryState(check).status, retry ? 'error' : 'success');
     hook.useAdoptDeviceTimezone();
     await settle();
     assert.deepEqual(cache.getQueryData(key), saved);
     assert.equal(cache.getQueryState(check).status, 'success');
     assert.equal(writes, Number(saving));
-    assert.equal(checks, outcome === 'lost save' ? 3 : 2);
+    assert.equal(checks, 1 + Number(outcome === 'lost save') + Number(retry));
     assert.equal(signals.length, outcome === 'error' ? 3 : 2);
+  });
+}
+
+for (const outcome of ['confirmed', 'lost', 'competing']) {
+  test(`a first profile mounted during a ${outcome} save cannot hold the previous month`, async t => {
+    const cache = new QueryClient();
+    const key = ['profile', 'reader'];
+    const reply = Promise.withResolvers();
+    const first = Promise.withResolvers();
+    const old = { id: 'reader', household_id: 'home', timezone: 'UTC' };
+    const saved = { ...old, timezone: 'America/Los_Angeles' };
+    let writes = 0;
+    let reads = 0;
+    const hook = loadHook(cache, () => 'reader', async () => {
+      writes++;
+      await reply.promise;
+      if (outcome === 'lost') throw new Error('Disconnected');
+      return outcome === 'confirmed';
+    }, () => ({ timezone: writes ? saved.timezone : old.timezone, initial_timezone_pending: !writes }));
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(writes, 1);
+    const observer = new QueryObserver(cache, {
+      queryKey: key, retry: false, staleTime: 300_000,
+      queryFn: () => ++reads === 1 ? first.promise : saved,
+    });
+    const stop = observer.subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); first.resolve(old); });
+    assert.equal(reads, 1);
+    reply.resolve();
+    await settle();
+    assert.deepEqual(cache.getQueryData(key), saved, 'a post-save read must not depend on the initial reply');
+    first.resolve(old);
+    await settle();
+    assert.equal(tryToIsoDateInTimeZone(newYear, cache.getQueryData(key).timezone), '2026-12-31');
+    assert.deepEqual([writes, reads], [1, 2]);
+  });
+
+  test(`a late focus snapshot from before a ${outcome} save is reconciled without remounting`, async t => {
+    const cache = new QueryClient();
+    const key = ['profile'];
+    const reply = Promise.withResolvers();
+    const focus = Promise.withResolvers();
+    const old = { id: 'reader', household_id: 'home', timezone: 'UTC' };
+    const saved = { ...old, timezone: 'America/Los_Angeles' };
+    const signals = [];
+    let writes = 0;
+    cache.setQueryData(key, old);
+    const observer = new QueryObserver(cache, {
+      queryKey: key, retry: false, staleTime: 300_000,
+      queryFn: ({ signal }) => { signals.push(signal); return signals.length === 1 ? focus.promise : saved; },
+    });
+    const stop = observer.subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); focus.resolve(old); });
+    loadHook(cache, () => 'reader', async () => {
+      writes++;
+      await reply.promise;
+      if (outcome === 'lost') throw new Error('Disconnected');
+      return outcome === 'confirmed';
+    }, () => ({ timezone: writes ? saved.timezone : old.timezone, initial_timezone_pending: !writes }))
+      .useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(writes, 1);
+    const returning = observer.refetch();
+    await settle();
+    reply.resolve();
+    await settle();
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, false);
+    focus.resolve(old);
+    await returning;
+    await settle();
+    assert.deepEqual(cache.getQueryData(key), saved);
+    assert.deepEqual([writes, signals.length], [1, 2]);
   });
 }
 
