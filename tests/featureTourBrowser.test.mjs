@@ -452,7 +452,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const request of ['How do I log in to another account at my bank?', 'Sign in to my bank with a different account']) {
+  for (const request of [
+    'How do I log in to another account at my bank?', 'Sign in to my bank with a different account',
+    'Sign out of Gmail on all devices', 'Log out of Chase on my old phone',
+  ]) {
     await search.fill(request);
     assert.equal(await guide.getByRole('link', { name: /Session controls|Sign out other devices|Sign-in/ }).count(), 0, request);
   }
@@ -468,6 +471,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Log in as a different user', 'Session controls', '/help?topic=session'],
     ['Log out of all browser tabs here', 'Session controls', '/help?topic=session'],
     ['Log out of all browser tabs on this device', 'Session controls', '/help?topic=session'],
+    ['Log out of all browser windows here', 'Session controls', '/help?topic=session'],
+    ['Sign out of every browser window on my old phone', 'Sign out other devices', '/help?topic=other-sessions'],
     ['Log out of all browser tabs on my old phone', 'Sign out other devices', '/help?topic=other-sessions'],
     ['Log out on my phone', 'Session controls', '/help?topic=session'],
     ['Log out on my old phone', 'Sign out other devices', '/help?topic=other-sessions'],

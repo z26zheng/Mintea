@@ -535,11 +535,13 @@ test('a lost phone, a local logout and getting back in lead to different guides'
   }
 });
 
-test('all browser tabs share one login unless the request names another device', () => {
+test('browser tabs and windows share one login unless the request names another device', () => {
   for (const query of [
     'Log out of all browser tabs here', 'Log out of all browser tabs on this device',
     'Sign out of every browser tab on this computer', 'Log off all open browser tabs in this browser',
     'Sign me out of my other browser tabs here', 'Sign out in another browser tab on this phone',
+    'Log out of all browser windows here', 'Sign out in all windows on this computer',
+    'Sign out of every Chrome tab here', 'Log out of all other web browser tabs here',
   ]) {
     assert.deepEqual(results(query), ['Session controls'], query);
   }
@@ -547,17 +549,21 @@ test('all browser tabs share one login unless the request names another device',
     'Log out of all browsers', 'Sign out of every browser', 'Sign out of all browser tabs on my old phone',
     'Log out of every browser tab on another computer', 'Log off all browser tabs on my lost laptop',
     'Log out of all browser tabs here and on my other devices',
+    'Log out of all browser windows on my old phone', 'Log off on my other Windows laptop',
+    'Sign out of all my Mintea sessions except this one',
   ]) {
     assert.deepEqual(results(query), ['Sign out other devices'], query);
   }
 });
 
-test('a different account or second factor at a bank does not change the Mintea login', () => {
+test('account actions at a bank or another service do not change the Mintea login', () => {
   for (const query of [
     'How do I log in to another account at my bank?', 'Sign in to my bank with a different account',
     'Log in to my credit union as another user', 'Sign into my bank as someone else',
     'How do I sign in to my bank with two-factor authentication?', 'Log in to my brokerage with an authenticator',
     'Log out of my bank on all devices', 'Sign out of my credit union on my lost phone',
+    'Sign out of Gmail on all devices', 'Log out of Google everywhere',
+    'Log out of Chase on my old phone', 'Log out of my Apple ID on my stolen phone',
   ]) {
     assert.ok(!results(query).some(name => ['Session controls', 'Sign out other devices',
       'Sign-in protection', 'Sign-in & recovery'].includes(name)), query);
