@@ -696,6 +696,34 @@ test('a lost phone, a local logout and getting back in lead to different guides'
   }
 });
 
+test('a named platform keeps sign-out local unless the reader identifies another device', () => {
+  for (const task of ['Sign out', 'Log out of Mintea', 'Sign out of all browser tabs', 'Log out of every window']) {
+    for (const name of ['Android', 'mobile', 'iPhone', 'Windows PC', 'MacBook', 'Chrome browser']) {
+      const here = task + ' on my current ' + name;
+      const there = task + ' on my old ' + name;
+      assert.deepEqual(results(here), ['Session controls'], here);
+      assert.deepEqual(results(there), ['Sign out other devices'], there);
+    }
+  }
+  for (const query of ['Log out on macOS', 'Remove access on my phone', 'Revoke access to this browser']) {
+    assert.deepEqual(results(query), ['Session controls'], query);
+  }
+  for (const query of ['Sign out of Mintea from my old mobile', 'Sign out of my old PC',
+    'Log out in my other Chrome browser', 'Remove my account from all my devices',
+    'Log out of a device I no longer have', 'Sign out of a phone that was stolen',
+    'Revoke access to a phone I no longer have access to', 'Remove access on my old Safari browser',
+    'Sign out of my old phone that was stolen', 'Revoke access to my Android phone that was stolen',
+    'Delete my Mintea account from my old devices', 'Revoke access to all my other devices']) {
+    assert.deepEqual(results(query), ['Sign out other devices'], query);
+  }
+  for (const query of ['Sign out of my Android account', 'Sign in to my Android account',
+    'Log out of my Windows profile', 'Sign out of Gmail on my old mobile',
+    'Remove my account from Gmail from my old laptop', 'Sign out of Gmail on a phone that was stolen',
+    'Revoke access to my bank on a phone I no longer have']) {
+    assert.deepEqual(results(query), [], query);
+  }
+});
+
 test('browser tabs and windows share one login unless the request names another device', () => {
   for (const query of [
     'Log out of all browser tabs here', 'Log out of all browser tabs on this device',

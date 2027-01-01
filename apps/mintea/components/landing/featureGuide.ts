@@ -267,7 +267,11 @@ const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: a
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any', 'option']);
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
 const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:(?:browser|chrome|safari|firefox|edge) )?(?:tabs?|windows?)\b/g;
-const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|android|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet)s?\b/g;
+const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|android|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet|android|mobile|pc|mac|macbook)s?\b/g;
+const removeAccess = /^(?:(?:remove|disconnect|unlink|delete) (?:mintea )?account from|(?:remove|revoke) access(?: from| on| in| for)?) /;
+const elsewhere = /\b(?:another|different|other|old|lost|stolen)\b/;
+// requestPhrase has already dropped “I” and “to” from “a phone I no longer have access to”.
+const missingDevice = /\b(device|phone|iphone|ipad|android|mobile|tablet|computer|laptop|macbook|mac|pc)(?: that)? (?:(?:(?:is|was) )?(?:lost|stolen)|no longer have(?: access)?|dont have(?: access)? anymore)$/;
 const switchAction = /\b(?:switch(?:ing)? (?:between )?(?:(?:another|different|other|second) )?(?:mintea )?(?:accounts?|users?|profiles?)|change (?:accounts?|users?))\b/;
 
 // Keep browser and computer names only as locations. “In Chrome”
@@ -283,22 +287,29 @@ function sessionTool({ scoped, phrase }: FeatureRequest) {
   const scope = sessionSearch(scoped);
   if (scope === 'other-sessions') return 'Sign out other devices';
   if (scope === 'session') return 'Session controls';
-  // Removing a login from one device should never suggest permanent deletion.
-  // Only treat “from” this way when the suffix names a recognized device.
-  if (scoped.startsWith(phrase + ' from ') &&
-      /^(?:(?:remove|disconnect|unlink|delete) (?:mintea )?account|(?:remove|revoke) access)$/.test(phrase)) {
-    return /\b(?:another|different|other|old|lost|stolen)\b/.test(scoped) ? 'Sign out other devices' : 'Session controls';
+  // Keep the scope of a recognized trailing location. In “all browser
+  // tabs on my old Android”, the phone decides where to sign out.
+  const location = scoped.startsWith(phrase + ' ') ? scoped.slice(phrase.length + 1) : '';
+  // Removing a login from a device should never suggest permanent deletion.
+  const devices = scoped.replace(removeAccess, '');
+  if (devices !== scoped) {
+    const device = devices.replace(missingDevice, '$1');
+    if (isTaskLocation(device)) return device !== devices || elsewhere.test(device) ? 'Sign out other devices' : 'Session controls';
+    // Plurals like “all other devices” must describe the whole target.
+    const target = accessLocation(devices).replace(/^all other /, 'other ');
+    if (!target.replace(remoteDevice, '').trim()) return 'Sign out other devices';
   }
   if (signOutAction.test(scoped)) {
-    // Tabs and windows share a login in the same browser profile. Keep
-    // separate device qualifiers, as in “all windows on my old phone”.
-    const target = accessLocation(scoped).replace(signOutAction, ' ')
+    // Tabs and windows in one browser profile share a login. Check the
+    // task separately so the Windows platform never counts as open windows.
+    const task = phrase.replace(missingDevice, '$1');
+    const target = accessLocation(task).replace(signOutAction, ' ')
       .replace(browserView, 'tab')
       .replace(/\b(?:account|user|current|browser) (?=sessions?\b)/g, '');
     const context = target.replace(remoteDevice, ' ').replace(/\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/g, ' ');
     // Even “everywhere” must not suggest ending a different service's sessions.
     if (!tokens(context).every(term => signOutContext.has(term))) return;
-    return context === target ? 'Session controls' : 'Sign out other devices';
+    return task !== phrase || elsewhere.test(location) || context !== target ? 'Sign out other devices' : 'Session controls';
   }
   if (switchAction.test(phrase) && tokens(accessLocation(phrase.replace(switchAction, ' '))).every(term => appContext.has(term))) {
     return 'Session controls';
@@ -346,12 +357,18 @@ const taskLocations = new Set([
   'android', 'android phone', 'android tablet', 'android device', 'android app', 'ios', 'ios app', 'ios device',
   'computer', 'laptop', 'desktop', 'mac', 'macbook', 'macos', 'pc', 'windows', 'windows pc', 'windows computer', 'windows laptop',
   'web', 'website', 'browser', 'web browser', 'web app', 'safari', 'chrome', 'google chrome', 'firefox', 'edge',
+  'safari browser', 'chrome browser', 'firefox browser', 'edge browser',
 ]);
+
+function isTaskLocation(value: string) {
+  const name = value.replace(/^(?:(?:my|an?|the) )?(?:(?:this|new|old|current|different|another|other|work|personal|lost|stolen) )?/, '');
+  return taskLocations.has(name);
+}
 
 function withoutDevice(query: string) {
   const question = query.replace(/(?:,? please)?[?.!]*$/, '');
-  const location = / (?:on|from|using|via|in) (?:(?:my|an?|the) )?(?:(?:this|new|old|current|different|another|other|work|personal|lost|stolen) )?([a-z]+(?: [a-z]+)?)$/.exec(question);
-  if (location && taskLocations.has(location[1]!)) return query.slice(0, location.index);
+  const [, task, location] = /^(.+) (?:on|from|using|via|in) (.+)$/.exec(question) ?? [];
+  if (task && location && isTaskLocation(location)) return task;
   // “From my old app” is an import source, not a location.
   const app = / (?:in|on) the app$/.exec(question);
   return app ? query.slice(0, app.index) : query;
@@ -398,6 +415,9 @@ function requestedTool(input: FeatureRequest) {
   // “Sign in to my email” asks about an inbox. Stop here so keyword
   // matching cannot drop “to” and suggest the address-change guide.
   if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
+  // A Windows account is separate from a Mintea login on a Windows PC.
+  if (/\b(?:windows|macos|mac|macbook|pc|android|ios|iphone|ipad|browser) (?:accounts?|profiles?)\b/.test(original) &&
+      (signInAction.test(original) || signOutAction.test(original))) return null;
   // “On the web” can be part of a prompt. Try the full wording before
   // matching a label with a trailing phone or browser location removed.
   const access = sessionTool(input) ?? signInTool(original)

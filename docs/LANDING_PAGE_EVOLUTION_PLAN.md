@@ -154,6 +154,12 @@ preview discards its edits.
   Compare “Log out on my phone” with “Log out on my old phone”. The
   first should show the Profile controls. The second should point to
   Settings → Access and explain when the other session expires.
+  Also try “Log out on macOS” and “Sign out of all browser tabs on
+  my old Android”. The old phone still needs the remote sign-out
+  guide even when the reader mentions browser tabs. Check “Remove
+  access on my phone” and “Log out of a device I no longer have” too.
+  Neither should suggest deleting the account. Signing out of a
+  Windows or Android account is outside Mintea.
   On phones with room for it, the search field stays visible as the categories
   scroll. The result count, keyboard focus and guide links clear the field.
   On short screens and at narrow text widths, the field scrolls with the list.
