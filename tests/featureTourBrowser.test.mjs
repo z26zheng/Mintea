@@ -296,6 +296,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   for (const request of [
     'How do I log in to another account at my bank?', 'Sign in to my bank with a different account',
     'Sign out of Gmail on all devices', 'Log out of Chase on my old phone',
+    'Sign in to Google with a different account', 'Sign in to my Google account with two-factor authentication',
+    'Log into Apple with another account', 'Log into my email',
   ]) {
     await search.fill(request);
     assert.equal(await guide.getByRole('link', { name: /Session controls|Sign out other devices|Sign-in/ }).count(), 0, request);
@@ -310,6 +312,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['How do I log in to my account?', 'Sign-in & recovery', '/help?topic=sign-in'],
     ['Mintea log in', 'Sign-in & recovery', '/help?topic=sign-in'],
     ['Log in as a different user', 'Session controls', '/help?topic=session'],
+    ['Sign in with Google', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Sign in with an email and password', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Sign-in email', 'Sign-in email', '/help?topic=sign-in-email'],
     ['Log out of all browser tabs here', 'Session controls', '/help?topic=session'],
     ['Log out of all browser tabs on this device', 'Session controls', '/help?topic=session'],
     ['Log out of all browser windows here', 'Session controls', '/help?topic=session'],

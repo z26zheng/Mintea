@@ -218,6 +218,33 @@ test('account actions at a bank or another service do not change the Mintea logi
   assert.deepEqual(results('Bank login'), ['Manual accounts']);
 });
 
+test('signing into a provider account is different from using that provider for Mintea', () => {
+  for (const query of [
+    'Sign in to Google with a different account', 'Sign in to my Google account with two-factor authentication',
+    'Log into my Apple account on my phone', 'Sign in to Apple with another account',
+    'Log in to Google using my email and password', 'Sign in to Apple with Google',
+    'How do I log in to another account at Google?', 'Sign in to my Apple ID with an authenticator',
+  ]) assert.deepEqual(results(query), [], query);
+  for (const query of ['Google sign-in', 'Sign in with Google', 'Apple login', 'Sign in using my Apple ID',
+    'Use my Google account to sign in', 'Sign in to Mintea with Apple on my phone',
+    'Sign me in with Google', 'Log me back in on my phone']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  assert.deepEqual(results('Sign in with Google Authenticator'), ['Sign-in protection']);
+});
+
+test('email sign-in, the sign-in email setting and the mailbox have separate meanings', () => {
+  for (const query of ['Sign in with email', 'Sign in with an email and password', 'Sign in to Mintea with email',
+    'Email login', 'Use my email to sign in', 'Log me in via email', 'Log in with my email address on my phone',
+    'Email and password login', 'Sign in with my password and email', 'Sign in by e-mail']) {
+    assert.deepEqual(results(query), ['Sign-in & recovery'], query);
+  }
+  assert.deepEqual(results('Sign-in email'), ['Sign-in email']);
+  assert.deepEqual(results('Change my login email'), ['Sign-in email']);
+  assert.deepEqual(results('Sign in to my email'), []);
+  assert.deepEqual(results('Log into my email account'), []);
+});
+
 test('similar feature searches lead to the specific steps for that device or service', () => {
   for (const [topic, queries] of [
     ['/help?topic=session', ['Switch users', 'sign out', 'sign out of all tabs in this browser']],
