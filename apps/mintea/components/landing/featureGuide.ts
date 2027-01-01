@@ -220,7 +220,9 @@ const appContext = new Set([
   'work', 'personal', 'shared', 'new', 'same', 'current', 'again', 'screen', 'page', 'here', 'using', 'via',
   'help', 'want', 'need', 'trouble', 'cant', 'cannot', 'unable', 'why', 'if',
 ]);
-const signInContext = new Set([...appContext, 'google', 'apple', 'existing', 'another', 'different', 'other', 'second', 'password']);
+const signInContext = new Set([...appContext, 'google', 'apple', 'existing', 'another', 'different', 'other', 'second', 'old', 'password', 'use']);
+const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/;
+const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'tabs']);
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
 const remoteDevice = /\b(?:another|different|other|old|all|every) (?:android |work )?(?:device|session|phone|iphone|ipad|browser|computer|laptop|tablet)s?\b/;
@@ -231,18 +233,27 @@ function sessionTool(phrase: string) {
   if (scope === 'other-sessions') return 'Sign out other devices';
   if (scope === 'session') return 'Session controls';
   if (signOutAction.test(phrase)) {
-    if (remoteDevice.test(phrase) || /\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/.test(phrase)) return 'Sign out other devices';
-    if (tokens(phrase.replace(signOutAction, ' ')).every(term => signOutContext.has(term))) return 'Session controls';
+    // Signing out of Mintea cannot end sessions with a financial provider.
+    if (/\b(?:banks?|banking|credit unions?|brokerages?|card issuers?|plaid|simple ?fin)\b/.test(phrase)) return;
+    // Tabs here share one login. Keep a separate device qualifier,
+    // as in “all browser tabs on my old phone”.
+    const target = phrase.replace(signOutAction, ' ')
+      .replace(/\b(?:(?:all|every|other|another|different) )?(?:open )?(?:browser )?tabs?\b/g, 'tab');
+    if (remoteDevice.test(target) || /\b(?:lost|stolen|remote(?:ly)?|everywhere)\b/.test(target)) return 'Sign out other devices';
+    if (tokens(target).every(term => signOutContext.has(term))) return 'Session controls';
   }
   if (switchAction.test(phrase) && tokens(phrase.replace(switchAction, ' ')).every(term => appContext.has(term))) return 'Session controls';
 }
 
 function signInTool(phrase: string) {
   if (!signInAction.test(phrase)) return;
-  if (/\b(?:as someone else|(?:another|different|other|second) (?:mintea )?(?:account|user|profile))\b/.test(phrase)) return 'Session controls';
-  if (/\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)\b/.test(phrase)) return 'Sign-in protection';
-  // Leave bank logins and sign-in email to the more specific tool search.
-  if (tokens(phrase.replace(signInAction, ' ')).every(term => signInContext.has(term))) return 'Sign-in & recovery';
+  // Check the remaining words before choosing a Mintea sign-in guide.
+  // A bank or another service can also ask for a different account or 2FA.
+  const context = phrase.replace(signInAction, ' ').replace(otherIdentity, ' ').replace(secondFactor, ' ');
+  if (!tokens(context).every(term => signInContext.has(term))) return;
+  if (otherIdentity.test(phrase)) return 'Session controls';
+  if (secondFactor.test(phrase)) return 'Sign-in protection';
+  return 'Sign-in & recovery';
 }
 
 // Use the same complete questions as Help and workspace search. Keep the
