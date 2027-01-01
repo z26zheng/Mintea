@@ -2855,6 +2855,41 @@ for (const exit of ['unmount', 'navigate']) {
   });
 }
 
+test('Google checks the return again after the storage write completes and before using the code', async () => {
+  for (const action of ['stay', 'navigate', 'unmount', 'navigate and start again']) {
+    const launch = authProvider('/sign-in', null);
+    launch.render();
+    await tick();
+    await launch.render().signInWithProvider('google');
+    const slot = boundaries.webExchangeKey(launch.key);
+    const attempt = launch.items.get(slot);
+    const complete = Promise.withResolvers();
+    // IndexedDB completes its transaction after the synchronous storage write.
+    const storage = createWebAuthStorage(() => launch.browser.localStorage, async write => {
+      const result = write();
+      if (launch.items.has(slot) && launch.items.get(slot) !== attempt) await complete.promise;
+      return result;
+    });
+    const reader = knownSession('returning');
+    const view = authProvider(webOAuthReturn(launch), null, reader, {
+      sharedItems: launch.items, tabStored: launch.tabItems, nativeStorage: storage,
+    });
+    view.render();
+    await tick();
+    assert.ok(attempt && launch.items.has(slot) && launch.items.get(slot) !== attempt);
+    assert.equal(view.oauthExchanges.length + view.storedCodeExchanges.length, 0);
+    if (action === 'unmount') view.unmount();
+    if (action.startsWith('navigate')) view.visit('/help');
+    if (action === 'navigate and start again') launch.items.set(slot, 'new-choice');
+    complete.resolve();
+    await tick();
+    assert.equal(view.oauthExchanges.length, action === 'stay' ? 1 : 0, action);
+    assert.deepEqual(view.storedCodeExchanges, [], action);
+    assert.deepEqual(JSON.parse(launch.items.get(view.key) ?? 'null'), action === 'stay' ? reader : null, action);
+    assert.equal(launch.items.get(slot), action === 'navigate and start again' ? 'new-choice' : undefined, action);
+  }
+});
+
 test('leaving a Google return before startup finishes never starts an exchange', async () => {
   for (const method of ['google', 'recovery']) {
     const launch = authProvider('/sign-in', null);
