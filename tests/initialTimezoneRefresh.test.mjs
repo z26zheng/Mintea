@@ -497,7 +497,7 @@ for (const zone of ['UTC', 'Europe/Paris']) {
 }
 
 for (const outcome of [
-  'success', 'error', 'second key stalled', 'during cancellation',
+  'success', 'error', 'second key stalled', 'stale focus during replacement', 'during cancellation',
   'delayed status', 'delayed save', 'lost save',
 ]) {
   test(`a calendar check leaves the newer Overview request alone on ${outcome}`, async t => {
@@ -537,12 +537,16 @@ for (const outcome of [
     });
     const personal = ['profile', 'reader'];
     const stalled = Promise.withResolvers();
-    if (outcome === 'second key stalled') {
+    const replacing = outcome === 'stale focus during replacement';
+    const replacement = Promise.withResolvers();
+    if (outcome === 'second key stalled' || replacing) {
       let calls = 0;
       const stopPersonal = new QueryObserver(cache, {
-        queryKey: personal, retry: false, queryFn: () => ++calls === 1 ? stalled.promise : saved,
+        queryKey: personal, retry: false,
+        queryFn: () => ++calls === 1 ? stalled.promise : replacement.promise,
       }).subscribe(() => {});
-      t.after(() => { stopPersonal(); stalled.resolve(old); });
+      if (!replacing) replacement.resolve(saved);
+      t.after(() => { stopPersonal(); stalled.resolve(old); replacement.resolve(saved); });
     }
 
     void observer.refetch();
@@ -564,7 +568,7 @@ for (const outcome of [
     await settle();
     reply.resolve();
     await settle();
-    const timedOut = outcome === 'second key stalled' || outcome === 'delayed status';
+    const timedOut = outcome === 'second key stalled' || outcome === 'delayed status' || replacing;
     if (timedOut) {
       t.mock.timers.tick(15_000);
       await settle();
@@ -572,6 +576,18 @@ for (const outcome of [
     }
     assert.equal(signals.length, 2, 'do not restart an independent focus read');
     assert.equal(signals[1].aborted, false);
+    if (replacing) {
+      focus.resolve(old);
+      await returning;
+      assert.equal(cache.getQueryState(personal).fetchStatus, 'fetching');
+      replacement.resolve(saved);
+      await settle();
+      assert.deepEqual(cache.getQueryData(key), saved);
+      assert.deepEqual(cache.getQueryData(personal), saved);
+      assert.equal(cache.getQueryState(check).status, 'success');
+      assert.deepEqual([checks, writes, signals.length], [1, 0, 3]);
+      return;
+    }
     assert.equal(cache.getQueryState(check).status, timedOut ? 'error' : 'pending');
     assert.equal(cache.getQueryState(key).fetchStatus, 'fetching');
     // Even a late first response cannot make this navigation lose its request.
@@ -663,6 +679,64 @@ for (const outcome of ['confirmed', 'lost', 'competing']) {
     await settle();
     assert.deepEqual(cache.getQueryData(key), saved);
     assert.deepEqual([writes, signals.length], [1, 2]);
+  });
+}
+
+for (const outcome of ['stale', 'current', 'stalled', 'reader changed']) {
+  test(`a first profile started during a saved calendar check is ${outcome}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const cache = new QueryClient();
+    const key = outcome === 'current' ? ['profile', 'reader'] : ['profile'];
+    const check = ['initial-reporting-zone', 'reader', 'home'];
+    const status = Promise.withResolvers();
+    const first = Promise.withResolvers();
+    const saved = { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' };
+    const old = { ...saved, timezone: 'UTC' };
+    let reader = saved.id;
+    let writes = 0;
+    let checks = 0;
+    const signals = [];
+    const hook = loadHook(cache, () => reader, () => { writes++; }, () => {
+      checks++;
+      return status.promise;
+    });
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(checks, 1);
+    const stop = new QueryObserver(cache, {
+      queryKey: key, retry: false, staleTime: 300_000,
+      queryFn: ({ signal }) => {
+        signals.push(signal);
+        return signals.length === 1 ? first.promise : saved;
+      },
+    }).subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); first.resolve(old); });
+    status.resolve({ timezone: saved.timezone, initial_timezone_pending: false });
+    await settle();
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, false);
+    if (outcome === 'reader changed') {
+      assert.equal(cache.getQueryState(check).status, 'pending');
+      reader = 'replacement';
+    }
+    if (outcome === 'stalled') {
+      t.mock.timers.tick(15_000);
+      await settle();
+      assert.equal(signals[0].aborted, true);
+    }
+    first.resolve(outcome === 'current' ? saved : old);
+    await settle();
+    assert.equal(writes, 0);
+    if (outcome === 'reader changed') {
+      assert.equal(cache.getQueryState(check).status, 'error');
+      assert.equal(signals.length, 1, 'the old check must not refetch for a replacement reader');
+      return;
+    }
+    assert.equal(tryToIsoDateInTimeZone(newYear, cache.getQueryData(key).timezone), '2026-12-31');
+    assert.equal(cache.getQueryState(check).status, 'success');
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.deepEqual([checks, writes, signals.length], [1, 0, outcome === 'current' ? 1 : 2]);
   });
 }
 
