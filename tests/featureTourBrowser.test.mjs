@@ -299,6 +299,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['remote logout', 'Sign out other devices', '/help?topic=other-sessions'],
     ['log out here', 'Session controls', '/help?topic=session'],
     ['log in', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['How do I log in on my phone?', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['How do I log in to my account?', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Mintea log in', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Log in as a different user', 'Session controls', '/help?topic=session'],
     ['manage SimpleFIN access', 'SimpleFIN Bridge', '/help?topic=simplefin'],
   ]) {
     await search.fill(query);
