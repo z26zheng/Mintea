@@ -303,6 +303,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['How do I log in to my account?', 'Sign-in & recovery', '/help?topic=sign-in'],
     ['Mintea log in', 'Sign-in & recovery', '/help?topic=sign-in'],
     ['Log in as a different user', 'Session controls', '/help?topic=session'],
+    ['Log out on my phone', 'Session controls', '/help?topic=session'],
+    ['Log out on my old phone', 'Sign out other devices', '/help?topic=other-sessions'],
+    ['Switch users on my phone', 'Session controls', '/help?topic=session'],
     ['manage SimpleFIN access', 'SimpleFIN Bridge', '/help?topic=simplefin'],
   ]) {
     await search.fill(query);
