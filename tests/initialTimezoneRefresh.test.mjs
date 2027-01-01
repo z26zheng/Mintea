@@ -496,14 +496,19 @@ for (const zone of ['UTC', 'Europe/Paris']) {
   });
 }
 
-for (const outcome of ['success', 'error', 'second key stalled', 'during cancellation']) {
-  test(`a final calendar leaves the newer Overview request alone on ${outcome}`, async t => {
+for (const outcome of [
+  'success', 'error', 'second key stalled', 'during cancellation',
+  'delayed status', 'delayed save', 'lost save',
+]) {
+  test(`a calendar check leaves the newer Overview request alone on ${outcome}`, async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const cache = new QueryClient();
     const key = ['profile'];
     const check = ['initial-reporting-zone', 'reader', 'home'];
     const old = { id: 'reader', household_id: 'home', timezone: 'UTC' };
-    const saved = { ...old, timezone: 'Europe/Paris' };
+    const saving = outcome === 'delayed save' || outcome === 'lost save';
+    const saved = { ...old, timezone: saving ? 'America/Los_Angeles' : 'Europe/Paris' };
+    const reply = Promise.withResolvers();
     const first = Promise.withResolvers();
     const focus = Promise.withResolvers();
     const signals = [];
@@ -519,8 +524,15 @@ for (const outcome of ['success', 'error', 'second key stalled', 'during cancell
     });
     const stop = observer.subscribe(() => {});
     t.after(() => { stop(); cache.clear(); first.resolve(old); focus.resolve(saved); });
-    const hook = loadHook(cache, () => 'reader', () => { writes++; }, () => {
+    const hook = loadHook(cache, () => 'reader', async () => {
+      writes++;
+      await reply.promise;
+      if (outcome === 'lost save') throw new Error('Reply lost');
+      return true;
+    }, async () => {
       checks++;
+      if (outcome === 'delayed status') await reply.promise;
+      if (saving && !writes) return { timezone: old.timezone, initial_timezone_pending: true };
       return { timezone: saved.timezone, initial_timezone_pending: false };
     });
     const personal = ['profile', 'reader'];
@@ -550,10 +562,12 @@ for (const outcome of ['success', 'error', 'second key stalled', 'during cancell
       returning = observer.refetch();
     }
     await settle();
-    if (outcome === 'second key stalled') {
+    reply.resolve();
+    await settle();
+    if (outcome === 'second key stalled' || outcome === 'delayed status') {
       t.mock.timers.tick(15_000);
       await settle();
-      assert.deepEqual(cache.getQueryData(personal), saved);
+      if (outcome === 'second key stalled') assert.deepEqual(cache.getQueryData(personal), saved);
     }
     assert.equal(signals.length, 2, 'do not restart an independent focus read');
     assert.equal(signals[1].aborted, false);
@@ -569,7 +583,9 @@ for (const outcome of ['success', 'error', 'second key stalled', 'during cancell
     await settle();
     assert.deepEqual(cache.getQueryData(key), saved);
     assert.equal(cache.getQueryState(check).status, 'success');
-    assert.deepEqual([writes, checks, signals.length], [0, 2, outcome === 'error' ? 3 : 2]);
+    assert.equal(writes, Number(saving));
+    assert.equal(checks, outcome === 'lost save' ? 3 : 2);
+    assert.equal(signals.length, outcome === 'error' ? 3 : 2);
   });
 }
 
