@@ -155,10 +155,22 @@ test('account tasks are distinct from financial entries and from one another', (
 test('a lost phone, a local logout and getting back in lead to different guides', () => {
   for (const [topic, queries] of [
     ['other-sessions', ['remote logout', 'remote log out', 'log out lost phone', 'log off remotely', 'log out of my stolen phone']],
-    ['session', ['logout', 'log off', 'log out here', 'log out this phone', 'Where is the log out button?']],
-    ['sign-in', ['login', 'log in', 'sign in', 'Where is the log in button?', 'Password recovery']],
+    ['session', ['logout', 'log off', 'log out here', 'log out this phone', 'Where is the log out button?',
+      'Sign in with another account', 'Log in as a different user', 'Sign into my second Mintea account on this phone']],
+    ['sign-in', ['login', 'log in', 'sign in', 'Where is the log in button?', 'Password recovery',
+      'How do I log in on my phone?', 'How do I log in to my account?', 'Mintea log in',
+      'I can’t sign into my Mintea account from a new device', 'How do I log back in on Android?',
+      'Sign in on a different phone', 'Google sign-in', 'Logging in to the Mintea app on my iPhone',
+      'Log in to the same account from a work computer', 'Sign in on my phone with a password']],
   ]) {
     for (const query of queries) assert.deepEqual(results(query).map(tool => featureTopics[tool]), ['/help?topic=' + topic], query);
+  }
+  assert.deepEqual(results('bank login'), ['Manual accounts']);
+  assert.deepEqual(results('sign-in email'), ['Sign-in email']);
+  assert.deepEqual(results('two-factor sign-in'), ['Sign-in protection']);
+  assert.deepEqual(results('2-step login on my phone'), ['Sign-in protection']);
+  for (const query of ['log in on an unfamiliar phone', 'log in on a library computer']) {
+    assert.ok(!results(query).some(name => ['Session controls', 'Sign out other devices'].includes(name)), query);
   }
 });
 
