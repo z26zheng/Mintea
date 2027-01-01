@@ -195,8 +195,14 @@ function tokens(value: string): string[] {
   return value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[’']/g, '').match(/[a-z0-9]+/g) ?? [];
 }
 
+// Keep the action intact when the keyword search drops prepositions.
+// Even an unfamiliar qualifier must not turn “log in” into “log out”.
+const signInAction = /\b(?:log(?:ging)?|sign(?:ing)?)(?: back)? ?in(?:to)?\b/;
+
 function words(value: string) {
-  return tokens(value).map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
+  const phrase = tokens(value).join(' ').replace(signInAction, 'login');
+  if (!phrase) return [];
+  return phrase.split(' ').map(term => term.length > 4 && term.endsWith('s') ? term.slice(0, -1) : term);
 }
 
 const conversational = new Set(['a', 'an', 'the', 'my', 'to', 'can', 'how', 'do', 'i', 'me', 'please', 'of', 'with']);
@@ -205,6 +211,23 @@ const filler = new Set([...conversational, 'does', 'and', 'get', 'where',
   'all', 'see', 'it', 'much', 'which', 'about', 'are', 'button', 'will', 'should', 'this']);
 const indexedTools = new Map(featureGuide.flatMap(group =>
   group.tools.map(tool => [tool, words(tool.join(' '))] as const)));
+
+// Device and product names can appear on either side of the action.
+// Keep bank logins and sign-in email in the more specific tool search.
+const signInContext = new Set([
+  ...filler, 'mintea', 'account', 'app', 'application', 'website', 'web', 'browser', 'site',
+  'phone', 'mobile', 'iphone', 'ipad', 'android', 'ios', 'device', 'tablet', 'computer', 'desktop', 'laptop',
+  'google', 'apple', 'using', 'via', 'new', 'same', 'existing', 'another', 'different', 'other', 'second',
+  'work', 'personal', 'again', 'screen', 'page', 'password',
+  'help', 'want', 'need', 'trouble', 'cant', 'cannot', 'unable', 'why', 'if',
+]);
+
+function signInTool(phrase: string) {
+  if (!signInAction.test(phrase)) return;
+  if (/\b(?:another|different|other|second) (?:mintea )?(?:account|user|profile)\b/.test(phrase)) return 'Session controls';
+  if (/\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)\b/.test(phrase)) return 'Sign-in protection';
+  if (tokens(phrase.replace(signInAction, ' ')).every(term => signInContext.has(term))) return 'Sign-in & recovery';
+}
 
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
@@ -216,8 +239,8 @@ function requestedTool(query: string) {
   const session = sessionSearch(phrase);
   if (session === 'other-sessions') return 'Sign out other devices';
   if (session === 'session' || ['sign out', 'signout', 'log out', 'logout', 'log off', 'logoff'].includes(phrase)) return 'Session controls';
-  // A keyword search drops “in”, leaving “log” on both sign-out tools.
-  if (['sign in', 'signin', 'log in', 'login'].includes(phrase)) return 'Sign-in & recovery';
+  const signingIn = signInTool(phrase);
+  if (signingIn) return signingIn;
   if (['signup', 'sign up', 'register', 'create account', 'create mintea account'].includes(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
   const service = serviceSearch(raw.join(' '));
