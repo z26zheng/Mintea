@@ -61,6 +61,11 @@ export function useAdoptDeviceTimezone(): void {
           request => readInitialReportingZone(client, householdId, request), unverified);
         const profileReads = () => new Map(profiles().filter(query => query.state.fetchStatus === 'fetching')
           .map(query => [query, query.promise] as const));
+        const differs = (data: unknown, expectedZone?: string) => {
+          const profile = data as ProfileRow | undefined;
+          return profile?.id === userId && profile.household_id === householdId &&
+            profile.timezone !== expectedZone;
+        };
         // Capture ownership before the first await. A focus read may start
         // while the status, save or a lost-reply check is still in flight.
         const original = profileReads();
@@ -85,9 +90,7 @@ export function useAdoptDeviceTimezone(): void {
           // Only restart idle profiles and apply our deadline to those reads.
           const current = profiles();
           const idle = new Set(current.filter(query => query.state.fetchStatus === 'idle'));
-          // Once an initial read has timed out, leave independent reads
-          // running without spending another deadline waiting for them.
-          const returning = waitForFocus ? current.filter(query => query.isActive() && !idle.has(query)) : [];
+          const returning = current.filter(query => query.isActive() && !idle.has(query));
           // Other views may refresh after a confirmed save. A slow Activity
           // read must not block the next calendar check.
           void queryClient.invalidateQueries({
@@ -100,21 +103,22 @@ export function useAdoptDeviceTimezone(): void {
               // A newer focus read belongs to its screen. Let it finish. If
               // it took its snapshot before the save, read once more without
               // replaying the write or replacing any later request.
+              const replacements = Promise.allSettled(pending.values());
               const checks = returning.map(async query => {
-                await query.promise;
+                // After a timeout only consider replies that arrived while
+                // we refreshed other profiles. Never wait twice for focus.
+                await (waitForFocus ? query.promise : replacements);
                 if (deadline.aborted) return;
                 verify();
-                const profile = query.state.data as ProfileRow | undefined;
                 if (query.state.fetchStatus !== 'idle' || query.state.status !== 'success' ||
-                    profile?.id !== userId || profile.household_id !== householdId ||
-                    profile.timezone === expectedZone) return;
+                    !differs(query.state.data, expectedZone)) return;
                 const refresh = queryClient.refetchQueries({
                   type: 'active', predicate: candidate => candidate === query,
                 }, { cancelRefetch: false });
                 pending.set(query, query.promise);
                 await refresh;
               });
-              await Promise.allSettled([...pending.values(), ...checks]);
+              await Promise.allSettled([replacements, ...checks]);
             }, unverified);
           } catch (error) {
             verify();
@@ -131,7 +135,8 @@ export function useAdoptDeviceTimezone(): void {
           // reports success. Leave the new request alone and allow a recheck
           // until it replaces the invalidated calendar.
           if (profiles().some(query => query.isActive() &&
-              (query.state.fetchStatus !== 'idle' || query.state.isInvalidated || query.state.status !== 'success'))) {
+              (query.state.fetchStatus !== 'idle' || query.state.isInvalidated || query.state.status !== 'success' ||
+                (expectedZone !== undefined && differs(query.state.data, expectedZone))))) {
             throw new Error(unverified);
           }
         };
@@ -143,19 +148,18 @@ export function useAdoptDeviceTimezone(): void {
         verify();
         if (!initial.initial_timezone_pending) {
           unconfirmed.get(sessionScope)?.delete(householdId);
-          // A different device may have won during the first profile read.
-          // Let an ordinary in-flight read finish without requesting it twice.
-          const finished = !original.size || await withQueryDeadline(signal, async () => {
-            await Promise.allSettled(original.values());
+          // Overview may have mounted while the status request was pending.
+          // Wait for its first snapshot without claiming a newer focus read.
+          const current = profileReads();
+          const finished = !current.size || await withQueryDeadline(signal, async () => {
+            await Promise.allSettled(current.values());
             return true;
           }, unverified).catch(() => false);
           verify();
           if (!finished || profiles().some(query => {
             // Retry a retired first read or an unsuccessful replacement.
             if (query.isActive() && query.state.fetchStatus === 'idle' && query.state.status !== 'success') return true;
-            const profile = query.state.data as ProfileRow | undefined;
-            return profile?.id === userId && profile.household_id === householdId &&
-              profile.timezone !== initial.timezone;
+            return differs(query.state.data, initial.timezone);
           })) await refreshCalendar({ expectedZone: initial.timezone, waitForFocus: finished });
           else if (profiles().some(query => query.isActive() && query.state.fetchStatus !== 'idle')) {
             throw new Error(unverified);
