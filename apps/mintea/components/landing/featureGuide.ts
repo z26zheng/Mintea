@@ -271,7 +271,11 @@ const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
 const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:browser )?(?:tabs?|windows?)\b/g;
 const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|current|android|desktop|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet|android|mobile)s?\b/g;
 const locationSeparator = / (?:on|in|from|via|using) /;
-const browserNames = new Set(['chrome', 'google chrome', 'safari', 'apple safari', 'edge', 'microsoft edge', 'firefox', 'mozilla firefox']);
+// Remove a vendor name only when it is part of a known browser. Otherwise
+// “using Google Chrome” can be mistaken for choosing Google to sign in.
+const browserVendor = /\b(?:google (?=chrome\b)|apple (?=safari\b)|microsoft (?=edge\b)|mozilla (?=firefox\b))/g;
+const namedBrowser = /^(?:chrome|safari|edge|firefox)(?: browser)?$/;
+const platformPrefix = /\b(?:windows|ios|macos|android) (?=(?:mobile )?(?:computer|desktop|laptop|tablet|phone|device|pc)s?\b)/g;
 const removeAccess = /^(?:(?:remove|disconnect|unlink|delete) (?:mintea )?account from|(?:remove|revoke) access(?: from| on| in| for)?) /;
 const elsewhere = /\b(?:another|different|other|old|lost|stolen)\b/;
 // requestPhrase has already dropped “I” and “to” from “a phone I no longer have access to”.
@@ -282,9 +286,9 @@ const switchAction = /\b(?:switch(?:ing)? (?:between )?(?:(?:another|different|o
 // describes where to use Mintea. “Sign in to Chrome” is a separate login.
 function accessLocation(phrase: string) {
   return phrase
-    .replace(/\b(?:windows|ios|macos) (?=(?:computer|desktop|laptop|tablet|phone|device|pc)s?\b)/g, '')
+    .replace(platformPrefix, '')
     .replace(/\b((?:on|from|using) (?:[a-z]+ ){0,2})(?:pc|mac|macbook)(s?)\b(?! (?:account|profile|login))/g, '$1computer$2')
-    .replace(/\b(in|on|using|via) (?:google )?(?:chrome|safari|firefox|edge)\b(?! (?:account|profile|login))/g, '$1 browser');
+    .replace(/\b(in|on|using|via) (?:chrome|safari|firefox|edge)\b(?! (?:account|profile|login))/g, '$1 browser');
 }
 
 // “Sign out of this PC” names a device even without “on”. A browser
@@ -293,7 +297,7 @@ function sessionTarget(value: string) {
   return accessLocation(value
     .replace(/\b(?:all|every) other /g, 'other ')
     .replace(/\b(?:pc|mac|macbook)(s?)\b(?! (?:account|profile|login))/g, 'computer$1')
-    .replace(/\b(?:(?:google )?chrome|(?:apple )?safari|(?:mozilla )?firefox|(?:microsoft )?edge) (?=(?:browser|tab|window|session)s?\b)/g, ''));
+    .replace(/\b(?:chrome|safari|firefox|edge) (?=(?:browser|tab|window|session)s?\b)/g, ''));
 }
 
 // A request can qualify a browser with its device or vice versa. All
@@ -342,10 +346,12 @@ function sessionTool({ scoped, phrase }: FeatureRequest) {
 // Only consume a provider in the method, never in “sign in to Google”.
 const signInMethod = /\b(?:with|using|use|via|through|by|as) (?:(?:my|your|an?|the) )?(?:(another|other|different|second) )?(?:(?:existing|new|current|same|own|usual|work|personal) )?(?:google(?: account| authenticator)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g;
 
+const googlePrompt = /^(?:i )?(?:previously used google|used google on the web)$/;
+
 function signInTool(original: string) {
   // These are the labels in Mintea's account picker and recovery screens.
   if (/^(?:how (?:do|can) i |can i )?choose (?:a|my|another|a different) google account$/.test(original)) return 'Session controls';
-  if (/^(?:i )?(?:previously used google|used google on the web)$/.test(original)) return 'Sign-in & recovery';
+  if (googlePrompt.test(original)) return 'Sign-in & recovery';
   const action = original.replace(/\bcontinue with google\b/, 'sign in with google');
   if (!signInAction.test(action)) return;
   // Read the method before dropping “with” and “to”. In “sign in to
@@ -376,31 +382,39 @@ function signInTool(original: string) {
 // my phone” is about Mintea. “Reset my phone password” refers to the device.
 const taskLocations = new Set([
   'phone', 'iphone', 'ipad', 'tablet', 'mobile', 'device', 'mobile phone', 'mobile device', 'mobile app', 'mobile browser',
-  'android', 'android phone', 'android tablet', 'android device', 'android app', 'ios', 'ios app', 'ios device',
-  'computer', 'laptop', 'desktop', 'mac', 'macbook', 'macos', 'pc', 'windows', 'windows pc', 'windows computer', 'windows laptop',
-  'web', 'website', 'browser', 'web browser', 'web app', ...browserNames,
-  'safari browser', 'chrome browser', 'firefox browser', 'edge browser',
+  'android', 'android app', 'ios', 'ios app', 'computer', 'laptop', 'desktop', 'mac', 'macbook', 'macos', 'pc', 'windows',
+  'web', 'website', 'browser', 'web browser', 'web app',
 ]);
 
 function isTaskLocation(value: string) {
   const name = value.replace(/^(?:(?:my|an?|the) )?(?:(?:this|new|old|current|different|another|other|work|personal|lost|stolen) )?/, '');
-  return taskLocations.has(name);
+  return taskLocations.has(name.replace(platformPrefix, '')) || namedBrowser.test(name);
 }
 
 function withoutDevice(query: string) {
+  // Read locations from the right so either “in Safari on my phone” or
+  // “on my phone in Safari” works. Leave the original for session scope.
   const question = query.replace(/(?:,? please)?[?.!]*$/, '');
-  const [, task, location] = /^(.+) (?:on|from|using|via|in) (.+)$/.exec(question) ?? [];
-  if (task && location && isTaskLocation(location)) return task;
-  // “From my old app” is an import source, not a location.
-  const app = / (?:in|on) the app$/.exec(question);
-  return app ? query.slice(0, app.index) : query;
+  let title = question;
+  for (;;) {
+    const [, task, via, place] = /^(.+) (on|from|using|via|in) (.+)$/.exec(title) ?? [];
+    if (!task || !place) break;
+    // “From my old app” is an import source. “In the app” is a location.
+    const app = (via === 'in' || via === 'on') && place === 'the app';
+    if (!app && !isTaskLocation(place)) break;
+    // Keep the wording of a sign-in prompt or a platform availability
+    // question even when the reader adds another location at the end.
+    if (googlePrompt.test(title) || asksForMobileApp(requestPhrase(tokens(title)))) break;
+    title = task;
+  }
+  return title === question ? query : title;
 }
 
 // Keep the full question for sessions, lost phones and mobile availability.
 // Match everything else against the task, including its punctuation for
 // exact titles like “Credit & protection” and “Credit protection”.
 function featureRequest(query: string) {
-  const full = query.trim().toLowerCase().replace(/\s+/g, ' ');
+  const full = query.trim().toLowerCase().replace(/\s+/g, ' ').replace(browserVendor, '');
   const title = withoutDevice(full);
   const raw = tokens(title);
   const task = raw.join(' ');
@@ -440,7 +454,7 @@ function requestedTool(input: FeatureRequest) {
   // A browser can be the destination of a permission change, just as a
   // bank can be the destination of a login. Keep “in Safari” as a location.
   const permission = /\b(?:revoke|remove) access (?:to|for) (?:(?:my|the) )?(.+)$/.exec(original)?.[1];
-  if (permission && browserNames.has(permission.split(locationSeparator, 1)[0] ?? '')) return null;
+  if (permission && namedBrowser.test(permission.split(locationSeparator, 1)[0] ?? '')) return null;
   // Distinguish “Windows laptop account” from “account on my Windows laptop”.
   if (systemAccount.test(original) && (signInAction.test(original) || signOutAction.test(original))) return null;
   // “On the web” can be part of a prompt. Try the full wording before

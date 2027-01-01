@@ -472,6 +472,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Revoke access to Safari on my old phone', 'Remove my account from my bank in Chrome',
     'Log out of my Windows laptop account', 'Sign in to my Android phone account',
     'Sign out of my iOS device profile in Chrome',
+    'Log out of my Apple ID on my phone in Safari', 'Sign in to Google in Microsoft Edge on my laptop',
   ]) {
     await search.fill(request);
     assert.equal(await guide.getByRole('link', { name: /Session controls|Sign out other devices|Sign-in/ }).count(), 0, request);
@@ -580,6 +581,9 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Previously used Google in Safari', 'Sign-in & recovery', 'sign-in'],
     ['Used Google on the web on my iPhone?', 'Sign-in & recovery', 'sign-in'],
     ['Log out on macOS', 'Session controls', 'session'],
+    ['Reset my password in Safari on my iPhone', 'Sign-in & recovery', 'sign-in'],
+    ['Log out in Apple Safari on my old Mac', 'Sign out other devices', 'other-sessions'],
+    ['Sign in using Google Chrome with my email', 'Sign-in & recovery', 'sign-in'],
     ['Log out of my Mintea account on my Windows laptop', 'Session controls', 'session'],
     ['Sign in to my Mintea account on my Android phone', 'Sign-in & recovery', 'sign-in'],
     ['Sign out of this PC', 'Session controls', 'session'],
@@ -609,7 +613,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     assert.equal(await link.getAttribute('href'), '/help?topic=sign-in');
     assert.match(await guide.locator('dd:visible').innerText(), /newest link.*device/);
   }
-  for (const query of ['I cannot connect my bank', 'I can’t connect my bank on my iPhone', 'Why can’t I link my bank on my phone?']) {
+  for (const query of ['I cannot connect my bank', 'I can’t connect my bank on my iPhone', 'Why can’t I link my bank on my phone?',
+    'Link my checking account on my Android phone in Google Chrome']) {
     await search.fill(query);
     const link = guide.getByRole('link', { name: 'Bank connections guide' });
     assert.equal(await link.getAttribute('href'), '/help?topic=bank');
@@ -619,6 +624,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'I can’t sign into my bank account', 'Sign in to my bank with a different account',
     'Log into my bank account using an authenticator', 'Sign out of my credit union on my lost phone',
     'Reset my bank password on my phone', 'I can’t reset my credit union password on my iPhone',
+    'Reset my bank password in Safari on my iPhone', 'Sign in to my bank on a Windows PC using Microsoft Edge',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);

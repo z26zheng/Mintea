@@ -101,7 +101,9 @@ preview discards its edits.
   “Log in” finds sign-in help. “Log out” explains how to end a session.
   Compare “Reset my password on my phone” with “Reset my bank password
   on my phone”. The first opens Mintea recovery instructions. The second
-  directs the reader to their bank. “Why can’t I link my bank on my
+  directs the reader to their bank. Repeat both questions with “in Safari
+  on my iPhone” and “on my iPhone in Safari”. The browser and phone
+  should leave the answer unchanged. “Why can’t I link my bank on my
   iPhone?” explains the pause on new connections and repairs.
   “Remove my account from my old phone” should show how to sign out
   other devices without suggesting permanent account deletion.

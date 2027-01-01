@@ -425,6 +425,24 @@ test('password help and bank linking keep the requested task when a device is na
   }
 });
 
+test('naming a browser and a device preserves the task and the account it concerns', () => {
+  for (const place of ['in Safari on my iPhone', 'on my iPhone in Apple Safari', 'in Google Chrome on my Android phone',
+    'on my Windows desktop using Microsoft Edge', 'in Mozilla Firefox on a macOS computer']) {
+    assert.deepEqual(results('Reset my password ' + place), ['Sign-in & recovery'], place);
+    assert.equal(featureResource('Reset my bank password ' + place), 'bank', place);
+    assert.deepEqual(results('Link my checking account ' + place), ['Bank connections'], place);
+    assert.deepEqual(results('Used Google on the web ' + place), ['Sign-in & recovery'], place);
+    assert.deepEqual(results('Sign in to my Google account ' + place), [], place);
+    assert.deepEqual(results('Log out of Mintea ' + place), ['Session controls'], place);
+  }
+  assert.deepEqual(results('Log out in Apple Safari on my old Mac'), ['Sign out other devices']);
+  assert.deepEqual(results('Sign in using Google Chrome with my email'), ['Sign-in & recovery']);
+  assert.deepEqual(results('Sign in via Microsoft Edge with another Google account'), ['Session controls']);
+  assert.deepEqual(results('Remove access for Chrome browser on my old phone'), []);
+  assert.deepEqual(results('Switch from my old app in Safari on my iPad'), ['Statement imports']);
+  assert.equal(featureResource('Can I use Mintea on my phone in Safari?'), 'mobile');
+});
+
 test('Mint and Mintea remain distinct when the query names a device', () => {
   for (const suffix of ['', ' on my phone', ' on my stolen phone', ' on my old laptop']) {
     for (const task of ['Log out of my Mint account', 'Delete my Mint account', 'Reset my Mint password']) {
