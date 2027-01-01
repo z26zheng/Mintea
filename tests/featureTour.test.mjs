@@ -180,6 +180,38 @@ test('a lost phone, a local logout and getting back in lead to different guides'
   }
 });
 
+test('all browser tabs share one login unless the request names another device', () => {
+  for (const query of [
+    'Log out of all browser tabs here', 'Log out of all browser tabs on this device',
+    'Sign out of every browser tab on this computer', 'Log off all open browser tabs in this browser',
+    'Sign me out of my other browser tabs here', 'Sign out in another browser tab on this phone',
+  ]) {
+    assert.deepEqual(results(query), ['Session controls'], query);
+  }
+  for (const query of [
+    'Log out of all browsers', 'Sign out of every browser', 'Sign out of all browser tabs on my old phone',
+    'Log out of every browser tab on another computer', 'Log off all browser tabs on my lost laptop',
+    'Log out of all browser tabs here and on my other devices',
+  ]) {
+    assert.deepEqual(results(query), ['Sign out other devices'], query);
+  }
+});
+
+test('a different account or second factor at a bank does not change the Mintea login', () => {
+  for (const query of [
+    'How do I log in to another account at my bank?', 'Sign in to my bank with a different account',
+    'Log in to my credit union as another user', 'Sign into my bank as someone else',
+    'How do I sign in to my bank with two-factor authentication?', 'Log in to my brokerage with an authenticator',
+    'Log out of my bank on all devices', 'Sign out of my credit union on my lost phone',
+  ]) {
+    assert.ok(!results(query).some(name => ['Session controls', 'Sign out other devices',
+      'Sign-in protection', 'Sign-in & recovery'].includes(name)), query);
+  }
+  assert.deepEqual(results('Sign in to Mintea with a different account'), ['Session controls']);
+  assert.deepEqual(results('Sign in with two-factor authentication on my phone'), ['Sign-in protection']);
+  assert.deepEqual(results('Bank login'), ['Manual accounts']);
+});
+
 test('similar feature searches lead to the specific steps for that device or service', () => {
   for (const [topic, queries] of [
     ['/help?topic=session', ['Switch users', 'sign out', 'sign out of all tabs in this browser']],
