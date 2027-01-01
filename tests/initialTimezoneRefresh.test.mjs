@@ -496,6 +496,99 @@ for (const zone of ['UTC', 'Europe/Paris']) {
   });
 }
 
+for (const outcome of [
+  'success', 'error', 'second key stalled', 'during cancellation',
+  'delayed status', 'delayed save', 'lost save',
+]) {
+  test(`a calendar check leaves the newer Overview request alone on ${outcome}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const cache = new QueryClient();
+    const key = ['profile'];
+    const check = ['initial-reporting-zone', 'reader', 'home'];
+    const old = { id: 'reader', household_id: 'home', timezone: 'UTC' };
+    const saving = outcome === 'delayed save' || outcome === 'lost save';
+    const saved = { ...old, timezone: saving ? 'America/Los_Angeles' : 'Europe/Paris' };
+    const reply = Promise.withResolvers();
+    const first = Promise.withResolvers();
+    const focus = Promise.withResolvers();
+    const signals = [];
+    let writes = 0;
+    let checks = 0;
+    cache.setQueryData(key, old);
+    const observer = new QueryObserver(cache, {
+      queryKey: key, retry: false, staleTime: 300_000,
+      queryFn: ({ signal }) => {
+        signals.push(signal);
+        return [first.promise, focus.promise, saved][signals.length - 1];
+      },
+    });
+    const stop = observer.subscribe(() => {});
+    t.after(() => { stop(); cache.clear(); first.resolve(old); focus.resolve(saved); });
+    const hook = loadHook(cache, () => 'reader', async () => {
+      writes++;
+      await reply.promise;
+      if (outcome === 'lost save') throw new Error('Reply lost');
+      return true;
+    }, async () => {
+      checks++;
+      if (outcome === 'delayed status') await reply.promise;
+      if (saving && !writes) return { timezone: old.timezone, initial_timezone_pending: true };
+      return { timezone: saved.timezone, initial_timezone_pending: false };
+    });
+    const personal = ['profile', 'reader'];
+    const stalled = Promise.withResolvers();
+    if (outcome === 'second key stalled') {
+      let calls = 0;
+      const stopPersonal = new QueryObserver(cache, {
+        queryKey: personal, retry: false, queryFn: () => ++calls === 1 ? stalled.promise : saved,
+      }).subscribe(() => {});
+      t.after(() => { stopPersonal(); stalled.resolve(old); });
+    }
+
+    void observer.refetch();
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.equal(signals.length, 1);
+    let returning;
+    if (outcome === 'during cancellation') {
+      const cancel = cache.cancelQueries.bind(cache);
+      cache.cancelQueries = async (...args) => {
+        await cancel(...args);
+        cache.cancelQueries = cancel;
+        returning = observer.refetch();
+      };
+      first.resolve(old);
+    } else {
+      returning = observer.refetch();
+    }
+    await settle();
+    reply.resolve();
+    await settle();
+    if (outcome === 'second key stalled' || outcome === 'delayed status') {
+      t.mock.timers.tick(15_000);
+      await settle();
+      if (outcome === 'second key stalled') assert.deepEqual(cache.getQueryData(personal), saved);
+    }
+    assert.equal(signals.length, 2, 'do not restart an independent focus read');
+    assert.equal(signals[1].aborted, false);
+    assert.equal(cache.getQueryState(check).status, 'error');
+    assert.equal(cache.getQueryState(key).fetchStatus, 'fetching');
+    // Even a late first response cannot make this navigation lose its request.
+    first.resolve(old);
+    if (outcome === 'error') focus.reject(new Error('Connection lost'));
+    else focus.resolve(saved);
+    await returning;
+    await settle();
+    hook.useAdoptDeviceTimezone();
+    await settle();
+    assert.deepEqual(cache.getQueryData(key), saved);
+    assert.equal(cache.getQueryState(check).status, 'success');
+    assert.equal(writes, Number(saving));
+    assert.equal(checks, outcome === 'lost save' ? 3 : 2);
+    assert.equal(signals.length, outcome === 'error' ? 3 : 2);
+  });
+}
+
 test('a first profile snapshot from before another device saved is checked even when the choice is already final', async t => {
   const cache = new QueryClient();
   const key = ['profile'];
