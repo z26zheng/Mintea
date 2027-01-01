@@ -293,7 +293,7 @@ function requestedTool(query: string) {
   const access = sessionTool(phrase) ?? signInTool(phrase);
   if (access) return access;
   if (/^change (?:accounts?|users?)$/.test(phrase) ||
-      /^(?:switch|change) (?:as )?(?:another|different|second) (?:account|user|profile)$/.test(phrase)) return 'Session controls';
+      /^(?:switch|change|use) (?:as )?(?:another|different|second) (?:mintea )?(?:account|user|profile)$/.test(phrase)) return 'Session controls';
   // Drop “what if” only for specific help requests. Keep it for scenarios
   // like “What if I spend more?” in the regular feature search.
   const problem = phrase.replace(/^(?:what )?if /, '');
@@ -328,6 +328,10 @@ function requestedTool(query: string) {
   if (/^(?:remove|delete) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
   if (/^(?:remove|delete|disconnect|unlink) (?:bank|linked)(?: account)?$/.test(phrase) ||
       /^(?:disconnect|unlink) account$/.test(phrase) || /^(?:connect|link) (?:credit )?card$/.test(phrase)) return 'Bank connections';
+  if (/^(?:(?:why )?(?:cant|cannot|unable) )?(?:connect|link|reconnect|relink) bank(?: account)?(?: (?:in )?mintea)?$/.test(problem) ||
+      /^login bank(?: account)? in mintea$/.test(login.replace(signInAction, 'login'))) {
+    return 'Bank connections';
+  }
   if (/^(?:remove|delete) credit card$/.test(phrase)) return ['Account recovery', 'Bank connections'];
   if (phrase === 'add account') return ['Manual accounts', 'Bank connections'];
   if (/^(?:is bank (?:sync|linking) free|(?:link|connect) bank(?: account)? for free)$/.test(phrase)) {
@@ -404,6 +408,16 @@ function asksForMobileApp(request: string) {
     /^(?:use mintea|is mintea(?: available)?) on (?:phone|iphone|ipad|ios|android)$/.test(request);
 }
 
+// “Bank login” alone also describes the manual option. Refer the reader to
+// their bank when they explicitly ask to sign in there or recover access.
+function bankAccessRequest(request: string) {
+  const action = request.replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
+  return /^(?:locked out|lost access|login|(?:cant|cannot|unable|trouble) (?:access|login|get (?:back )?into)) bank(?: account)?$/.test(action) ||
+    /^bank(?: account)? (?:is |was )?(?:locked|hacked|compromised)$/.test(action) ||
+    /^(?:forgot|forgotten|lost|change|reset|update) bank(?: account)? password$/.test(action) ||
+    /^bank login (?:stopped working|isnt working|failed)$/.test(action);
+}
+
 // Never pass the question to a destination, even when it contains personal details.
 export function featureResource(query: string) {
   if (asksForSupport(query)) return 'support';
@@ -412,9 +426,8 @@ export function featureResource(query: string) {
   if (asksForMobileApp(request)) return 'mobile';
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
-  if (/^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
-      /^(?:locked out|lost access|(?:cant|cannot) (?:access|log in|sign in)) bank account$/.test(request) ||
-      /^bank account (?:is |was )?(?:hacked|compromised)$/.test(request) ||
+  if (bankAccessRequest(request) ||
+      /^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
       /^someone hacked bank account$/.test(request) ||
       /^(?:lost|stolen|someone stole) (?:(?:credit|debit) )?card$/.test(request) ||
       /^(?:(?:credit|debit) )?card (?:was |is )?(?:lost|stolen|missing)$/.test(request) ||

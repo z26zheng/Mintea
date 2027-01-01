@@ -59,6 +59,9 @@ preview discards its edits.
   “What is this charge?” opens guidance on unfamiliar transactions.
   A lost card points to the issuer. A lost phone brings up both
   authenticator recovery and how to end other Mintea sessions.
+  Compare “I can’t sign into my bank account” with “I can’t connect
+  my bank”. The first should show how to contact the bank safely.
+  The second should explain the pause on new connections and repairs.
   “Access my account” opens sign-in help. “Who can access my account?”
   finds Family settings. “Check my balance” points to saved values in
   Overview. “Refresh my balance” explains the limits on bank updates.

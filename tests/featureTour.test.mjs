@@ -220,7 +220,8 @@ test('signing in, switching users and signing out open different instructions', 
     assert.equal(featureTopics[results(query)[0]], '/help?topic=sign-in');
   }
   for (const query of ['Sign in with another account', 'Log in as a different user', 'Switch profiles', 'Where is sign out?',
-    'Switching accounts', 'Change account', 'How do I change accounts?', 'Sign in with a second account', 'Sign into another account']) {
+    'Switching accounts', 'Change account', 'How do I change accounts?', 'Sign in with a second account', 'Sign into another account',
+    'Can I use a second account?', 'Use a different Mintea account']) {
     assert.deepEqual(results(query), ['Session controls'], query);
   }
   assert.deepEqual(results('Where do I log out of all my devices?'), ['Sign out other devices']);
@@ -253,8 +254,19 @@ test('sign-in help stays separate from household access and account removal', ()
   assert.deepEqual(results('I want to delete my account'), ['Account deletion']);
   assert.deepEqual(results('Someone hacked my account'), ['Sign-in & recovery', 'Sign out other devices']);
   assert.deepEqual(results('My phone was stolen'), ['Sign-in protection', 'Sign out other devices']);
-  for (const query of ['Someone hacked my bank account', 'My credit card is missing', 'I can’t access my bank account']) {
+  for (const query of ['Someone hacked my bank account', 'My credit card is missing', 'I can’t access my bank account',
+    'I can’t sign into my bank account', 'I cannot log into my bank', 'How do I sign in to my bank account?',
+    'I’m locked out of my bank account', 'I forgot my bank password', 'How do I reset my bank password?',
+    'My bank account is locked', 'My bank login stopped working', 'What if I can’t get into my bank?']) {
     assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  assert.deepEqual(results('Bank login'), ['Manual accounts']);
+  assert.deepEqual(results('I forgot my Mintea password'), ['Sign-in & recovery']);
+  for (const query of ['I cannot connect my bank', 'Link my bank account', 'Why can’t I reconnect my bank?',
+    'Connect my bank to Mintea', 'How can I sign in to my bank in Mintea?']) {
+    assert.deepEqual(results(query), ['Bank connections'], query);
+    assert.match(matchingFeatures(query)[0].tools[0][1], /New links and repairs are paused/);
   }
   assert.equal(featureResource('Is it safe to use Mintea?'), 'policy');
 });

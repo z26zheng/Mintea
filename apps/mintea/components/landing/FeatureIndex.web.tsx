@@ -24,7 +24,7 @@ const resources = {
   },
   bank: {
     status: 'Bank and card services', title: 'Contact your bank directly',
-    description: 'Use your bank’s official app or the number on your card or statement. Adding or removing a record in Mintea doesn’t open or close an account at your bank.',
+    description: 'Use your bank’s official app or the number on your card or statement. Mintea can’t open or close bank accounts or reset bank passwords. Never send passwords or verification codes to Mintea support.',
   },
   policy: {
     status: 'Mintea privacy policy', title: 'How Mintea uses your data',

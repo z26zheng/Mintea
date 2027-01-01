@@ -514,6 +514,11 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.press('Enter');
   assert.ok(await bank.evaluate(node => node === document.activeElement));
   assert.match(await bank.locator('#feature-message').innerText(), /official app.*card or statement/);
+  await search.fill('I cannot connect my bank');
+  assert.equal(await guide.getByRole('link', { name: 'Bank connections guide' }).getAttribute('href'), '/help?topic=bank');
+  await search.fill('I can’t sign into my bank account');
+  assert.match(await bank.locator('#feature-message').innerText(), /Never send passwords or verification codes/);
+  assert.equal(await bank.getByRole('link').count(), 0);
   await bank.getByRole('button', { name: 'Show all features' }).click();
   assert.equal(await search.inputValue(), '');
   await search.fill('contact support');
