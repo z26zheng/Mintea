@@ -313,6 +313,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Mintea log in', 'Sign-in & recovery', '/help?topic=sign-in'],
     ['Log in as a different user', 'Session controls', '/help?topic=session'],
     ['Sign in with Google', 'Sign-in & recovery', '/help?topic=sign-in'],
+    ['Sign in with a different Google account', 'Session controls', '/help?topic=session'],
+    ['Use another Apple ID to sign in', 'Session controls', '/help?topic=session'],
     ['Sign in with an email and password', 'Sign-in & recovery', '/help?topic=sign-in'],
     ['Sign-in email', 'Sign-in email', '/help?topic=sign-in-email'],
     ['Log out of all browser tabs here', 'Session controls', '/help?topic=session'],
