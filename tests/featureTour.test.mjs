@@ -55,6 +55,27 @@ test('CSV searches distinguish transactions, positions and downloadable statemen
   }
 });
 
+test('switching finance apps follows the direction of the file, not a payment or subscription', () => {
+  for (const app of ['Monarch', 'Monarch Money', 'Rocket Money', 'RocketMoney', 'Mint', 'my old app']) {
+    for (const query of [`I want to switch from ${app}`, `Can I import my data from ${app}?`,
+      `How do I move my transactions from ${app} to Mintea?`, `Switch to Mintea from ${app}`]) {
+      assert.deepEqual(results(query), ['Statement imports'], query);
+      assert.match(matchingFeatures(query)[0].tools[0][1], /transaction CSVs.*one account at a time/);
+    }
+    for (const query of [`Switch from Mintea to ${app}`, `Move my data to ${app}`]) {
+      assert.deepEqual(results(query), ['Data exports'], query);
+    }
+  }
+  assert.deepEqual(results('I want to export my data from Mintea'), ['Data exports']);
+  assert.deepEqual(results('I want to switch to another Mintea account'), ['Session controls']);
+  assert.deepEqual(results('Cancel my Rocket Money subscription'), ['Subscription cancellation']);
+  assert.deepEqual(results('Change banks'), ['Bank connections']);
+  assert.deepEqual(results('Connect my checking account'), ['Bank connections']);
+  for (const query of ['Transfer money from Rocket Money', 'Migrate my saved passwords from my old app']) {
+    assert.ok(!results(query).some(tool => tool === 'Statement imports' || tool === 'Data exports'), query);
+  }
+});
+
 test('common actions lead to the right controls and distinguish planning from execution', () => {
   for (const [query, name, instruction] of [
     ['How do I find a transaction?', 'Activity search', /filters/],
@@ -417,6 +438,10 @@ test('privacy questions lead to the policy and leave specific account controls s
 
 test('everyday descriptions find common budgeting, tracking and settings tasks', () => {
   for (const [query, tool] of [
+    ['I want to save for a trip', 'Savings goals'], ['Are there any duplicate subscriptions?', 'Duplicate subscriptions'],
+    ['When is my next bill due?', 'Bill calendar'], ['How do I log a cash expense?', 'Manual entries'],
+    ['View investment performance', 'Performance'], ['How much is Mintea per year?', 'Household plan'],
+    ['Can I remove access for a lost phone?', 'Sign out other devices'],
     ['transaction history', 'Activity search'], ['receipt scanner', 'Receipt calculator'],
     ['new budget', 'Monthly limits'], ['remaining budget', 'Daily spending room'],
     ['spending by category', 'Spending trends'], ['income breakdown', 'Cash flow'],

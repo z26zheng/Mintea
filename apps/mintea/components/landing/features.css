@@ -479,6 +479,19 @@
 .mt-index-group button .mt-index-plus[aria-hidden=true] { margin-left: auto; }
 .mt-index-empty { padding-top: 26px; }
 .mt-index-empty p { margin-block: 16px; }
+.mt-index-examples { display: grid; margin-bottom: 12px; }
+.mintea-landing .mt-index-examples button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 0;
+  color: var(--green);
+  text-align: left;
+  font-weight: 650;
+  border-top: 1px dashed var(--rule);
+}
+.mt-index-examples svg { flex: none; }
 
 /* On wide screens the ledger sits below the search field. */
 .mt-journal {

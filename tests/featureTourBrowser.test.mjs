@@ -322,6 +322,19 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   assert.ok(await guide.getByRole('group', { name: 'Feature results' }).evaluate(node => node === document.activeElement));
   await guide.getByRole('heading', { name: 'No matching features' }).waitFor();
   assert.ok(await support.isVisible());
+  const suggestions = guide.getByRole('group', { name: 'Example searches' });
+  const beforeSuggestion = page.url();
+  await button(suggestions, 'Statement imports').press('Enter');
+  assert.equal(await search.inputValue(), 'Statement imports');
+  assert.equal(await suggestions.count(), 0);
+  assert.ok(await guide.getByRole('group', { name: 'Feature results' }).evaluate(node => node === document.activeElement));
+  assert.equal(await importHelp.getAttribute('href'), '/help?topic=import');
+  assert.equal(page.url(), beforeSuggestion);
+  await search.fill('I want to switch from Rocket Money');
+  assert.match(await guide.locator('dd:visible').innerText(), /transaction CSVs.*one account at a time/);
+  await search.fill('Move my data from Mintea to Monarch');
+  assert.equal(await guide.getByRole('link', { name: 'Data exports guide' }).getAttribute('href'), '/privacy?topic=export');
+  await search.fill('does-not-exist');
   await button(guide, 'Show all features').click();
   assert.ok(await search.evaluate(node => node === document.activeElement));
   await search.fill('credit score');
@@ -530,6 +543,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     await search.fill(request);
     assert.match(await bank.locator('#feature-message').innerText(), /Never send passwords or verification codes/);
     assert.equal(await guide.getByRole('link').count(), 0, request);
+    assert.equal(await suggestions.count(), 0, request);
   }
   await bank.getByRole('button', { name: 'Show all features' }).click();
   assert.equal(await search.inputValue(), '');

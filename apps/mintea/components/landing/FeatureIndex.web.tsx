@@ -17,6 +17,8 @@ const highlights: Record<FeatureKey, string> = {
   privacy: 'App lock and sign-in',
 };
 
+const exampleSearches = ['Statement imports', 'Debt payoff', 'Receipt calculator'];
+
 const resources = {
   mobile: {
     status: 'Mintea on mobile', title: 'Try Mintea in your browser',
@@ -77,9 +79,9 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
   const alignResults = useRef(false);
   const [expanded, setExpanded] = useState<readonly FeatureKey[]>(() => initialIndex?.expanded ??
     featureGuide.filter(group => group.key === returnGroup).map(group => group.key));
-  // A chapter shortcut can target a group currently hidden by the filter.
-  // Focus it only once React has restored the heading and opened the list.
-  const requested = useRef<FeatureKey | null>(null);
+  // Wait for React to replace the example button or reveal the requested
+  // category before moving focus. A normal keystroke stays in the field.
+  const requested = useRef<FeatureKey | 'results' | null>(null);
   useImperativeHandle(ref, () => ({
     // Filtering temporarily opens every match. Keep the reader's own
     // choices so clearing a restored search brings back exactly those groups.
@@ -92,8 +94,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
     },
   }), [search, expanded]);
   useLayoutEffect(() => {
-    if (requested.current && !search) {
-      jumpToFeature('feature-group-' + requested.current);
+    if (requested.current && (requested.current === 'results' || !search)) {
+      jumpToFeature(requested.current === 'results' ? 'feature-groups' : 'feature-group-' + requested.current);
       requested.current = null;
     }
     // Filtering a long list can leave the first match above the viewport
@@ -234,7 +236,23 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
         {!count && (
           <div className="mt-index-empty">
             <h3>{info?.title ?? 'No matching features'}</h3>
-            <p id="feature-message">{info?.description ?? 'Try “import”, “debt” or “receipts”.'}</p>
+            <p id="feature-message">{info?.description ?? 'Try fewer words or choose an example search.'}</p>
+            {!info && (
+              <div className="mt-index-examples" role="group" aria-label="Example searches">
+                {exampleSearches.map(term => (
+                  <button key={term} type="button" onClick={() => {
+                    requested.current = 'results';
+                    setSearch(term);
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" aria-hidden="true">
+                      <path d="M19 18 6 5m0 11V5h11" />
+                    </svg>
+                    {term}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
         <div className="mt-index-actions">

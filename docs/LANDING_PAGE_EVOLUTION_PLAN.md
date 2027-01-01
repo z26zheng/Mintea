@@ -90,6 +90,12 @@ preview discards its edits.
   Accounts. To compare an account with a benchmark, open Investments.
   A full tool name returns just that entry. Searching for “CSV” shows
   two ways to import data and three ways to export it.
+  “Switch from Rocket Money” finds the statement import instructions.
+  Bring a transaction CSV and check one account at a time. “Move my
+  data from Mintea to Monarch” explains how to download your records.
+  The directory never asks for a login at another service. When a search
+  finds nothing, choose an example to replace the query and focus its
+  results without leaving the page.
   “Log in” finds sign-in help. “Log out” explains how to end a session.
   “Log in with my email” explains sign-in. “Change my login email”
   explains how to confirm a new address. “Switch between users” finds

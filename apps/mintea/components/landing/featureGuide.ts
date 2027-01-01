@@ -30,7 +30,7 @@ export const featureGuide: readonly Group[] = [
       ['Save confirmation', 'Unsure whether an entry saved? Look for Check recording in Activity in the original app session or browser tab before trying again.', 'manual transaction saved twice interrupted retry'],
       ['Move a transaction', 'Open an eligible entry in Activity and choose Actions → Move to another account. Both accounts must be private, manual and in the same currency.', 'correct wrong account purchase'],
       ['Transaction recovery', 'In Activity, open Recently removed within ten minutes to restore your last eligible manual entry.', 'undo removal recover deleted transaction'],
-      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates before saving. PDF and QIF files won’t import. Choose another format or record entries by hand.', 'apple card quickbooks rocketmoney migrate migration mint csv switching old app upload bank manual'],
+      ['Statement imports', 'Preview CSV, OFX, QFX, QBO and CAMT.053 files, including transaction CSVs from Monarch Money and Rocket Money. Check pending entries and duplicates one account at a time before saving. PDF and QIF files won’t import. Choose another format or record entries by hand.', 'apple card quickbooks rocketmoney migrate migration mint csv old app upload bank manual'],
       ['Import reminders', 'After importing a statement, save one check-in or six monthly dates to your calendar. You still import each file yourself.', 'schedule'],
       ['Duplicate transactions', 'Compare overlapping imports and bank entries. Hide an extra copy or undo a hide.', 'overlaps double charge purchases'],
       ['Unfamiliar charges', 'Check the merchant, date and amount against your statement. Contact your bank promptly about unauthorized charges. Mintea cannot open a dispute.', 'wrong unknown unrecognized suspicious fraudulent card transaction purchase'],
@@ -108,7 +108,7 @@ export const featureGuide: readonly Group[] = [
       ['Cost basis', 'In Investments → Positions, choose Open purchase lots on your holding. Record costs and fees privately. Unrealized gains use the basis entered on the holding.', 'tax losses'],
       ['Recorded sales', 'In Investments, open Recorded sales under Investing tools when shown. Record a sale from your statement and reconcile purchase lots. Mintea never places a trade.', 'broker sold sell stock realized capital gains losses'],
       ['Annual sales statement', 'From Recorded sales in Investments, choose Review annual statement. Pick a year and export a CSV of your recorded sales for personal use.', 'yearly investment sales tax proceeds'],
-      ['Performance', 'Separate deposits and withdrawals from the change in an investment’s value.', 'dietz returns portfolio'],
+      ['Performance', 'Separate deposits and withdrawals from the change in an investment’s value.', 'dietz returns portfolio investment view'],
       ['Position movers', 'In Investments, choose Movers and two recorded dates. See how unit prices and quantities affected each holding’s value.'],
       ['Return comparisons', 'In Investments, choose Compare account returns for two eligible accounts in the same currency. Compare time-weighted returns over the same dates.'],
       ['Benchmark comparison', 'In Investments → Account return, choose Compare a benchmark when a time-weighted return is available. Enter a total return for the same dates and currency.', 'index performance'],
@@ -304,6 +304,23 @@ function withoutDevice(request: string) {
   return request.replace(/ (?:on|from|using|via) (?:this |new |old |current )?(?:android |mobile |web )?(?:phone|iphone|ipad|tablet|android|computer|laptop|device|ios|browser|desktop|mobile|web)$/, '');
 }
 
+const migrationTerms = new Set([
+  '@', 'mintea', 'from', 'into', 'over', 'data', 'transactions', 'transaction', 'csv', 'file', 'files', 'history',
+]);
+
+// Keep the direction of a move before keyword matching drops “from” and
+// “to”. The marker stands for one source app and cannot occur in the
+// normalized words. Leave payments, sign-in and subscriptions alone.
+function migrationTool(original: string) {
+  const route = original.replace(/\b(?:monarch(?: ?money)?|rocket ?money|mint|(?:old|previous) app)\b/, '@');
+  if (route === original) return;
+  const task = requestPhrase(route.split(' ')).replace(/^(?:im|am) /, '');
+  if (!/^(?:switch(?:ing)?|mov(?:e|ing)|migrat(?:e|ing)|bring|transfer|import|upload|export) /.test(task)) return;
+  if (!task.split(' ').slice(1).every(word => migrationTerms.has(word))) return;
+  if (/\b(?:to|into) (?:my )?@|\bfrom mintea\b/.test(route)) return 'Data exports';
+  if (/\bfrom (?:my )?@|\b(?:to|into) mintea\b/.test(route) || /^(?:import|upload|bring|export) /.test(task)) return 'Statement imports';
+}
+
 // Use the same complete questions as Help and workspace search. Keep the
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(query: string) {
@@ -327,7 +344,7 @@ function requestedTool(query: string) {
       /^(?:mintea )?account (?:access|(?:is )?locked)$/.test(login)) return 'Sign-in & recovery';
   if (/^(?:change|update|reset|forgot|forgotten|lost) (?:mintea )?password$/.test(problem)) return 'Sign-in & recovery';
   const device = problem.replace(/^(?:ive |have )/, '').replace(/\b(?:iphone|ipad|android(?: phone)?|laptop|tablet|computer)\b/g, 'device');
-  if (/^(?:remove|disconnect|revoke access(?: from)?) (?:old|lost|stolen|other) (?:phone|device)s?$/.test(device)) return 'Sign out other devices';
+  if (/^(?:remove|disconnect|(?:remove|revoke) access(?: from| on| for)?) (?:old|lost|stolen|other) (?:phone|device)s?$/.test(device)) return 'Sign out other devices';
   if (/^(?:(?:lost|lose|stolen) (?:phone|device)|(?:phone|device) (?:is |was )?(?:lost|stolen))$/.test(device)) {
     return ['Sign-in protection', 'Sign out other devices'];
   }
@@ -354,6 +371,7 @@ function requestedTool(query: string) {
     return 'Bank connections';
   }
   if (/^(?:remove|delete) credit card$/.test(phrase)) return ['Account recovery', 'Bank connections'];
+  if (/^(?:(?:switch(?:ing)?|change) (?:(?:another|different) )?banks?|(?:connect|link) (?:checking|savings) account)$/.test(phrase)) return 'Bank connections';
   if (phrase === 'add account') return ['Manual accounts', 'Bank connections'];
   if (/^(?:is bank (?:sync|linking) free|(?:link|connect) bank(?: account)? for free)$/.test(phrase)) {
     return ['Bank connections', 'Household plan'];
@@ -369,13 +387,14 @@ function requestedTool(query: string) {
   if (/^share (?:budget|finances|accounts?)(?: (?:partner|spouse|husband|wife|family))?$/.test(phrase) ||
       /^use (?:it|mintea) (?:partner|spouse|husband|wife|family)$/.test(phrase) ||
       /^(?:add|invite) (?:partner|spouse|husband|wife|someone|user)(?: (?:family|household|budget|account))?$/.test(phrase)) return 'Family access';
+  if (/^(?:tell )?when (?:(?:is|are) )?(?:next )?bills? (?:is |are )?due$/.test(phrase)) return 'Bill calendar';
   if (phrase === 'remaining budget') return 'Daily spending room';
   if (/^(?:send|move|transfer|moving) (?:money|funds)$/.test(phrase)) {
     return ['Transfer matching', 'Contributions'];
   }
   if (/^(?:send payment|(?:make|send) transfer|(?:bank|wire) transfers?)$/.test(phrase) ||
       /^(?:move|transfer)(?: money| funds)? between (?:two )?(?:bank )?accounts$/.test(phrase)) return 'Transfer matching';
-  if (/^(?:add|record|log|new) (?:money|deposit|paycheck|transfer|transaction|entry)$/.test(phrase)) return 'Manual entries';
+  if (/^(?:add|record|log|new) (?:money|deposit|paycheck|transfer|transaction|entry|(?:cash )?(?:purchase|expense))$/.test(phrase)) return 'Manual entries';
   if (/^(?:which|what) banks(?: are supported| you support| does mintea support)?$/.test(phrase)
     || /^(?:does mintea )?support bank$/.test(phrase)
     || /^bank (?:isnt|is not|not) (?:supported|listed|found|showing up)$/.test(problem)
@@ -388,7 +407,11 @@ function requestedTool(query: string) {
   if (phrase === 'why did mintea charge') return ['Unfamiliar charges', 'Household plan'];
   if (/^(?:what is this charge|whats this charge|why was charged)$/.test(phrase)) return 'Unfamiliar charges';
   if (/^(?:why )?(?:card )?(?:was |(?:ive|have) been )?charged twice$/.test(phrase)) return ['Duplicate transactions', 'Unfamiliar charges'];
+  const migration = migrationTool(original);
+  if (migration) return migration;
+  if (/^(?:download|export) (?:mintea )?(?:data|transactions)(?: from mintea)?$/.test(phrase)) return 'Data exports';
   if (phrase === 'import data') return ['Statement imports', 'Position imports'];
+  if (/^(?:what does mintea cost|much is mintea) per (?:month|year)$/.test(phrase)) return 'Household plan';
   if (planQuestions.has(phrase) || planQuestions.has(login) || original === 'do you charge') return 'Household plan';
   if (/^(?:is (?:it|this) free|(?:monthly|annual) (?:price|fee|cost)|much (?:per )?(?:month|year))$/.test(phrase)) return 'Household plan';
   if (['get started', 'getting started', 'start'].includes(phrase)) return 'Manual accounts';
@@ -484,7 +507,7 @@ export function matchingFeatures(query: string) {
       ...group, tools: group.tools.filter(([name]) => names.includes(name)),
     })).filter(group => group.tools.length);
   }
-  const queryWords = words(query);
+  const queryWords = words(query.trim().replace(/^(?:i (?:want|need) to|i[’']d like to|are there any)\s+/i, ''));
   const terms = queryWords.filter(term => !filler.has(term));
   if (!terms.length) return [];
   if (terms.length === 1 && terms[0] === 'setting') return featureGuide.filter(group => group.key === 'privacy');
