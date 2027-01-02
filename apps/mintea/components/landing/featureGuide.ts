@@ -855,14 +855,16 @@ export function featureResource(query: string) {
 // without telling us which service it belongs to. Never look for its value.
 export function mentionsPrivateDetails(query: string) {
   const text = tokens(query).join(' ').replace(signInAction, 'login');
-  if (/\b(?:pass ?(?:word|code|phrase)s?|credentials?|user ?(?:name|id)s?|otps?|cv[cv]2?)\b/.test(text) ||
+  if (/\b(?:pass ?(?:word|code|phrase)s?|credentials?|user ?(?:name|id)s?|otps?|cv[cv]2?|login (?:id|details))\b/.test(text) ||
       /\b(?:personal identification|card|account) numbers?\b/.test(text) ||
       /\b(?:login|magic|reset|verification|recovery) links?\b/.test(text)) return true;
-  if (/\b(?:bank(?:ing)?|card|credit union) login\b(?! history)/.test(text) ||
-      /\blogin (?:for|from) (?:my |the )?(?:bank|card|credit union)\b/.test(text)) return true;
-  // Require a noun phrase. “Pin bills” and “my bank sort code” are ordinary searches.
-  return /\b(?:my|your|their|the|this|that|a|bank|card|atm|device|account|login) (?:pins?|codes?)\b/.test(text) ||
-    /\b(?:verification|security|authenticator|authentication|recovery|backup|setup|reset|access|one time|digit|sms|mfa|2fa) codes?\b/.test(text);
+  // “My bank’s login” and “the code from my bank” both name the provider.
+  if (/\b(?:bank(?:ing)?|card|credit union|issuer)s? (?:login|pins?|codes?)\b(?! history)/.test(text) ||
+      /\b(?:login|pin|code) (?:for|from) (?:my |the )?(?:account|bank|card|credit union)\b/.test(text)) return true;
+  // “Pin bills” and “my bank sort code” are ordinary searches.
+  if (/\b(?:pins|(?:my|your|their|the|this|that|a|send|share|enter|give|email|text) pin)\b/.test(text) ||
+      /\b(?:my|your|their|the|this|that|a) code\b(?! for )/.test(text)) return true;
+  return /\b(?:atm|device|account|login|verification|security|authenticator|authentication|recovery|backup|setup|reset|access|one time|digit|sms|mfa|2fa) (?:pins?|codes?)\b/.test(text);
 }
 
 function resourceFor(input: FeatureRequest) {

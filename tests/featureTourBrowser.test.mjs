@@ -688,6 +688,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Should I send my bank password over email?', 'Can I email you the code I received from my bank?',
     'Can I send my Mintea password to your support team?', 'Is it OK to give my PIN to a caller?',
     'Should I upload my full card number?',
+    'I accidentally shared my online banking PIN',
   ]) {
     await search.fill(query);
     await search.press('Enter');

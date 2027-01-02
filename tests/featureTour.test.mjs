@@ -516,12 +516,16 @@ test('unanswered credential questions get a reminder without guessing the provid
     'I gave someone my username and password', 'Who can see my recovery codes?',
     'Should I forward the verification link?', 'I texted someone my login for my bank',
     'Should I upload my full card number?', 'The caller asked for my account number',
+    'Someone knows my credit union PIN', 'I accidentally shared my online banking PIN',
+    'Should I give someone my six-digit PIN?', 'A caller requested my account login details',
+    'Can I send you my credit union’s login?', 'What if I share PINs with someone?',
   ]) assert.ok(mentionsPrivateDetails(query), query);
   for (const query of [
     'What is a merchant code?', 'Where can I see the transaction code?', 'Can I send the error code to support?',
     'Can I enter a ZIP code?', 'How do I pin a widget?', 'Can I pin my budget?', 'My bank login history',
     'Add a promo code', 'Contact Mintea support', 'Which currencies do you support?',
     'Can I pin bills?', 'Where is my bank sort code?', 'Can I use a referral code?',
+    'Do you need the code for a discount?', 'Can I pin a credit union?',
   ]) assert.equal(mentionsPrivateDetails(query), false, query);
 });
 
