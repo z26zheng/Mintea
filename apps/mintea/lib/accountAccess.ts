@@ -1,6 +1,7 @@
 import type { CategoryRow, ManualCaptureKind, MinteaClient, ReviewedManualTransactionMove } from '@mintea/core';
 import type { QueryClient } from '@tanstack/react-query';
 import type { SignInStatus } from './authFlow';
+import type { AccountCreationAttempt, AccountCreationScope } from './accountCreationRecovery';
 import type { CsvAccountSetup } from './csvImportChecklist';
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from './simplefin';
 
@@ -623,8 +624,16 @@ export function verifiedOutcomeAccount<T extends AccountAccess & { deleted_at: s
 
 // Confirmation of a previous write is separate from any draft, selected file,
 // preview or approval. Each route owns its own in-memory acknowledgments.
+type DeferredCreation = {
+  accountId: string;
+  scope: AccountCreationScope;
+  attempt: AccountCreationAttempt;
+  transferSetup?: string;
+  activityReturn?: string;
+};
+
 type AccountConfirmations = {
-  saved?: { form: string; recording: AccountRecordingReceipt | null; handled: boolean };
+  saved?: { form: string; recording: AccountRecordingReceipt | null; handled: boolean; creation?: DeferredCreation };
   outcome?: AccountOutcome | null;
   posting?: { viewer: string; householdId: string; sessionScope: object; route: string; requestId: string };
 };
@@ -647,6 +656,13 @@ export function createAccountFormReceipt(
     if (!continuation.accountId) for (const listener of listeners) listener();
   }
   const listeners = new Set<() => void>();
+  let creating: object | undefined;
+  function storeCompletion(form: string, recording?: AccountRecordingReceipt, creation?: DeferredCreation) {
+    if (!mayUse('confirm') || confirmations.saved?.form === form) return;
+    creating = undefined;
+    confirmations.saved = { form, recording: recording ?? null, handled: false, creation };
+    for (const listener of listeners) listener();
+  }
   return {
     getSnapshot: () => mayUse('read') ? confirmations.saved?.form ?? null : null,
     getRecording: () => mayUse('read') ? confirmations.saved?.recording ?? null : null,
@@ -730,14 +746,41 @@ export function createAccountFormReceipt(
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    complete(form: string, receipt?: AccountRecordingReceipt) {
-      if (!mayUse('confirm') || confirmations.saved?.form === form) return;
-      confirmations.saved = { form, recording: receipt ?? null, handled: false };
-      for (const listener of listeners) listener();
+    // Bind the callback when the write starts. The mutation's options can
+    // change and Activity can disconnect the form before the reply arrives.
+    beginCreation<Cache>(form: string, monitor: ReturnType<typeof createAccountAccessMonitor<Cache>>, viewer: string, sessionScope: object) {
+      if (!mayUse('read')) return;
+      const revision = monitor.getSnapshot().revision;
+      const token = {};
+      creating = token;
+      return (account: Pick<AccountAccess, 'id' | 'owner_user_id' | 'household_id'>,
+        scope: AccountCreationScope, attempt: AccountCreationAttempt,
+        setup?: { transferSetup?: string; recordActivity?: { activityReturn?: string } }) => {
+        const { id: accountId } = account;
+        const { viewerId, householdId } = scope;
+        if (creating !== token || !accountId || viewerId !== viewer || monitor.lastVerifiedHousehold() !== householdId ||
+            account.owner_user_id !== viewer || account.household_id !== householdId) return;
+        const target = { accountId, viewer, householdId, revision, sessionScope };
+        // A remounted editor may already have a different draft. The only
+        // rotation that can finish it is this exact account's addition.
+        if (monitor.getSnapshot().revision !== revision && !monitor.verifiedAccountAdded(target)) return;
+        storeCompletion(form, setup?.recordActivity ? target : undefined, {
+          accountId, scope: { viewerId, householdId }, attempt: { requestId: attempt.requestId, expiresAt: attempt.expiresAt },
+          transferSetup: setup?.transferSetup, activityReturn: setup?.recordActivity?.activityReturn,
+        });
+      };
     },
+    takeCreation(form: string) {
+      const saved = confirmations.saved;
+      if (!mayUse('read') || !saved?.creation || saved.form !== form || saved.handled) return;
+      const creation = saved.creation;
+      delete saved.creation;
+      return creation;
+    },
+    complete(form: string, recording?: AccountRecordingReceipt) { storeCompletion(form, recording); },
     take(form: string) {
       const saved = confirmations.saved;
-      if (!mayUse('read') || !saved || saved.handled || form !== saved.form) return false;
+      if (!mayUse('read') || !saved || saved.creation || saved.handled || form !== saved.form) return false;
       saved.handled = true;
       return true;
     },

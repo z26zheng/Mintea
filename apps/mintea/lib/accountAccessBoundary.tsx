@@ -214,11 +214,15 @@ export function useTransferAccountSetup() {
 
 export function useAccountFormReceipt(form: string) {
   const receipt = useContext(AccountFormReceipt);
+  const monitor = useAccountAccess()?.monitor;
+  const { queryViewer, sessionScope } = useAuth();
   if (!receipt) throw new Error('Account editors require a verified account scene.');
   const saved = useSyncExternalStore(receipt.subscribe, receipt.getSnapshot, receipt.getSnapshot);
   return {
     completed: saved === form,
     recording: saved === form ? receipt.getRecording() : null,
+    beginCreation: () => monitor && queryViewer ? receipt.beginCreation(form, monitor, queryViewer, sessionScope) : undefined,
+    takeCreation: useCallback(() => receipt.takeCreation(form), [receipt, form]),
     finish: (recording?: AccountRecordingReceipt) => receipt.complete(form, recording),
     take: useCallback(() => receipt.take(form), [receipt, form]),
   };
