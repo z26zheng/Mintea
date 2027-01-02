@@ -410,6 +410,36 @@ test('the bank is still the destination when a login includes a method or qualif
   assert.equal(featureResource('Sign in to Google with my bank email'), undefined);
 });
 
+test('card logins and bank usernames go to the issuer without opening Mintea account tools', () => {
+  for (const query of [
+    'Sign in to my credit card', 'How do I log into my credit card account?', 'Credit card login',
+    'Log in to my credit card issuer’s website', 'My credit card login stopped working',
+    'Sign in to my debit card account on my phone', 'I’m locked out of my credit card account',
+    'Log in to my bank with my username', 'Sign in to my bank with a username and a password',
+    'Sign in with my username to my bank', 'Log in to my credit union in Safari using my user ID',
+    'Log in to my credit card account with my username and password',
+    'Sign in with my bank username', 'Reset my credit union username', 'I forgot my bank user name',
+    'I forgot my user ID for my bank', 'I can’t remember my credit card password',
+    'Open a new credit card account', 'Close my credit card account',
+  ]) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+
+  for (const query of [
+    'Link my credit card account', 'Log into my credit card in Mintea with my username',
+    'Sign in to my bank through Mintea with my user ID',
+  ]) {
+    assert.deepEqual(results(query), ['Bank connections'], query);
+  }
+  assert.deepEqual(results('Add a credit card account'), ['Manual accounts']);
+  assert.deepEqual(results('Remove a credit card account'), ['Account recovery', 'Bank connections']);
+  assert.deepEqual(results('Open a credit card statement'), ['Card statements']);
+  assert.deepEqual(results('Reset my Mintea password'), ['Sign-in & recovery']);
+  assert.equal(featureResource('Sign in to Google with my bank username'), undefined);
+  assert.equal(featureResource('Sign in to my Apple account with my username'), undefined);
+});
+
 test('a phone in the question preserves the account, bank or session being managed', () => {
   for (const query of ['Switch between users', 'How do I switch between accounts on my phone?', 'Change users on my phone']) {
     assert.deepEqual(results(query), ['Session controls'], query);

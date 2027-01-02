@@ -552,12 +552,14 @@ function requestedTool(input: FeatureRequest) {
   if (/^(?:remove|delete|close) manual (?:checking |savings |card )?account$/.test(phrase)) return 'Account recovery';
   if (/^(?:remove|delete|disconnect|unlink) (?:bank|linked)(?: account| connection| link)?$/.test(phrase) ||
       /^(?:revoke|stop) bank access$/.test(phrase) ||
-      /^(?:disconnect|unlink) account$/.test(phrase) || /^(?:connect|link) (?:credit |debit )?card$/.test(login)) return 'Bank connections';
-  if (/^(?:re)?(?:connect|link)(?:ing)? (?:(?:bank|credit union)(?: account)?|(?:checking|savings) account)(?: (?:in )?mintea)?$/.test(login) ||
+      /^(?:disconnect|unlink) account$/.test(phrase)) return 'Bank connections';
+  const linkTarget = login.match(/^(?:re)?(?:connect|link)(?:ing)? (.+)$/)?.[1]
+    ?.replace(/ (?:(?:in|through) )?mintea(?: app)?$/, '');
+  if ((linkTarget && /^(?:(?:bank|credit union|(?:credit |debit )?card)(?: account)?|(?:checking|savings) account)$/.test(linkTarget)) ||
       bankLoginTarget(task) === 'connection') {
     return 'Bank connections';
   }
-  if (/^(?:remove|delete) (?:(?:credit |debit )?card|(?:checking|savings) account)$/.test(phrase)) {
+  if (/^(?:remove|delete) (?:(?:credit |debit )?card(?: account)?|(?:checking|savings) account)$/.test(phrase)) {
     return ['Account recovery', 'Bank connections'];
   }
   if (/^(?:switch(?:ing)?|change) (?:(?:another|different) )?banks?$/.test(phrase) ||
@@ -660,40 +662,71 @@ function platformRequest(request: string) {
   return mobile ? 'mobile' : 'web';
 }
 
+// Require a whole destination. “Sign in to my credit card” is about the
+// issuer, while “credit card statement” is a tool and “Add a credit card”
+// starts a manual record.
+const cardDestination = /^(?:(?:bank|credit|debit) )?card(?: (?:issuer|provider|company))?(?: (?:account|app|website|portal))?$/;
+
+function bankDestination(value: string) {
+  const name = value.replace(/^(?:another|other|different|second|new|old|current|existing) /, '')
+    .replace(/^(?:online|mobile|personal|business) | online$/g, '')
+    // Tokenization leaves the possessive s in “my card issuer’s website”.
+    .replace(/s (?=(?:app|website|portal)$)/, ' ');
+  return /^(?:bank|banking|credit union)(?: account| app| website| portal)?$/.test(name) ||
+    /^(?:checking|savings)(?: bank)? account$/.test(name) || cardDestination.test(name);
+}
+
+// Match the names of credentials, never their values. A username on its
+// own is as much a sign-in method as a username and password together.
+function bankCredentials(value: string) {
+  return value.replace(/\b(?:user ?(?:name|id)|login id|password|passcode|pin|credentials)\b/g, 'credential')
+    .replace(/\bcredential (?:(?:and|or) )?(?:(?:my|your|an?|the) )?credential\b/g, 'credential');
+}
+
 // Read the destination before losing the distinction between “with” and
 // “to”. A method like “with Google” can come before or after the bank.
 function bankLoginTarget(task: string) {
   const action = signInRequest(task);
   if (!action) return;
-  const withoutMethod = action.replace(emailAndPassword, 'email').replace(signInMethod, ' ')
-    .replace(/\b(?:with|using|via|by) (?:my )?(?:user ?name and (?:my )?)?password\b/g, ' ');
+  const withoutMethod = bankCredentials(action.replace(emailAndPassword, 'email').replace(signInMethod, ' '))
+    .replace(/\b(?:with|using|use|via|by) (?:(?:my|your|an?|the) )?(?:(?:own|usual|different|same|current|new) )?credential\b/g, ' ')
+    .replace(/\b(?:using|via|from|with) mintea\b/g, 'through mintea');
   const target = requestPhrase(tokens(withoutMethod)).replace(scenario, '')
     .replace(/^(?:why|im|am|ive|have) /, '').replace(signInAction, 'login')
     .replace(otherIdentity, ' ').replace(secondFactor, ' ')
     .replace(/\b(?:at|using|via)\b/g, ' ').trim().replace(/\s+/g, ' ');
   // Removing a method can expose a trailing location, as in “sign in
   // to my bank on my phone with my password”.
-  const login = withoutDevice(target).match(/^(?:(?:cant|cannot|unable|(?:having )?trouble) )?login (.+)$/)?.[1];
-  if (!login) return;
-  const destination = login.replace(/^(?:another|other|different|second|new|old|current|existing) /, '');
-  const institution = destination.replace(/ (?:in|through) mintea(?: app)?$/, '');
-  if (!/^(?:online |mobile |personal |business )?(?:bank|banking|credit union)(?: account| app)?$/.test(institution) &&
-      !/^(?:(?:bank|credit union)s? (?:app|website)|(?:checking|savings) account|card issuer)$/.test(institution)) return;
-  return destination === institution ? 'bank' : 'connection';
+  const login = withoutDevice(target).replace(/^(?:cant|cannot|unable|(?:having )?trouble) /, '');
+  const subject = login.replace(/ (?:in|through) mintea(?: app)?$/, '');
+  // A bare “bank login” still describes the option to track without one.
+  if (login === 'bank login' && action === withoutMethod) return;
+  const destination = subject.match(/^login (.+)$/)?.[1] ?? subject.match(/^(.+) login$/)?.[1];
+  // Keep the institution from “log in with my bank username”. Never
+  // infer it from a method in “sign in to Google with my bank email”.
+  if (!destination || !bankDestination(destination.replace(/ (?:credential|login)$/, ''))) return;
+  return login === subject ? 'bank' : 'connection';
 }
 
-// “Bank login” alone also describes the manual option. Refer the reader to
-// their bank when they explicitly ask to sign in there or recover access.
 function bankAccessRequest(request: string) {
   const action = request.replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
-  if (/^logout (?:bank|credit union|card issuer)\b/.test(action.replace(signOutAction, 'logout'))) return true;
-  const password = action.replace(/^(?:cant|cannot|unable) (?=change |reset |update )/, '');
+  if (/^logout (?:bank|credit union|(?:(?:credit|debit) )?card)\b/.test(action.replace(signOutAction, 'logout'))) return true;
+  const credentials = bankCredentials(action);
+  const recovery = credentials.match(
+    /^(?:(?:cant|cannot|unable) )?(?:forgot|forgotten|lost|change|reset|update|recover|(?:dont|cant|cannot) remember) (.+)$/,
+  )?.[1];
+  if (recovery) {
+    const subject = recovery.match(/^(.+) (?:credential|login)$/)?.[1] ??
+      recovery.match(/^(?:credential|login) (?:for|at|on) (.+)$/)?.[1];
+    if (subject && bankDestination(subject)) return true;
+  }
+  const inaccessible = credentials.match(/^(.+) credential(?: reset)?$/)?.[1] ??
+    action.match(/^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) (.+)$/)?.[1] ??
+    action.match(/^(.+?) (?:is |was )?(?:locked|hacked|compromised)$/)?.[1] ??
+    action.match(/^(.+) login (?:stopped working|isnt working|failed)$/)?.[1];
+  if (inaccessible && bankDestination(inaccessible)) return true;
   return /^(?:lost|lose|missing|stolen|someone (?:stole|steals)) (?:(?:bank|credit|debit) )?card$/.test(action) ||
-    /^(?:(?:bank|credit|debit) )?card (?:was |is |has been |gets )?(?:lost|stolen|missing)$/.test(action) ||
-    /^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) bank(?: account)?$/.test(action) ||
-    /^(?:bank(?: account)?|(?:checking|savings) account|(?:credit |debit )?card) (?:is |was )?(?:locked|hacked|compromised)$/.test(action) ||
-    /^(?:forgot|forgotten|lost|change|reset|update|(?:dont|cant|cannot) remember) (?:bank|credit union)(?: account)? password$/.test(password) ||
-    /^bank login (?:stopped working|isnt working|failed)$/.test(action);
+    /^(?:(?:bank|credit|debit) )?card (?:was |is |has been |gets )?(?:lost|stolen|missing)$/.test(action);
 }
 
 // Opening or closing a deposit account is the bank's job. Require both
@@ -711,7 +744,7 @@ function bankProductRequest(request: string) {
   return (item !== subject && /^accounts?$/.test(item)) ||
     /^(?:bank|credit union|money market|high yield savings|(?:checking|savings)(?: bank)?) accounts?$/.test(item) ||
     /^(?:checking|savings) (?:and|or) (?:checking|savings) accounts?$/.test(item) ||
-    /^(?:credit|debit) cards?$/.test(item);
+    /^(?:credit|debit) (?:cards?|card accounts?)$/.test(item);
 }
 
 // Never pass the question to a destination, even when it contains personal details.

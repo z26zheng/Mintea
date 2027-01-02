@@ -64,7 +64,10 @@ preview discards its edits.
   Compare “I’m having trouble signing into my bank with my email” with
   “I can’t connect my bank”. The first should show how to contact the
   bank safely, with no sign-in or support link. The second should explain
-  the pause on new connections and repairs.
+  the pause on new connections and repairs. Repeat the issuer check with
+  “Sign in to my credit card” and “Log in to my bank with my username”.
+  “Add a credit card” should still explain manual tracking. “Link a
+  credit card account” should explain the pause on new links.
   “Access my account” opens sign-in help. “Who can access my account?”
   finds Family settings. “Check my balance” points to saved values in
   Overview. “Refresh my balance” explains the limits on bank updates.

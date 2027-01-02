@@ -30,7 +30,7 @@ const resources = {
   },
   bank: {
     status: 'Bank and card services', title: 'Contact your bank directly',
-    description: 'Use your bank’s official app or the number on your card or statement. Mintea can’t open or close bank accounts, replace cards or reset bank passwords. Never send passwords or verification codes to Mintea support.',
+    description: 'Use the official app for your bank or card issuer, or call the number on your card or statement. Mintea can’t open or close bank accounts, replace cards or reset bank passwords. Never send passwords or verification codes to Mintea support.',
   },
   policy: {
     status: 'Mintea privacy policy', title: 'How Mintea uses your data',
