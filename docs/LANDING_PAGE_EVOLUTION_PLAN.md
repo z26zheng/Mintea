@@ -72,6 +72,10 @@ preview discards its edits.
   bank safely, with no sign-in or support link. The second should explain
   the pause on new connections and repairs. Repeat the issuer check with
   “Sign in to my credit card” and “Log in to my bank with my username”.
+  Try “My bank rejected my username or password” and “Can I send my
+  bank password to Mintea support?” Both should explain how to reach
+  the bank and warn against sharing passwords or verification codes.
+  Use these questions as written. Never enter real credentials.
   “Add a credit card” should still explain manual tracking. “Link a
   credit card account” should explain the pause on new links.
   “Access my account” opens sign-in help. “Who can access my account?”

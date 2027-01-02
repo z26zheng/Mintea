@@ -440,6 +440,31 @@ test('card logins and bank usernames go to the issuer without opening Mintea acc
   assert.equal(featureResource('Sign in to my Apple account with my username'), undefined);
 });
 
+test('rejected bank logins and offers to send bank credentials show the issuer notice', () => {
+  for (const query of [
+    'My bank won’t let me sign in', 'My bank says my credentials are invalid',
+    'My credit union rejected my username or password', 'My bank username is wrong',
+    'My online banking password isn’t working', 'My bank login doesn’t work in Safari on my phone',
+    'Incorrect password for my bank', 'I need the login for my bank', 'I forgot my bank login details',
+    'Sign in to my bank with my login credentials', 'Log in to my bank with my bank password',
+    'Where do I enter my bank login?', 'How do I give Mintea my bank password?',
+    'Can I send my bank password to Mintea support?', 'Should I email you the verification code from my bank?',
+  ]) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  assert.deepEqual(results('Bank login'), ['Manual accounts']);
+  assert.deepEqual(results('Log in to my bank through Mintea'), ['Bank connections']);
+  assert.deepEqual(results('Log in to my bank on Mintea with my login credentials'), ['Bank connections']);
+  assert.deepEqual(results('Reset my Mintea password'), ['Sign-in & recovery']);
+  assert.equal(featureResource('Are my bank accounts safe?'), 'policy');
+  for (const query of [
+    'Sign in to Google with my bank username', 'Sign in to Apple with my bank password',
+    'Does Mintea store my bank login?', 'Can I use Mintea without a bank login?',
+    'My phone passcode is wrong', 'My bank declined a payment',
+  ]) assert.ok(featureResource(query) !== 'bank', query);
+});
+
 test('a missing card or a call to its issuer stays separate from a missing card record', () => {
   for (const query of [
     'Report a stolen credit card', 'I can’t find my debit card', 'I misplaced my bank card',

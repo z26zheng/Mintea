@@ -663,6 +663,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Contact my credit card issuer', 'Call my card company', 'Get in touch with my credit union',
     'Sign in to my credit card', 'Log into my credit card account with my username',
     'Sign in to my bank on my phone with my user ID', 'I forgot my bank username',
+    'My bank rejected my username or password', 'My bank won’t let me sign in',
+    'Can I send my bank password to Mintea support?', 'Should I email you the verification code from my bank?',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);

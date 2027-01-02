@@ -680,7 +680,7 @@ function bankDestination(value: string) {
 // Match the names of credentials, never their values. A username on its
 // own is as much a sign-in method as a username and password together.
 function bankCredentials(value: string) {
-  return value.replace(/\b(?:user ?(?:name|id)|login id|password|passcode|pin|credentials)\b/g, 'credential')
+  return value.replace(/\b(?:user ?(?:name|id)|(?:log|sign) ?in (?:id|details|credentials)|password|passcode|pin|credentials|verification code)\b/g, 'credential')
     .replace(/\bcredential (?:(?:and|or) )?(?:(?:my|your|an?|the) )?credential\b/g, 'credential');
 }
 
@@ -699,13 +699,13 @@ function bankLoginTarget(task: string) {
   // Removing a method can expose a trailing location, as in “sign in
   // to my bank on my phone with my password”.
   const login = withoutDevice(target).replace(/^(?:cant|cannot|unable|(?:having )?trouble) /, '');
-  const subject = login.replace(/ (?:in|through) mintea(?: app)?$/, '');
+  const subject = login.replace(/ (?:in|on|through) mintea(?: app)?$/, '');
   // A bare “bank login” still describes the option to track without one.
   if (login === 'bank login' && action === withoutMethod) return;
   const destination = subject.match(/^login (.+)$/)?.[1] ?? subject.match(/^(.+) login$/)?.[1];
   // Keep the institution from “log in with my bank username”. Never
   // infer it from a method in “sign in to Google with my bank email”.
-  if (!destination || !bankDestination(destination.replace(/ (?:credential|login)$/, ''))) return;
+  if (!destination || !bankDestination(destination.replace(/ (?:(?:bank |credit union )?credential|login)$/, ''))) return;
   return login === subject ? 'bank' : 'connection';
 }
 
@@ -767,23 +767,46 @@ function issuerContact(request: string) {
     (contact === 'issuer support' && /\b(?:issuer|provider|company)\b/.test(request));
 }
 
+// Require an issuer next to a credential name, in either order. A match
+// on “password” alone would take a Mintea reset away from the reader.
+function issuerCredential(value: string) {
+  const issuer = value.match(/^(.+) (?:credential|login)$/)?.[1] ??
+    value.match(/^(?:credential|login) (?:for|at|on|from) (.+)$/)?.[1];
+  return !!issuer && bankDestination(issuer);
+}
+
 function bankAccessRequest(request: string) {
   const action = request.replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
   if (/^logout (?:bank|credit union|(?:(?:credit|debit) )?card)\b/.test(action.replace(signOutAction, 'logout'))) return true;
   const credentials = bankCredentials(action);
-  const recovery = credentials.match(
-    /^(?:(?:cant|cannot|unable) )?(?:forgot|forgotten|lost|change|reset|update|recover|(?:dont|cant|cannot) remember) (.+)$/,
-  )?.[1];
-  if (recovery) {
-    const subject = recovery.match(/^(.+) (?:credential|login)$/)?.[1] ??
-      recovery.match(/^(?:credential|login) (?:for|at|on) (.+)$/)?.[1];
-    if (subject && bankDestination(subject)) return true;
-  }
-  const inaccessible = credentials.match(/^(.+) credential(?: reset)?$/)?.[1] ??
+  const inaccessible = credentials.match(/^(.+) credential reset$/)?.[1] ??
     action.match(/^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) (.+)$/)?.[1] ??
-    action.match(/^(.+?) (?:is |was )?(?:locked|hacked|compromised)$/)?.[1] ??
-    action.match(/^(.+) login (?:stopped working|isnt working|failed)$/)?.[1];
-  return !!inaccessible && bankDestination(inaccessible);
+    action.match(/^(.+?) (?:is |was )?(?:locked|hacked|compromised)$/)?.[1];
+  if (inaccessible && bankDestination(inaccessible)) return true;
+
+  // Keep “bank login” as the directory keyword for tracking without one.
+  if (credentials === 'bank login' || !/\b(?:credential|login)\b/.test(credentials)) return false;
+  const recovery = credentials.replace(
+    /^(?:(?:cant|cannot|unable) )?(?:forgot|forgotten|lost|change|reset|update|recover|(?:dont|cant|cannot) remember|find|get|what is|whats) /, '',
+  );
+  if (issuerCredential(recovery)) return true;
+
+  // Both “bank rejected my password” and “my bank password is wrong”
+  // name the same issuer. Leave other destinations and privacy questions alone.
+  const failed = credentials
+    .replace(/^does (.+) say /, '$1 ')
+    .replace(/ (?:says?|rejected|declined|(?:wont|didnt|doesnt|will not) (?:accept|let)) /, ' ')
+    .replace(/\b(?:wrong|incorrect|invalid) /, '')
+    .replace(/ (?:(?:is |are |was )?(?:incorrect|invalid|wrong|rejected|not working)|(?:isnt|arent|stopped) working)$/, '')
+    .replace(/ (?:(?:doesnt|does not|wont) work|failed|error|issues?|problems?)$/, '');
+  if (failed !== credentials && issuerCredential(failed)) return true;
+
+  // Never offer the support link as a place to send a bank password.
+  const offer = credentials.match(/^(?:(?:may|should|need) )?(?:enter|type|send|email|give|share|provide|submit) (.+)$/)?.[1];
+  if (!offer) return false;
+  const subject = offer.replace(/^(?:you|mintea(?: support)?|support) /, '')
+    .replace(/ (?:in )?(?:you|mintea(?: support)?|support)$/, '');
+  return issuerCredential(subject);
 }
 
 // Opening or closing a deposit account is the bank's job. Require both
