@@ -669,6 +669,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Can I send my bank password to Mintea support?', 'Should I email you the verification code from my bank?',
     'Can I send my bank password to Mintea support team?',
     'Should I email your support team the verification code from my bank?',
+    'Is it safe to send my bank password to support?', 'Can I send you the code my bank sent me?',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);

@@ -544,7 +544,7 @@ function requestedTool(input: FeatureRequest) {
   const unlock = phrase.replace(/^(?:use|enable|disable|turn on|turn off|set up) /, '');
   // Match the whole setting. A bank or another service can have its own authenticator.
   const factor = unlock.replace(/^(?:mintea |google (?=authenticator\b))/, '')
-    .replace(/ (?:(?:in|for|on) )?mintea(?: account| app)?$/, '');
+    .replace(/ (?:for account|(?:(?:in|for|on) )?mintea(?: account| app)?)$/, '');
   if (secondFactor.exec(factor)?.[0] === factor) return 'Sign-in protection';
   if (/^(?:(?:iphone|android|ios) )?(?:app lock|face ?id|touch ?id|biometrics|fingerprint)$/.test(unlock)) return 'Device app lock';
 
@@ -791,7 +791,7 @@ function bankAccessRequest(request: string, task: string) {
   if (inaccessible && bankDestination(inaccessible)) return true;
 
   // Keep “bank login” as the directory keyword for tracking without one.
-  if (credentials === 'bank login' || !/\b(?:credential|login)\b/.test(credentials)) return false;
+  if (credentials === 'bank login' || !/\b(?:credential|login|code)\b/.test(credentials)) return false;
   const recovery = credentials.replace(
     /^(?:(?:cant|cannot|unable) )?(?:forgot|forgotten|lost|change|reset|update|recover|(?:dont|cant|cannot) remember|find|get|what is|whats) /, '',
   );
@@ -804,6 +804,7 @@ function bankAccessRequest(request: string, task: string) {
     .replace(/ (?:says?|rejected|declined|(?:wont|didnt|doesnt|will not) (?:accept|let)) /, ' ')
     .replace(/\b(?:wrong|incorrect|invalid) /, '')
     .replace(/ (?:(?:is |are |was )?(?:incorrect|invalid|wrong|rejected|not working)|(?:isnt|arent|stopped) working)$/, '')
+    .replace(/ (?:(?:was|is|has been) )?(?:stolen|exposed|compromised)$/, '')
     .replace(/ (?:(?:doesnt|does not|wont) work|failed|error|issues?|problems?)$/, '');
   if (failed !== credentials && issuerCredential(failed)) return true;
 
@@ -811,11 +812,18 @@ function bankAccessRequest(request: string, task: string) {
   // dropping “to” and “with” so “email your team my bank password” and
   // “send my bank password to support” work for any team name. Keep
   // trailing nouns intact so “share my bank login history” stays separate.
-  if (!/^(?:(?:may|could|should|need) )?(?:enter|type|send|email|text|tell|forward|give|share|provide|submit) /.test(credentials)) return false;
+  const actionWords = credentials.replace(/^(?:(?:may|could|should|need|already|just|is it safe|safely) )+/, '');
+  const offer = /^(?:enter|type|send|sent|email(?:ed)?|text|tell|told|forward(?:ed)?|give|gave|shared?|provide|submit) /.test(actionWords);
+  const requested = /\bask(?:s|ed|ing)? for\b/.test(credentials) ||
+    /^(?:does .+ )?need /.test(credentials);
+  if (!offer && !requested) return false;
   return bankCredentials(task.replace(signInAction, 'login'))
     .split(/ (?:to|with|by|via|through|in) /)
     .some(part => {
-      const words = part.split(' ').filter(word => !conversational.has(word));
+      const subject = requestPhrase(part.split(' '))
+        .replace(/\bcode\b/g, 'credential')
+        .replace(/\bcredential (?:that )?(.+) (?:sent|texted|emailed)$/, 'credential from $1');
+      const words = subject.split(' ');
       return words.some((_, start) => issuerCredential(words.slice(start).join(' ')));
     });
 }

@@ -79,6 +79,8 @@ preview discards its edits.
   team the verification code from my bank?” The notice should explain
   how to contact the bank and warn against sending passwords or codes,
   whether the reader names the recipient first or last.
+  “Is it safe to send my bank password to support?” and “I already
+  shared my bank password with someone” should show the same warning.
   Use these questions as written. Never enter real credentials.
   “Add a credit card” should still explain manual tracking. “Link a
   credit card account” should explain the pause on new links.

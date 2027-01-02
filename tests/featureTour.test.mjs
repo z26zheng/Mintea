@@ -482,6 +482,12 @@ test('bank credentials stay private whichever team the reader names first or las
     'Should I text the technical team my credit card issuer’s login details?',
     'Can I give your team my bank username and password by email?',
     'Can I share the OTP from my bank with my family?',
+    'Is it safe to send my bank password to your team?',
+    'Can I send you the code my bank sent me?',
+    'Does Mintea support need my credit union password?',
+    'Can support ask me for my bank password?',
+    'I already shared my bank password with someone',
+    'My bank login was compromised',
   ]) {
     assert.equal(featureResource(query), 'bank', query);
     assert.deepEqual(results(query), [], query);
@@ -491,6 +497,8 @@ test('bank credentials stay private whichever team the reader names first or las
     'Can I send my credit card statement to the support team?',
     'Should I email your support team the verification code from Apple?',
     'Can I send my bank support team my Mintea password?',
+    'Does Mintea share my bank login?', 'Sign in to my email with my bank password',
+    'Can I get an email alert about my bank login?',
   ]) assert.equal(featureResource(query), undefined, query);
   assert.equal(featureResource('How do I contact your support team?'), 'support');
   assert.deepEqual(results('Can I share my bank account with my family?'), ['Family access']);
