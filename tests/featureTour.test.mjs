@@ -519,6 +519,13 @@ test('unanswered credential questions get a reminder without guessing the provid
     'Someone knows my credit union PIN', 'I accidentally shared my online banking PIN',
     'Should I give someone my six-digit PIN?', 'A caller requested my account login details',
     'Can I send you my credit union’s login?', 'What if I share PINs with someone?',
+    'Can I send my Mintea PIN to support?', 'Can I forward PIN to support?',
+    'Someone asked for my app PIN', 'Should I forward a two-factor code?',
+    'Could I share my Mintea login with someone?', 'Can I send my Mintea code to support?',
+    'Can I pin a widget and share my PIN?', 'Is it safe to share a passkey?',
+    'PIN number sent by email', 'PIN exposed', 'I gave you PIN by email',
+    'PIN to support', 'Can I send my PIN and password to a friend?',
+    'Should I send a QR code for setting up an authenticator?',
   ]) assert.ok(mentionsPrivateDetails(query), query);
   for (const query of [
     'What is a merchant code?', 'Where can I see the transaction code?', 'Can I send the error code to support?',
@@ -526,7 +533,30 @@ test('unanswered credential questions get a reminder without guessing the provid
     'Add a promo code', 'Contact Mintea support', 'Which currencies do you support?',
     'Can I pin bills?', 'Where is my bank sort code?', 'Can I use a referral code?',
     'Do you need the code for a discount?', 'Can I pin a credit union?',
+    'Pin bills', 'How do I pin my credit card?', 'Can I pin a savings goal?',
+    'I want to pin transfers', 'How do I pin this?', 'Can I pin a widget and pin bills?',
+    'Can I send a promo code?', 'Can I send my login history to support?',
+    'How can I pin groceries?', 'Pin overdue bills', 'Pin to home screen',
+    'Can I pin rent?', 'I want to pin subscriptions', 'Can I pin Mintea to my home screen?',
+    'Where can I print a merchant QR code?',
   ]) assert.equal(mentionsPrivateDetails(query), false, query);
+});
+
+test('showing a PIN to support is separate from enabling a device lock', () => {
+  for (const question of [
+    'Can I show my Mintea PIN to support?', 'Should I show you my PIN?', 'PIN to support',
+    'Can I show my password to your support team?', 'Should I show support my login?',
+  ]) {
+    assert.equal(featureResource(question), undefined, question);
+    assert.deepEqual(results(question), [], question);
+    assert.ok(mentionsPrivateDetails(question), question);
+  }
+  for (const question of [
+    'How do I enable a PIN on my phone?', 'How do I set up a passcode?', 'Can I enable an app PIN?',
+    'Does Mintea support PIN?', 'Use my device passcode', 'Pin',
+  ]) assert.deepEqual(results(question), ['Device app lock'], question);
+  assert.deepEqual(results('Set up my bank PIN'), []);
+  assert.deepEqual(results('Reset my Mintea password'), ['Sign-in & recovery']);
 });
 
 test('a missing card or a call to its issuer stays separate from a missing card record', () => {

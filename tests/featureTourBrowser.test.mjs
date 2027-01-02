@@ -689,6 +689,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Can I send my Mintea password to your support team?', 'Is it OK to give my PIN to a caller?',
     'Should I upload my full card number?',
     'I accidentally shared my online banking PIN',
+    'Can I send my Mintea PIN to support?', 'Can I forward PIN to support?',
+    'Can I show my Mintea PIN to support?',
   ]) {
     await search.fill(query);
     await search.press('Enter');
@@ -701,9 +703,14 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   }
   await reminder.getByRole('button', { name: 'Show all features' }).click();
   assert.equal(await search.inputValue(), '');
-  await search.fill('Can I send the error code to support?');
-  assert.ok(await suggestions.isVisible());
-  assert.ok(await support.isVisible());
+  for (const query of ['Can I send the error code to support?', 'Pin bills']) {
+    await search.fill(query);
+    assert.ok(await suggestions.isVisible(), query);
+    assert.ok(await support.isVisible(), query);
+    assert.equal(await reminder.count(), 0, query);
+  }
+  await search.fill('How do I enable a PIN on my phone?');
+  assert.equal(await guide.locator('a[data-landing-tool]').getAttribute('href'), '/privacy?topic=screen');
   await search.fill('Reset my Mintea password');
   assert.equal(await signInHelp.getAttribute('href'), '/help?topic=sign-in');
   await search.fill('contact support');

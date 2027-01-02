@@ -87,6 +87,9 @@ preview discards its edits.
   Compare “Should I send my bank password over email?” with “Can I send
   the error code to support?” and “Reset my Mintea password”. The last
   two keep the usual search suggestions and recovery guide respectively.
+  “Can I send my Mintea PIN to support?” and “Can I forward PIN to
+  support?” both show the privacy reminder. “Pin bills” keeps the
+  ordinary search suggestions.
   Use these questions as written. Never enter real credentials.
   “Add a credit card” should still explain manual tracking. “Link a
   credit card account” should explain the pause on new links.

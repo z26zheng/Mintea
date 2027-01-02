@@ -546,6 +546,7 @@ function requestedTool(input: FeatureRequest) {
   const factor = unlock.replace(/^(?:mintea |google (?=authenticator\b))/, '')
     .replace(/ (?:for account|(?:(?:in|for|on) )?mintea(?: account| app)?)$/, '');
   if (secondFactor.exec(factor)?.[0] === factor) return 'Sign-in protection';
+  if (unlock !== phrase && /^(?:(?:device|phone|app|mintea) )?(?:pin|passcode)$/.test(unlock)) return 'Device app lock';
   if (/^(?:(?:iphone|android|ios) )?(?:app lock|face ?id|touch ?id|biometrics|fingerprint)$/.test(unlock)) return 'Device app lock';
 
   // Removing a financial account and deleting a Mintea login have very
@@ -851,20 +852,27 @@ export function featureResource(query: string) {
   return resourceFor(featureRequest(query));
 }
 
-// Only for an unanswered search. The reader may name a private detail
-// without telling us which service it belongs to. Never look for its value.
+// A reader can name a private detail without identifying the service.
+// Match the name of the detail, never its value.
 export function mentionsPrivateDetails(query: string) {
   const text = tokens(query).join(' ').replace(signInAction, 'login');
-  if (/\b(?:pass ?(?:word|code|phrase)s?|credentials?|user ?(?:name|id)s?|otps?|cv[cv]2?|login (?:id|details))\b/.test(text) ||
+  if (/\b(?:pass ?(?:word|code|phrase|key)s?|credentials?|user ?(?:name|id)s?|otps?|cv[cv]2?|login (?:id|details))\b/.test(text) ||
       /\b(?:personal identification|card|account) numbers?\b/.test(text) ||
       /\b(?:login|magic|reset|verification|recovery) links?\b/.test(text)) return true;
+  if (/\bqr codes?\b/.test(text) && /\b(?:authenticator|login|mfa|2fa)\b/.test(text)) return true;
+  // A PIN needs no provider or recipient. Only skip a verb with an object
+  // (“pin bills”, “can I pin groceries?”). Keep “PIN number”, “PIN by
+  // email” and any second PIN in the same question.
+  const pinTask = /(?:^|\b(?:i|we|you|me|to|please|also|just|and|or) )pin /g;
+  if (/\bpins?\b/.test(text.replace(pinTask, ' ')) ||
+      /\bpin (?:numbers?|codes?|details?|reset|is|was|got|has|lost|stolen|shared|sent|leaked|exposed|compromised)\b/.test(text) ||
+      /\bpin (?:to(?! (?:my |the )?(?:home|dashboard|overview)\b)|with|by|via|over|for|from|of|and|or)\b/.test(text)) return true;
   // “My bank’s login” and “the code from my bank” both name the provider.
-  if (/\b(?:bank(?:ing)?|card|credit union|issuer)s? (?:login|pins?|codes?)\b(?! history)/.test(text) ||
-      /\b(?:login|pin|code) (?:for|from) (?:my |the )?(?:account|bank|card|credit union)\b/.test(text)) return true;
-  // “Pin bills” and “my bank sort code” are ordinary searches.
-  if (/\b(?:pins|(?:my|your|their|the|this|that|a|send|share|enter|give|email|text) pin)\b/.test(text) ||
-      /\b(?:my|your|their|the|this|that|a) code\b(?! for )/.test(text)) return true;
-  return /\b(?:atm|device|account|login|verification|security|authenticator|authentication|recovery|backup|setup|reset|access|one time|digit|sms|mfa|2fa) (?:pins?|codes?)\b/.test(text);
+  if (/\b(?:bank(?:ing)?|card|credit union|issuer|mintea|app|account)s? (?:login|codes?)\b(?! history)/.test(text) ||
+      /\b(?:login|code) (?:for|from) (?:my |the )?(?:account|bank|card|credit union|mintea)\b/.test(text)) return true;
+  // Keep “my bank sort code” and “send an error code” as ordinary searches.
+  if (/\b(?:my|your|their|the|this|that|a|send|forward|share|email|text) (?:code|login)\b(?! for | history)/.test(text)) return true;
+  return /\b(?:atm|device|login|verification|security|authenticator|authentication|recovery|backup|setup|reset|access|one time|digit|sms|mfa|2fa|(?:two|2) (?:factor|step)) codes?\b/.test(text);
 }
 
 function resourceFor(input: FeatureRequest) {
@@ -892,6 +900,10 @@ export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
   const input = featureRequest(query);
   if (resourceFor(input)) return [];
+  // “Show my PIN to support” would otherwise lose “show”, “to” and
+  // “support” as filler words and suggest setting up the device lock.
+  if (/\b(?:to|with|for|show) (?:you|(?:mintea |your )?(?:support|team))\b/.test(input.original) &&
+      mentionsPrivateDetails(input.original)) return [];
   // Prefer a displayed label to words scattered through other descriptions.
   const requested = namedTools.get(input.title) ?? requestedTool(input);
   if (requested === null) return [];
