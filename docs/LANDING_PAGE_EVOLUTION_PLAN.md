@@ -134,7 +134,13 @@ preview discards its edits.
   in this browser profile” with “Sign out of my Chrome profile”.
   Only the first asks about a Mintea session. Repeat the recovery and
   bank questions in a Chrome tab or a private browsing window. The
-  answers should stay the same.
+  answers should stay the same. Removing a Mintea login from this browser
+  profile should show local sign-out. An old or different profile should
+  show how to sign out other devices. Neither should suggest deletion.
+  “Can I use Mintea in Safari on my iPhone?” and “Can I use Mintea on my
+  iPhone in Safari?” should both offer the web demo. For “Is Mintea
+  available in Safari on my desktop?”, check that the same demo opens
+  without instructions for a phone.
   “Remove account” shows separate instructions for removing a manual
   account and deleting a Mintea login. Device app lock, signing out
   other devices and managing a saved SimpleFIN connection have their

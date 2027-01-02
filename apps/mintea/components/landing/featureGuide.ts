@@ -266,7 +266,7 @@ const otherIdentity = /\b(?:as someone else|(?:as )?(?:another|different|other|s
 const secondFactor = /\b(?:(?:two|2) (?:factor|step)|2fa|mfa|authenticator)(?: authentication| verification| app)?(?: code)?\b/;
 const signOutContext = new Set([...appContext, 'too', 'only', 'just', 'while', 'offline', 'profile', 'session', 'tab', 'one', 'except', 'but', 'any', 'option']);
 // Match the platform even with a device name between it and “account”.
-const systemAccount = /\b(?:windows|macos|mac|macbook|pc|android|ios|iphone|ipad|browser)(?: (?:device|phone|tablet|mobile|laptop|computer|desktop|user|work|personal|local))* (?:accounts?|profiles?)\b/;
+const systemAccount = /\b(?:windows|macos|mac|macbook|pc|android|ios|iphone|ipad|browser|computer|desktop|laptop|phone|tablet|device)(?: (?:device|phone|tablet|mobile|laptop|computer|desktop|user|work|personal|local))* (?:accounts?|profiles?)\b/;
 const signOutAction = /\b(?:sign(?:ing)? ?out|log(?:ging)? ?(?:out|off))\b/;
 const browserView = /\b(?:(?:all|every|other|another|different) )?(?:open )?(?:web )?(?:browser )?(?:tabs?|windows?)\b/g;
 const remoteDevice = /\b(?:another|different|other|old|all|every|lost|stolen) (?:(?:mintea|active|current|android|desktop|work|mobile|personal|web) )?(?:device|session|phone|iphone|ipad|browser|computer|desktop|laptop|tablet|android|mobile)s?\b/g;
@@ -276,7 +276,8 @@ const locationSeparator = / (?:on|in|from|via|using) /;
 const browserVendor = /\b(?:google (?=chrome\b)|apple (?=safari\b)|microsoft (?=edge\b)|mozilla (?=firefox\b))/g;
 const namedBrowser = /^(?:chrome|safari|edge|firefox)(?: browser)?$/;
 const platformPrefix = /\b(?:windows|ios|macos|android) (?=(?:mobile )?(?:computer|desktop|laptop|tablet|phone|device|pc)s?\b)/g;
-const removeAccess = /^(?:(?:remove|disconnect|unlink|delete) (?:mintea )?account from|(?:remove|revoke) access(?: from| on| in| for)?) /;
+const removeLogin = /^(?:remove|disconnect|unlink|delete) (?:mintea )?account from (.+)$/;
+const removeAccess = /^(?:remove|revoke) access(?: from| on| in| for)? /;
 const elsewhere = /\b(?:another|different|other|old|lost|stolen)\b/;
 // requestPhrase has already dropped “I” and “to” from “a phone I no longer have access to”.
 const missingDevice = /\b(device|phone|iphone|ipad|android|mobile|tablet|computer|laptop|macbook|mac|pc)(?: that)? (?:(?:(?:is|was) )?(?:lost|stolen)|no longer have(?: access)?|dont have(?: access)? anymore)$/;
@@ -303,9 +304,12 @@ function sessionTarget(value: string) {
 // A request can qualify a browser with its device or vice versa. All
 // parts must name a Mintea location so “my bank on this PC” stays out.
 function removalLocation(value: string, browserContext: boolean) {
+  // Read a profile literally before treating a list of open windows as
+  // a browser. Otherwise “Windows profile” becomes “browser profile”.
+  const literalLocation = isTaskLocation(value, browserContext);
   const target = sessionTarget(value).replace(browserView, 'browser');
   const device = target.replace(missingDevice, '$1');
-  if (isTaskLocation(device, browserContext) || (device.endsWith(' browser') && isTaskLocation(device.replace(/ browser$/, '')))) {
+  if (literalLocation || isTaskLocation(device) || (device.endsWith(' browser') && isTaskLocation(device.replace(/ browser$/, '')))) {
     return device !== target || elsewhere.test(device) ? 'other' : 'here';
   }
   if (target && !target.replace(remoteDevice, '').trim()) return 'other';
@@ -319,12 +323,13 @@ function sessionTool({ scoped, phrase }: FeatureRequest) {
   // tabs on my old Android”, the phone decides where to sign out.
   const location = scoped.startsWith(phrase + ' ') ? scoped.slice(phrase.length + 1) : '';
   // Removing a login from a device should never suggest permanent deletion.
-  const devices = scoped.replace(removeAccess, '');
+  const loginLocation = removeLogin.exec(scoped)?.[1];
+  const devices = loginLocation ?? scoped.replace(removeAccess, '');
   if (devices !== scoped) {
     const locations = devices.replace(/ (?:on|in) (?:mintea )?app$/, '')
-      // Only the first part names the account or device being removed.
-      // In “from my old phone in this browser profile”, keep the old phone.
-      .split(locationSeparator).map((part, index) => removalLocation(part, index > 0));
+      // A profile can hold a Mintea login. Revoking access to the
+      // profile itself is a browser setting, even on a named device.
+      .split(locationSeparator).map((part, index) => removalLocation(part, Boolean(loginLocation) || index > 0));
     if (locations.every(Boolean)) return locations.includes('other') ? 'Sign out other devices' : 'Session controls';
   }
   if (signOutAction.test(scoped)) {
@@ -417,16 +422,20 @@ function withoutDevice(query: string) {
     if (!task || !place) break;
     // “From my old app” is an import source. “In the app” is a location.
     const within = via === 'in' || via === 'on';
-    if (!(within && place === 'the app') && !isTaskLocation(place, within)) break;
+    // “Sign out of Mintea from my Chrome profile” names the login.
+    // “Sign out of my Chrome profile” still belongs to the browser.
+    const fromMintea = via === 'from' && /\bmintea(?: (?:account|app))?$/.test(task) &&
+      signOutAction.test(requestPhrase(tokens(task)));
+    if (!(within && place === 'the app') && !isTaskLocation(place, within || fromMintea)) break;
     // Keep the wording of a sign-in prompt or a platform availability
     // question even when the reader adds another location at the end.
-    if (googlePrompt.test(title) || asksForMobileApp(requestPhrase(tokens(title)))) break;
+    if (googlePrompt.test(title) || platformRequest(requestPhrase(tokens(title)))) break;
     title = task;
   }
   return title === question ? query : title;
 }
 
-// Keep the full question for session scope and mobile availability.
+// Keep the full question for session scope and platform availability.
 // Match everything else against the task, including its punctuation for
 // exact titles like “Credit & protection” and “Credit protection”.
 function featureRequest(query: string) {
@@ -628,12 +637,19 @@ function supportRequest({ task, phrase }: FeatureRequest) {
 
 // A platform name alone asks about availability. Keep specific requests
 // such as “Android widgets” and “download my data” in the tool directory.
-function asksForMobileApp(request: string) {
+function platformRequest(request: string) {
   const app = request.replace(/^(?:is there|(?:does mintea )?have|get|download|install|is mintea on) | download$/g, '');
-  return /^(?:mintea )?(?:mobile|ios|android|iphone|ipad)(?: apps?)?$/.test(app) ||
-    /^(?:(?:mintea|your) app|app store|google play(?: store)?)$/.test(app) ||
-    (app !== request && (app === 'app' || app === 'mintea')) ||
-    /^(?:(?:use |is )?mintea(?: available)?|use this) (?:on|from) (?:(?:new |old )?(?:android |ios |mobile )?(?:phone|tablet|device)|iphone|ipad|ios|android)$/.test(request);
+  if (/^(?:mintea )?(?:mobile|ios|android|iphone|ipad)(?: apps?)?$/.test(app) ||
+      /^(?:(?:mintea|your) app|app store|google play(?: store)?)$/.test(app) ||
+      (app !== request && (app === 'app' || app === 'mintea'))) return 'mobile';
+  // The browser may come before or after the phone. Check the whole
+  // request so a task like “use Mintea on my phone for bank alerts” stays out.
+  const [subject, ...places] = request.split(locationSeparator);
+  if (!/^(?:(?:use |is )?mintea(?: available)?|use this)$/.test(subject) ||
+      !places.length || !places.every(place => isTaskLocation(place, true))) return;
+  const mobile = places.some(place =>
+    /^(?:phone|tablet|device|mobile|iphone|ipad|ios|android)\b/.test(place.replace(locationPrefix, '')));
+  return mobile ? 'mobile' : 'web';
 }
 
 // “Bank login” alone also describes the manual option. Refer the reader to
@@ -679,9 +695,9 @@ export function featureResource(query: string) {
 function resourceFor(input: FeatureRequest) {
   if (supportRequest(input)) return 'support';
   const request = input.phrase.replace(scenario, '');
-  if (asksForMobileApp(request) || (input.scoped !== input.phrase && asksForMobileApp(input.scoped.replace(scenario, '')))) {
-    return 'mobile';
-  }
+  const availability = platformRequest(request) ??
+    (input.scoped === input.phrase ? undefined : platformRequest(input.scoped.replace(scenario, '')));
+  if (availability) return availability;
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
   if (bankAccessRequest(request) ||

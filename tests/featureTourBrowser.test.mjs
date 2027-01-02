@@ -473,6 +473,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Revoke access to a Chrome browser on my phone', 'Remove access for my old Firefox browser',
     'Log out of my Windows laptop account', 'Sign in to my Android phone account',
     'Sign out of my iOS device profile in Chrome', 'Sign out of my Chrome profile in this browser',
+    'Remove my Mintea account from my Windows profile on my old phone',
     'Log out of my Apple ID on my phone in Safari', 'Sign in to Google in Microsoft Edge on my laptop',
   ]) {
     await search.fill(request);
@@ -533,22 +534,31 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   await search.fill('Check my balance');
   assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Balance history']);
   assert.match(await guide.locator('dd:visible').innerText(), /View accounts.*saved balances/);
-  await search.fill('iPhone app');
-  assert.equal(await guide.getByRole('status').innerText(), 'Mintea on mobile');
-  const demo = guide.getByRole('link', { name: 'Open the web demo', exact: true });
-  assert.equal(await guide.getByRole('link').count(), 1);
-  assert.equal(await demo.getAttribute('href'), '/preview');
-  assert.equal(await demo.getAttribute('aria-describedby'), 'feature-message');
-  assert.match(await guide.locator('#feature-message').innerText(), /without signing in.*doesn’t offer iOS or Android downloads/);
-  await search.press('Enter');
-  assert.ok(await demo.evaluate(node => node === document.activeElement));
-  await page.keyboard.press('Enter');
-  await page.waitForURL(canonicalMinteaOrigin + '/preview');
-  await page.goBack();
-  await guide.locator('#feature-mobile:focus').waitFor();
-  await checkReturn(demo, 'Web demo');
-  assert.equal(await search.inputValue(), 'iPhone app');
-  assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
+  for (const query of ['Can I use Mintea in Safari on my iPhone?', 'Is Mintea available in Chrome on Android?']) {
+    await search.fill(query);
+    assert.equal(await guide.getByRole('status').innerText(), 'Mintea on mobile', query);
+  }
+  for (const [query, platform, status, description] of [
+    ['Is Mintea available in Safari on my desktop?', 'web', 'Mintea on the web', /without installing anything/],
+    ['iPhone app', 'mobile', 'Mintea on mobile', /without signing in.*doesn’t offer iOS or Android downloads/],
+  ]) {
+    await search.fill(query);
+    assert.equal(await guide.getByRole('status').innerText(), status);
+    const demo = guide.getByRole('link', { name: 'Open the web demo', exact: true });
+    assert.equal(await guide.getByRole('link').count(), 1);
+    assert.equal(await demo.getAttribute('href'), '/preview');
+    assert.equal(await demo.getAttribute('aria-describedby'), 'feature-message');
+    assert.match(await guide.locator('#feature-message').innerText(), description);
+    await search.press('Enter');
+    assert.ok(await demo.evaluate(node => node === document.activeElement));
+    await page.keyboard.press('Enter');
+    await page.waitForURL(canonicalMinteaOrigin + '/preview');
+    await page.goBack();
+    await guide.locator('#feature-' + platform + ':focus').waitFor();
+    await checkReturn(demo, status);
+    assert.equal(await search.inputValue(), query);
+    assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
+  }
   await search.fill('Where is my data stored?');
   const policy = guide.getByRole('link', { name: 'Read the privacy policy', exact: true });
   assert.equal(await guide.getByRole('status').innerText(), 'Mintea privacy policy');
@@ -589,6 +599,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     ['Log out on macOS', 'Session controls', 'session'],
     ['Log out of Mintea in this browser profile', 'Session controls', 'session'],
     ['Log out in my other Chrome profile', 'Sign out other devices', 'other-sessions'],
+    ['Remove my Mintea account from this browser profile', 'Session controls', 'session'],
+    ['Sign out of Mintea from my other Chrome profile', 'Sign out other devices', 'other-sessions'],
     ['Log out in another Chrome tab', 'Session controls', 'session'],
     ['Log out in another Chrome tab on my old phone', 'Sign out other devices', 'other-sessions'],
     ['Remove my account from a lost phone in this browser profile', 'Sign out other devices', 'other-sessions'],

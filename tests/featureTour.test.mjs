@@ -336,7 +336,8 @@ test('everyday wording for settings points to the screen that actually changes t
 test('a request for the mobile app offers the browser demo without hiding specific phone tasks', () => {
   for (const query of ['iPhone app', 'Android', 'Is there an iPad app?', 'Does Mintea have an app?',
     'Mobile app', 'App Store', 'Is Mintea on Google Play?', 'Android app download', 'Where can I download Mintea?',
-    'Can I use Mintea on my phone?']) {
+    'Can I use Mintea on my phone?', 'Can I use Mintea on my iPhone in Safari?',
+    'Can I use Mintea in Safari on my iPhone?', 'Is Mintea available in Chrome on Android?']) {
     assert.equal(featureResource(query), 'mobile', query);
     assert.deepEqual(results(query), [], query);
   }
@@ -346,6 +347,15 @@ test('a request for the mobile app offers the browser demo without hiding specif
   }
   assert.deepEqual(results('Download my data'), ['Data exports']);
   assert.deepEqual(results('What features are free?'), ['Household plan']);
+  assert.equal(featureResource('Can I use Mintea on my phone for bank alerts?'), undefined);
+});
+
+test('browser availability offers the web demo without suggesting bank or phone tools', () => {
+  for (const query of ['Can I use Mintea in Safari?', 'Is Mintea available in Safari on my desktop?',
+    'Can I use Mintea on my Windows PC in Microsoft Edge?', 'Is Mintea available on the web?']) {
+    assert.equal(featureResource(query), 'web', query);
+    assert.deepEqual(results(query), [], query);
+  }
 });
 
 test('sign-in help stays separate from household access and account removal', () => {
@@ -753,6 +763,21 @@ test('a browser location preserves lost-device recovery without claiming the bro
     'Sign out of my Windows laptop account in Chrome', 'Sign in to Google in this browser profile']) {
     assert.deepEqual(results(query), [], query);
   }
+});
+
+test('removing a Mintea login from a browser profile respects the session scope', () => {
+  for (const action of ['Remove my Mintea account', 'Sign out of Mintea', 'Log out of my Mintea account', 'Sign me out of Mintea']) {
+    assert.deepEqual(results(action + ' from this browser profile'), ['Session controls'], action);
+    assert.deepEqual(results(action + ' from my other Chrome profile'), ['Sign out other devices'], action);
+    assert.deepEqual(results(action + ' from this browser profile on my old phone'), ['Sign out other devices'], action);
+  }
+  for (const query of ['Sign out of my Chrome profile', 'Sign out of Mintea from my Windows profile',
+    'Remove my Mintea account from my Windows profile', 'Remove my account from my Windows profile on my old phone',
+    'Sign out of my computer profile', 'Log in to my tablet profile',
+    'Revoke access to my Chrome profile', 'Remove my Google account from this browser profile']) {
+    assert.deepEqual(results(query), [], query);
+  }
+  assert.deepEqual(results('Delete my Mintea account in this browser profile'), ['Account deletion']);
 });
 
 test('browser tabs share a session and leave recovery and bank notices intact', () => {

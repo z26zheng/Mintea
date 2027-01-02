@@ -20,6 +20,10 @@ const highlights: Record<FeatureKey, string> = {
 const exampleSearches = ['Statement imports', 'Debt payoff', 'Receipt calculator'];
 
 const resources = {
+  web: {
+    status: 'Mintea on the web', title: 'Try Mintea in your browser',
+    description: 'Explore a sample budget without installing anything, signing in or connecting a bank.',
+  },
   mobile: {
     status: 'Mintea on mobile', title: 'Try Mintea in your browser',
     description: 'Explore a sample budget on your phone or tablet without signing in. This page doesn’t offer iOS or Android downloads.',
@@ -117,6 +121,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
   const count = groups.reduce((total, group) => total + group.tools.length, 0);
   const resource = count ? undefined : featureResource(search);
   const info = resource && resources[resource];
+  const showDemo = resource === 'mobile' || resource === 'web';
   const filter = (value: string) => {
     alignResults.current = value !== search;
     setSearch(value);
@@ -256,8 +261,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
           </div>
         )}
         <div className="mt-index-actions">
-          {resource === 'mobile' && (
-            <LandingLink href="/preview" data-landing-guide="mobile" id="feature-mobile" aria-describedby="feature-message">
+          {showDemo && (
+            <LandingLink href="/preview" data-landing-guide={resource} id={'feature-' + resource} aria-describedby="feature-message">
               Open the web demo <span aria-hidden="true">↗</span>
             </LandingLink>
           )}
@@ -272,7 +277,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
               Read the privacy policy <span aria-hidden="true">↗</span>
             </LandingLink>
           )}
-          {resource !== 'bank' && resource !== 'mobile' && (
+          {resource !== 'bank' && !showDemo && (
             <LandingLink href="/help" data-landing-guide="support" id="feature-support">
               Open Mintea support <span aria-hidden="true">↗</span>
             </LandingLink>
