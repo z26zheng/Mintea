@@ -3104,6 +3104,130 @@ test('a copied tab can replace a Google chooser with password sign-in or an emai
   }
 });
 
+test('a rejected email retry from a copied Google tab keeps only the previously issued email usable', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const kind of ['reset', 'confirmation']) {
+    const sharedItems = new Map();
+    const reader = knownSession('reader');
+    let issued;
+    const send = view => kind === 'reset' ? view.render().requestPasswordReset(reader.user.email)
+      : view.render().resendConfirmation(reader.user.email);
+    const first = authProvider('/sign-in', null, null, {
+      sharedItems, resetVerifier: 'first-verifier/recovery',
+      confirmationHttp: url => {
+        issued = new URL(url).searchParams.get('redirect_to');
+        return Response.json({});
+      },
+    });
+    first.render();
+    await tick();
+    await send(first);
+    const link = new URL(kind === 'reset' ? first.calls[0][1] : issued);
+    const key = first.key + '-code-verifier';
+    const original = sharedItems.get(key);
+    assert.ok(original);
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    await first.render().signInWithProvider('google');
+    const slot = boundaries.webExchangeKey(first.key);
+    const deadline = boundaries.webChooserDeadlineKey(first.key);
+    const retry = authProvider('/sign-in', null, null, {
+      sharedItems, tabStored: first.tabItems,
+      resetRequest: () => ({ error: { status: 429, message: 'Rate limited' } }),
+      confirmationHttp: () => new Response('Rate limited', { status: 429 }),
+    });
+    retry.render();
+    await tick();
+    assert.equal(JSON.parse(sharedItems.get(deadline)).id, sharedItems.get(slot));
+    await assert.rejects(send(retry), /too many attempts/i);
+    assert.equal(sharedItems.has(slot), false);
+    assert.equal(sharedItems.has(deadline), false);
+    assert.equal(sharedItems.get(key), original, kind);
+
+    const late = authProvider(webOAuthReturn(first), null, knownSession('older'), { sharedItems, tabStored: first.tabItems });
+    late.render();
+    await tick();
+    assert.deepEqual(late.oauthExchanges, []);
+    assert.equal(late.render().session, null);
+    link.searchParams.set('code', 'original-email-code');
+    const returned = authProvider(link.pathname + link.search, null, reader, { sharedItems });
+    returned.render();
+    await tick();
+    assert.deepEqual(returned.storedCodeExchanges, [['original-email-code', original]], kind);
+    assert.equal(returned.render().authReturn?.outcome, 'success');
+  }
+});
+
+test('an email retry cannot mistake another reservation for a Google chooser', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const state of ['missing', 'mismatched', 'malformed', 'changed during preparation']) {
+    const sharedItems = new Map();
+    const first = authProvider('/forgot-password', null, null, { sharedItems });
+    first.render();
+    await tick();
+    await first.render().requestPasswordReset('reader@example.test');
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    const slot = boundaries.webExchangeKey(first.key);
+    const deadline = boundaries.webChooserDeadlineKey(first.key);
+    const id = randomUUID();
+    sharedItems.set(slot, id);
+    if (state !== 'missing') sharedItems.set(deadline, JSON.stringify({
+      id: state === 'mismatched' ? randomUUID() : id, expiresAt: state === 'malformed' ? 0 : Date.now() + 1000,
+    }));
+    const retry = authProvider('/forgot-password', null, null, {
+      sharedItems, beforeResetVerifier() {
+        if (state === 'changed during preparation') sharedItems.delete(deadline);
+      },
+      resetRequest: () => ({ error: { status: 429, message: 'Rate limited' } }),
+    });
+    retry.render();
+    await tick();
+    const request = retry.render().requestPasswordReset('reader@example.test');
+    if (state === 'changed during preparation') {
+      await assert.rejects(request, /changed/i);
+      assert.equal(retry.calls.length, 0);
+      assert.equal(sharedItems.get(slot), id);
+      assert.ok(sharedItems.has(first.key + '-code-verifier'));
+    } else {
+      await assert.rejects(request, /too many attempts/i);
+      assert.equal(sharedItems.has(first.key + '-code-verifier'), false, state);
+    }
+  }
+});
+
+test('a confirmation resend stops if a chooser deadline changes before reserving the browser', async () => {
+  const sharedItems = new Map();
+  const first = authProvider('/sign-in', null, null, { sharedItems });
+  first.render();
+  await tick();
+  await first.render().resendConfirmation('reader@example.test');
+  const proof = first.key + '-code-verifier';
+  const original = sharedItems.get(proof);
+  assert.ok(original);
+  await first.render().signInWithProvider('google');
+  const slot = boundaries.webExchangeKey(first.key);
+  const deadline = boundaries.webChooserDeadlineKey(first.key);
+  const id = sharedItems.get(slot);
+  assert.equal(JSON.parse(sharedItems.get(deadline)).id, id);
+  let sending = false;
+  const retry = authProvider('/sign-in', null, null, {
+    sharedItems, tabStored: first.tabItems,
+    afterStorageRead(key) {
+      if (sending && key === deadline) {
+        sending = false;
+        sharedItems.set(deadline, '{');
+      }
+    },
+  });
+  retry.render();
+  await tick();
+  sending = true;
+  await assert.rejects(retry.render().resendConfirmation('reader@example.test'), /changed/i);
+  assert.equal(retry.calls.length, 0);
+  assert.equal(sharedItems.get(proof), original);
+  assert.equal(sharedItems.get(slot), id);
+  assert.equal(sharedItems.get(deadline), '{');
+});
+
 test('an expired chooser cannot free a changed reservation while checking an older return', async () => {
   for (const change of ['other login', 'updated deadline', 'invalid', 'missing']) {
     const sharedItems = new Map();
