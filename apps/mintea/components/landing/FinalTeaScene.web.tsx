@@ -61,7 +61,16 @@ function TeaMotion({ visible, paused, pause }: Playback & { visible: boolean }) 
   return <>
     <div className="mt-tea-effects">
       <canvas ref={canvas} className="mt-tea-light" aria-hidden="true" />
-      {animation && !paused && <button type="button" className="mt-tea-water" aria-label="Ripple the mint tea" onClick={ripple} />}
+      {animation && !paused && (
+        <button type="button" className="mt-tea-water" aria-label="Ripple the mint tea" onClick={ripple}
+          onPointerMove={event => {
+            if (event.pointerType !== 'mouse') return;
+            const { left, width } = event.currentTarget.getBoundingClientRect();
+            if (width) animation.highlight((event.clientX - left) / width);
+          }}
+          onPointerLeave={() => animation.highlight()}
+          onPointerCancel={() => animation.highlight()} />
+      )}
     </div>
     {animation && (
       <button type="button" className="mt-tea-toggle" aria-label={paused ? 'Resume tea animation' : 'Pause tea animation'}

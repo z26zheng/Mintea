@@ -4221,6 +4221,55 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
   assert.deepEqual(calls, [['push', '/preview'], ['dismissTo', '/']]);
 });
 
+test('the directory mounts just the returning category and keeps every category available', () => {
+  const { FeatureIndex } = featureModules['./FeatureIndex.web'];
+  const render = returnGroup => renderToStaticMarkup(createElement(FeatureIndex, { returnGroup, onExplore: unexpected }));
+  const closed = render();
+  assert.doesNotMatch(closed, /<dt>|data-landing-tool=/);
+  for (const { key, tools } of featureGuide.featureGuide) {
+    assert.ok(closed.includes(`aria-controls="tools-${key}"`));
+    assert.ok(closed.includes(`id="tools-${key}"`));
+    const opened = render(key);
+    assert.equal(opened.match(/<dt>/g)?.length, tools.length, key);
+    const links = tools.filter(([name]) => featureGuide.featureTopics[name]);
+    assert.equal((opened.match(/data-landing-tool=/g) ?? []).length, links.length, key);
+  }
+});
+
+test('the directory never offers a support link beside a private detail warning', () => {
+  const { FeatureIndex } = featureModules['./FeatureIndex.web'];
+  const render = search => renderToStaticMarkup(createElement(FeatureIndex, {
+    initialIndex: { search, expanded: [] }, onExplore: unexpected,
+  }));
+  for (const question of [
+    'What if I accidentally shared my bank password?', 'Should I forward a sign-in link to someone?',
+    'Should I email your support team the verification code from Apple?', 'The caller asked for my account number',
+    'Can I send my Mintea PIN to support?', 'Can I forward PIN to support?',
+    'Should I show you my PIN?', 'Can I show my Mintea PIN?', 'Show my password', 'Can I show my login?',
+    'Show my sign-in email to support', 'Show my login email and password', 'Show my sign-in email and recovery code',
+  ]) {
+    const markup = render(question);
+    assert.match(markup, /aria-label="Keep account details private"/);
+    assert.match(markup, /Never share passwords, PINs or verification codes/);
+    assert.doesNotMatch(markup, /href=|Example searches/);
+  }
+  const bank = render('Can I send my bank password to Mintea support team?');
+  assert.match(bank, /Contact your bank directly/);
+  assert.doesNotMatch(bank, /href=|Example searches/);
+  assert.match(render('Reset my Mintea password'), /href="\/help\?topic=sign-in"/);
+  assert.match(render('Show password reset'), /href="\/help\?topic=sign-in"/);
+  assert.match(render('Show me how to enable a PIN'), /href="\/privacy\?topic=screen"/);
+  assert.match(render('Change my PIN'), /device’s system settings/);
+  for (const query of ['Show my sign-in email', 'Show my login email']) {
+    const markup = render(query);
+    assert.match(markup, /href="\/help\?topic=sign-in-email"/);
+    assert.match(markup, /Settings → Access → Sign-in email/);
+    assert.doesNotMatch(markup, /Keep account details private/);
+  }
+  assert.match(render('Can I send an error code to support?'), /id="feature-support"/);
+  assert.match(render('Pin bills'), /Example searches/);
+});
+
 test('landing tour links describe actions visitors can perform in the sample', () => {
   const { HowItWorks } = loadRoute('components/landing/HowItWorks.web.tsx', {
     './LandingLink.web': landingLink,
@@ -4245,6 +4294,7 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
     './LandingLink.web': landingLink,
     react: {
       useImperativeHandle: empty,
+      useLayoutEffect: empty,
       useRef: current => ({ current }),
       useMemo: (compute) => compute(),
       useState(initial) {
@@ -4279,6 +4329,12 @@ test('landing what-if results and instructions follow Budget and Bills edits, Un
     const example = pages[active].props.children;
     const html = renderToStaticMarkup(tree);
     assert.equal(html.match(/id="features-title"/g)?.length, 1);
+    for (const panel of details) {
+      const heading = findElement(panel, 'h2');
+      const text = Children.toArray(heading.props.children);
+      const emphasis = findElement(heading, 'em');
+      assert.equal(heading.props['aria-label'], `${text[0]} ${emphasis.props.children}`);
+    }
     const description = findElement(details[active], 'p', props => !props['aria-hidden']).props.children;
     return { tree, description, example: example.type(example.props),
       html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };

@@ -1,5 +1,5 @@
 import { LisbonSkyline } from '../sample/LisbonSkyline.web';
-import { useImperativeHandle, useRef, useState, type Dispatch, type Ref, type SetStateAction } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Dispatch, type Ref, type SetStateAction } from 'react';
 import { budgetTotal, estimateSavingsGoal, formatFullDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   sampleBills, sampleBillSummary, sampleBudgetGroups, sampleContributions, sampleDate, sampleGoal, samplePurchase,
@@ -199,9 +199,18 @@ export function MoneyStories({ ref, initialTour, initialSection, edits, onChange
   const adjacent = (step: number) => stories[(index + step + stories.length) % stories.length]!;
   const assigned = edits.assignments[samplePurchase.id] === 'Groceries';
   const paidCount = edits.paid.length;
-  const openStory = (key: FeatureKey) => {
-    choose(stories.find(item => item.key === key)!);
+  // A directory shortcut should announce the requested example when the
+  // region receives focus. Its label changes in the next React commit.
+  const fromDirectory = useRef(false);
+  useLayoutEffect(() => {
+    if (!fromDirectory.current) return;
+    fromDirectory.current = false;
     jumpToFeature('features');
+  }, [story]);
+  const openStory = (key: FeatureKey) => {
+    if (story.key === key) return jumpToFeature('features');
+    fromDirectory.current = true;
+    choose(stories.find(item => item.key === key)!);
   };
   return (
     <>
@@ -252,7 +261,10 @@ export function MoneyStories({ ref, initialTour, initialSection, edits, onChange
                 const showOutcome = item.key === 'budget' ? assigned : item.key === 'bills' && paidCount > 0;
                 return (
                   <div key={item.key} inert={item !== story} aria-hidden={item !== story}>
-                    <h2 id={item === story ? 'features-title' : undefined}>{item.question}{' '}<br /><em>{item.emphasis}</em></h2>
+                    {/* Keep a word boundary in the spoken heading when the visual line break swallows the space. */}
+                    <h2 id={item === story ? 'features-title' : undefined} aria-label={`${item.question} ${item.emphasis}`}>
+                      {item.question}{' '}<br /><em>{item.emphasis}</em>
+                    </h2>
                     {outcome ? (
                       <div className="mt-story-description">
                         <p aria-hidden={showOutcome}>{item.body}</p>

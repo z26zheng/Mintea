@@ -4,6 +4,41 @@ import test from 'node:test';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
+// WebKit can include the invisible option text in the page width even
+// when the select itself has exactly the same bounds as the icon.
+async function checkAppearance(page) {
+  const appearance = page.getByRole('combobox', { name: 'Mintea appearance' });
+  for (const [width, height, scale] of [[390, 844, 100], [320, 568, 200], [1280, 900, 100]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(size => document.documentElement.style.setProperty('font-size', size + '%', 'important'), scale);
+    const layout = await appearance.evaluate(field => {
+      field.scrollIntoView({ block: 'center', behavior: 'instant' });
+      field.focus();
+      const pane = field.closest('.mintea-landing');
+      const label = field.closest('label');
+      const box = label.getBoundingClientRect();
+      const hit = field.getBoundingClientRect();
+      return {
+        fits: hit.width >= 44 && hit.height >= 44 &&
+          ['left', 'top', 'right', 'bottom'].every(side => Math.abs(box[side] - hit[side]) < 1),
+        reachable: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === field,
+        ring: getComputedStyle(label).outlineStyle !== 'none',
+        overflow: pane.scrollWidth > pane.clientWidth + 1 || pane.scrollLeft !== 0,
+      };
+    });
+    assert.deepEqual(layout, { fits: true, reachable: true, ring: true, overflow: false }, [width, height, scale].join(' '));
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  await page.emulateMedia({ colorScheme: 'light' });
+  for (const choice of ['light', 'dark', 'system']) {
+    await appearance.selectOption(choice);
+    const scheme = choice === 'system' ? 'light' : choice;
+    await page.waitForFunction(expected =>
+      getComputedStyle(document.querySelector('.mintea-landing')).colorScheme === expected, scheme);
+    assert.equal(await appearance.inputValue(), choice);
+  }
+}
+
 // Use the same revision-stamped, fictional export as the returning-user checks.
 // A CSS minimum on a button alone can't catch clipping by a smaller parent.
 test('WebKit keeps all phone controls in the frame and hides spending after edits', {
@@ -34,6 +69,7 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await phone.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
   assert.equal(await page.getByRole('button', { name: 'Pause morning animation' }).count(), 0);
+  await checkAppearance(page);
 
   await button('Today').focus();
   for (const [key, expected] of [
@@ -175,6 +211,34 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   const pauseTea = control('Pause tea animation');
   const water = control('Ripple the mint tea');
   await pauseTea.waitFor();
+  // The bowl and handle are separate parts of the image, but use the
+  // same button as the tea. Leave the saucer and stone free for scrolling.
+  const checkGlass = async () => {
+    assert.equal(await water.count(), 1);
+    const hits = await water.evaluate(button => {
+      const rect = button.closest('.mt-tea-frame').querySelector('img').getBoundingClientRect();
+      return [[1120, 318], [1110, 565], [1525, 405], [1110, 710], [1530, 650]].map(([x, y]) =>
+        document.elementFromPoint(rect.left + rect.width * x / 1672, rect.top + rect.height * y / 941) === button);
+    });
+    assert.deepEqual(hits, [true, true, true, false, false]);
+  };
+  await checkGlass();
+  // Move against the direction of the automatic sweep. The hotspot must
+  // follow the pointer on the front lip even after the sweep has ended.
+  for (const x of [1280, 972]) {
+    const box = await photo.boundingBox();
+    await page.mouse.move(box.x + box.width * x / 1672, box.y + box.height * 320 / 941);
+    await page.waitForFunction(x => {
+      const ctx = document.querySelector('#ritual canvas').getContext('2d');
+      const t = ctx.getTransform();
+      const y = 287 + 156 * Math.sqrt(1 - ((x - 1120) / 293) ** 2);
+      const px = Math.round(t.a * (x + 2) + t.e);
+      const py = Math.round(t.d * y + t.f);
+      const data = ctx.getImageData(px - 3, py - 3, 7, 7).data;
+      return data.some((value, i) => i % 4 === 3 && value > 155);
+    }, x);
+  }
+  await page.mouse.move(0, 0);
   const still = await photo.getAttribute('src');
   await water.press('Enter');
   await pauseTea.click();
@@ -219,6 +283,7 @@ test('WebKit keeps all phone controls in the frame and hides spending after edit
   await page.setViewportSize({ width: 390, height: 844 });
   await center();
   await waitForPhoto();
+  await checkGlass();
   await water.click();
   await pauseTea.click();
   await page.emulateMedia({ reducedMotion: 'reduce' });

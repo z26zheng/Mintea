@@ -354,7 +354,9 @@
   place-items: center;
   height: 44px;
 }
-.mt-appearance select { cursor: pointer; position: absolute; inset: 0; width: 100%; opacity: 0; }
+/* WebKit counts the longest option in the page's scroll width. Contain
+   the transparent select, leaving the label's outline and alert outside. */
+.mt-appearance select { cursor: pointer; position: absolute; inset: 0; width: 100%; opacity: 0; contain: paint; }
 .mt-appearance:focus-within { outline: 3px solid var(--green); outline-offset: 3px; }
 .mt-appearance [role=alert] {
   position: absolute;
@@ -1252,9 +1254,28 @@
   width: 31%;
   height: 24.5%;
   border-radius: 50%;
+  overflow: visible;
   touch-action: manipulation;
   outline-color: white;
   outline-offset: 2px;
+}
+/* The keyboard outline and coordinate system follow the surface of the
+   tea. Extend that same button to the bowl and handle on the photograph. */
+.mt-tea-water::before, .mt-tea-water::after {
+  content: "";
+  position: absolute;
+}
+.mt-tea-water::before {
+  inset: -30% -7% -96% -6%;
+  border-radius: 50% / 30% 30% 70% 70%;
+}
+.mt-tea-water::after {
+  left: 93%;
+  top: 49%;
+  width: 43%;
+  height: 81%;
+  border-radius: 55% 48% 52% 45%;
+  transform: rotate(-28deg);
 }
 .mintea-landing .mt-tea-toggle {
   display: grid;

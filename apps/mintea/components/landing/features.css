@@ -389,6 +389,24 @@
 .mt-index-group h3 svg { color: var(--green); width: 25px; height: 25px; flex-shrink: 0; }
 .mt-index-group h3 button:hover { color: var(--green); }
 .mt-index-group h3 button { scroll-margin-top: 26px; }
+/* The names and title are one target at every width. Leave the first
+   row the same height as the heading when the list opens. */
+.mintea-landing .mt-index-group h3 button[aria-expanded=false] {
+  display: grid;
+  grid-template-columns: 25px minmax(0,1fr) auto;
+  grid-template-rows: minmax(48px, auto) auto;
+  row-gap: 4px;
+}
+.mt-index-names, .mt-index-summary {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.62;
+  font-weight: 400;
+  letter-spacing: -.012em;
+  text-wrap: pretty;
+}
+.mt-index-summary { display: none; }
 .mt-index-plus {
   display: grid;
   place-items: center;
@@ -410,8 +428,7 @@
 }
 [aria-expanded=false] .mt-index-plus::after { transform: rotate(90deg); }
 .mt-index-group h3 button:hover .mt-index-plus { background: var(--hover); }
-.mintea-landing .mt-index-group p, .mt-index-group > div { margin: 4px 0 0 41px; font-size: 1rem; }
-.mt-index-group p { line-height: 1.62; }
+.mt-index-group > div { margin: 4px 0 0 41px; font-size: 1rem; }
 .mt-index-group { position: relative; }
 .mt-index-group dt a {
   display: flex;
@@ -462,9 +479,21 @@
 .mt-index-group button .mt-index-plus[aria-hidden=true] { margin-left: auto; }
 .mt-index-empty { padding-top: 26px; }
 .mt-index-empty p { margin-block: 16px; }
+.mt-index-examples { display: grid; margin-bottom: 12px; }
+.mintea-landing .mt-index-examples button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 0;
+  color: var(--green);
+  text-align: left;
+  font-weight: 650;
+  border-top: 1px dashed var(--rule);
+}
+.mt-index-examples svg { flex: none; }
 
-/* A pocket ledger sits in the open space below the search field. On
-   narrow or short screens the categories follow the search immediately. */
+/* On wide screens the ledger sits below the search field. */
 .mt-journal {
   display: none;
   width: min(90%, 41vh, 374px);
@@ -483,7 +512,8 @@
   margin-left: 50%;
   width: 44%;
   aspect-ratio: 140 / 184;
-  transform-style: preserve-3d;
+  perspective: 1000px;
+  perspective-origin: left center;
   transform: rotateX(17deg) translateX(-48%) rotateZ(-12deg);
   border-radius: 3% 9% 9% 3%;
   background: #173721;
@@ -492,7 +522,6 @@
 .mt-journal-body > div, .mt-journal-body > div > div {
   position: absolute;
   inset: 0;
-  transform-style: preserve-3d;
   transform-origin: left center;
   border-radius: inherit;
 }
@@ -511,16 +540,21 @@
 }
 .mt-journal-body .mt-journal-leaf {
   inset: 1.2% 2% 3.6% 0;
+  z-index: 1;
   transform: translateZ(5px);
 }
-.mt-journal-body .mt-journal-cover { transform: translateZ(9px); }
-.mt-journal-body > div > div { backface-visibility: hidden; }
+.mt-journal-body .mt-journal-cover { z-index: 2; transform: translateZ(9px); }
+/* WebKit can paint both sides of a nested 3D surface, showing the pocket
+   through the closed cover. Turn each sheet as a single plane and exchange
+   its two faces edge-on. Without motion the front always faces the reader. */
+.mt-journal-paper, .mt-journal-leather { visibility: var(--mt-front, visible); }
 .mt-journal-pages, .mt-journal-paper, .mt-journal-verso {
   background: linear-gradient(to right, #c6b994, #fff7de 13%, #fffff6 95%, #efe5c6);
 }
 .mt-journal-body .mt-journal-verso, .mt-journal-body .mt-journal-lining {
+  visibility: var(--mt-back, hidden);
   transform-origin: center;
-  transform: rotateY(180deg);
+  transform: scaleX(-1);
   border-radius: 9% 3% 3% 9%;
 }
 .mt-journal-verso { background: linear-gradient(to left, #c4b790, #fff7df 12%, #fffdf2); }
@@ -535,8 +569,14 @@
 .mt-journal-leather svg { filter: drop-shadow(0 1px 0 #171d13); }
 .mt-journal-lining { box-shadow: -4px 10px 18px #3525052b; }
 @keyframes mt-lay-flat { to { transform: rotateX(12deg) translateX(0) rotateZ(-4deg); } }
-@keyframes mt-open-cover { to { transform: translateZ(9px) rotateY(-176deg); } }
-@keyframes mt-turn-page { to { transform: translateZ(10px) rotateY(-169deg); } }
+@keyframes mt-open-cover {
+  from { --mt-front: visible; --mt-back: hidden; }
+  to { --mt-front: hidden; --mt-back: visible; transform: translateZ(9px) rotateY(-176deg); z-index: 0; }
+}
+@keyframes mt-turn-page {
+  from { --mt-front: visible; --mt-back: hidden; }
+  to { --mt-front: hidden; --mt-back: visible; transform: translateZ(10px) rotateY(-169deg); }
+}
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
     .mt-index { view-timeline-name: --mt-directory; }
@@ -628,7 +668,7 @@
       animation-range: entry 0% entry 80%, cover 0% cover 100%;
       animation-composition: replace, add;
     }
-    .mt-index-group:has([aria-expanded=false]):not(:focus-within) > p {
+    .mt-index-group:not(:focus-within) .mt-index-names {
       animation: mt-guide-arrive linear both;
       animation-timeline: view();
       animation-range: entry 0% entry 100%;
@@ -714,6 +754,20 @@
   .mt-index { grid-template-columns: minmax(0,1fr); gap: 18px; }
   .mt-index-intro { position: static; }
   .mt-index-intro p { max-width: 32em; margin: 12px 0 18px; }
+  .mt-index-names { display: none; }
+  .mt-index-group:has([aria-expanded=false]) { padding-block: 0; }
+  .mintea-landing .mt-index-group h3 button[aria-expanded=false] {
+    grid-template-rows: auto auto;
+    row-gap: 1px;
+    padding-block: 14px 16px;
+  }
+  .mt-index-summary {
+    display: block;
+    font-size: .9375rem;
+    font-weight: 480;
+    line-height: 1.45;
+    letter-spacing: normal;
+  }
   .mt-story-grid { grid-template-rows: auto auto auto; grid-template-columns: minmax(0,1fr); row-gap: 24px; }
   .mt-story-copy { grid-area: auto; }
   .mt-stories .mt-story-details p { max-width: 30em; }
@@ -749,7 +803,7 @@
   .mt-token-near { width: 17%; left: -5%; bottom: -11%; }
   .mt-token-far { width: 13%; right: -4%; top: -12%; }
   .mt-tour-rows li { font-size: .94rem; }
-  .mintea-landing .mt-index-group p, .mt-index-group > div { margin: 6px 0 0; }
+  .mt-index-group > div { margin: 6px 0 0; }
   .mt-index-group h3, .mintea-landing .mt-index-group h3 button { gap: 10px; }
 }
 @container landing (max-width: 24rem) {
@@ -773,6 +827,10 @@
   .mt-stories .mt-tour-browse, .mintea-landing .mt-options button { padding-block: 8px; }
   .mt-hero .mt-story-link, .mt-story-grid .mt-story-link { overflow-wrap: anywhere; }
   .mt-index-group h3 svg { display: none; }
+  .mintea-landing .mt-index-group h3 button[aria-expanded=false] {
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  .mt-index-summary { grid-column: 1 / -1; }
 }
 /* Only the field stays in reach on a tall, single-column page. Let it
    scroll away with the heading on short screens or when text fills the row. */
@@ -800,6 +858,36 @@
     .mt-index :is(.mt-index-info button, #feature-groups button, #feature-groups a) {
       scroll-margin-top: var(--search-clearance);
     }
+  }
+}
+/* On phones the title and ledger share a row. Keep the column in place
+   when filtering removes the ledger, so the field stays under the finger.
+   The top of the cover and the bookmark sit in the surrounding whitespace. */
+@media (min-height: 600px) and (forced-colors: none) {
+  @container landing (min-width: 23rem) and (max-width: 53rem) {
+    .mt-index {
+      grid-template-columns: minmax(0, 1fr) min(23cqw, 6.5rem);
+      column-gap: min(3cqw, 1rem);
+    }
+    .mt-index-intro h2 { grid-area: 1 / 1; }
+    .mt-index-intro p, .mt-index-toolbar, .mt-index-info, #feature-groups { grid-column: 1 / -1; }
+    .mt-journal {
+      display: grid;
+      grid-area: 1 / 2;
+      align-self: center;
+      align-items: center;
+      width: 100%;
+      margin: -16% 0 -7%;
+      /* The heading leaves the screen before the full list has passed. */
+      view-timeline-name: --mt-pocket;
+    }
+    .mt-journal-body {
+      box-shadow: 1px 2px #122818, 2px 4px 3px #32240033, 4px 8px 10px #3525052b;
+    }
+    .mt-journal-body, .mt-journal-cover, .mt-journal-leaf { animation-timeline: --mt-pocket; }
+    .mt-journal-body { animation-range: cover 5% cover 44%; }
+    .mt-journal-cover { animation-range: cover 8% cover 48%; }
+    .mt-journal-leaf { animation-range: cover 50% cover 80%; }
   }
 }
 @media (max-height: 520px) {

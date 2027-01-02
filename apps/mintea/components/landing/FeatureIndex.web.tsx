@@ -1,7 +1,52 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { asksForSupport, featureCount, featureGuide, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
+import {
+  featureCount, featureGuide, featureResource, featureTopics, matchingFeatures, mentionsPrivateDetails, type FeatureKey,
+} from './featureGuide';
 import { FeatureJournal } from './FeatureJournal.web';
 import { LandingLink } from './LandingLink.web';
+
+// On a phone the longest category would otherwise list seventeen names
+// before the reader reaches the next button. Counts always come from the list.
+const highlights: Record<FeatureKey, string> = {
+  accounts: 'Balances and property',
+  activity: 'Imports, splits and rules',
+  budget: 'Limits and rollovers',
+  bills: 'Schedules and renewals',
+  goal: 'Goals and debt payoff',
+  report: 'Cash flow and trends',
+  investing: 'Holdings and returns',
+  credit: 'Scores and card usage',
+  privacy: 'App lock and sign-in',
+};
+
+const exampleSearches = ['Statement imports', 'Debt payoff', 'Receipt calculator'];
+
+const resources = {
+  web: {
+    status: 'Mintea on the web', title: 'Try Mintea in your browser',
+    description: 'Explore a sample budget without installing anything, signing in or connecting a bank.',
+  },
+  mobile: {
+    status: 'Mintea on mobile', title: 'Try Mintea in your browser',
+    description: 'Explore a sample budget on your phone or tablet without signing in. This page doesn’t offer iOS or Android downloads.',
+  },
+  bank: {
+    status: 'Bank and card services', title: 'Contact your bank directly',
+    description: 'Use the official app for your bank or card issuer, or call the number on your card or statement. Report lost or stolen cards right away. Mintea can’t open or close bank accounts, replace cards or reset bank passwords. Never send passwords or verification codes to Mintea support.',
+  },
+  safety: {
+    status: 'Account safety', title: 'Keep account details private',
+    description: 'Never share passwords, PINs or verification codes. Leave card and account numbers out of support messages. For help, open the provider’s official app or call the number on your card or statement. Act right away if you shared these details.',
+  },
+  policy: {
+    status: 'Mintea privacy policy', title: 'How Mintea uses your data',
+    description: 'Read what Mintea stores, who can see it and how to make a privacy request.',
+  },
+  support: {
+    status: 'Help and contact options', title: 'How can we help?',
+    description: 'Find answers, get back into your account or see how to reach us.',
+  },
+};
 
 const icons: Record<FeatureKey, string> = {
   budget: 'M10 3a9 9 0 1 0 11 11H10ZM14 2v8h8a9 9 0 0 0-8-8Z',
@@ -44,9 +89,9 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
   const alignResults = useRef(false);
   const [expanded, setExpanded] = useState<readonly FeatureKey[]>(() => initialIndex?.expanded ??
     featureGuide.filter(group => group.key === returnGroup).map(group => group.key));
-  // A chapter shortcut can target a group currently hidden by the filter.
-  // Focus it only once React has restored the heading and opened the list.
-  const requested = useRef<FeatureKey | null>(null);
+  // Wait for React to replace the example button or reveal the requested
+  // category before moving focus. A normal keystroke stays in the field.
+  const requested = useRef<FeatureKey | 'results' | null>(null);
   useImperativeHandle(ref, () => ({
     // Filtering temporarily opens every match. Keep the reader's own
     // choices so clearing a restored search brings back exactly those groups.
@@ -59,8 +104,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
     },
   }), [search, expanded]);
   useLayoutEffect(() => {
-    if (requested.current && !search) {
-      jumpToFeature('feature-group-' + requested.current);
+    if (requested.current && (requested.current === 'results' || !search)) {
+      jumpToFeature(requested.current === 'results' ? 'feature-groups' : 'feature-group-' + requested.current);
       requested.current = null;
     }
     // Filtering a long list can leave the first match above the viewport
@@ -80,7 +125,10 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
   const count = groups.reduce((total, group) => total + group.tools.length, 0);
-  const support = !count && asksForSupport(search);
+  const resource = count ? undefined : featureResource(search) ?? (mentionsPrivateDetails(search) ? 'safety' : undefined);
+  const notice = resource === 'bank' || resource === 'safety';
+  const info = resource && resources[resource];
+  const showDemo = resource === 'mobile' || resource === 'web';
   const filter = (value: string) => {
     alignResults.current = value !== search;
     setSearch(value);
@@ -112,7 +160,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
               <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
             </svg>
-            <input ref={input} type="search" autoComplete="off" maxLength={80} spellCheck={false}
+            <input ref={input} type="search" autoComplete="off" autoCorrect="off" autoCapitalize="none"
+              enterKeyHint="search" maxLength={80} spellCheck={false}
               aria-label="Search all features" placeholder="Find a feature" value={search} aria-controls="feature-groups"
               onChange={event => filter(event.currentTarget.value)}
               onKeyDown={event => {
@@ -123,7 +172,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
                 }
                 if (event.key === 'Enter' && filtered) {
                   event.preventDefault();
-                  jumpToFeature(support ? 'feature-support' : 'feature-groups');
+                  jumpToFeature(resource && !notice ? 'feature-' + resource : 'feature-groups');
                 }
               }} />
             {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
@@ -134,7 +183,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
           </div>
         </div>
         <div className="mt-index-info">
-          <span role="status" aria-atomic="true">{support ? 'Help and contact options' : filtered
+          <span role="status" aria-atomic="true">{info ? info.status : filtered
             ? count === 1 ? '1 matching feature' : count + ' matching features'
             : featureGuide.length + ' categories'}</span>
           {!filtered && <button type="button" aria-controls="feature-groups"
@@ -147,7 +196,9 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
         </div>
         {!filtered && <FeatureJournal />}
       </div>
-      <div id="feature-groups" ref={results} tabIndex={-1} role="group" aria-label="Feature results">
+      <div id="feature-groups" ref={results} tabIndex={-1} role="group"
+        aria-label={notice ? info?.title : 'Feature results'}
+        aria-describedby={!count ? 'feature-message' : undefined}>
         {groups.map(({ key, name, tools }) => {
           const open = filtered || expanded.includes(key);
           const title = <><FeatureIcon name={key} /><span>{name}</span></>;
@@ -155,13 +206,20 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
             <div key={key} className="mt-index-group">
               <h3>{filtered ? title : (
                 <button id={'feature-group-' + key} type="button" aria-expanded={open} aria-controls={'tools-' + key}
+                  aria-label={name} aria-describedby={open ? undefined : 'feature-summary-' + key}
                   onClick={() => setExpanded(current => open ? current.filter(item => item !== key) : [...current, key])}>
                   {title}<span className="mt-index-plus" aria-hidden="true" />
+                  {!open && <>
+                    <span className="mt-index-summary" id={'feature-summary-' + key}>
+                      {tools.length} tools · {highlights[key]}
+                    </span>
+                    <span className="mt-index-names">{tools.map(([tool]) => tool).join('\u00a0· ')}</span>
+                  </>}
                 </button>
               )}</h3>
-              {!open && <p>{tools.map(([tool]) => tool).join('\u00a0· ')}</p>}
               <div id={'tools-' + key} hidden={!open}>
-                <dl>
+                {/* Keep an aria-controls target, but mount guide links only when shown. */}
+                {open && <dl>
                   {tools.map(([tool, description]) => {
                     const topic = featureTopics[tool];
                     return (
@@ -179,30 +237,58 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
                       </div>
                     );
                   })}
-                </dl>
-                <button type="button" onClick={() => onExplore(key)}>
+                </dl>}
+                {open && <button type="button" onClick={() => onExplore(key)}>
                   See the {name.toLowerCase()} example <span aria-hidden="true">↗</span>
-                </button>
+                </button>}
               </div>
             </div>
           );
         })}
         {!count && (
           <div className="mt-index-empty">
-            <h3>{support ? 'How can we help?' : 'No matching features'}</h3>
-            <p>{support ? 'Find answers, get back into your account or see how to reach us.' : 'Try “import”, “debt” or “receipts”.'}</p>
+            <h3>{info?.title ?? 'No matching features'}</h3>
+            <p id="feature-message">{info?.description ?? 'Try fewer words or choose an example search.'}</p>
+            {!info && (
+              <div className="mt-index-examples" role="group" aria-label="Example searches">
+                {exampleSearches.map(term => (
+                  <button key={term} type="button" onClick={() => {
+                    requested.current = 'results';
+                    setSearch(term);
+                  }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" aria-hidden="true">
+                      <path d="M19 18 6 5m0 11V5h11" />
+                    </svg>
+                    {term}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
         <div className="mt-index-actions">
+          {showDemo && (
+            <LandingLink href="/preview" data-landing-guide={resource} id={'feature-' + resource} aria-describedby="feature-message">
+              Open the web demo <span aria-hidden="true">↗</span>
+            </LandingLink>
+          )}
           {!count && <button type="button" onClick={clear}>Show all features</button>}
           {count > 0 && (filtered || expanded.length > 0) && (
             <button type="button" onClick={backToSearch}>
               Back to feature search <span aria-hidden="true">↑</span>
             </button>
           )}
-          <LandingLink href="/help" data-landing-guide="support" id="feature-support">
-            Open Mintea support <span aria-hidden="true">↗</span>
-          </LandingLink>
+          {(resource === 'policy' || (!filtered && !expanded.length)) && (
+            <LandingLink href="/privacy" data-landing-guide="policy" id="feature-policy">
+              Read the privacy policy <span aria-hidden="true">↗</span>
+            </LandingLink>
+          )}
+          {!notice && !showDemo && (
+            <LandingLink href="/help" data-landing-guide="support" id="feature-support">
+              Open Mintea support <span aria-hidden="true">↗</span>
+            </LandingLink>
+          )}
         </div>
       </div>
     </section>

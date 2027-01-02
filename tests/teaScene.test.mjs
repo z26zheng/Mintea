@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createSteam, steamHeight, steamWidth } from '../apps/mintea/components/landing/teaSteam.ts';
-import { contactPoint, dropAt, impact, rimLight, rippleAt, teaSurface } from '../apps/mintea/components/landing/teaSurface.ts';
+import { contactPoint, dropAt, impact, rimAngle, rimLight, rippleAt, teaSurface } from '../apps/mintea/components/landing/teaSurface.ts';
 import vercel from '../vercel.json' with { type: 'json' };
 
 const landing = file => readFileSync(new URL('../apps/mintea/components/landing/' + file, import.meta.url), 'utf8');
@@ -36,12 +36,24 @@ test('touch, mouse and keyboard impacts stay inside the surface of the drink', (
   assert.equal(contactPoint(), impact);
   assert.deepEqual(contactPoint(.5, .5), { x: teaSurface.x, y: teaSurface.y });
   assert.deepEqual(contactPoint(.75, .5), { x: teaSurface.x + teaSurface.radius * .5, y: teaSurface.y });
-  for (const u of [-.02, 0, .33, .5, .75, 1, 1.03]) {
-    for (const v of [-.01, 0, .5, 1, 1.01]) {
+  for (const u of [-.07, 0, .33, .5, .75, 1, 1.36]) {
+    for (const v of [-.3, 0, .5, 1, 1.96]) {
       const { x, y } = contactPoint(u, v);
       assert.ok(Math.hypot(x - teaSurface.x, (y - teaSurface.y) / teaSurface.aspect) < teaSurface.radius * .88);
     }
   }
+});
+
+test('the reflection follows the pointer along the front lip and stops at the handle', () => {
+  assert.equal(rimAngle(.5), Math.PI / 2);
+  for (const u of [0, .15, .4, .5, .72, 1]) {
+    const theta = rimAngle(u);
+    assert.ok(theta > 0 && theta < Math.PI);
+    const x = 293 * Math.cos(theta);
+    assert.ok(Math.abs(x - (u * 2 - 1) * teaSurface.radius) < .01);
+  }
+  assert.equal(rimAngle(1.3), rimAngle(1.4));
+  assert.ok(rimAngle(-.07) > rimAngle(0));
 });
 
 test('a bead accelerates into the tea before the first wave and rebounds once', () => {

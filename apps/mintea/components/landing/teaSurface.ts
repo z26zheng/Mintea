@@ -3,6 +3,13 @@
 export const teaSurface = { x: 1120, y: 318, radius: 259, aspect: .445 };
 export const impact = { x: 1232, y: 303 };
 
+// The rolled lip is wider than the liquid. Keep a reflection near the
+// handle on the last visible facet instead of letting it leave the glass.
+export function rimAngle(u: number) {
+  const x = (u * 2 - 1) * teaSurface.radius / 293;
+  return Math.acos(Math.max(-.97, Math.min(.97, x)));
+}
+
 export function contactPoint(u?: number, v?: number) {
   if (u === undefined || v === undefined) return impact;
   const x = u * 2 - 1;
