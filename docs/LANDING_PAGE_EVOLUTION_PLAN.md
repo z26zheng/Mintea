@@ -59,7 +59,9 @@ preview discards its edits.
   “What is this charge?” opens guidance on unfamiliar transactions.
   “I don’t recognize this charge on my card” opens the same guidance.
   “I have been charged twice” also suggests checking for duplicates.
-  “What if I lose my credit card?” points to the issuer. A lost phone
+  “Report a stolen credit card”, “I can’t find my debit card” and
+  “Contact my credit card issuer” all point to the issuer. Only the
+  bank or issuer can help replace a missing card. A lost phone
   brings up both authenticator recovery and how to end other Mintea sessions.
   Compare “I’m having trouble signing into my bank with my email” with
   “I can’t connect my bank”. The first should show how to contact the

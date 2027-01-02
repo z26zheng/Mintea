@@ -451,9 +451,9 @@ function featureRequest(query: string) {
   const raw = tokens(title);
   const task = raw.join(' ');
   const phrase = requestPhrase(raw);
-  if (title === full) return { title, task, phrase, original: task, scoped: phrase };
-  const original = tokens(full);
-  return { title, task, phrase, original: original.join(' '), scoped: requestPhrase(original) };
+  const fullTokens = title === full ? raw : tokens(full);
+  const scoped = title === full ? phrase : requestPhrase(fullTokens);
+  return { title, task, phrase, original: fullTokens.join(' '), scoped, card: cardIssue(phrase, scoped) };
 }
 
 type FeatureRequest = ReturnType<typeof featureRequest>;
@@ -481,6 +481,7 @@ function migrationTool(original: string) {
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(input: FeatureRequest) {
   const { original, task, phrase } = input;
+  if (input.card && input.card !== 'bank') return input.card;
   // “Sign in to my email” asks about an inbox. Stop here so keyword
   // matching cannot drop “to” and suggest the address-change guide.
   if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
@@ -708,6 +709,42 @@ function bankLoginTarget(task: string) {
   return login === subject ? 'bank' : 'connection';
 }
 
+// Distinguish a physical card from a financial record. Report a lost
+// card to its issuer even if the reader also mentions a purchase.
+function cardIssue(phrase: string, scoped: string) {
+  if (!/\bcards?\b/.test(phrase)) return;
+  const text = phrase.replace(/\b(?:(?:bank|credit|debit|payment|atm) )?cards?\b/g, 'card')
+    .replace(/\b(?:cant|cannot|can not|unable|couldnt) (?:find|locate)\b/g, 'missing')
+    .replace(/\bcard (?:just |recently )?(?:is|was|are|were|got|gets|been|has been|have been|as|went|has gone|have gone|has|have) (?:just |recently )?/g, 'card ');
+  // In “lost my card statement”, the object of “lost” is the statement.
+  const item = text.replace(/\bcard (?=(?:statement|transaction|payment|charge|purchase|refund|account|balance|limit|reminder|bill)s?\b)/g, 'record ');
+  if (/\bcard (?:lost|stolen|misplaced|compromised|hacked|replacement)\b/.test(item) ||
+      /\b(?:lose|lost|loss|misplaced?|stolen|stole|steals?|replacement|replace|freeze|block|lock) (?:both |all )?card\b/.test(item)) return 'bank';
+
+  if (!/\b(?:missing|gone|disappeared)\b/.test(text)) return;
+  const missingCard = /\b(?:missing card|card (?:missing|gone|disappeared))\b/.test(item);
+  if (missingCard && /\b(?:as missing|went missing|gone missing|report (?:missing|card))\b/.test(phrase)) return 'bank';
+  if (/\b(?:transactions?|payments?|charges?|purchases?|refunds?|entries)\b/.test(text)) return 'Activity search';
+  if (/\bcard statements?\b/.test(text)) return 'Card statements';
+  if (/\b(?:in|from|on) (?:mintea|app|accounts|dashboard|overview|linked account|linked bank)\b/.test(scoped) ||
+      /\b(?:linked card|card account)\b/.test(text)) return 'Bank connections';
+  if (missingCard) return 'bank';
+}
+
+// Match the intended recipient, keeping “Do you support my bank?” about
+// coverage and “Contact Mintea” about our own support.
+function issuerContact(request: string) {
+  if (!/\b(?:banks?|credit unions?|issuers?|card)\b/.test(request)) return false;
+  const text = request.replace(/\b(?:(?:bank|credit|debit) )?card (?:issuer|company|provider)s?\b/g, 'issuer')
+    .replace(/\b(?:banks?|credit unions?|issuers)\b/g, 'issuer');
+  const contact = text.replace(/\b(?:your|our|this|(?:someone|representative) (?:at|from)) /g, '');
+  return /(?:^email|\b(?:call|contact|reach|phone|talk|speak|notify|get in touch|get ahold)) issuer\b/.test(contact) ||
+    /\bissuer (?:customer (?:service|support)|support number|help ?line|hotline|contact|phone|number)\b/.test(contact) ||
+    /\b(?:phone number|contact (?:information|details|info)|number|email address) (?:for|at) issuer\b/.test(contact) ||
+    /^(?:whats |what is |find )?issuer email(?: address)?$/.test(contact) ||
+    (contact === 'issuer support' && /\b(?:issuer|provider|company)\b/.test(request));
+}
+
 function bankAccessRequest(request: string) {
   const action = request.replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
   if (/^logout (?:bank|credit union|(?:(?:credit|debit) )?card)\b/.test(action.replace(signOutAction, 'logout'))) return true;
@@ -724,9 +761,7 @@ function bankAccessRequest(request: string) {
     action.match(/^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) (.+)$/)?.[1] ??
     action.match(/^(.+?) (?:is |was )?(?:locked|hacked|compromised)$/)?.[1] ??
     action.match(/^(.+) login (?:stopped working|isnt working|failed)$/)?.[1];
-  if (inaccessible && bankDestination(inaccessible)) return true;
-  return /^(?:lost|lose|missing|stolen|someone (?:stole|steals)) (?:(?:bank|credit|debit) )?card$/.test(action) ||
-    /^(?:(?:bank|credit|debit) )?card (?:was |is |has been |gets )?(?:lost|stolen|missing)$/.test(action);
+  return !!inaccessible && bankDestination(inaccessible);
 }
 
 // Opening or closing a deposit account is the bank's job. Require both
@@ -761,7 +796,7 @@ function resourceFor(input: FeatureRequest) {
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
   if (bankLoginTarget(input.task) === 'bank' || bankAccessRequest(request) ||
-      /^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
+      input.card === 'bank' || issuerContact(request) ||
       /^someone hacked bank account$/.test(request) ||
       bankProductRequest(request)) return 'bank';
   const subject = input.task.split(' ').filter(word => !filler.has(word) && word !== 'mintea').join(' ')

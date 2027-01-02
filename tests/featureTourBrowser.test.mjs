@@ -651,6 +651,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'I lost my bank card in Chrome', 'Reset my bank password in this browser tab',
     'What if I lose my credit card?', 'I’ve lost my debit card', 'I’m having trouble signing in to my bank',
     'Sign in to my bank with my own email in Chrome', 'Log into my credit union using my email and password',
+    'Report a stolen credit card', 'I can’t find my debit card', 'My card went missing',
+    'Contact my credit card issuer', 'Call my card company', 'Get in touch with my credit union',
     'Sign in to my credit card', 'Log into my credit card account with my username',
     'Sign in to my bank on my phone with my user ID', 'I forgot my bank username',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
@@ -658,6 +660,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     await search.fill(request);
     const message = await bank.locator('#feature-message').innerText();
     assert.match(message, /official app for your bank or card issuer/);
+    assert.match(message, /Report lost or stolen cards right away/);
     assert.match(message, /can’t open or close bank accounts, replace cards or reset bank passwords/);
     assert.match(message, /Never send passwords or verification codes/);
     assert.equal(await guide.getByRole('link').count(), 0, request);

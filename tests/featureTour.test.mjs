@@ -440,6 +440,35 @@ test('card logins and bank usernames go to the issuer without opening Mintea acc
   assert.equal(featureResource('Sign in to my Apple account with my username'), undefined);
 });
 
+test('a missing card or a call to its issuer stays separate from a missing card record', () => {
+  for (const query of [
+    'Report a stolen credit card', 'I can’t find my debit card', 'I misplaced my bank card',
+    'Report my card as lost', 'My credit card went missing', 'What should I do about a stolen card?',
+    'Who should I call if I lost my card?', 'My debit card has gone missing on my phone',
+    'I need a replacement card', 'My card was stolen and a charge is missing',
+    'Contact your bank', 'Contact my credit card issuer', 'Call my debit card provider',
+    'How do I get in touch with my credit union?', 'What is my bank’s phone number?',
+    'My credit card company’s customer service', 'Contact my bank in Chrome on my phone',
+  ]) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  for (const [query, tool] of [
+    ['My credit card is missing from Mintea', 'Bank connections'],
+    ['My linked card is missing', 'Bank connections'],
+    ['Missing card transaction', 'Activity search'],
+    ['A charge is missing from my credit card statement', 'Activity search'],
+    ['I can’t find my credit card statement', 'Card statements'],
+    ['Do you support my bank?', 'Bank coverage'],
+    ['I can’t find my bank', 'Bank coverage'],
+  ]) {
+    assert.equal(featureResource(query), undefined, query);
+    assert.deepEqual(results(query), [tool], query);
+  }
+  assert.equal(featureResource('What if I lose my card statement?'), undefined);
+  assert.equal(featureResource('Contact Mintea support'), 'support');
+});
+
 test('a phone in the question preserves the account, bank or session being managed', () => {
   for (const query of ['Switch between users', 'How do I switch between accounts on my phone?', 'Change users on my phone']) {
     assert.deepEqual(results(query), ['Session controls'], query);
