@@ -636,6 +636,14 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     assert.equal(await link.getAttribute('href'), '/help?topic=sign-in');
     assert.match(await guide.locator('dd:visible').innerText(), /newest link.*device/);
   }
+  for (const query of ['My manual credit card account is missing', 'Show hidden card accounts']) {
+    await search.fill(query);
+    assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Account recovery']);
+    assert.equal(await guide.getByRole('link', { name: 'Account recovery guide' }).getAttribute('href'), '/help?topic=restore');
+    assert.match(await guide.locator('dd:visible').innerText(), /Hidden.*eligible manual account.*Recently removed.*30 days/);
+  }
+  await search.fill('My linked credit card account is missing');
+  assert.deepEqual(await guide.locator('dt:visible').allTextContents(), ['Bank connections']);
   for (const query of ['I cannot connect my bank', 'I can’t connect my bank on my iPhone', 'Why can’t I link my bank on my phone?',
     'Link my checking account on my Android phone in Google Chrome']) {
     await search.fill(query);

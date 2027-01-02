@@ -469,6 +469,32 @@ test('a missing card or a call to its issuer stays separate from a missing card 
   assert.equal(featureResource('Contact Mintea support'), 'support');
 });
 
+test('a missing manual account needs recovery, while a linked one needs connection help', () => {
+  for (const query of [
+    'My manual credit card account is missing', 'My manual card went missing',
+    'Where did my manual account go?', 'I can’t find my manually added debit card',
+    'My credit card account I added by hand is gone', 'Restore my deleted manual card account',
+    'My manual checking account disappeared on my phone', 'Unhide my card account',
+    'Show hidden credit cards', 'I hid my linked credit card account',
+    'I can’t find my hidden card', 'I can’t find the credit card I manually added',
+  ]) {
+    assert.equal(featureResource(query), undefined, query);
+    assert.deepEqual(results(query), ['Account recovery'], query);
+  }
+  assert.equal(featureTopics['Account recovery'], '/help?topic=restore');
+  for (const [query, tool] of [
+    ['My linked credit card account is missing', 'Bank connections'],
+    ['My connected card went missing in Safari', 'Bank connections'],
+    ['I can’t find my synced card', 'Bank connections'],
+    ['My manual card payment is missing', 'Activity search'],
+    ['A charge is missing from my manual credit card account', 'Activity search'],
+    ['My manual card statement is missing', 'Card statements'],
+    ['I can’t find a statement for my manual credit card', 'Card statements'],
+  ]) assert.deepEqual(results(query), [tool], query);
+  assert.equal(featureResource('I lost my physical credit card'), 'bank');
+  assert.equal(featureResource('My credit card went missing and there is a purchase'), 'bank');
+});
+
 test('a phone in the question preserves the account, bank or session being managed', () => {
   for (const query of ['Switch between users', 'How do I switch between accounts on my phone?', 'Change users on my phone']) {
     assert.deepEqual(results(query), ['Session controls'], query);

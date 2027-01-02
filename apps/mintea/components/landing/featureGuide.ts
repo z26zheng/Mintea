@@ -18,7 +18,7 @@ export const featureGuide: readonly Group[] = [
       ['Real estate', 'Enter a US property and its value by hand. Automatic address lookup and estimates are paused.', 'home house rentcast valuation'],
       ['Reconciliation', 'In Accounts, open your manual cash or card account and choose Reconcile. Check posted entries against your statement.', 'reconcile'],
       ['Duplicate accounts', 'In Accounts, choose Review duplicates to compare possible matches between linked accounts or see past merges.', 'merge history'],
-      ['Account recovery', 'Review what Remove account affects before you confirm. To restore an eligible manual account privately within 30 days, open Recently removed in Accounts.', 'recently removed deleted hidden recover'],
+      ['Account recovery', 'In Accounts, check Hidden first. If you removed an eligible manual account, open Recently removed to restore it privately within 30 days. Review changes before choosing Remove account.', 'recently removed deleted hidden recover'],
       ['Bank connections', 'Check the last update, refresh eligible accounts or disconnect a bank. New links and repairs are paused.', 'add connect plaid sync syncing linking institutions feeds integrations'],
       ['Bank coverage', 'If your bank is missing, check file options or draft a coverage request by email where available. Leave out account details. New bank links are paused.', 'mintea work supported unsupported institution alternative help support cant cannot not listed mx finicity'],
       ['SimpleFIN Bridge', 'Review or forget a saved connection to this separate paid service. Past entries stay in Mintea. New connections and imports are paused.', 'simple fin manage access disconnect remove import receipt'],
@@ -453,7 +453,7 @@ function featureRequest(query: string) {
   const phrase = requestPhrase(raw);
   const fullTokens = title === full ? raw : tokens(full);
   const scoped = title === full ? phrase : requestPhrase(fullTokens);
-  return { title, task, phrase, original: fullTokens.join(' '), scoped, card: cardIssue(phrase, scoped) };
+  return { title, task, phrase, original: fullTokens.join(' '), scoped, issue: accountIssue(phrase, scoped) };
 }
 
 type FeatureRequest = ReturnType<typeof featureRequest>;
@@ -481,7 +481,7 @@ function migrationTool(original: string) {
 // public result a description with a fixed link, even for a named merchant.
 function requestedTool(input: FeatureRequest) {
   const { original, task, phrase } = input;
-  if (input.card && input.card !== 'bank') return input.card;
+  if (input.issue && input.issue !== 'bank') return input.issue;
   // “Sign in to my email” asks about an inbox. Stop here so keyword
   // matching cannot drop “to” and suggest the address-change guide.
   if (/\b(?:log(?:ging)?|sign(?:ing)?)(?: me)?(?: back)? ?in ?to (?:my |your |an? |the )?e ?mail\b/.test(original)) return null;
@@ -709,25 +709,47 @@ function bankLoginTarget(task: string) {
   return login === subject ? 'bank' : 'connection';
 }
 
-// Distinguish a physical card from a financial record. Report a lost
-// card to its issuer even if the reader also mentions a purchase.
-function cardIssue(phrase: string, scoped: string) {
-  if (!/\bcards?\b/.test(phrase)) return;
-  const text = phrase.replace(/\b(?:(?:bank|credit|debit|payment|atm) )?cards?\b/g, 'card')
-    .replace(/\b(?:cant|cannot|can not|unable|couldnt) (?:find|locate)\b/g, 'missing')
-    .replace(/\bcard (?:just |recently )?(?:is|was|are|were|got|gets|been|has been|have been|as|went|has gone|have gone|has|have) (?:just |recently )?/g, 'card ');
+// Keep the issuer, a saved account and its individual records separate.
+// An explicit physical loss takes precedence over a missing purchase.
+function accountIssue(phrase: string, scoped: string) {
+  const hasCard = /\bcards?\b/.test(phrase);
+  if (!hasCard && !/\baccounts?\b/.test(phrase)) return;
+  const text = phrase.replace(/\b(?:physical )?(?:(?:bank|credit|debit|payment|atm) )?cards?\b/g, 'card')
+    .replace(/\b(?:cant|cannot|can not|unable|couldnt) (?:find|locate)\b/g, 'missing');
   // In “lost my card statement”, the object of “lost” is the statement.
-  const item = text.replace(/\bcard (?=(?:statement|transaction|payment|charge|purchase|refund|account|balance|limit|reminder|bill)s?\b)/g, 'record ');
+  const item = text.replace(/\bcard (?=(?:statement|transaction|payment|charge|purchase|refund|account|balance|limit|reminder|bill)s?\b)/g, 'record ')
+    .replace(/\bcard (?:just |recently )?(?:is|was|are|were|got|gets|been|has been|have been|as|went|has gone|have gone|has|have) (?:just |recently )?/g, 'card ');
   if (/\bcard (?:lost|stolen|misplaced|compromised|hacked|replacement)\b/.test(item) ||
       /\b(?:lose|lost|loss|misplaced?|stolen|stole|steals?|replacement|replace|freeze|block|lock) (?:both |all )?card\b/.test(item)) return 'bank';
 
-  if (!/\b(?:missing|gone|disappeared)\b/.test(text)) return;
+  // “Manually added card” and “card I added by hand” describe the
+  // same kind of record. Only linked accounts have a connection to check.
+  const account = text.replace(/\b(?:(?:checking|savings|cash|bank) accounts?|card(?: accounts?)?|accounts?)\b/g, 'account')
+    .replace(/\b(?:that )?(?:was )?(?:manually (?:added|entered|created)|(?:added|entered|created) (?:manually|by hand))\b/g, 'manual');
+  const manual = /\b(?:manual account|account manual)\b/.test(account);
+  const linked = /\b(?:linked|connected|synced) account\b/.test(account);
+  const missing = /\b(?:missing|gone|disappeared|(?:not|isnt|arent) (?:showing|visible))\b/.test(text) || /^did .+ go$/.test(text);
+  const subject = account.replace(/\b(?:manual|linked|connected|synced) /g, '').replace(/ in (?:mintea|account)$/, '');
+  const hidden = /^(?:(?:show|find|view|see|open) (?:all )?)?(?:hid|hidden|unhide) account$/.test(subject) ||
+    /^(?:is |are )?account (?:is |was |are |were )?hidden$/.test(subject) || (missing && /\bhidden account\b/.test(subject));
   const missingCard = /\b(?:missing card|card (?:missing|gone|disappeared))\b/.test(item);
-  if (missingCard && /\b(?:as missing|went missing|gone missing|report (?:missing|card))\b/.test(phrase)) return 'bank';
-  if (/\b(?:transactions?|payments?|charges?|purchases?|refunds?|entries)\b/.test(text)) return 'Activity search';
-  if (/\bcard statements?\b/.test(text)) return 'Card statements';
+  if (missingCard && (/\b(?:as missing|report (?:missing|card))\b/.test(phrase) ||
+      (!manual && !linked && !hidden && /\b(?:went missing|gone missing)\b/.test(phrase)))) return 'bank';
+
+  if (/\b(?:transactions?|payments?|charges?|purchases?|refunds?|entries)\b/.test(text)) {
+    return missing ? 'Activity search' : undefined;
+  }
+  if (hasCard && /\bstatements?\b/.test(text)) return missing ? 'Card statements' : undefined;
+
+  // Any account can be hidden. Recently removed applies only to eligible
+  // manual accounts, which have no bank link to repair.
+  if (hidden) return 'Account recovery';
+  if (manual && (missing || /\b(?:restore|recover|deleted|removed)\b/.test(text))) return 'Account recovery';
+  if (!missing) return;
+  if (linked) return 'Bank connections';
+  if (!hasCard) return;
   if (/\b(?:in|from|on) (?:mintea|app|accounts|dashboard|overview|linked account|linked bank)\b/.test(scoped) ||
-      /\b(?:linked card|card account)\b/.test(text)) return 'Bank connections';
+      /\bcard account\b/.test(text)) return 'Bank connections';
   if (missingCard) return 'bank';
 }
 
@@ -796,7 +818,7 @@ function resourceFor(input: FeatureRequest) {
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
   if (bankLoginTarget(input.task) === 'bank' || bankAccessRequest(request) ||
-      input.card === 'bank' || issuerContact(request) ||
+      input.issue === 'bank' || issuerContact(request) ||
       /^someone hacked bank account$/.test(request) ||
       bankProductRequest(request)) return 'bank';
   const subject = input.task.split(' ').filter(word => !filler.has(word) && word !== 'mintea').join(' ')

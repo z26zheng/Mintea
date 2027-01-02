@@ -61,7 +61,11 @@ preview discards its edits.
   “I have been charged twice” also suggests checking for duplicates.
   “Report a stolen credit card”, “I can’t find my debit card” and
   “Contact my credit card issuer” all point to the issuer. Only the
-  bank or issuer can help replace a missing card. A lost phone
+  bank or issuer can help replace a missing card. For a missing record,
+  compare “My manual credit card account is missing” with “My linked
+  credit card account is missing”. The first opens Account recovery
+  with instructions for Hidden and Recently removed. The second shows
+  Bank connections. A missing card payment opens Activity search. A lost phone
   brings up both authenticator recovery and how to end other Mintea sessions.
   Compare “I’m having trouble signing into my bank with my email” with
   “I can’t connect my bank”. The first should show how to contact the
