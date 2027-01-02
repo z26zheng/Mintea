@@ -139,7 +139,7 @@ export const featureGuide: readonly Group[] = [
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
       ['Device app lock', 'On a supported phone or tablet, open Settings → Access → Device app lock. Mintea uses that device’s passcode or biometrics when you return. To update your PIN, use the device’s system settings.', 'face id faceid touch fingerprint security'],
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
-      ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
+      ['Sign-in email', 'Check your address in Settings → Access → Sign-in email. For eligible email-only accounts, confirm a change through both your current and new inboxes.'],
       ['Session controls', 'In Profile, choose Sign out or Switch account. On a phone, look under More → Profile. On the web, this signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout here'],
       ['Sign out other devices', 'In Settings → Access, choose Sign out other devices. All other Mintea sessions stop renewing but may still work until their current access expires. You stay signed in here unless you also sign out.', 'everywhere lost stolen phone remote remotely signout log out logout log off logoff'],
       ['Data exports', 'Download filtered transactions as CSV or request a JSON archive of your data.', 'activity backup'],
@@ -232,6 +232,13 @@ const filler = new Set([...conversational, 'does', 'and', 'get', 'where',
 const tools = featureGuide.flatMap(group => group.tools);
 const indexedTools = new Map(tools.map(tool => [tool, words(tool.join(' '))] as const));
 const namedTools = new Map(tools.map(([name]) => [name.toLowerCase(), name]));
+
+// Only remove a leading request to open a tool. A trailing qualifier
+// such as “to support” or “and password” is part of the question.
+function namedTool(title: string) {
+  const name = title.replace(/^(?:please )?(?:show (?:me )?(?:how to use )?|(?:can i )?see |(?:where can i )?find |open )(?:my |the )?/, '');
+  return namedTools.get(name.replace(/[.?!]+$/, ''));
+}
 
 function requestPhrase(raw: string[]) {
   // Keep “in” for “get in touch” and “all” and “this” for sign-out scope.
@@ -453,7 +460,8 @@ function featureRequest(query: string) {
   const phrase = requestPhrase(raw);
   const fullTokens = title === full ? raw : tokens(full);
   const scoped = title === full ? phrase : requestPhrase(fullTokens);
-  return { title, task, phrase, original: fullTokens.join(' '), scoped, issue: accountIssue(phrase, scoped) };
+  return { title, task, phrase, original: fullTokens.join(' '), scoped,
+    issue: accountIssue(phrase, scoped), setting: signInSetting(task) };
 }
 
 type FeatureRequest = ReturnType<typeof featureRequest>;
@@ -476,6 +484,21 @@ function migrationTool(original: string) {
   if (!task.split(' ').slice(1).every(word => migrationTerms.has(word))) return;
   if (/\b(?:to|into) (?:my )?@|\bfrom mintea\b/.test(route)) return 'Data exports';
   if (/\bfrom (?:my )?@|\b(?:to|into) mintea\b/.test(route) || /^(?:import|upload|bring|export) /.test(task)) return 'Statement imports';
+}
+
+// Read the complete setting label before dropping “to” and “with”.
+// A login sent by email, a sign-in method and a mailbox are separate
+// from a sign-in email. Never consume a password, link or code here.
+function signInSetting(task: string) {
+  const label = task.replace(/\b(?:sign ?in|log ?in) (?=(?:e ?mail|protection|security|settings?)\b)/, '');
+  if (label === task) return;
+  const subject = requestPhrase(tokens(label)).replace(displayAction, '')
+    .replace(/^(?:change|update|check|find|open|what is|whats) /, '')
+    .replace(/^(?:mintea|account|current) /, '')
+    .replace(/ (?:in settings|(?:in|for|on) mintea(?: account| app)?)$/, '');
+  if (/^e ?mail(?: address)?(?: settings?)?$/.test(subject)) return 'Sign-in email';
+  if (/^(?:protection|security)(?: settings?)?$/.test(subject)) return 'Sign-in protection';
+  if (subject === 'settings') return ['Sign-in protection', 'Sign-in & recovery', 'Sign-in email'];
 }
 
 // Use the same complete questions as Help and workspace search. Keep the
@@ -538,8 +561,9 @@ function requestedTool(input: FeatureRequest) {
       /^someone hacked (?:mintea )?account$/.test(problem)) {
     return ['Sign-in & recovery', 'Sign out other devices'];
   }
+  if (input.setting) return input.setting;
   if (phrase === 'email address' ||
-      /^(?:change|update|check|show|view|what is|whats) (?:(?:sign in|login|account|current) )?email(?: address)?$/.test(phrase)) return 'Sign-in email';
+      /^(?:change|update|check|show|view|what is|whats) (?:(?:account|current) )?email(?: address)?$/.test(phrase)) return 'Sign-in email';
   // A profile name and an account label are edited on different screens.
   if (/^(?:change|update|edit|remove|clear|set) (?:(?:display|profile) )?name$/.test(phrase)) return 'Profile & region';
   if (/^(?:rename (?:manual )?account|(?:change|edit|update) (?:manual )?account (?:name|label))$/.test(phrase)) return 'Manual accounts';
@@ -865,7 +889,7 @@ export function mentionsPrivateDetails(query: string) {
       /\b(?:personal identification|card|account) numbers?\b/.test(text) ||
       /\b(?:login|magic|reset|verification|recovery) links?\b/.test(text)) return true;
   if (/\bqr codes?\b/.test(text) && /\b(?:authenticator|login|mfa|2fa)\b/.test(text)) return true;
-  if (/\b(?:show|see|display|view) (?:me )?(?:(?:my|the) )?(?:(?:google|apple) )?(?:pin|login)(?:$| (?:on|in|to|with|from) )/.test(text)) return true;
+  if (/\b(?:show|see|display|view) (?:me )?(?:(?:my|the) )?(?:(?:google|apple) )?(?:pin|login)(?:$| (?:on|in|to|with|from|for|e ?mail)\b)/.test(text)) return true;
   // A PIN needs no provider or recipient. Only skip a verb with an object
   // (“pin bills”, “can I pin groceries?”). Keep “PIN number”, “PIN by
   // email” and any second PIN in the same question.
@@ -905,13 +929,17 @@ function resourceFor(input: FeatureRequest) {
 // Check the action before keyword matching drops “show” and “see”.
 // “Show my PIN” asks for a secret. “Show me how to set up a PIN”
 // and “Show password recovery” ask for instructions.
-function asksToDisclose({ original, phrase }: FeatureRequest) {
+function asksToDisclose(input: FeatureRequest) {
+  const { original, phrase } = input;
   const sharing = /\b(?:to|with|for|show) (?:you|(?:mintea |your )?(?:support|team))\b/.test(original) ||
-    /\b(?:share|send|forward|give|tell|reveal|disclose|provide|submit|upload|(?:e ?mail|text) (?:my|the|an?))\b/.test(original);
+    /\b(?:share|send|forward|give|tell|reveal|disclose|provide|submit|upload|(?:e ?mail|text) (?:my|the|an?|you))\b/.test(original);
   if (sharing) return mentionsPrivateDetails(original);
   const subject = phrase.match(/\b(?:show|see|display|view) (.+)$/)?.[1];
-  if (!subject || !mentionsPrivateDetails(original)) return false;
-  if (/\b(?:sign|log) ?in (?:with|using|via|by) /.test(original)) return false;
+  if (!subject || input.setting || !mentionsPrivateDetails(original)) return false;
+  // “How to sign in with email” describes a method. “Show my login
+  // by email” offers a credential through a channel.
+  if (/\b(?:sign|log) ?in (?:with|using|via|by) /.test(original) &&
+      !/\b(?:my|your|the) (?:sign|log) ?in\b/.test(original)) return false;
   return !/^(?:change|reset|recover|update|set|enable|disable|use|turn on|turn off) /.test(subject) &&
     !/^(?:(?:mintea|device|phone|app) )?(?:pin|passcode|password|(?:log|sign) ?in) (?:setup|settings|reset|recovery|help)(?: instructions)?$/.test(subject);
 }
@@ -921,7 +949,7 @@ export function matchingFeatures(query: string) {
   const input = featureRequest(query);
   if (resourceFor(input) || asksToDisclose(input)) return [];
   // Prefer a displayed label to words scattered through other descriptions.
-  const requested = namedTools.get(input.title) ?? requestedTool(input);
+  const requested = namedTool(input.title) ?? requestedTool(input);
   if (requested === null) return [];
   if (requested) {
     const names = Array.isArray(requested) ? requested : [requested];

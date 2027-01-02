@@ -30,6 +30,17 @@ test('the feature index counts distinct tools and every displayed name leads to 
   }
 });
 
+test('requests to open a named feature find the same tool throughout the directory', () => {
+  for (const { tools } of featureGuide) {
+    for (const [name] of tools) {
+      for (const lead of ['Open ', 'Show me ', 'Show my ', 'Show me how to use ', 'Can I see my ', 'Where can I find ']) {
+        const query = lead + name + '?';
+        assert.deepEqual(results(query), [name], query);
+      }
+    }
+  }
+});
+
 test('every tool with no public guide names a place the reader can start', () => {
   const startingPoint = /\b(?:Accounts|Activity|Budget|Bills|Plan|Reports|Overview|Investments|Credit center|Settings|home screen)\b/;
   for (const { tools } of featureGuide) {
@@ -1216,6 +1227,37 @@ test('email sign-in, the sign-in email setting and the mailbox have separate mea
   assert.deepEqual(results('Change my login email'), ['Sign-in email']);
   assert.deepEqual(results('Sign in to my email'), []);
   assert.deepEqual(results('Log into my email account'), []);
+});
+
+test('a sign-in email lookup shows the setting without offering to share a login', () => {
+  for (const query of [
+    'Show my sign-in email', 'Show my login email', 'Show my sign in email address',
+    'Where can I see my login email?', 'Show my sign-in email on my phone',
+    'Show me my login email in Safari', 'View my current sign-in email',
+    'Show my Mintea login email', 'Show my login email settings', 'Show my sign-in e-mail in the app',
+    'Show me how to update my sign-in email', 'Show my sign-in email in Settings',
+  ]) {
+    assert.equal(featureResource(query), undefined, query);
+    assert.deepEqual(results(query), ['Sign-in email'], query);
+  }
+  assert.equal(featureTopics['Sign-in email'], '/help?topic=sign-in-email');
+  assert.match(matchingFeatures('Sign-in email')[0].tools[0][1], /Settings → Access → Sign-in email/);
+  for (const query of [
+    'Show my login', 'Show my sign-in email to support', 'Show login email to support',
+    'Show my login email and password', 'Show my sign-in email and recovery code',
+    'Show my login email code', 'Show my password reset email', 'Show my login via email',
+    'Show my login to my email address', 'Can I email you my login?', 'Share my login email with the team',
+    'Show my sign-in protection code', 'Show my login settings and password',
+  ]) {
+    assert.deepEqual(results(query), [], query);
+    assert.equal(featureResource(query), undefined, query);
+    assert.ok(mentionsPrivateDetails(query), query);
+  }
+  assert.deepEqual(results('Show me how to sign in using email'), ['Sign-in & recovery']);
+  assert.deepEqual(results('Show password recovery'), ['Sign-in & recovery']);
+  assert.deepEqual(results('View my sign-in protection on my phone'), ['Sign-in protection']);
+  assert.deepEqual(results('Show my login settings'), ['Sign-in protection', 'Sign-in & recovery', 'Sign-in email']);
+  assert.equal(featureResource('I lost access to my sign-in email'), 'support');
 });
 
 test('similar feature searches lead to the specific steps for that device or service', () => {

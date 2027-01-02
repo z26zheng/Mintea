@@ -4246,6 +4246,7 @@ test('the directory never offers a support link beside a private detail warning'
     'Should I email your support team the verification code from Apple?', 'The caller asked for my account number',
     'Can I send my Mintea PIN to support?', 'Can I forward PIN to support?',
     'Should I show you my PIN?', 'Can I show my Mintea PIN?', 'Show my password', 'Can I show my login?',
+    'Show my sign-in email to support', 'Show my login email and password', 'Show my sign-in email and recovery code',
   ]) {
     const markup = render(question);
     assert.match(markup, /aria-label="Keep account details private"/);
@@ -4259,6 +4260,12 @@ test('the directory never offers a support link beside a private detail warning'
   assert.match(render('Show password reset'), /href="\/help\?topic=sign-in"/);
   assert.match(render('Show me how to enable a PIN'), /href="\/privacy\?topic=screen"/);
   assert.match(render('Change my PIN'), /device’s system settings/);
+  for (const query of ['Show my sign-in email', 'Show my login email']) {
+    const markup = render(query);
+    assert.match(markup, /href="\/help\?topic=sign-in-email"/);
+    assert.match(markup, /Settings → Access → Sign-in email/);
+    assert.doesNotMatch(markup, /Keep account details private/);
+  }
   assert.match(render('Can I send an error code to support?'), /id="feature-support"/);
   assert.match(render('Pin bills'), /Example searches/);
 });

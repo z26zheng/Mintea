@@ -121,8 +121,9 @@ preview discards its edits.
   The 54 guide links cover 42 public topics. The other 46 entries give
   directions in the description. To plan a card payment, start in
   Accounts. To compare an account with a benchmark, open Investments.
-  A full tool name returns just that entry. Searching for “CSV” shows
-  two ways to import data and three ways to export it.
+  A full tool name returns just that entry, including requests like
+  “Open Receipt calculator” and “Show me how to use Tag plans”.
+  Searching for “CSV” shows two ways to import data and three ways to export it.
   “Switch from Rocket Money” finds the statement import instructions.
   Bring a transaction CSV and check one account at a time. “Move my
   data from Mintea to Monarch” explains how to download your records.
@@ -138,9 +139,12 @@ preview discards its edits.
   iPhone?” explains the pause on new connections and repairs.
   “Remove my account from my old phone” should show how to sign out
   other devices without suggesting permanent account deletion.
-  “Log in with my email” explains sign-in. “Change my login email”
-  explains how to confirm a new address. If the reader cannot access
-  their inbox, the directory offers support without signing in.
+  “Log in with my email” explains sign-in. “Show my sign-in email”
+  and “Show my login email” point to Settings → Access → Sign-in email.
+  The public guide explains how to check or change the address.
+  “Show my login” and “Show my sign-in email to support” give the
+  privacy reminder. If the reader cannot access their inbox, the
+  directory offers support without signing in.
   Try the exact prompts “Continue with Google”, “Previously used Google?”
   and “Used Google on the web?” to find recovery instructions. “Choose
   a Google account” explains switching users. Adding a location should

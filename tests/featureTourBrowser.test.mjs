@@ -691,6 +691,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'I accidentally shared my online banking PIN',
     'Can I send my Mintea PIN to support?', 'Can I forward PIN to support?',
     'Can I show my Mintea PIN to support?', 'Can I show my Mintea PIN?', 'Show my password', 'Show my login',
+    'Show my sign-in email to support', 'Show my login email and password', 'Show my sign-in email and recovery code',
   ]) {
     await search.fill(query);
     await search.press('Enter');
@@ -717,6 +718,20 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   for (const query of ['Reset my Mintea password', 'Show me password recovery on my phone']) {
     await search.fill(query);
     assert.equal(await signInHelp.getAttribute('href'), '/help?topic=sign-in', query);
+  }
+  for (const query of ['Show my sign-in email', 'Show my login email', 'View my sign-in email on my phone']) {
+    await search.fill(query);
+    assert.equal(await guide.locator('a[data-landing-tool]').getAttribute('href'), '/help?topic=sign-in-email', query);
+    assert.match(await guide.innerText(), /Settings → Access → Sign-in email/);
+    assert.equal(await reminder.count(), 0);
+    assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
+  }
+  for (const [query, tool] of [
+    ['Show my sign-in protection', 'Sign-in protection'], ['Open Statement imports', 'Statement imports'],
+    ['Show me how to use Recorded sales', 'Recorded sales'], ['Open Monthly limits', 'Monthly limits'],
+  ]) {
+    await search.fill(query);
+    assert.deepEqual(await guide.locator('dt:visible').allTextContents(), [tool], query);
   }
   await search.fill('contact support');
   assert.equal(await guide.getByRole('status').innerText(), 'Help and contact options');
