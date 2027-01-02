@@ -1123,7 +1123,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
       if (url.endsWith('/rest/v1/rpc/mintea_release_version') ||
           url.endsWith('/rest/v1/rpc/mintea_distribution_version')) return Response.json(version);
       if (url.endsWith('/auth/v1/settings')) {
-        return Response.json({ disable_signup: true, external: { email: true, anonymous_users: false }, mailer_autoconfirm: false });
+        return Response.json(closedAuth);
       }
       assert.match(url, /\/rest\/v1\/rpc\/mintea_(signup_open|registration_available)$/);
       return Response.json(false);
@@ -1309,7 +1309,10 @@ const allLaunchWorkers = [
   'plaid-link-token', 'plaid-sync', 'property-value', ...addedLaunchWorkers,
 ];
 
-const closedAuth = { disable_signup: true, mailer_autoconfirm: false, external: { email: true, anonymous_users: false } };
+const closedAuth = {
+  disable_signup: true, mailer_autoconfirm: false,
+  external: { email: true, google: true, apple: false, phone: false, anonymous_users: false },
+};
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
   signupReply, publicClient = env,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
