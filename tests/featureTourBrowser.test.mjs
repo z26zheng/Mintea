@@ -683,6 +683,28 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   }
   await bank.getByRole('button', { name: 'Show all features' }).click();
   assert.equal(await search.inputValue(), '');
+  const reminder = guide.getByRole('group', { name: 'Keep account details private' });
+  for (const query of [
+    'Should I send my bank password over email?', 'Can I email you the code I received from my bank?',
+    'Can I send my Mintea password to your support team?', 'Is it OK to give my PIN to a caller?',
+    'Should I upload my full card number?',
+  ]) {
+    await search.fill(query);
+    await search.press('Enter');
+    assert.ok(await reminder.evaluate(node => node === document.activeElement), query);
+    assert.equal(await reminder.getAttribute('aria-describedby'), 'feature-message');
+    assert.match(await reminder.locator('#feature-message').innerText(), /Never share passwords, PINs or verification codes/);
+    assert.equal(await guide.getByRole('link').count(), 0, query);
+    assert.equal(await suggestions.count(), 0, query);
+    assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
+  }
+  await reminder.getByRole('button', { name: 'Show all features' }).click();
+  assert.equal(await search.inputValue(), '');
+  await search.fill('Can I send the error code to support?');
+  assert.ok(await suggestions.isVisible());
+  assert.ok(await support.isVisible());
+  await search.fill('Reset my Mintea password');
+  assert.equal(await signInHelp.getAttribute('href'), '/help?topic=sign-in');
   await search.fill('contact support');
   assert.equal(await guide.getByRole('status').innerText(), 'Help and contact options');
   for (const [path, query] of [['/#feature-index', 'How do I get in touch?'], ['/', 'support email address']]) {

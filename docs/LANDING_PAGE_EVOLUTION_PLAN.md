@@ -81,6 +81,12 @@ preview discards its edits.
   whether the reader names the recipient first or last.
   “Is it safe to send my bank password to support?” and “I already
   shared my bank password with someone” should show the same warning.
+  If a question mentions a password, PIN, verification code or card number and
+  doesn’t match a guide or a specific service, the directory shows
+  **Keep account details private** without suggesting a support link.
+  Compare “Should I send my bank password over email?” with “Can I send
+  the error code to support?” and “Reset my Mintea password”. The last
+  two keep the usual search suggestions and recovery guide respectively.
   Use these questions as written. Never enter real credentials.
   “Add a credit card” should still explain manual tracking. “Link a
   credit card account” should explain the pause on new links.

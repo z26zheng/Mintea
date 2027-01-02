@@ -4236,6 +4236,27 @@ test('the directory mounts just the returning category and keeps every category 
   }
 });
 
+test('the directory never offers a support link beside a private detail warning', () => {
+  const { FeatureIndex } = featureModules['./FeatureIndex.web'];
+  const render = search => renderToStaticMarkup(createElement(FeatureIndex, {
+    initialIndex: { search, expanded: [] }, onExplore: unexpected,
+  }));
+  for (const question of [
+    'What if I accidentally shared my bank password?', 'Should I forward a sign-in link to someone?',
+    'Should I email your support team the verification code from Apple?', 'The caller asked for my account number',
+  ]) {
+    const markup = render(question);
+    assert.match(markup, /aria-label="Keep account details private"/);
+    assert.match(markup, /Never share passwords, PINs or verification codes/);
+    assert.doesNotMatch(markup, /href=|Example searches/);
+  }
+  const bank = render('Can I send my bank password to Mintea support team?');
+  assert.match(bank, /Contact your bank directly/);
+  assert.doesNotMatch(bank, /href=|Example searches/);
+  assert.match(render('Reset my Mintea password'), /href="\/help\?topic=sign-in"/);
+  assert.match(render('Can I send an error code to support?'), /id="feature-support"/);
+});
+
 test('landing tour links describe actions visitors can perform in the sample', () => {
   const { HowItWorks } = loadRoute('components/landing/HowItWorks.web.tsx', {
     './LandingLink.web': landingLink,

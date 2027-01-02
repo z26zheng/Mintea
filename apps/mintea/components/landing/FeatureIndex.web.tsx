@@ -1,5 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { featureCount, featureGuide, featureResource, featureTopics, matchingFeatures, type FeatureKey } from './featureGuide';
+import {
+  featureCount, featureGuide, featureResource, featureTopics, matchingFeatures, mentionsPrivateDetails, type FeatureKey,
+} from './featureGuide';
 import { FeatureJournal } from './FeatureJournal.web';
 import { LandingLink } from './LandingLink.web';
 
@@ -31,6 +33,10 @@ const resources = {
   bank: {
     status: 'Bank and card services', title: 'Contact your bank directly',
     description: 'Use the official app for your bank or card issuer, or call the number on your card or statement. Report lost or stolen cards right away. Mintea can’t open or close bank accounts, replace cards or reset bank passwords. Never send passwords or verification codes to Mintea support.',
+  },
+  safety: {
+    status: 'Account safety', title: 'Keep account details private',
+    description: 'Never share passwords, PINs or verification codes. Leave card and account numbers out of support messages. For help, open the provider’s official app or call the number on your card or statement. Act right away if you shared these details.',
   },
   policy: {
     status: 'Mintea privacy policy', title: 'How Mintea uses your data',
@@ -119,7 +125,8 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
   const filtered = Boolean(search.trim());
   const groups = matchingFeatures(search);
   const count = groups.reduce((total, group) => total + group.tools.length, 0);
-  const resource = count ? undefined : featureResource(search);
+  const resource = count ? undefined : featureResource(search) ?? (mentionsPrivateDetails(search) ? 'safety' : undefined);
+  const notice = resource === 'bank' || resource === 'safety';
   const info = resource && resources[resource];
   const showDemo = resource === 'mobile' || resource === 'web';
   const filter = (value: string) => {
@@ -165,7 +172,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
                 }
                 if (event.key === 'Enter' && filtered) {
                   event.preventDefault();
-                  jumpToFeature(resource && resource !== 'bank' ? 'feature-' + resource : 'feature-groups');
+                  jumpToFeature(resource && !notice ? 'feature-' + resource : 'feature-groups');
                 }
               }} />
             {search && <button type="button" aria-label="Clear feature search" onClick={clear}>
@@ -190,7 +197,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
         {!filtered && <FeatureJournal />}
       </div>
       <div id="feature-groups" ref={results} tabIndex={-1} role="group"
-        aria-label={resource === 'bank' ? info?.title : 'Feature results'}
+        aria-label={notice ? info?.title : 'Feature results'}
         aria-describedby={!count ? 'feature-message' : undefined}>
         {groups.map(({ key, name, tools }) => {
           const open = filtered || expanded.includes(key);
@@ -277,7 +284,7 @@ export function FeatureIndex({ ref, onExplore, returnGroup, initialIndex }: {
               Read the privacy policy <span aria-hidden="true">↗</span>
             </LandingLink>
           )}
-          {resource !== 'bank' && !showDemo && (
+          {!notice && !showDemo && (
             <LandingLink href="/help" data-landing-guide="support" id="feature-support">
               Open Mintea support <span aria-hidden="true">↗</span>
             </LandingLink>

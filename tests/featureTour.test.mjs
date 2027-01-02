@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { asksForSupport, featureCount, featureGuide, featureResource, featureTopics, matchingFeatures } from '../apps/mintea/components/landing/featureGuide.ts';
+import {
+  asksForSupport, featureCount, featureGuide, featureResource, featureTopics, matchingFeatures, mentionsPrivateDetails,
+} from '../apps/mintea/components/landing/featureGuide.ts';
 import { guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { landingSample, sampleStoryLink } from '../apps/mintea/lib/sample.ts';
 
@@ -502,6 +504,25 @@ test('bank credentials stay private whichever team the reader names first or las
   ]) assert.equal(featureResource(query), undefined, query);
   assert.equal(featureResource('How do I contact your support team?'), 'support');
   assert.deepEqual(results('Can I share my bank account with my family?'), ['Family access']);
+});
+
+test('unanswered credential questions get a reminder without guessing the provider', () => {
+  for (const query of [
+    'Should I send my bank password over email?', 'What if I accidentally shared my bank password?',
+    'Can I email you the code I received from my bank?', 'Should I tell your agent my bank’s 2FA code?',
+    'Can I send my Mintea password to your support team?', 'Is it OK to give my PIN to a caller?',
+    'Should I forward a sign-in link to someone?', 'Can I send an OTP to a friend?',
+    'The caller asked for my credit union login', 'Someone wants my CVV',
+    'I gave someone my username and password', 'Who can see my recovery codes?',
+    'Should I forward the verification link?', 'I texted someone my login for my bank',
+    'Should I upload my full card number?', 'The caller asked for my account number',
+  ]) assert.ok(mentionsPrivateDetails(query), query);
+  for (const query of [
+    'What is a merchant code?', 'Where can I see the transaction code?', 'Can I send the error code to support?',
+    'Can I enter a ZIP code?', 'How do I pin a widget?', 'Can I pin my budget?', 'My bank login history',
+    'Add a promo code', 'Contact Mintea support', 'Which currencies do you support?',
+    'Can I pin bills?', 'Where is my bank sort code?', 'Can I use a referral code?',
+  ]) assert.equal(mentionsPrivateDetails(query), false, query);
 });
 
 test('a missing card or a call to its issuer stays separate from a missing card record', () => {
