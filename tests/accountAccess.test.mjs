@@ -744,6 +744,41 @@ test('recovery and merge outcomes follow a single access refresh and require the
   }
 });
 
+test('a newer creation takes priority and only its identifiers survive a pause until handled', async t => {
+  const monitor = createAccountAccessMonitor({
+    initialCache: {}, replaceCache: () => ({}), viewer, login: { revision: 0 },
+    read: async () => accountAccessFingerprint(viewer, members, accounts),
+  });
+  t.after(monitor.attachReceipts());
+  await monitor.activate();
+  const { setupScope, receiptScope } = monitor.getSnapshot();
+  const confirmations = {};
+  const scene = createAccountFormReceipt(confirmations, action => monitor.canUseReceipt(setupScope, receiptScope, action));
+  const session = {};
+  const scope = { viewerId: viewer, householdId: household };
+  const attempt = { requestId: 'fictional-request-1234', expiresAt: 123 };
+  const prior = scene.beginCreation('new', monitor, viewer, session);
+  const current = scene.beginCreation('new', monitor, viewer, session);
+  prior(accounts[0], scope, attempt);
+  assert.equal(scene.getSnapshot(), null);
+  monitor.pause();
+  current({ ...accounts[0], name: 'Private balance', current_balance_cents: 98765 },
+    { ...scope, email: 'private@example.com' }, { ...attempt, address: 'Example Street' });
+  assert.equal(scene.takeCreation('new'), undefined);
+  assert.doesNotMatch(JSON.stringify(confirmations), /Private balance|98765|private@example|Example Street/);
+  await monitor.activate();
+  assert.equal(scene.getSnapshot(), 'new');
+  assert.equal(scene.takeCreation('new-property'), undefined);
+  assert.equal(scene.take('new'), false);
+  const saved = scene.takeCreation('new');
+  assert.equal(saved.accountId, accounts[0].id);
+  assert.deepEqual(saved.attempt, attempt);
+  assert.equal(scene.takeCreation('new'), undefined);
+  assert.equal(scene.take('new'), true);
+  assert.doesNotMatch(JSON.stringify(confirmations), /fictional-request/);
+  monitor.pause();
+});
+
 test('a recording continuation is published with account creation and belongs to that account form', () => {
   const scene = createAccountFormReceipt();
   const account = { ...accounts[0], deleted_at: null, merged_into_account_id: null };

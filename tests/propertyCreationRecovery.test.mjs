@@ -148,7 +148,7 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview, externa
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/formKeyboard': { formKeyboardDismissMode: empty },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance: (value) => value },
-    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed, finish: () => { completed = true; }, take: empty }) },
+    '../../lib/accountAccessBoundary': { useAccountFormReceipt: () => ({ completed, finish: () => { completed = true; }, take: empty, takeCreation: empty }) },
     '../../components/family/NewAccountAudience': { NewAccountAudience: 'NewAccountAudience', useNewAccountAudience: () => ({}) },
     '../../components/useDraftExit': { useDraftExit: () => ({}) },
     '../../lib/useDismiss': { useDismiss: () => empty },

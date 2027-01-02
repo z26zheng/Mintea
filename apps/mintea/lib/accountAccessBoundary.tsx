@@ -34,14 +34,19 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
 }) {
   const { client, queryViewer, mfaStatus, sessionScope, isSigningOut, retainingSession } = useAuth();
   const managed = Boolean(queryViewer && mfaStatus === 'ready');
+  const login = useMemo(() => ({ revision: 0 }), [sessionScope]);
   const monitor = useMemo(() => createAccountAccessMonitor({
+    login, viewer: queryViewer,
     initialCache: makeQueryClient(),
-    read: (signal) => queryViewer ? readAccountAccess(client, queryViewer, signal) : Promise.reject(new Error('No verified viewer.')),
+    read: (signal, recheck) => queryViewer
+      ? readAccountAccess(client, queryViewer, signal, recheck)
+      : Promise.reject(new Error('No verified viewer.')),
     replaceCache: (prior) => keepPersonalPlans(prior, makeQueryClient(), queryViewer),
-  }), [client, makeQueryClient, queryViewer, sessionScope]);
-  const transferSetup = useMemo(() => createTransferAccountSetup(), [monitor]);
-  const statementDestination = useMemo(() => createStatementDestinationSetup(), [monitor, sessionScope]);
+  }), [client, makeQueryClient, queryViewer, login]);
+  useLayoutEffect(() => monitor.attachReceipts(), [monitor]);
   const state = useSyncExternalStore(monitor.subscribe, monitor.getSnapshot, monitor.getSnapshot);
+  const transferSetup = useMemo(() => createTransferAccountSetup(), [state.setupScope, state.receiptScope]);
+  const statementDestination = useMemo(() => createStatementDestinationSetup(), [state.setupScope, state.receiptScope]);
   const householdId = managed && !retainingSession && !isSigningOut ? monitor.lastVerifiedHousehold() : undefined;
   // Losing the verified viewer can replace the monitor while MFA checks the
   // same login. Only a new session or a confirmed household retires its moves.
@@ -127,6 +132,9 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
   useEffect(() => {
     if (!managed) return;
     return state.cache.getQueryCache().subscribe((event) => {
+      // Clearing the retired cache can remove its profile before React
+      // detaches this subscription. Only the current cache can request a check.
+      if (monitor.getSnapshot().cache !== state.cache) return;
       const resource = event.query.queryKey[0];
       // Local sharing changes already invalidate accounts. A local household
       // join clears profiles, so check immediately even during the focus grace period.
@@ -187,8 +195,8 @@ export function TabContent({ children }: { children: ReactNode }) {
 
 const AccountFormReceipt = createContext<ReturnType<typeof createAccountFormReceipt> | null>(null);
 
-// The scene survives a cache rotation, but is discarded on navigation away
-// or a change of authenticated reader. No statement is persisted to disk.
+// Keep a draft through a verified account addition. Discard it on denial,
+// a change of reader or navigation away. No file is persisted here.
 export function useStatementSetup() {
   const receipt = useContext(AccountFormReceipt);
   const access = useAccountAccess();
@@ -206,11 +214,15 @@ export function useTransferAccountSetup() {
 
 export function useAccountFormReceipt(form: string) {
   const receipt = useContext(AccountFormReceipt);
+  const monitor = useAccountAccess()?.monitor;
+  const { queryViewer, sessionScope } = useAuth();
   if (!receipt) throw new Error('Account editors require a verified account scene.');
   const saved = useSyncExternalStore(receipt.subscribe, receipt.getSnapshot, receipt.getSnapshot);
   return {
     completed: saved === form,
     recording: saved === form ? receipt.getRecording() : null,
+    beginCreation: () => monitor && queryViewer ? receipt.beginCreation(form, monitor, queryViewer, sessionScope) : undefined,
+    takeCreation: useCallback(() => receipt.takeCreation(form), [receipt, form]),
     finish: (recording?: AccountRecordingReceipt) => receipt.complete(form, recording),
     take: useCallback(() => receipt.take(form), [receipt, form]),
   };
@@ -366,6 +378,19 @@ function AccessRecovery({ access }: { access: AccessContext }) {
   );
 }
 
+// WebKit can still dispatch input to a hidden editor even after the body
+// becomes active. Give the access notice focus once, without taking it from
+// another visible control such as an open recovery dialog.
+function focusChangedAccess(node: View | null) {
+  const target = node as unknown as HTMLElement | null;
+  if (!target?.isConnected || !target.getClientRects().length) return;
+  const doc = target.ownerDocument;
+  if (doc.visibilityState !== 'visible') return;
+  const active = doc.activeElement;
+  if (active && active !== doc.body && active !== doc.documentElement && active.getClientRects().length) return;
+  target.focus({ preventScroll: true });
+}
+
 export function AccountAccessScene({ children, keepTabs = false }: { children: ReactNode; keepTabs?: boolean }) {
   const { retainingSession, sessionScope, isSigningOut } = useAuth();
   const access = useContext(AccountAccessContext);
@@ -378,8 +403,17 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
     (keepTabs && retainingSession) || slowRenewal;
   const recoverable = slowRenewal || (access?.managed && isAccessRecovery(access.status));
   const recover = access && (leaving || (!isSigningOut && recoverable)) ? access : null;
+  const focusNotice = Platform.OS === 'web' && access?.changedWhileChecking && !leaving && !isSigningOut && !retainingSession;
   const revision = access?.revision ?? 0;
-  const receipt = useMemo(() => createAccountFormReceipt(), [access?.monitor]);
+  const monitor = access?.monitor;
+  const setupScope = access?.setupScope;
+  const receiptScope = access?.receiptScope;
+  // A confirmed save or the handle for an interrupted post can survive a
+  // recheck on this route. Earlier drafts and late callbacks cannot.
+  const confirmations = useMemo(() => ({}), [sessionScope, receiptScope]);
+  const receipt = useMemo(() => createAccountFormReceipt(confirmations, (action) =>
+    Boolean(monitor && setupScope && monitor.canUseReceipt(setupScope, receiptScope, action))),
+    [monitor, setupScope, receiptScope, confirmations]);
   const gate = useMemo(() => ({ blocked, revision }), [blocked, revision]);
   return (
     <>
@@ -391,7 +425,8 @@ export function AccountAccessScene({ children, keepTabs = false }: { children: R
         // The web navigator stays mounted and occupies a full flex child.
         // Cover it, otherwise the status and recovery actions are pushed
         // into a second panel at the bottom of the viewport.
-        <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}>
+        <View className={keepTabs ? 'absolute inset-0 bg-ink-50 dark:bg-ink-950' : 'flex-1'}
+          ref={focusNotice ? focusChangedAccess : undefined} tabIndex={focusNotice ? -1 : undefined}>
           {recover ? (
             <AccessRecovery key={recover.recoveryGeneration} access={recover} />
           ) : <Loading label={isSigningOut ? "Signing out…" : retainingSession ? "Checking your sign-in…" : "Checking account access…"} />}

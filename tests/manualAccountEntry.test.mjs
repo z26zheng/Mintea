@@ -308,7 +308,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     '../../components/useDraftExit': { useDraftExit: (input) => { draftExit = input; return {}; } },
     '../../lib/accountAccessBoundary': { useAccountFormReceipt: (form) => ({
       completed: sceneReceipt.getSnapshot() === form, recording: sceneReceipt.getRecording(),
-      finish: (saved) => sceneReceipt.complete(form, saved), take: () => sceneReceipt.take(form),
+      finish: (saved) => sceneReceipt.complete(form, saved), take: () => sceneReceipt.take(form), takeCreation: () => sceneReceipt.takeCreation(form),
     }), useStatementSetup: () => ({ receipt: sceneReceipt, statementDestination, scope: monitor.verifiedScope() }),
     useTransferAccountSetup: () => ({ monitor, revision: access.revision, handoff: {
       confirm: (...args) => transferConfirmations.push(args), destinationCurrency: () => destinationCurrency,

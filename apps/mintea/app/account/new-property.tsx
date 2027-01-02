@@ -54,7 +54,7 @@ type PropertyCheck = { session: object; scopeKey: string; requestId: string; sta
 function NewProperty() {
   const { client, session, queryViewer, sessionScope } = useAuth();
   const focused = useIsFocused();
-  const { completed, finish, take } = useAccountFormReceipt('new-property');
+  const { completed, finish, take, beginCreation, takeCreation } = useAccountFormReceipt('new-property');
   const lookup = useRef<View>(null);
   const inputs = useRef<Partial<Record<'name' | 'line' | 'city' | 'state' | 'postalCode' | 'value' | 'price' | 'date' | 'bedrooms' | 'bathrooms' | 'size', TextInput | null>>>({});
   type Input = keyof typeof inputs.current;
@@ -149,6 +149,7 @@ function NewProperty() {
 
   const create = useMutation({
     networkMode: 'always', gcTime: 0,
+    onMutate: beginCreation,
     mutationFn: async ({ input, scope, session, attempt, withoutRecovery }: PropertySave) => {
       if (!withoutRecovery) {
         let reserved;
@@ -161,8 +162,9 @@ function NewProperty() {
       }
       return withRequestDeadline((signal) => createProperty(client, input, signal), 'Could not confirm the property save.');
     },
-    onSuccess: (_, { scope, session, attempt }) => {
-      if (liveScope.current?.session !== session || liveScope.current?.key !== `${scope.viewerId}.${scope.householdId}`) return;
+    onSuccess: (result, { scope, session, attempt }, defer) => {
+      if (!liveScope.current) return defer?.(result.account, scope, attempt);
+      if (liveScope.current.session !== session || liveScope.current.key !== `${scope.viewerId}.${scope.householdId}`) return;
       void waitForAccountRecoveryStorage(propertyRecovery.forget(scope, attempt)).catch(() => {});
       setUncertain(null);
       finish();
@@ -209,8 +211,14 @@ function NewProperty() {
   });
 
   useEffect(() => {
-    if (completed && focused && !create.isPending && take()) dismiss();
-  }, [completed, create.isPending, focused, dismiss, take]);
+    if (!completed || !focused || create.isPending) return;
+    const created = takeCreation();
+    if (created) {
+      void waitForAccountRecoveryStorage(propertyRecovery.forget(created.scope, created.attempt)).catch(() => {});
+      void withRequestDeadline(() => queryClient.invalidateQueries(), 'Could not refresh Accounts.', 5_000).catch(() => {});
+    }
+    if (take()) dismiss();
+  }, [completed, create.isPending, focused, dismiss, take, takeCreation, queryClient]);
 
   function closeLookup() {
     setShowLookup(false);

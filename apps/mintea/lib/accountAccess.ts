@@ -1,11 +1,15 @@
 import type { CategoryRow, ManualCaptureKind, MinteaClient, ReviewedManualTransactionMove } from '@mintea/core';
 import type { QueryClient } from '@tanstack/react-query';
 import type { SignInStatus } from './authFlow';
+import type { AccountCreationAttempt, AccountCreationScope } from './accountCreationRecovery';
 import type { CsvAccountSetup } from './csvImportChecklist';
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from './simplefin';
 
 type MemberAccess = { household_id: string; user_id: string; role: string };
 type AccountAccess = { household_id: string; id: string; owner_user_id: string; plaid_item_id: string | null; visibility: string };
+const memberFields = ({ user_id, role }: MemberAccess) => [user_id, role] as const;
+const accountFields = ({ id, owner_user_id, plaid_item_id, visibility }: AccountAccess) =>
+  [id, owner_user_id, plaid_item_id, visibility] as const;
 
 export function accountAccessFingerprint(viewer: string, members: MemberAccess[], accounts: AccountAccess[]): string {
   const ownMembership = members.filter(({ user_id }) => user_id === viewer);
@@ -14,9 +18,8 @@ export function accountAccessFingerprint(viewer: string, members: MemberAccess[]
   if (members.some((row) => row.household_id !== household) || accounts.some((row) => row.household_id !== household)) {
     throw new Error('Your household changed while checking account access.');
   }
-  const roster = members.map(({ user_id, role }) => [user_id, role]).sort(([first], [second]) => first.localeCompare(second));
-  const visibleAccounts = accounts.map(({ id, owner_user_id, plaid_item_id, visibility }) => [id, owner_user_id, plaid_item_id, visibility] as const)
-    .sort(([first], [second]) => first.localeCompare(second));
+  const roster = members.map(memberFields).sort(([first], [second]) => first.localeCompare(second));
+  const visibleAccounts = accounts.map(accountFields).sort(([first], [second]) => first.localeCompare(second));
   return JSON.stringify([household, roster, visibleAccounts]);
 }
 
@@ -164,26 +167,80 @@ export function createTransferAccountSetup() {
   };
 }
 
+type AccessRecheck = { prior: string; cover: () => void };
+type AccessFields = readonly [string, ...(string | null)[]];
+
+// Either parallel request can establish that the old access is stale. Cover
+// it immediately, even if a sibling request or a later page is still pending.
+// Only the completed pair may make a workspace visible again.
+function watchAccess<Row extends { household_id: string }>(
+  household: string, previous: AccessFields[], fields: (row: Row) => AccessFields, cover: () => void,
+) {
+  const remaining = new Map(previous.map((entry) => [entry[0], entry] as const));
+  return (rows: Row[], last: boolean) => {
+    for (const row of rows) {
+      const current = fields(row);
+      const prior = remaining.get(current[0]);
+      if (row.household_id !== household || !prior || current.some((field, i) => prior[i] !== field)) {
+        cover();
+        return;
+      }
+      remaining.delete(current[0]);
+    }
+    if (last && remaining.size) cover();
+  };
+}
+
+function watchPreviousAccess({ prior, cover }: AccessRecheck) {
+  const [household, members, accounts] = JSON.parse(prior) as [string, AccessFields[], AccessFields[]];
+  return {
+    members: watchAccess(household, members, memberFields, cover),
+    accounts: watchAccess(household, accounts, accountFields, cover),
+  };
+}
+
+// Both versions of the financial pre-request hook return 42501. An
+// unrelated 403 or an offline reply also hides the screen, but cannot
+// establish that the previous financial access itself has been denied.
+class FinancialAccessDenied extends Error {}
+
 async function readPages<Row>(read: (start: number, end: number) => PromiseLike<{
-  data: Row[] | null; error: unknown;
-}>): Promise<Row[]> {
+  data: Row[] | null; error: { code: string; message: string } | null; status: number;
+}>, signal: AbortSignal, onPage?: (rows: Row[], last: boolean) => void): Promise<Row[]> {
   const rows: Row[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
+    if (signal.aborted) throw new Error('Account access check interrupted.');
     const page = await read(offset, offset + PAGE_SIZE - 1);
+    if (page.status === 403 && page.error?.code === '42501' && (
+      page.error.message === 'Sign in again or verify your authenticator to access Mintea.' ||
+      page.error.message === 'Verify your authenticator to access Mintea.'
+    )) throw new FinancialAccessDenied();
     if (page.error || !page.data) throw new Error('Could not verify account access.');
+    onPage?.(page.data, page.data.length < PAGE_SIZE);
     rows.push(...page.data);
     if (page.data.length < PAGE_SIZE) return rows;
   }
 }
 
 /** Both reads use the caller's RLS and carry no names, amounts, or bank details. */
-export async function readAccountAccess(client: MinteaClient, viewer: string, signal: AbortSignal): Promise<string> {
+export async function readAccountAccess(
+  client: MinteaClient, viewer: string, signal: AbortSignal, recheck?: AccessRecheck,
+): Promise<string> {
+  const watch = recheck && watchPreviousAccess(recheck);
+  // A transient failure covers the screen immediately. Let the other
+  // read report a definitive refusal before treating both as retryable.
+  function failedRead(error: unknown): null {
+    if (error instanceof FinancialAccessDenied) throw error;
+    recheck?.cover();
+    return null;
+  }
   const [members, accounts] = await Promise.all([
     readPages<MemberAccess>((start, end) => client.from('household_members').select('household_id,user_id,role')
-      .order('household_id').order('user_id').range(start, end).abortSignal(signal)),
+      .order('household_id').order('user_id').range(start, end).abortSignal(signal), signal, watch?.members).catch(failedRead),
     readPages<AccountAccess>((start, end) => client.from('accounts').select('household_id,id,owner_user_id,plaid_item_id,visibility')
-      .is('deleted_at', null).order('id').range(start, end).abortSignal(signal)),
+      .is('deleted_at', null).order('id').range(start, end).abortSignal(signal), signal, watch?.accounts).catch(failedRead),
   ]);
+  if (!members || !accounts) throw new Error('Could not verify account access.');
   return accountAccessFingerprint(viewer, members, accounts);
 }
 
@@ -203,6 +260,10 @@ export type AccountRecoveryExit = { scope: object; action: SignInStatus; phase: 
 type AccessState<Cache> = {
   cache: Cache;
   revision: number;
+  // Only a normal account change can carry setup drafts into a new revision.
+  setupScope: object;
+  receiptScope?: object;
+  changedWhileChecking: boolean;
   status: 'checking' | 'checking-slow' | 'ready' | 'unavailable' | 'retrying';
   recoveryExit: AccountRecoveryExit | null;
   recoveryGeneration: number;
@@ -219,31 +280,41 @@ type PendingAccessCheck = {
   recoveryTimer?: ReturnType<typeof setTimeout>;
 };
 
-export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceCache, now = Date.now, timeoutMs = 10_000 }: {
+export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceCache, login, viewer, now = Date.now, timeoutMs = 10_000 }: {
   initialCache: Cache;
-  read: (signal: AbortSignal) => Promise<string>;
+  read: (signal: AbortSignal, recheck?: AccessRecheck) => Promise<string>;
   replaceCache: (prior: Cache) => Cache;
+  // MFA may replace a monitor during the same login. Keep the revision used
+  // to validate a completed save, never the earlier account list or cache.
+  login?: { revision: number; owner?: { viewer: string; household: string } };
+  viewer?: string | null;
   now?: () => number;
   timeoutMs?: number;
 }) {
   let state: AccessState<Cache> = {
-    cache: initialCache, revision: 0, status: 'checking', recoveryExit: null, recoveryGeneration: 0,
+    cache: initialCache, revision: login?.revision ?? 0, setupScope: {}, receiptScope: login?.owner,
+    status: 'checking', changedWhileChecking: false,
+    recoveryExit: null, recoveryGeneration: 0,
   };
   let lastFingerprint: string | undefined;
   let previousFingerprint: string | undefined;
   let lastCheckedAt = 0;
   let active = false;
+  let acceptingReceipts = false;
   let pending: PendingAccessCheck | undefined;
   const listeners = new Set<() => void>();
 
   function publish(next: AccessState<Cache>) {
     if (next.cache === state.cache && next.status === state.status && next.revision === state.revision &&
+        next.setupScope === state.setupScope && next.receiptScope === state.receiptScope &&
+        next.changedWhileChecking === state.changedWhileChecking &&
         next.recoveryExit === state.recoveryExit && next.recoveryGeneration === state.recoveryGeneration) return;
+    if (login && next.revision > login.revision) login.revision = next.revision;
     state = next;
     for (const listener of listeners) listener();
   }
 
-  function markChecking(check: PendingAccessCheck) {
+  function markChecking(check: PendingAccessCheck, changed = false) {
     // Keep recovery actions through a slow check or a retry after failure.
     if (state.status === 'checking-slow' || state.status === 'retrying') return;
     const status = state.status === 'unavailable' ? 'retrying' : 'checking';
@@ -256,7 +327,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
         }
       }, CHECK_RECOVERY_MS);
     }
-    publish({ ...state, status });
+    publish({ ...state, status, changedWhileChecking: changed || state.changedWhileChecking });
   }
 
   function verify({ block = false, maxAgeMs = 0, blockAfterMs }: CheckOptions = {}): Promise<void> {
@@ -276,9 +347,21 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       controller.signal.addEventListener('abort', () => reject(new Error('Account access check interrupted.')), { once: true });
     });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const response = Promise.resolve().then(() => read(controller.signal));
+    const recheck = state.status === 'ready' && !mustBlock && lastFingerprint !== undefined ? {
+      prior: lastFingerprint,
+      cover() {
+        if (pending?.controller === controller && state.status === 'ready') markChecking(pending, true);
+      },
+    } : undefined;
+    const response = Promise.resolve().then(() => read(controller.signal, recheck));
     const result = Promise.race([response, interrupted]).then((fingerprint) => {
       if (pending?.controller !== controller) return;
+      // A hidden route may miss a household change and return. Retire its
+      // confirmations here even if no Import effect runs between the reads.
+      if (login && viewer) {
+        const [household] = JSON.parse(fingerprint) as [string];
+        if (login.owner?.viewer !== viewer || login.owner.household !== household) login.owner = { viewer, household };
+      }
       const changed = lastFingerprint !== undefined && lastFingerprint !== fingerprint;
       const cache = changed ? replaceCache(state.cache) : state.cache;
       if (changed) previousFingerprint = lastFingerprint;
@@ -291,12 +374,27 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
       publish({
         ...state,
         cache,
-        revision: changed ? state.revision + 1 : state.revision,
+        revision: Math.max(state.revision, login?.revision ?? 0) + (changed ? 1 : 0),
+        receiptScope: login?.owner,
         status: 'ready',
+        changedWhileChecking: false,
       });
-    }).catch(() => {
+    }).catch((error: unknown) => {
       if (pending?.controller !== controller) return;
       pending = undefined;
+      // The other request may still have pages left when this one refuses access.
+      if (error instanceof FinancialAccessDenied) controller.abort();
+      // A confirmed denial retires the prior scenes and their query cache.
+      // The same household may be verified again after MFA. Do not let the
+      // old revision or an earlier account handoff cross that gap.
+      if (error instanceof FinancialAccessDenied && lastFingerprint !== undefined) {
+        lastFingerprint = previousFingerprint = undefined;
+        publish({
+          ...state, status: 'unavailable', changedWhileChecking: true,
+          cache: replaceCache(state.cache), revision: state.revision + 1, setupScope: {},
+        });
+        return;
+      }
       publish({ ...state, status: 'unavailable' });
     }).finally(() => {
       clearTimeout(timer);
@@ -345,6 +443,17 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     },
     cancelRecoveryExit(review: AccountRecoveryExit) {
       if (state.recoveryExit === review && review.phase !== 'pending') publish({ ...state, recoveryExit: null });
+    },
+    attachReceipts() {
+      // Backgrounding pauses reads. Replacing the monitor also retires its
+      // write callbacks, even if the same login later returns from MFA.
+      acceptingReceipts = true;
+      return () => { acceptingReceipts = false; };
+    },
+    canUseReceipt(setup: object, owner: object | undefined, action: 'read' | 'confirm') {
+      return acceptingReceipts && lastFingerprint !== undefined &&
+        state.setupScope === setup && state.receiptScope === owner &&
+        (action === 'confirm' || (active && state.status === 'ready'));
     },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
     lastVerifiedHousehold: () => lastFingerprint === undefined ? undefined : (JSON.parse(lastFingerprint) as [string])[0],
@@ -513,31 +622,50 @@ export function verifiedOutcomeAccount<T extends AccountAccess & { deleted_at: s
     (!('kind' in outcome) || outcome.kind !== 'recovery' || row.visibility === 'private'));
 }
 
+// Confirmation of a previous write is separate from any draft, selected file,
+// preview or approval. Each route owns its own in-memory acknowledgments.
+type DeferredCreation = {
+  accountId: string;
+  scope: AccountCreationScope;
+  attempt: AccountCreationAttempt;
+  transferSetup?: string;
+  activityReturn?: string;
+};
+
+type AccountConfirmations = {
+  saved?: { form: string; recording: AccountRecordingReceipt | null; handled: boolean; creation?: DeferredCreation };
+  outcome?: AccountOutcome | null;
+  posting?: { viewer: string; householdId: string; sessionScope: object; route: string; requestId: string };
+};
+
 /** The account list can change between a successful write and its invalidation.
  * The route and authenticated reader each own a separate instance. */
-export function createAccountFormReceipt() {
-  let saved: string | null = null;
-  let recording: AccountRecordingReceipt | null = null;
-  let outcome: AccountOutcome | null = null;
+export function createAccountFormReceipt(
+  confirmations: AccountConfirmations = {},
+  mayUse: (action: 'read' | 'confirm') => boolean = () => true,
+) {
   let statementAccountOrigin = false;
   let statement: {
     viewer: string; household: string; revision: number; scope: string; draft: CsvAccountSetup;
   } | null = null;
   let simplefin: SimplefinAccountContinuation | null = null;
-  // An interrupted posting can survive the loss of its preview within this
-  // route. Keep only an opaque request handle and its reader boundaries.
-  let posting: { viewer: string; householdId: string; sessionScope: object; route: string; requestId: string } | null = null;
   function clearSimplefin(continuation = simplefin) {
     if (!continuation || simplefin !== continuation) return;
     simplefin = null;
     continuation.release();
     if (!continuation.accountId) for (const listener of listeners) listener();
   }
-  let handled = false;
   const listeners = new Set<() => void>();
+  let creating: object | undefined;
+  function storeCompletion(form: string, recording?: AccountRecordingReceipt, creation?: DeferredCreation) {
+    if (!mayUse('confirm') || confirmations.saved?.form === form) return;
+    creating = undefined;
+    confirmations.saved = { form, recording: recording ?? null, handled: false, creation };
+    for (const listener of listeners) listener();
+  }
   return {
-    getSnapshot: () => saved,
-    getRecording: () => recording,
+    getSnapshot: () => mayUse('read') ? confirmations.saved?.form ?? null : null,
+    getRecording: () => mayUse('read') ? confirmations.saved?.recording ?? null : null,
     hasStatementAccountOrigin: () => statementAccountOrigin,
     markStatementAccountOrigin() { statementAccountOrigin = true; },
     rememberStatement(viewer: string, household: string, revision: number, scope: string | undefined, draft: CsvAccountSetup | null) {
@@ -584,15 +712,17 @@ export function createAccountFormReceipt() {
     },
     clearSimplefin,
     rememberSimplefinPosting(viewer: string, householdId: string, sessionScope: object, route: string, requestId: string) {
-      posting = { viewer, householdId, sessionScope, route, requestId };
+      if (mayUse('read')) confirmations.posting = { viewer, householdId, sessionScope, route, requestId };
     },
     pendingSimplefinPosting(viewer: string, householdId: string, sessionScope: object, route: string) {
-      return posting?.viewer === viewer && posting.householdId === householdId &&
+      const posting = confirmations.posting;
+      return mayUse('read') && posting?.viewer === viewer && posting.householdId === householdId &&
         posting.sessionScope === sessionScope && posting.route === route ? posting.requestId : null;
     },
     retireSimplefinPostingOutsideScope(viewer: string | undefined, householdId: string | undefined, sessionScope: object,
       route: string, verifiedScope: string | undefined) {
-      if (!posting) return;
+      const posting = confirmations.posting;
+      if (!posting || !mayUse('read')) return;
       let verifiedHousehold: unknown;
       if (verifiedScope) {
         try { [verifiedHousehold] = JSON.parse(verifiedScope) as [unknown]; } catch { /* No verified household. */ }
@@ -600,32 +730,58 @@ export function createAccountFormReceipt() {
       if (posting.sessionScope !== sessionScope || posting.route !== route ||
           (viewer !== undefined && posting.viewer !== viewer) || (householdId !== undefined && posting.householdId !== householdId) ||
           (typeof verifiedHousehold === 'string' && posting.householdId !== verifiedHousehold)) {
-        posting = null;
+        delete confirmations.posting;
       }
     },
     clearSimplefinPosting(requestId: string) {
-      if (posting?.requestId === requestId) posting = null;
+      if (mayUse('read') && confirmations.posting?.requestId === requestId) delete confirmations.posting;
     },
-    getOutcome: () => outcome,
+    getOutcome: () => mayUse('read') ? confirmations.outcome ?? null : null,
     report(next: AccountOutcome | null) {
-      if (next === outcome) return;
-      outcome = next;
+      if (!mayUse(next ? 'confirm' : 'read') || next === confirmations.outcome) return;
+      confirmations.outcome = next;
       for (const listener of listeners) listener();
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    complete(form: string, receipt?: AccountRecordingReceipt) {
-      if (saved === form) return;
-      recording = receipt ?? null;
-      saved = form;
-      handled = false;
-      for (const listener of listeners) listener();
+    // Bind the callback when the write starts. The mutation's options can
+    // change and Activity can disconnect the form before the reply arrives.
+    beginCreation<Cache>(form: string, monitor: ReturnType<typeof createAccountAccessMonitor<Cache>>, viewer: string, sessionScope: object) {
+      if (!mayUse('read')) return;
+      const revision = monitor.getSnapshot().revision;
+      const token = {};
+      creating = token;
+      return (account: Pick<AccountAccess, 'id' | 'owner_user_id' | 'household_id'>,
+        scope: AccountCreationScope, attempt: AccountCreationAttempt,
+        setup?: { transferSetup?: string; recordActivity?: { activityReturn?: string } }) => {
+        const { id: accountId } = account;
+        const { viewerId, householdId } = scope;
+        if (creating !== token || !accountId || viewerId !== viewer || monitor.lastVerifiedHousehold() !== householdId ||
+            account.owner_user_id !== viewer || account.household_id !== householdId) return;
+        const target = { accountId, viewer, householdId, revision, sessionScope };
+        // A remounted editor may already have a different draft. The only
+        // rotation that can finish it is this exact account's addition.
+        if (monitor.getSnapshot().revision !== revision && !monitor.verifiedAccountAdded(target)) return;
+        storeCompletion(form, setup?.recordActivity ? target : undefined, {
+          accountId, scope: { viewerId, householdId }, attempt: { requestId: attempt.requestId, expiresAt: attempt.expiresAt },
+          transferSetup: setup?.transferSetup, activityReturn: setup?.recordActivity?.activityReturn,
+        });
+      };
     },
+    takeCreation(form: string) {
+      const saved = confirmations.saved;
+      if (!mayUse('read') || !saved?.creation || saved.form !== form || saved.handled) return;
+      const creation = saved.creation;
+      delete saved.creation;
+      return creation;
+    },
+    complete(form: string, recording?: AccountRecordingReceipt) { storeCompletion(form, recording); },
     take(form: string) {
-      if (handled || form !== saved) return false;
-      handled = true;
+      const saved = confirmations.saved;
+      if (!mayUse('read') || !saved || saved.creation || saved.handled || form !== saved.form) return false;
+      saved.handled = true;
       return true;
     },
   };

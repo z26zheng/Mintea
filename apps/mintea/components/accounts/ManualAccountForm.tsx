@@ -219,7 +219,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const saving = useRef(false);
   const finishSetupWatch = useRef<(() => void) | undefined>(undefined);
-  const { completed, finish, recording: savedRecording, take } = useAccountFormReceipt('new');
+  const { completed, finish, recording: savedRecording, take, beginCreation, takeCreation } = useAccountFormReceipt('new');
   const recording = savedRecording && savedRecording.viewer === session?.user.id &&
     savedRecording.sessionScope === sessionScope ? savedRecording : null;
   function receiptAccessIsCurrent(receipt: AccountRecordingReceipt) {
@@ -277,6 +277,14 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const canSave = householdReady && canUseCurrency && Boolean(name.trim()) && balanceValid &&
     (visibility === 'private' || audience.expectedReaders !== undefined);
 
+  function resumeRecording(receipt: AccountRecordingReceipt, token?: string) {
+    if (currentSessionScope.current !== receipt.sessionScope) return false;
+    rememberCreatedAccountFocus(receipt);
+    return Boolean(token && confirmActivityAccountSetup(monitor, token, {
+      viewerId: receipt.viewer, householdId: receipt.householdId, revision: receipt.revision, sessionScope: receipt.sessionScope,
+    }, receipt.accountId));
+  }
+
   function completeAccount(accountId: string, request: AccountAttempt) {
     const scope = { viewerId: request.viewer, householdId: request.input.householdId };
     if (currentSessionScope.current !== request.session) return;
@@ -301,13 +309,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
     }
     const receipt = request.recordActivity ? { viewer: request.viewer, householdId: request.input.householdId,
       accountId, ...request.recordActivity } : undefined;
-    let returningToActivity = false;
-    if (receipt && currentSessionScope.current === receipt.sessionScope) {
-      rememberCreatedAccountFocus(receipt);
-      if (receipt.activityReturn) returningToActivity = confirmActivityAccountSetup(monitor, receipt.activityReturn, {
-        viewerId: receipt.viewer, householdId: receipt.householdId, revision: receipt.revision, sessionScope: receipt.sessionScope,
-      }, receipt.accountId);
-    }
+    const returningToActivity = receipt && resumeRecording(receipt, receipt.activityReturn);
     finish(receipt);
     const refreshing = withRequestDeadline(() => queryClient.invalidateQueries(), 'Could not refresh Accounts.', 5_000).catch(() => {});
     // Settle the access check before letting the Activity continuation open
@@ -317,6 +319,8 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   }
 
   const create = useMutation({
+    // Statement and SimpleFIN setup retain their own exact-addition checks.
+    onMutate: statementCreation ? undefined : beginCreation,
     mutationFn: async ({ input, viewer, session, recovery, withoutRecovery, statement }: AccountAttempt) => {
       if (!withoutRecovery) {
         let reserved;
@@ -346,7 +350,14 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
     },
     networkMode: 'always',
     gcTime: 0,
-    onSuccess: (account, request) => completeAccount(account.id, request),
+    onSuccess: (account, request, defer) => {
+      if (!liveCreation.current && defer && !request.statement && !simplefin) {
+        if (currentSessionScope.current !== request.session) return;
+        return defer(account, { viewerId: request.viewer, householdId: request.input.householdId }, request.recovery,
+          { transferSetup: request.transferSetup, recordActivity: request.recordActivity });
+      }
+      return completeAccount(account.id, request);
+    },
     onError: (error: Error & { code?: string }, request: AccountAttempt) => {
       const { input } = request;
       if (error instanceof AccountRecoveryUnavailable || error instanceof EarlierAccountPending) {
@@ -402,8 +413,21 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
       : 'The new account and its opening balance haven’t been saved.',
   });
   useEffect(() => {
-    if (completed && !recording && focused && !create.isPending && take()) dismiss();
-  }, [completed, recording, create.isPending, focused, dismiss, take]);
+    if (!completed || !focused || create.isPending) return;
+    const created = takeCreation();
+    if (created) {
+      const { scope, accountId, transferSetup, activityReturn } = created;
+      void waitForAccountRecoveryStorage(manualRecovery.forget(scope, created.attempt)).catch(() => {});
+      if (transferSetup) handoff.confirm(transferSetup, scope.viewerId, scope.householdId, accountId);
+      const returning = recording && resumeRecording(recording, activityReturn);
+      void withRequestDeadline(() => queryClient.invalidateQueries(), 'Could not refresh Accounts.', 5_000).catch(() => {});
+      if (returning && monitor.getSnapshot().revision === recording?.revision) {
+        setRetryingReceipt(true);
+        void monitor.verifyAfterReturn().finally(() => setRetryingReceipt(false));
+      }
+    }
+    if (!recording && take()) dismiss();
+  }, [completed, recording, create.isPending, focused, dismiss, take, takeCreation, handoff, monitor, queryClient, resumeRecording]);
   useEffect(() => {
     if (!recording || !focused || !successHeading.current) return;
     if (Platform.OS === 'web') successHeading.current.focus();
