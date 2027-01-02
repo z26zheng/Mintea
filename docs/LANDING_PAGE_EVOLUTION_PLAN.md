@@ -1,6 +1,6 @@
 # Mintea Landing Page Evolution Plan
 
-Updated January 1, 2027 · [Product review](PRODUCT_REVIEW.md)
+Updated January 2, 2027 · [Product review](PRODUCT_REVIEW.md)
 
 ## Current implementation
 
@@ -59,11 +59,12 @@ preview discards its edits.
   “What is this charge?” opens guidance on unfamiliar transactions.
   “I don’t recognize this charge on my card” opens the same guidance.
   “I have been charged twice” also suggests checking for duplicates.
-  A lost card points to the issuer. A lost phone brings up both
-  authenticator recovery and how to end other Mintea sessions.
-  Compare “I can’t sign into my bank account” with “I can’t connect
-  my bank”. The first should show how to contact the bank safely.
-  The second should explain the pause on new connections and repairs.
+  “What if I lose my credit card?” points to the issuer. A lost phone
+  brings up both authenticator recovery and how to end other Mintea sessions.
+  Compare “I’m having trouble signing into my bank with my email” with
+  “I can’t connect my bank”. The first should show how to contact the
+  bank safely, with no sign-in or support link. The second should explain
+  the pause on new connections and repairs.
   “Access my account” opens sign-in help. “Who can access my account?”
   finds Family settings. “Check my balance” points to saved values in
   Overview. “Refresh my balance” explains the limits on bank updates.

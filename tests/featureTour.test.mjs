@@ -388,6 +388,28 @@ test('sign-in help stays separate from household access and account removal', ()
   assert.equal(featureResource('Is it safe to use Mintea?'), 'policy');
 });
 
+test('the bank is still the destination when a login includes a method or qualifier', () => {
+  for (const query of [
+    'I’m having trouble signing in to my bank', 'I cannot log into my other bank account',
+    'Sign in to my bank with my own email in Chrome', 'Log in to my credit union using my email and password',
+    'Sign in with Google to my bank account', 'Sign in to my bank with another Apple ID',
+    'Continue with Google at my bank', 'Sign in with Google at my bank on my phone',
+    'Log into my bank on my phone with my password', 'Sign in to my credit union in Safari with Apple',
+    'Sign in to my bank using Google Authenticator on my phone',
+    'How do I log in to my bank with my username and password?', 'Log in to my online banking account',
+    'What if I can’t sign in to my bank’s website?', 'Sign into my savings account in Safari',
+  ]) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  for (const query of ['Log in to my bank in Mintea with email', 'Sign in to my credit union through Mintea']) {
+    assert.deepEqual(results(query), ['Bank connections'], query);
+  }
+  assert.deepEqual(results('Sign in to Mintea with my email and password'), ['Sign-in & recovery']);
+  assert.deepEqual(results('Bank login'), ['Manual accounts']);
+  assert.equal(featureResource('Sign in to Google with my bank email'), undefined);
+});
+
 test('a phone in the question preserves the account, bank or session being managed', () => {
   for (const query of ['Switch between users', 'How do I switch between accounts on my phone?', 'Change users on my phone']) {
     assert.deepEqual(results(query), ['Session controls'], query);
@@ -594,7 +616,9 @@ test('help with lost access distinguishes devices, bank accounts and Mintea acco
   assert.deepEqual(results('What if I lost my phone?'), ['Sign-in protection', 'Sign out other devices']);
   assert.deepEqual(results('My Mintea account was compromised'), ['Sign-in & recovery', 'Sign out other devices']);
   for (const text of ['My bank account was hacked', 'My card was stolen', 'What if I lost my debit card?',
-    'I lost my bank card in Chrome', 'My bank card was stolen in Safari']) {
+    'I lost my bank card in Chrome', 'My bank card was stolen in Safari', 'What if I lose my credit card?',
+    'What should I do if I lose my card?', 'What happens if someone steals my debit card?',
+    'I’ve lost my bank card on my phone', 'My credit card has been stolen']) {
     assert.equal(featureResource(text), 'bank', text);
     assert.deepEqual(results(text), [], text);
   }

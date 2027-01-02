@@ -649,11 +649,13 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Reset my bank password on my phone', 'I can’t reset my credit union password on my iPhone',
     'Reset my bank password in Safari on my iPhone', 'Sign in to my bank on a Windows PC using Microsoft Edge',
     'I lost my bank card in Chrome', 'Reset my bank password in this browser tab',
+    'What if I lose my credit card?', 'I’ve lost my debit card', 'I’m having trouble signing in to my bank',
+    'Sign in to my bank with my own email in Chrome', 'Log into my credit union using my email and password',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);
     const message = await bank.locator('#feature-message').innerText();
-    assert.match(message, /can’t open or close bank accounts/);
+    assert.match(message, /can’t open or close bank accounts, replace cards or reset bank passwords/);
     assert.match(message, /Never send passwords or verification codes/);
     assert.equal(await guide.getByRole('link').count(), 0, request);
     assert.equal(await suggestions.count(), 0, request);

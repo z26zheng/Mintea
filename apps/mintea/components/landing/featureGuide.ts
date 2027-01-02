@@ -354,28 +354,35 @@ function sessionTool({ scoped, phrase }: FeatureRequest) {
 
 // An explicit change of identity should open the account picker instructions.
 // Only consume a provider in the method, never in “sign in to Google”.
+const emailAndPassword = /\b(?:e ?mail(?: address)? and (?:my )?password|password and (?:my )?e ?mail(?: address)?)\b/g;
 const signInMethod = /\b(?:with|using|use|via|through|by|as) (?:(?:my|your|an?|the) )?(?:(another|other|different|second) )?(?:(?:existing|new|current|same|own|usual|work|personal) )?(?:google(?: account| authenticator)?|apple(?: account| id)?|(?:mintea )?e ?mail(?: address)?)\b/g;
 
 const googlePrompt = /^(?:i )?(?:previously used google|used google on the web)$/;
+
+function signInRequest(original: string) {
+  const action = original.replace(/\bcontinue with google\b/, 'sign in with google');
+  if (!signInAction.test(action)) return;
+  return action
+    .replace(/^(?:im|i am) having trouble /, '')
+    .replace(/ (?:(?:is )?(?:unavailable|not available|not working)|isnt (?:available|working)|doesnt work)$/, '')
+    .replace(/\b(?:google|apple|email) or (?=(?:google|apple|email)\b)/g, '');
+}
 
 function signInTool(original: string) {
   // These are the labels in Mintea's account picker and recovery screens.
   if (/^(?:how (?:do|can) i |can i )?choose (?:a|my|another|a different) google account$/.test(original)) return 'Session controls';
   if (googlePrompt.test(original)) return 'Sign-in & recovery';
-  const action = original.replace(/\bcontinue with google\b/, 'sign in with google');
-  if (!signInAction.test(action)) return;
+  const action = signInRequest(original);
+  if (!action) return;
   // Read the method before dropping “with” and “to”. In “sign in to
   // Google with email”, Google is the destination and must stay in the
   // context. “Google sign-in” and “sign in with Google” name a method.
   const target = action
-    .replace(/^(?:im|i am) having trouble /, '')
-    .replace(/ (?:(?:is )?(?:unavailable|not available|not working)|isnt (?:available|working)|doesnt work)$/, '')
-    .replace(/\b(?:google|apple|email) or (?=(?:google|apple|email)\b)/g, '')
     .replace(signInMethod, (method, alternate: string | undefined) => {
       if (method.endsWith(' authenticator')) return 'authenticator';
       return alternate ? 'another account' : ' ';
     })
-    .replace(/\b(?:e ?mail(?: address)? and (?:my )?password|password and (?:my )?e ?mail(?: address)?)\b/g, 'password')
+    .replace(emailAndPassword, 'password')
     .replace(/\b(?:google|apple|e ?mail(?: address)?) (?=(?:log|sign) ?in\b)/g, '');
   const phrase = requestPhrase(tokens(target));
   // Check the remaining words before choosing a Mintea sign-in guide.
@@ -450,7 +457,8 @@ function featureRequest(query: string) {
 }
 
 type FeatureRequest = ReturnType<typeof featureRequest>;
-const scenario = /^(?:what (?:happens )?)?if /;
+// “What should I do if” becomes “what should if” after dropping filler.
+const scenario = /^(?:what (?:happens |should )?)?if /;
 
 const migrationTerms = new Set([
   '@', 'mintea', 'from', 'into', 'over', 'data', 'transactions', 'transaction', 'csv', 'file', 'files', 'history',
@@ -546,7 +554,7 @@ function requestedTool(input: FeatureRequest) {
       /^(?:revoke|stop) bank access$/.test(phrase) ||
       /^(?:disconnect|unlink) account$/.test(phrase) || /^(?:connect|link) (?:credit |debit )?card$/.test(login)) return 'Bank connections';
   if (/^(?:re)?(?:connect|link)(?:ing)? (?:(?:bank|credit union)(?: account)?|(?:checking|savings) account)(?: (?:in )?mintea)?$/.test(login) ||
-      /^login bank(?: account)? in mintea$/.test(login.replace(signInAction, 'login'))) {
+      bankLoginTarget(task) === 'connection') {
     return 'Bank connections';
   }
   if (/^(?:remove|delete) (?:(?:credit |debit )?card|(?:checking|savings) account)$/.test(phrase)) {
@@ -652,18 +660,37 @@ function platformRequest(request: string) {
   return mobile ? 'mobile' : 'web';
 }
 
+// Read the destination before losing the distinction between “with” and
+// “to”. A method like “with Google” can come before or after the bank.
+function bankLoginTarget(task: string) {
+  const action = signInRequest(task);
+  if (!action) return;
+  const withoutMethod = action.replace(emailAndPassword, 'email').replace(signInMethod, ' ')
+    .replace(/\b(?:with|using|via|by) (?:my )?(?:user ?name and (?:my )?)?password\b/g, ' ');
+  const target = requestPhrase(tokens(withoutMethod)).replace(scenario, '')
+    .replace(/^(?:why|im|am|ive|have) /, '').replace(signInAction, 'login')
+    .replace(otherIdentity, ' ').replace(secondFactor, ' ')
+    .replace(/\b(?:at|using|via)\b/g, ' ').trim().replace(/\s+/g, ' ');
+  // Removing a method can expose a trailing location, as in “sign in
+  // to my bank on my phone with my password”.
+  const login = withoutDevice(target).match(/^(?:(?:cant|cannot|unable|(?:having )?trouble) )?login (.+)$/)?.[1];
+  if (!login) return;
+  const destination = login.replace(/^(?:another|other|different|second|new|old|current|existing) /, '');
+  const institution = destination.replace(/ (?:in|through) mintea(?: app)?$/, '');
+  if (!/^(?:online |mobile |personal |business )?(?:bank|banking|credit union)(?: account| app)?$/.test(institution) &&
+      !/^(?:(?:bank|credit union)s? (?:app|website)|(?:checking|savings) account|card issuer)$/.test(institution)) return;
+  return destination === institution ? 'bank' : 'connection';
+}
+
 // “Bank login” alone also describes the manual option. Refer the reader to
 // their bank when they explicitly ask to sign in there or recover access.
 function bankAccessRequest(request: string) {
   const action = request.replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
-  // Keep the institution as the subject of a login with a different
-  // account or an authenticator. A bank login “in Mintea” is a link request.
-  const target = action.replace(otherIdentity, ' ').replace(secondFactor, ' ')
-    .replace(/\b(?:at|using|via)\b/g, ' ').trim().replace(/\s+/g, ' ');
-  if (/^(?:(?:cant|cannot|unable|trouble) )?login (?:(?:bank|credit union)(?: account)?|online banking|card issuer)$/.test(target) ||
-      /^logout (?:bank|credit union|card issuer)\b/.test(action.replace(signOutAction, 'logout'))) return true;
+  if (/^logout (?:bank|credit union|card issuer)\b/.test(action.replace(signOutAction, 'logout'))) return true;
   const password = action.replace(/^(?:cant|cannot|unable) (?=change |reset |update )/, '');
-  return /^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) bank(?: account)?$/.test(action) ||
+  return /^(?:lost|lose|missing|stolen|someone (?:stole|steals)) (?:(?:bank|credit|debit) )?card$/.test(action) ||
+    /^(?:(?:bank|credit|debit) )?card (?:was |is |has been |gets )?(?:lost|stolen|missing)$/.test(action) ||
+    /^(?:locked out|lost access|(?:cant|cannot|unable|trouble) (?:access|get (?:back )?into)) bank(?: account)?$/.test(action) ||
     /^(?:bank(?: account)?|(?:checking|savings) account|(?:credit |debit )?card) (?:is |was )?(?:locked|hacked|compromised)$/.test(action) ||
     /^(?:forgot|forgotten|lost|change|reset|update|(?:dont|cant|cannot) remember) (?:bank|credit union)(?: account)? password$/.test(password) ||
     /^bank login (?:stopped working|isnt working|failed)$/.test(action);
@@ -700,11 +727,9 @@ function resourceFor(input: FeatureRequest) {
   if (availability) return availability;
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
-  if (bankAccessRequest(request) ||
+  if (bankLoginTarget(input.task) === 'bank' || bankAccessRequest(request) ||
       /^(?:call|contact|get in touch) (?:bank|card issuer)$/.test(request) ||
       /^someone hacked bank account$/.test(request) ||
-      /^(?:lost|stolen|someone stole) (?:(?:bank|credit|debit) )?card$/.test(request) ||
-      /^(?:(?:bank|credit|debit) )?card (?:was |is )?(?:lost|stolen|missing)$/.test(request) ||
       bankProductRequest(request)) return 'bank';
   const subject = input.task.split(' ').filter(word => !filler.has(word) && word !== 'mintea').join(' ')
     .replace(/\b(?:personal|financial|bank) (?=information\b|data\b|accounts?\b)/, '');
