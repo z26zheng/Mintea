@@ -459,8 +459,10 @@ test('the tour keeps a single example active and lets readers find a tool, retur
   const cancellation = guide.getByRole('link', { name: 'Subscription cancellation guide' });
   assert.equal(await cancellation.getAttribute('href'), '/help?topic=subscriptions');
   assert.equal(page.url(), canonicalMinteaOrigin + '/#feature-index');
-  await search.fill('two-factor authentication');
-  assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
+  for (const query of ['two-factor authentication', 'Set up an authenticator app', 'Turn on 2FA']) {
+    await search.fill(query);
+    assert.equal(await guide.getByRole('link', { name: 'Sign-in protection guide' }).getAttribute('href'), '/help?topic=authenticator');
+  }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 844 });
   for (const request of [
@@ -665,6 +667,8 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Sign in to my bank on my phone with my user ID', 'I forgot my bank username',
     'My bank rejected my username or password', 'My bank won’t let me sign in',
     'Can I send my bank password to Mintea support?', 'Should I email you the verification code from my bank?',
+    'Can I send my bank password to Mintea support team?',
+    'Should I email your support team the verification code from my bank?',
     'Open a checking account', 'Open a savings account', 'Close my savings account', 'Close my checking account',
   ]) {
     await search.fill(request);

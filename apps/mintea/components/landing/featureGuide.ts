@@ -541,8 +541,11 @@ function requestedTool(input: FeatureRequest) {
   if (/^(?:change|update|edit|remove|clear|set) (?:(?:display|profile) )?name$/.test(phrase)) return 'Profile & region';
   if (/^(?:rename (?:manual )?account|(?:change|edit|update) (?:manual )?account (?:name|label))$/.test(phrase)) return 'Manual accounts';
   if (/^(?:change|edit|set|update) (?:(?:household|reporting) )?time ?zone$/.test(phrase)) return 'Reporting time zone';
-  if (['two factor', 'two step', '2 factor'].includes(phrase)) return 'Sign-in protection';
   const unlock = phrase.replace(/^(?:use|enable|disable|turn on|turn off|set up) /, '');
+  // Match the whole setting. A bank or another service can have its own authenticator.
+  const factor = unlock.replace(/^(?:mintea |google (?=authenticator\b))/, '')
+    .replace(/ (?:(?:in|for|on) )?mintea(?: account| app)?$/, '');
+  if (secondFactor.exec(factor)?.[0] === factor) return 'Sign-in protection';
   if (/^(?:(?:iphone|android|ios) )?(?:app lock|face ?id|touch ?id|biometrics|fingerprint)$/.test(unlock)) return 'Device app lock';
 
   // Removing a financial account and deleting a Mintea login have very
@@ -680,7 +683,9 @@ function bankDestination(value: string) {
 // Match the names of credentials, never their values. A username on its
 // own is as much a sign-in method as a username and password together.
 function bankCredentials(value: string) {
-  return value.replace(/\b(?:user ?(?:name|id)|(?:log|sign) ?in (?:id|details|credentials)|password|passcode|pin|credentials|verification code)\b/g, 'credential')
+  return value
+    .replace(/\b(?:one time (?:password|passcode|code)|(?:verification|security) code|otp)\b/g, 'credential')
+    .replace(/\b(?:user ?(?:name|id)|(?:log|sign) ?in (?:id|details|credentials)|password|passcode|pin|credentials)\b/g, 'credential')
     .replace(/\bcredential (?:(?:and|or) )?(?:(?:my|your|an?|the) )?credential\b/g, 'credential');
 }
 
@@ -772,10 +777,11 @@ function issuerContact(request: string) {
 function issuerCredential(value: string) {
   const issuer = value.match(/^(.+) (?:credential|login)$/)?.[1] ??
     value.match(/^(?:credential|login) (?:for|at|on|from) (.+)$/)?.[1];
-  return !!issuer && bankDestination(issuer);
+  // Tokenization leaves the final s in “my bank’s verification code”.
+  return !!issuer && bankDestination(issuer.replace(/s$/, ''));
 }
 
-function bankAccessRequest(request: string) {
+function bankAccessRequest(request: string, task: string) {
   const action = request.replace(signInAction, 'login').replace(/^(?:why|im|am|ive|have) /, '');
   if (/^logout (?:bank|credit union|(?:(?:credit|debit) )?card)\b/.test(action.replace(signOutAction, 'logout'))) return true;
   const credentials = bankCredentials(action);
@@ -801,12 +807,17 @@ function bankAccessRequest(request: string) {
     .replace(/ (?:(?:doesnt|does not|wont) work|failed|error|issues?|problems?)$/, '');
   if (failed !== credentials && issuerCredential(failed)) return true;
 
-  // Never offer the support link as a place to send a bank password.
-  const offer = credentials.match(/^(?:(?:may|should|need) )?(?:enter|type|send|email|give|share|provide|submit) (.+)$/)?.[1];
-  if (!offer) return false;
-  const subject = offer.replace(/^(?:you|mintea(?: support)?|support) /, '')
-    .replace(/ (?:in )?(?:you|mintea(?: support)?|support)$/, '');
-  return issuerCredential(subject);
+  // The recipient can come before or after the credential. Split before
+  // dropping “to” and “with” so “email your team my bank password” and
+  // “send my bank password to support” work for any team name. Keep
+  // trailing nouns intact so “share my bank login history” stays separate.
+  if (!/^(?:(?:may|could|should|need) )?(?:enter|type|send|email|text|tell|forward|give|share|provide|submit) /.test(credentials)) return false;
+  return bankCredentials(task.replace(signInAction, 'login'))
+    .split(/ (?:to|with|by|via|through|in) /)
+    .some(part => {
+      const words = part.split(' ').filter(word => !conversational.has(word));
+      return words.some((_, start) => issuerCredential(words.slice(start).join(' ')));
+    });
 }
 
 // Opening or closing a deposit account is the bank's job. Require both
@@ -840,7 +851,7 @@ function resourceFor(input: FeatureRequest) {
   if (availability) return availability;
   // A real account or card must be opened or closed with its issuer.
   // "Remove my bank account" still explains disconnecting it here.
-  if (bankLoginTarget(input.task) === 'bank' || bankAccessRequest(request) ||
+  if (bankLoginTarget(input.task) === 'bank' || bankAccessRequest(request, input.task) ||
       input.issue === 'bank' || issuerContact(request) ||
       /^someone hacked bank account$/.test(request) ||
       bankProductRequest(request)) return 'bank';

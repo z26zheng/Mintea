@@ -175,8 +175,15 @@ test('specific tasks take precedence over words shared by an entire category', (
 });
 
 test('everyday names find the intended tool without hiding more specific matches', () => {
-  for (const text of ['two factor authentication', '2-factor authentication', 'two-step verification']) {
+  for (const text of [
+    'two factor authentication', '2-factor authentication', 'two-step verification',
+    'Use an authenticator app', 'Enable two-factor authentication', 'Turn on MFA',
+    'Set up 2FA on my phone', 'Set up an authenticator for my Mintea account',
+  ]) {
     assert.deepEqual(results(text), ['Sign-in protection'], text);
+  }
+  for (const query of ['Enable two-factor authentication for Apple', 'Set up an authenticator app for my bank']) {
+    assert.ok(!results(query).includes('Sign-in protection'), query);
   }
   assert.deepEqual(results('Where is the log out button?'), ['Session controls']);
   assert.deepEqual(results('Where are my settings?'), results('Privacy & settings'));
@@ -463,6 +470,30 @@ test('rejected bank logins and offers to send bank credentials show the issuer n
     'Does Mintea store my bank login?', 'Can I use Mintea without a bank login?',
     'My phone passcode is wrong', 'My bank declined a payment',
   ]) assert.ok(featureResource(query) !== 'bank', query);
+});
+
+test('bank credentials stay private whichever team the reader names first or last', () => {
+  for (const query of [
+    'Can I send my bank password to Mintea support team?',
+    'Should I email your support team the verification code from my bank?',
+    'Can I share my credit union’s one-time code with Mintea’s support team?',
+    'Should I give the customer service agent my debit card PIN?',
+    'Could I forward my bank’s security code to the help desk?',
+    'Should I text the technical team my credit card issuer’s login details?',
+    'Can I give your team my bank username and password by email?',
+    'Can I share the OTP from my bank with my family?',
+  ]) {
+    assert.equal(featureResource(query), 'bank', query);
+    assert.deepEqual(results(query), [], query);
+  }
+  for (const query of [
+    'Can I share my bank login history with your team?',
+    'Can I send my credit card statement to the support team?',
+    'Should I email your support team the verification code from Apple?',
+    'Can I send my bank support team my Mintea password?',
+  ]) assert.equal(featureResource(query), undefined, query);
+  assert.equal(featureResource('How do I contact your support team?'), 'support');
+  assert.deepEqual(results('Can I share my bank account with my family?'), ['Family access']);
 });
 
 test('a missing card or a call to its issuer stays separate from a missing card record', () => {

@@ -67,14 +67,18 @@ preview discards its edits.
   with instructions for Hidden and Recently removed. The second shows
   Bank connections. A missing card payment opens Activity search. A lost phone
   brings up both authenticator recovery and how to end other Mintea sessions.
+  “Set up an authenticator app” should open the optional two-factor sign-in
+  guide. “Enable Face ID” should explain the separate device lock.
   Compare “I’m having trouble signing into my bank with my email” with
   “I can’t connect my bank”. The first should show how to contact the
   bank safely, with no sign-in or support link. The second should explain
   the pause on new connections and repairs. Repeat the issuer check with
   “Sign in to my credit card” and “Log in to my bank with my username”.
-  Try “My bank rejected my username or password” and “Can I send my
-  bank password to Mintea support?” Both should explain how to reach
-  the bank and warn against sharing passwords or verification codes.
+  Try “My bank rejected my username or password”, “Can I send my bank
+  password to Mintea support team?” and “Should I email your support
+  team the verification code from my bank?” The notice should explain
+  how to contact the bank and warn against sending passwords or codes,
+  whether the reader names the recipient first or last.
   Use these questions as written. Never enter real credentials.
   “Add a credit card” should still explain manual tracking. “Link a
   credit card account” should explain the pause on new links.
