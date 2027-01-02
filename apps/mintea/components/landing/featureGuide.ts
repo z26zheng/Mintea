@@ -137,7 +137,7 @@ export const featureGuide: readonly Group[] = [
       ['Household plan', 'Use Mintea Free without a trial or payment card. Try the demo without signing up. New accounts and enrollment in the proposed paid Connect plan are paused.', 'pricing price billing cost registration'],
       ['Alerts', 'Snooze or dismiss in-app notices, review quiet hours and turn off optional emails. Optional email delivery and push alerts are paused.', 'notifications unsubscribe preferences stop manage change setup set up phone'],
       ['Sign-in protection', 'Choose two-factor sign-in with an authenticator. Add a backup authenticator before removing the old one.', 'protect account security mfa 2fa authentication 2 step verification lost'],
-      ['Device app lock', 'On a supported phone or tablet, open Settings → Access → Device app lock. Use that device’s passcode or biometrics when you return to Mintea. This setting only applies to that device.', 'face id faceid touch fingerprint pin security'],
+      ['Device app lock', 'On a supported phone or tablet, open Settings → Access → Device app lock. Mintea uses that device’s passcode or biometrics when you return. To update your PIN, use the device’s system settings.', 'face id faceid touch fingerprint security'],
       ['Sign-in & recovery', 'Use the same sign-in method as before. To reset your Mintea password, open the newest link on the device or in the browser that requested it. Complete two-factor sign-in if you enabled it.', 'forgot forgotten change password login'],
       ['Sign-in email', 'For eligible email-only accounts, confirm a change through both your current and new inboxes.', 'address'],
       ['Session controls', 'In Profile, choose Sign out or Switch account. On a phone, look under More → Profile. On the web, this signs you out of other tabs at the same Mintea address.', 'log out logout switch users profiles signout here'],
@@ -459,6 +459,7 @@ function featureRequest(query: string) {
 type FeatureRequest = ReturnType<typeof featureRequest>;
 // “What should I do if” becomes “what should if” after dropping filler.
 const scenario = /^(?:what (?:happens |should )?)?if /;
+const displayAction = /^(?:show|see|display|view) /;
 
 const migrationTerms = new Set([
   '@', 'mintea', 'from', 'into', 'over', 'data', 'transactions', 'transaction', 'csv', 'file', 'files', 'history',
@@ -504,6 +505,7 @@ function requestedTool(input: FeatureRequest) {
   // like “What if I spend more?” in the regular feature search.
   const problem = phrase.replace(scenario, '');
   const login = problem.replace(/^(?:why |im |am )?(?:trouble|having trouble|cant|cannot|unable) /, '');
+  const setting = login.replace(displayAction, '');
   // An account can mean a Mintea login or a financial record. A password
   // reset cannot restore a removed account, and a restore cannot grant access.
   if (/^(?:recover|restore) (?:old )?account$/.test(login)) return ['Account recovery', 'Sign-in & recovery'];
@@ -517,7 +519,8 @@ function requestedTool(input: FeatureRequest) {
   }
   if (/^(?:(?:im |am )?locked out|lost access)$/.test(accountAction) ||
       /^(?:mintea )?account (?:access|(?:is )?locked)$/.test(login)) return 'Sign-in & recovery';
-  if (/^(?:change|update|reset) (?:mintea )?(?:account )?password$/.test(login) ||
+  if (/^(?:change|update|reset|recover) (?:mintea )?(?:account )?password$/.test(setting) ||
+      /^(?:mintea )?(?:account )?password (?:reset|recovery)(?: instructions)?$/.test(setting) ||
       /^(?:(?:ive |have )?(?:forgot|forgotten|lost)|(?:dont|cant|cannot) remember) (?:mintea )?(?:account )?password$/.test(problem)) {
     return 'Sign-in & recovery';
   }
@@ -541,12 +544,14 @@ function requestedTool(input: FeatureRequest) {
   if (/^(?:change|update|edit|remove|clear|set) (?:(?:display|profile) )?name$/.test(phrase)) return 'Profile & region';
   if (/^(?:rename (?:manual )?account|(?:change|edit|update) (?:manual )?account (?:name|label))$/.test(phrase)) return 'Manual accounts';
   if (/^(?:change|edit|set|update) (?:(?:household|reporting) )?time ?zone$/.test(phrase)) return 'Reporting time zone';
-  const unlock = phrase.replace(/^(?:use|enable|disable|turn on|turn off|set up) /, '');
+  const unlock = setting.replace(/^(?:use|enable|disable|turn on|turn off|set up) /, '');
   // Match the whole setting. A bank or another service can have its own authenticator.
   const factor = unlock.replace(/^(?:mintea |google (?=authenticator\b))/, '')
     .replace(/ (?:for account|(?:(?:in|for|on) )?mintea(?: account| app)?)$/, '');
   if (secondFactor.exec(factor)?.[0] === factor) return 'Sign-in protection';
-  if (unlock !== phrase && /^(?:(?:device|phone|app|mintea) )?(?:pin|passcode)$/.test(unlock)) return 'Device app lock';
+  const passcode = unlock.replace(/^(?:set|change|update|reset|recover|forgot|forgotten) /, '')
+    .replace(/ (?:in|for|on) mintea$/, '');
+  if (/^(?:(?:device|phone|app|mintea) )?(?:pin|passcode)(?: lock| settings| setup)?$/.test(passcode)) return 'Device app lock';
   if (/^(?:(?:iphone|android|ios) )?(?:app lock|face ?id|touch ?id|biometrics|fingerprint)$/.test(unlock)) return 'Device app lock';
 
   // Removing a financial account and deleting a Mintea login have very
@@ -860,6 +865,7 @@ export function mentionsPrivateDetails(query: string) {
       /\b(?:personal identification|card|account) numbers?\b/.test(text) ||
       /\b(?:login|magic|reset|verification|recovery) links?\b/.test(text)) return true;
   if (/\bqr codes?\b/.test(text) && /\b(?:authenticator|login|mfa|2fa)\b/.test(text)) return true;
+  if (/\b(?:show|see|display|view) (?:me )?(?:(?:my|the) )?(?:(?:google|apple) )?(?:pin|login)(?:$| (?:on|in|to|with|from) )/.test(text)) return true;
   // A PIN needs no provider or recipient. Only skip a verb with an object
   // (“pin bills”, “can I pin groceries?”). Keep “PIN number”, “PIN by
   // email” and any second PIN in the same question.
@@ -896,14 +902,24 @@ function resourceFor(input: FeatureRequest) {
   }
 }
 
+// Check the action before keyword matching drops “show” and “see”.
+// “Show my PIN” asks for a secret. “Show me how to set up a PIN”
+// and “Show password recovery” ask for instructions.
+function asksToDisclose({ original, phrase }: FeatureRequest) {
+  const sharing = /\b(?:to|with|for|show) (?:you|(?:mintea |your )?(?:support|team))\b/.test(original) ||
+    /\b(?:share|send|forward|give|tell|reveal|disclose|provide|submit|upload|(?:e ?mail|text) (?:my|the|an?))\b/.test(original);
+  if (sharing) return mentionsPrivateDetails(original);
+  const subject = phrase.match(/\b(?:show|see|display|view) (.+)$/)?.[1];
+  if (!subject || !mentionsPrivateDetails(original)) return false;
+  if (/\b(?:sign|log) ?in (?:with|using|via|by) /.test(original)) return false;
+  return !/^(?:change|reset|recover|update|set|enable|disable|use|turn on|turn off) /.test(subject) &&
+    !/^(?:(?:mintea|device|phone|app) )?(?:pin|passcode|password|(?:log|sign) ?in) (?:setup|settings|reset|recovery|help)(?: instructions)?$/.test(subject);
+}
+
 export function matchingFeatures(query: string) {
   if (!query.trim()) return featureGuide;
   const input = featureRequest(query);
-  if (resourceFor(input)) return [];
-  // “Show my PIN to support” would otherwise lose “show”, “to” and
-  // “support” as filler words and suggest setting up the device lock.
-  if (/\b(?:to|with|for|show) (?:you|(?:mintea |your )?(?:support|team))\b/.test(input.original) &&
-      mentionsPrivateDetails(input.original)) return [];
+  if (resourceFor(input) || asksToDisclose(input)) return [];
   // Prefer a displayed label to words scattered through other descriptions.
   const requested = namedTools.get(input.title) ?? requestedTool(input);
   if (requested === null) return [];

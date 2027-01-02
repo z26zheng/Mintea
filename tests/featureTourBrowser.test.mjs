@@ -690,7 +690,7 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     'Should I upload my full card number?',
     'I accidentally shared my online banking PIN',
     'Can I send my Mintea PIN to support?', 'Can I forward PIN to support?',
-    'Can I show my Mintea PIN to support?',
+    'Can I show my Mintea PIN to support?', 'Can I show my Mintea PIN?', 'Show my password', 'Show my login',
   ]) {
     await search.fill(query);
     await search.press('Enter');
@@ -709,10 +709,15 @@ test('the tour keeps a single example active and lets readers find a tool, retur
     assert.ok(await support.isVisible(), query);
     assert.equal(await reminder.count(), 0, query);
   }
-  await search.fill('How do I enable a PIN on my phone?');
-  assert.equal(await guide.locator('a[data-landing-tool]').getAttribute('href'), '/privacy?topic=screen');
-  await search.fill('Reset my Mintea password');
-  assert.equal(await signInHelp.getAttribute('href'), '/help?topic=sign-in');
+  for (const query of ['How do I enable a PIN on my phone?', 'Show me how to set up a PIN', 'Change my PIN']) {
+    await search.fill(query);
+    assert.equal(await guide.locator('a[data-landing-tool]').getAttribute('href'), '/privacy?topic=screen', query);
+    assert.match(await guide.innerText(), /device’s system settings/);
+  }
+  for (const query of ['Reset my Mintea password', 'Show me password recovery on my phone']) {
+    await search.fill(query);
+    assert.equal(await signInHelp.getAttribute('href'), '/help?topic=sign-in', query);
+  }
   await search.fill('contact support');
   assert.equal(await guide.getByRole('status').innerText(), 'Help and contact options');
   for (const [path, query] of [['/#feature-index', 'How do I get in touch?'], ['/', 'support email address']]) {

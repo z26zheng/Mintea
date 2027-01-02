@@ -87,9 +87,11 @@ preview discards its edits.
   Compare “Should I send my bank password over email?” with “Can I send
   the error code to support?” and “Reset my Mintea password”. The last
   two keep the usual search suggestions and recovery guide respectively.
-  “Can I send my Mintea PIN to support?” and “Can I forward PIN to
-  support?” both show the privacy reminder. “Pin bills” keeps the
-  ordinary search suggestions.
+  “Can I send my Mintea PIN to support?” and “Can I show my Mintea PIN?”
+  both show the privacy reminder, even when no recipient is named.
+  “Show me how to enable a PIN” and “Change my PIN” point to Device app
+  lock and explain where to update the device PIN. “Show password reset”
+  opens sign-in help. “Pin bills” keeps the ordinary search suggestions.
   Use these questions as written. Never enter real credentials.
   “Add a credit card” should still explain manual tracking. “Link a
   credit card account” should explain the pause on new links.

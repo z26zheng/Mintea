@@ -559,6 +559,33 @@ test('showing a PIN to support is separate from enabling a device lock', () => {
   assert.deepEqual(results('Reset my Mintea password'), ['Sign-in & recovery']);
 });
 
+test('showing a secret needs no recipient, while requests for instructions keep their guides', () => {
+  for (const question of [
+    'Can I show my Mintea PIN?', 'Show my PIN', 'Can you show me my passcode?',
+    'Can I see my password?', 'Show my login', 'Can I show my account number?',
+    'Show me PIN on my phone', 'Can I show my login in Safari?', 'Can I email my login?',
+    'Show my password reset link', 'Show my sign-in code', 'Can I show my PIN in settings?',
+  ]) {
+    assert.equal(featureResource(question), undefined, question);
+    assert.deepEqual(results(question), [], question);
+    assert.ok(mentionsPrivateDetails(question), question);
+  }
+  for (const question of [
+    'How do I change my Mintea PIN?', 'Change my PIN', 'I forgot my PIN',
+    'Show me how to enable a PIN', 'Show me how to set up a passcode on my phone',
+    'Show PIN settings on my phone', 'How do I change my device passcode?',
+  ]) assert.deepEqual(results(question), ['Device app lock'], question);
+  assert.match(matchingFeatures('Device app lock')[0].tools[0][1], /device’s system settings/);
+  for (const question of [
+    'Please show me how to reset my Mintea password', 'Show password reset',
+    'Show me password recovery on my phone', 'Show me how to sign in with my email and password',
+    'Show sign-in help', 'Show me how to log in with my password',
+  ]) assert.deepEqual(results(question), ['Sign-in & recovery'], question);
+  assert.deepEqual(results('Show me how to enable two-factor authentication'), ['Sign-in protection']);
+  assert.equal(featureResource('Change my bank PIN'), 'bank');
+  assert.equal(mentionsPrivateDetails('Show me how to pin bills'), false);
+});
+
 test('a missing card or a call to its issuer stays separate from a missing card record', () => {
   for (const query of [
     'Report a stolen credit card', 'I can’t find my debit card', 'I misplaced my bank card',
