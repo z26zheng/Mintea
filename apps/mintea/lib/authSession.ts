@@ -1,3 +1,4 @@
+import type { Session as AuthSession } from '@supabase/supabase-js';
 import { toByteArray } from 'base64-js';
 
 type Session = { access_token: string; user: { id: string } };
@@ -147,6 +148,40 @@ type LocalStorage = {
   setIfCurrent(key: string, value: AuthStorageValue, matches: (raw: string | null) => boolean): Promise<boolean>;
   removeIfCurrent(key: string, matches: (raw: string | null) => boolean, related: readonly string[], onCommit?: () => void): Promise<boolean>;
 };
+
+// Sign-in needs the Mintea credential. The app never calls a user's
+// Google or Apple APIs with the optional provider credentials.
+export function withoutProviderTokens(session: AuthSession): AuthSession {
+  if (!('provider_token' in session || 'provider_refresh_token' in session)) return session;
+  const copy = { ...session };
+  delete copy.provider_token;
+  delete copy.provider_refresh_token;
+  return copy;
+}
+
+// Inspection can precede SDK initialization, especially when offline. Keep
+// malformed records intact for the exact-match local forget operation.
+export function restoredSignIn(raw: string): { raw: string; session: AuthSession | null } {
+  try {
+    const value = JSON.parse(raw) as AuthSession | null;
+    if (typeof value?.user?.id === 'string' && typeof value.access_token === 'string' && value.access_token) {
+      const session = withoutProviderTokens(value);
+      return { raw: session === value ? raw : JSON.stringify(session), session };
+    }
+  } catch { /* Keep the original for local removal. */ }
+  return { raw, session: null };
+}
+
+function minimizeStoredSession(raw: string): string {
+  return restoredSignIn(raw).raw;
+}
+
+// Another tab can clean up an older login while this request is in flight.
+// Accept only the original bytes or the exact one-way cleanup of those
+// bytes. A new login, rotation or recovery marker still cancels the write.
+export function matchesSessionSnapshot(raw: string | null, original: string) {
+  return raw === original || (raw !== null && raw === minimizeStoredSession(original));
+}
 
 export function storedAccessToken(serialized: string | null): string | null {
   try {
@@ -326,22 +361,35 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
     ...storage,
     fetch: guardedFetch,
     async getItem(key: string) {
-      const raw = await storage.getItem(key);
-      if (key === sessionKey) {
-        lastRead = raw;
-        const id = sessionId(raw);
-        if (id) observed.add(id);
+      let raw = await storage.getItem(key);
+      if (key !== sessionKey) return raw;
+      let visible = raw && minimizeStoredSession(raw);
+      if (visible && visible !== raw) {
+        // Older versions kept the entire reply. Upgrade just that value under
+        // the credential lock. Keep the exact durable bytes for refresh and
+        // removal even when the write failed or a different login won.
+        const prior = raw;
+        const changed = await storage.setIfCurrent(key, visible, (value) => value === prior).catch(() => false);
+        if (changed) raw = visible;
+        else {
+          raw = await storage.getItem(key);
+          visible = raw && minimizeStoredSession(raw);
+        }
       }
-      return raw;
+      lastRead = raw;
+      const id = sessionId(raw);
+      if (id) observed.add(id);
+      return visible;
     },
     async setItem(key: string, value: string) {
+      if (key === sessionKey) value = minimizeStoredSession(value);
       const id = key === sessionKey ? sessionId(value) : null;
       let committed = value;
       if (key === sessionKey && rotated && storedAccessToken(value) === rotated.token) {
         const { original } = rotated;
         rotated = null;
         committed = withPasswordRecovery(value, storedPasswordRecovery(original));
-        if (!original || !await storage.setIfCurrent(key, committed, (raw) => raw === original)) throw staleWrite();
+        if (!original || !await storage.setIfCurrent(key, committed, (raw) => matchesSessionSnapshot(raw, original))) throw staleWrite();
       } else if (id && observed.has(id)) {
         // Other updates (e.g. MFA) must still belong to the current login.
         if (!await storage.setIfCurrent(key, (raw) => {
@@ -364,7 +412,7 @@ export function guardSessionWrites<T extends LocalStorage>(storage: T, sessionKe
       clearRetry();
       lastRead = null;
       if (expected === null) return;
-      await storage.updateIfCurrent(key, (raw) => raw === expected,
+      await storage.updateIfCurrent(key, (raw) => matchesSessionSnapshot(raw, expected),
         [...browserExit, [key, null], [verifierKey, null], [userKey, null]],
         attempt ? [[verifierKey, attempt.verifier]] : []);
     },
