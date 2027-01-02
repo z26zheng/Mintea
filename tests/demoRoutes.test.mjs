@@ -2136,7 +2136,16 @@ function moveAccessBoundary(useEffect = empty, read) {
         const slot = cursor++;
         return hooks[slot] ??= { current };
       },
-      useLayoutEffect: (apply) => { effects.push(apply); },
+      useLayoutEffect(apply, deps) {
+        const slot = cursor++;
+        effects.push(() => {
+          const prior = hooks[slot];
+          if (prior && deps && deps.length === prior.deps?.length &&
+              deps.every((value, index) => Object.is(value, prior.deps[index]))) return;
+          prior?.dispose?.();
+          hooks[slot] = { deps, dispose: apply() };
+        });
+      },
       useEffect,
       useSyncExternalStore: (_, read) => read(),
     },
@@ -2340,6 +2349,83 @@ test('a hidden import cannot resume after a verified household change and return
     assert.equal(monitor.lastVerifiedHousehold(), household_id);
   }
   assert.equal(read(render().receipt), null);
+});
+
+for (const result of ['same household', 'offline retry', 'another household']) {
+  test('an account save during a background pause waits for verification (' + result + ')', async t => {
+    const { render, replies, source, auth } = mountedAccountSetup();
+    const { monitor } = render();
+    t.after(() => monitor.pause());
+    await monitor.activate();
+    const { receipt, transferScene, revision } = render();
+    const saved = { viewer: 'reader', householdId: 'family', revision, accountId: source.id, sessionScope: auth.sessionScope };
+    const outcome = { kind: 'merge', ...saved, moved: 1, archived: 1, verifiedBalances: 1, bank: 'pending' };
+    const hidden = () => {
+      assert.equal(receipt.getSnapshot(), null);
+      assert.equal(receipt.getRecording(), null);
+      assert.equal(receipt.take('new'), false);
+      assert.equal(transferScene.getOutcome(), null);
+    };
+
+    // Visibility and pagehide may both pause the same request.
+    monitor.pause();
+    monitor.pause();
+    receipt.complete('new', saved);
+    transferScene.report(outcome);
+    hidden();
+    if (result === 'offline retry') {
+      replies.accounts = { status: 0, data: null, error: new Error('Offline') };
+      await monitor.activate();
+      assert.equal(render().status, 'unavailable');
+      hidden();
+      monitor.pause();
+    }
+    const pending = Promise.withResolvers();
+    replies.accounts = pending.promise;
+    const household_id = result === 'another household' ? 'other' : 'family';
+    replies.household_members = [{ user_id: 'reader', household_id, role: 'owner' }];
+    const check = monitor.activate();
+    assert.equal(render().status, result === 'offline retry' ? 'retrying' : 'checking');
+    hidden();
+    pending.resolve({ status: 200, data: [{ ...source, household_id }], error: null });
+    await check;
+    const current = render();
+    assert.equal(current.status, 'ready');
+    if (result === 'another household') {
+      hidden();
+      assert.equal(current.receipt.getSnapshot(), null);
+      assert.equal(current.transferScene.getOutcome(), null);
+      return;
+    }
+    assert.equal(current.receipt.getSnapshot(), 'new');
+    assert.equal(current.receipt.getRecording(), saved);
+    assert.equal(current.transferScene.getOutcome(), outcome);
+    assert.equal(current.receipt.take('new'), true);
+    assert.equal(current.receipt.take('new'), false);
+  });
+}
+
+test('a retired account monitor cannot finish a save for its replacement in the same login', async t => {
+  const { render, auth } = mountedAccountSetup();
+  const { monitor } = render();
+  await monitor.activate();
+  const { receipt, transferScene } = render();
+  monitor.pause();
+  Object.assign(auth, { queryViewer: null, mfaStatus: 'required' });
+  render();
+  Object.assign(auth, { queryViewer: 'reader', mfaStatus: 'ready' });
+  const next = render().monitor;
+  t.after(() => next.pause());
+  assert.notEqual(next, monitor);
+  await next.activate();
+  const current = render();
+  assert.equal(current.receiptScope, monitor.getSnapshot().receiptScope);
+  receipt.complete('new');
+  transferScene.report({ kind: 'merge', accountId: 'checking' });
+  assert.equal(current.receipt.getSnapshot(), null);
+  assert.equal(current.transferScene.getOutcome(), null);
+  current.receipt.complete('new-property');
+  assert.equal(current.receipt.take('new-property'), true);
 });
 
 test('a save confirmed during a routine check still needs its current owner after MFA', async t => {

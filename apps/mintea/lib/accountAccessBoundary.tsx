@@ -43,6 +43,7 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
       : Promise.reject(new Error('No verified viewer.')),
     replaceCache: (prior) => keepPersonalPlans(prior, makeQueryClient(), queryViewer),
   }), [client, makeQueryClient, queryViewer, login]);
+  useLayoutEffect(() => monitor.attachReceipts(), [monitor]);
   const state = useSyncExternalStore(monitor.subscribe, monitor.getSnapshot, monitor.getSnapshot);
   const transferSetup = useMemo(() => createTransferAccountSetup(), [state.setupScope, state.receiptScope]);
   const statementDestination = useMemo(() => createStatementDestinationSetup(), [state.setupScope, state.receiptScope]);

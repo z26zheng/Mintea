@@ -299,6 +299,7 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
   let previousFingerprint: string | undefined;
   let lastCheckedAt = 0;
   let active = false;
+  let acceptingReceipts = false;
   let pending: PendingAccessCheck | undefined;
   const listeners = new Set<() => void>();
 
@@ -442,10 +443,16 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     cancelRecoveryExit(review: AccountRecoveryExit) {
       if (state.recoveryExit === review && review.phase !== 'pending') publish({ ...state, recoveryExit: null });
     },
+    attachReceipts() {
+      // Backgrounding pauses reads. Replacing the monitor also retires its
+      // write callbacks, even if the same login later returns from MFA.
+      acceptingReceipts = true;
+      return () => { acceptingReceipts = false; };
+    },
     canUseReceipt(setup: object, owner: object | undefined, action: 'read' | 'confirm') {
-      // A save can settle while the same access check is still running.
-      return active && state.setupScope === setup && state.receiptScope === owner &&
-        (action === 'confirm' || state.status === 'ready');
+      return acceptingReceipts && lastFingerprint !== undefined &&
+        state.setupScope === setup && state.receiptScope === owner &&
+        (action === 'confirm' || (active && state.status === 'ready'));
     },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
     lastVerifiedHousehold: () => lastFingerprint === undefined ? undefined : (JSON.parse(lastFingerprint) as [string])[0],
